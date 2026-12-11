@@ -1,21 +1,25 @@
 use crate::browser;
+use crate::{desktop_os, local_control};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, Row, SqliteConnection};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const EXTENSION_ID: &str = "dppclpdomednagohpngppiegpldkpofa";
 const ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
 const HOST: &str = "ru.agelto.desktop";
-const FALLBACK_EXTENSION_VERSION: &str = "1.2.2";
+const BUNDLED_EXTENSION_MANIFEST: &str = include_str!("../extension/manifest.json");
+#[cfg(unix)]
 pub const DEFAULT_MANAGED_POLICY_PATH: &str =
     "/etc/opt/yandex/browser/policies/managed/agelto-extension.json";
 
@@ -28,7 +32,12 @@ pub fn expected_extension_version() -> String {
     {
         return ver.trim().to_string();
     }
-    FALLBACK_EXTENSION_VERSION.to_string()
+    let bundled: Value = serde_json::from_str(BUNDLED_EXTENSION_MANIFEST)
+        .expect("bundled extension manifest must be valid JSON");
+    bundled["version"]
+        .as_str()
+        .expect("bundled extension manifest must declare a version")
+        .to_string()
 }
 
 async fn ensure_extension_version_column(db: &mut SqliteConnection) {
@@ -42,21 +51,27 @@ pub struct ManagedPolicyCheck {
     pub path: PathBuf,
     pub installed: bool,
     pub valid: bool,
+    extension_updates_enabled: bool,
     pub issues: Vec<String>,
 }
 
 impl ManagedPolicyCheck {
     pub fn warning_summary(&self) -> Option<String> {
+        #[cfg(unix)]
+        let instructions = "Установите политику через `sudo tools/desktop-worker/packaging/install-yandex-policy.sh`";
+        #[cfg(windows)]
+        let instructions =
+            "Проверьте групповые политики Яндекс Браузера и страницу browser://policy";
         if self.valid {
             None
         } else if !self.installed {
             Some(format!(
-                "Не установлена managed-политика расширения ({}); после перезапуска браузера потребуется ручное включение расширения. Установите один раз на станцию: sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url <URL_К_UPDATES_XML>",
+                "Не установлена managed-политика расширения ({}). {instructions}",
                 self.path.display()
             ))
         } else {
             Some(format!(
-                "Managed-политика расширения ({}) некорректна: {}. Переустановите: sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url <URL_К_UPDATES_XML>",
+                "Managed-политика расширения ({}) некорректна: {}. {instructions}",
                 self.path.display(),
                 self.issues.join("; ")
             ))
@@ -64,13 +79,14 @@ impl ManagedPolicyCheck {
     }
 }
 
+#[cfg(unix)]
 pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
-    let mut issues = Vec::new();
     if !policy_path.is_file() {
         return ManagedPolicyCheck {
             path: policy_path.to_path_buf(),
             installed: false,
             valid: false,
+            extension_updates_enabled: false,
             issues: vec![format!(
                 "файл политики не найден ({})",
                 policy_path.display()
@@ -85,6 +101,7 @@ pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
                 path: policy_path.to_path_buf(),
                 installed: true,
                 valid: false,
+                extension_updates_enabled: false,
                 issues: vec![format!(
                     "нет прав на чтение файла политики {} ({err}); ожидаются права 0644",
                     policy_path.display()
@@ -100,11 +117,17 @@ pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
                 path: policy_path.to_path_buf(),
                 installed: true,
                 valid: false,
+                extension_updates_enabled: false,
                 issues: vec![format!("невалидный JSON политики ({err})")],
             };
         }
     };
 
+    inspect_policy_values(policy_path, &parsed)
+}
+
+fn inspect_policy_values(policy_path: &Path, parsed: &Value) -> ManagedPolicyCheck {
+    let mut issues = Vec::new();
     let expected_prefix = format!("{EXTENSION_ID};");
     let has_forcelist = parsed["ExtensionInstallForcelist"]
         .as_array()
@@ -149,14 +172,17 @@ pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
         path: policy_path.to_path_buf(),
         installed: true,
         valid: issues.is_empty(),
+        extension_updates_enabled: has_forcelist && issues.is_empty(),
         issues,
     }
 }
 
+#[cfg(unix)]
 pub fn inspect_default_managed_policy() -> ManagedPolicyCheck {
     inspect_managed_policy(Path::new(DEFAULT_MANAGED_POLICY_PATH))
 }
 
+#[cfg(unix)]
 fn inspect_profile_native_host(db_path: &Path, name: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let root = profile_root(db_path, name);
@@ -211,6 +237,7 @@ fn inspect_profile_native_host(db_path: &Path, name: &str) -> Vec<String> {
     problems
 }
 
+#[cfg(unix)]
 fn process_is_live(pid: &str) -> bool {
     let stat_path = Path::new("/proc").join(pid).join("stat");
     let Ok(stat) = fs::read_to_string(&stat_path) else {
@@ -221,6 +248,12 @@ fn process_is_live(pid: &str) -> bool {
     };
     let state = stat.as_bytes().get(end + 2).copied();
     !matches!(state, Some(b'Z' | b'X' | b'x'))
+}
+
+#[cfg(windows)]
+fn process_is_live(pid: &str) -> bool {
+    pid.parse()
+        .is_ok_and(|pid| desktop_os::windows::process_start(pid).is_ok())
 }
 
 fn session_alive(session: Option<&str>, seen: Option<i64>, now: i64) -> bool {
@@ -269,22 +302,19 @@ pub async fn registered(db: &mut SqliteConnection, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn install_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+pub(crate) fn install_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let dir = path.parent().context("missing parent directory")?;
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(dir)?;
+    desktop_os::create_private_dir(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(bytes)?;
-    tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(mode))?;
+    desktop_os::set_permissions(tmp.path(), mode)?;
     tmp.as_file().sync_all()?;
     tmp.persist(path)?;
-    fs::File::open(dir)?.sync_all()?;
+    desktop_os::sync_directory(dir)?;
     Ok(())
 }
 
+#[cfg(unix)]
 fn quote(path: &Path) -> Result<String> {
     Ok(format!(
         "'{}'",
@@ -294,6 +324,7 @@ fn quote(path: &Path) -> Result<String> {
     ))
 }
 
+#[cfg(unix)]
 fn singleton_lock_alive(data_dir: &Path) -> bool {
     let lock_path = data_dir.join("SingletonLock");
     if fs::symlink_metadata(&lock_path).is_err() {
@@ -310,7 +341,20 @@ fn singleton_lock_alive(data_dir: &Path) -> bool {
     true
 }
 
+#[cfg(windows)]
+fn singleton_lock_alive(data_dir: &Path) -> bool {
+    // Chromium держит lockfile без FILE_SHARE_WRITE, пока владеет профилем.
+    match fs::OpenOptions::new()
+        .write(true)
+        .open(data_dir.join("lockfile"))
+    {
+        Ok(_) => false,
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Removes stale Chromium Singleton* files only after verifying no live browser holds SingletonLock.
+#[cfg(unix)]
 pub fn cleanup_stale_singleton_locks(data_dir: &Path) -> usize {
     if singleton_lock_alive(data_dir) {
         return 0;
@@ -380,16 +424,10 @@ pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()
         !singleton_lock_alive(&data_dir),
         "refusing to modify Preferences while profile '{name}' browser is running"
     );
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&data_dir)?;
+    desktop_os::create_private_dir(&data_dir)?;
     let downloads_dir = root.join("downloads");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&downloads_dir)?;
-    fs::set_permissions(&downloads_dir, fs::Permissions::from_mode(0o700))?;
+    desktop_os::create_private_dir(&downloads_dir)?;
+    desktop_os::set_permissions(&downloads_dir, 0o700)?;
 
     let prefs_path = root.join("data/Default/Preferences");
     let mut prefs_map = match fs::read(&prefs_path) {
@@ -490,19 +528,29 @@ pub fn is_profile_tier2_download_dir_effective(path: &Path, name: &str) -> bool 
 pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Result<Value> {
     valid_name(name)?;
     let root = profile_root(path, name);
-    let launcher = root.join("native-host");
-    let script = format!(
-        "#!/bin/sh\nexec {} --db {} native-host '{}' \"$1\"\n",
-        quote(&std::env::current_exe()?)?,
-        quote(path)?,
-        name
-    );
-    install_file(&launcher, script.as_bytes(), 0o700)?;
-    let manifest = json!({"name":HOST,"description":"Agelto desktop worker","type":"stdio","path":launcher,"allowed_origins":[ORIGIN]});
-    let config = root
-        .join("data/NativeMessagingHosts")
-        .join(format!("{HOST}.json"));
-    install_file(&config, &serde_json::to_vec_pretty(&manifest)?, 0o600)?;
+    #[cfg(unix)]
+    {
+        let launcher = root.join("native-host");
+        let script = format!(
+            "#!/bin/sh\nexec {} --db {} native-host '{}' \"$1\"\n",
+            quote(&std::env::current_exe()?)?,
+            quote(path)?,
+            name,
+        );
+        install_file(&launcher, script.as_bytes(), 0o700)?;
+        let manifest = native_manifest(&launcher);
+        let config = root
+            .join("data/NativeMessagingHosts")
+            .join(format!("{HOST}.json"));
+        install_file(&config, &serde_json::to_vec_pretty(&manifest)?, 0o600)?;
+    }
+    #[cfg(windows)]
+    {
+        let config = desktop_os::windows::state_dir()?.join(format!("{HOST}.json"));
+        let manifest = native_manifest(&std::env::current_exe()?);
+        install_file(&config, &serde_json::to_vec_pretty(&manifest)?, 0o600)?;
+        desktop_os::windows::register_native_host(&config)?;
+    }
     ensure_profile_download_preferences(path, name)?;
     // Register profile as launchable ONLY after filesystem/Preferences setup is complete.
     sqlx::query("INSERT INTO desktop_profiles(name) VALUES(?) ON CONFLICT(name) DO NOTHING")
@@ -512,6 +560,44 @@ pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Resul
     Ok(
         json!({"profile":name,"directory":root.join("data"),"extension":crate::resolve_asset("extension")}),
     )
+}
+
+fn native_manifest(launcher: &Path) -> Value {
+    json!({"name":HOST,"description":"Agelto desktop worker","type":"stdio","path":launcher,"allowed_origins":[ORIGIN]})
+}
+
+#[cfg(windows)]
+fn inspect_profile_native_host(_db_path: &Path, name: &str) -> Vec<String> {
+    let manifest_valid = (|| -> Result<bool> {
+        let path = desktop_os::windows::state_dir()?.join(format!("{HOST}.json"));
+        let actual: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        Ok(actual == native_manifest(&std::env::current_exe()?)
+            && desktop_os::windows::native_host_registered(&path))
+    })();
+    if matches!(manifest_valid, Ok(true)) {
+        Vec::new()
+    } else {
+        vec![format!(
+            "профиль '{name}': Native Messaging Host не зарегистрирован для текущего пользователя. Выполните `profile-create {name}`"
+        )]
+    }
+}
+
+#[cfg(windows)]
+pub fn inspect_default_managed_policy() -> ManagedPolicyCheck {
+    let path = PathBuf::from(r"HKLM\SOFTWARE\Policies\YandexBrowser");
+    match desktop_os::windows::managed_policy_values() {
+        Ok(values) => inspect_policy_values(&path, &values),
+        Err(error) => ManagedPolicyCheck {
+            path,
+            installed: error.kind() != std::io::ErrorKind::NotFound,
+            valid: false,
+            extension_updates_enabled: false,
+            issues: vec![format!(
+                "не удалось прочитать реестр политик Windows ({error})"
+            )],
+        },
+    }
 }
 
 pub async fn is_managed_proxy_profile(db: &mut SqliteConnection, name: &str) -> Result<bool> {
@@ -528,13 +614,13 @@ pub fn build_launch_args(
     name: &str,
     managed: bool,
     local_proxy: std::result::Result<Option<u16>, String>,
+    extension_updates_enabled: bool,
 ) -> Result<Vec<String>> {
     let root = profile_root(db, name);
     let mut args = vec![
         format!("--user-data-dir={}", root.join("data").display()),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--disable-background-networking".to_string(),
         "--disable-component-update".to_string(),
         "--disable-sync".to_string(),
         "--metrics-recording-only".to_string(),
@@ -550,6 +636,9 @@ pub fn build_launch_args(
         "--media-cache-size=8388608".to_string(),
         "--window-size=1280,800".to_string(),
     ];
+    if !extension_updates_enabled {
+        args.push("--disable-background-networking".to_string());
+    }
     match local_proxy {
         Ok(Some(port)) => {
             args.push(format!("--proxy-server=http://127.0.0.1:{port}"));
@@ -572,17 +661,30 @@ pub fn build_launch_args(
     Ok(args)
 }
 
-pub fn launch(db: &Path, name: &str, browser: &Path, managed: bool) -> Result<()> {
+#[cfg(unix)]
+pub async fn launch(db: &Path, name: &str, browser: &Path, managed: bool) -> Result<()> {
     ensure_profile_download_preferences(db, name)?;
     let policy = inspect_default_managed_policy();
     if let Some(warn) = policy.warning_summary() {
         eprintln!("[WARN] {warn}");
     }
     let root = profile_root(db, name);
-    let args = build_launch_args(db, name, managed, fetch_local_proxy_port(db, name))?;
+    let args = build_launch_args(
+        db,
+        name,
+        managed,
+        fetch_local_proxy_port(db, name).await,
+        policy.extension_updates_enabled,
+    )?;
     let mut cmd = Command::new(browser);
     cmd.env("XDG_CONFIG_HOME", &root).args(args);
     Err(cmd.exec().into())
+}
+
+#[cfg(windows)]
+pub async fn launch(db: &Path, name: &str, _browser: &Path, _managed: bool) -> Result<()> {
+    request_profile_start(db, Some(name), false).await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -595,6 +697,7 @@ fn pid_file_path(db: &Path, name: &str) -> PathBuf {
     profile_root(db, name).join("browser.pid")
 }
 
+#[cfg(unix)]
 fn pid_matches_profile(pid: u32, data_dir: &Path) -> bool {
     let pid_str = pid.to_string();
     if !process_is_live(&pid_str) {
@@ -608,6 +711,7 @@ fn pid_matches_profile(pid: u32, data_dir: &Path) -> bool {
     String::from_utf8_lossy(&raw).contains(needle.as_ref())
 }
 
+#[cfg(unix)]
 fn parse_singleton_lock_pid(lock_path: &Path) -> Option<u32> {
     let target = fs::read_link(lock_path).ok()?;
     let text = target.to_string_lossy();
@@ -623,6 +727,7 @@ fn parse_singleton_lock_pid(lock_path: &Path) -> Option<u32> {
     }
 }
 
+#[cfg(unix)]
 pub fn detect_running_browser(db: &Path, name: &str) -> Option<BrowserProcessInfo> {
     if valid_name(name).is_err() {
         return None;
@@ -667,6 +772,22 @@ pub fn count_running_profiles(db: &Path) -> usize {
     running
 }
 
+#[cfg(windows)]
+pub fn detect_running_browser(db: &Path, name: &str) -> Option<BrowserProcessInfo> {
+    valid_name(name).ok()?;
+    let raw = fs::read(pid_file_path(db, name)).ok()?;
+    let value: Value = serde_json::from_slice(&raw).ok()?;
+    let pid = u32::try_from(value["pid"].as_u64()?).ok()?;
+    let recorded_start = value["process_start"].as_u64()?;
+    if desktop_os::windows::process_start(pid).ok()? != recorded_start {
+        return None;
+    }
+    Some(BrowserProcessInfo {
+        pid,
+        started_at: value["started_at"].as_i64(),
+    })
+}
+
 pub fn spawn_detached_profile(
     db: &Path,
     name: &str,
@@ -698,41 +819,52 @@ pub fn spawn_detached_profile(
 
     ensure_profile_download_preferences(db, name)?;
     let root = profile_root(db, name);
+    #[cfg(unix)]
     cleanup_stale_singleton_locks(&root.join("data"));
-    let policy_warning = inspect_default_managed_policy().warning_summary();
+    let policy = inspect_default_managed_policy();
+    let policy_warning = policy.warning_summary();
     if let Some(warn) = &policy_warning {
         eprintln!("[WARN] {warn}");
     }
 
     let local_port = local_proxy.as_ref().ok().copied().flatten();
-    let args = build_launch_args(db, name, managed, local_proxy)?;
+    let args = build_launch_args(
+        db,
+        name,
+        managed,
+        local_proxy,
+        policy.extension_updates_enabled,
+    )?;
     let log_path = root.join("browser.log");
-    let log_file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&log_path)
-        .with_context(|| format!("failed to open browser log {}", log_path.display()))?;
-    let log_err = log_file.try_clone()?;
-
-    let mut cmd = Command::new(browser);
-    cmd.env("XDG_CONFIG_HOME", &root)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err));
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = cmd
-        .spawn()
-        .with_context(|| format!("failed to spawn browser for profile '{name}'"))?;
-    let pid = child.id();
+    let log_file =
+        desktop_os::private_open(fs::OpenOptions::new().create(true).append(true), &log_path)
+            .with_context(|| format!("failed to open browser log {}", log_path.display()))?;
+    #[cfg(unix)]
+    let pid = {
+        let log_err = log_file.try_clone()?;
+        let mut cmd = Command::new(browser);
+        cmd.env("XDG_CONFIG_HOME", &root)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_err));
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        cmd.spawn()
+            .with_context(|| format!("failed to spawn browser for profile '{name}'"))?
+            .id()
+    };
+    #[cfg(windows)]
+    let pid = desktop_os::windows::spawn_browser(db, name, browser, &args, &log_file)
+        .with_context(|| {
+            format!("не удалось запустить браузер для профиля '{name}' в Job Object")
+        })?;
     let started_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -743,11 +875,28 @@ pub fn spawn_detached_profile(
         "started_at": started_at,
         "local_proxy_port": local_port,
     });
-    install_file(
+    #[cfg(windows)]
+    let pid_payload = {
+        let mut value = pid_payload;
+        match desktop_os::windows::process_start(pid) {
+            Ok(started) => value["process_start"] = json!(started),
+            Err(error) => {
+                let _ = desktop_os::windows::stop_browser(pid);
+                return Err(error.into());
+            }
+        }
+        value
+    };
+    let installed = install_file(
         &pid_file_path(db, name),
         &serde_json::to_vec_pretty(&pid_payload)?,
         0o600,
-    )?;
+    );
+    #[cfg(windows)]
+    if installed.is_err() {
+        let _ = desktop_os::windows::stop_browser(pid);
+    }
+    installed?;
 
     Ok(json!({
         "profile": name,
@@ -760,12 +909,13 @@ pub fn spawn_detached_profile(
     }))
 }
 
+#[cfg(unix)]
 pub fn stop_profile_process(db: &Path, name: &str) -> Result<Value> {
     valid_name(name)?;
     let pid_path = pid_file_path(db, name);
     let Some(info) = detect_running_browser(db, name) else {
         let _ = fs::remove_file(&pid_path);
-    cleanup_stale_singleton_locks(&profile_root(db, name).join("data"));
+        cleanup_stale_singleton_locks(&profile_root(db, name).join("data"));
         return Ok(json!({
             "profile": name,
             "status": "already_stopped",
@@ -804,7 +954,23 @@ pub fn stop_profile_process(db: &Path, name: &str) -> Result<Value> {
     }))
 }
 
-pub fn request_profile_start(db_path: &Path, name: Option<&str>, all: bool) -> Result<Value> {
+#[cfg(windows)]
+pub fn stop_profile_process(db: &Path, name: &str) -> Result<Value> {
+    valid_name(name)?;
+    let process = detect_running_browser(db, name);
+    if let Some(info) = &process {
+        desktop_os::windows::stop_browser(info.pid)?;
+    }
+    let _ = fs::remove_file(pid_file_path(db, name));
+    let status = if process.is_some() {
+        "stopped"
+    } else {
+        "already_stopped"
+    };
+    Ok(json!({"profile": name, "status": status, "pid": process.map(|info| info.pid)}))
+}
+
+pub async fn request_profile_start(db_path: &Path, name: Option<&str>, all: bool) -> Result<Value> {
     if let Some(n) = name {
         valid_name(n)?;
     }
@@ -814,10 +980,12 @@ pub fn request_profile_start(db_path: &Path, name: Option<&str>, all: bool) -> R
     } else {
         json!({"profile_start": name.unwrap_or_default()})
     };
-    query_daemon_unix(db_path, &req, Duration::from_secs(20)).map_err(|e| anyhow::anyhow!(e))
+    query_daemon(db_path, &req, Duration::from_secs(20))
+        .await
+        .map_err(|e| anyhow::anyhow!(e))
 }
 
-pub fn request_profile_stop(db_path: &Path, name: Option<&str>, all: bool) -> Result<Value> {
+pub async fn request_profile_stop(db_path: &Path, name: Option<&str>, all: bool) -> Result<Value> {
     if let Some(n) = name {
         valid_name(n)?;
     }
@@ -827,15 +995,18 @@ pub fn request_profile_stop(db_path: &Path, name: Option<&str>, all: bool) -> Re
     } else {
         json!({"profile_stop": name.unwrap_or_default()})
     };
-    query_daemon_unix(db_path, &req, Duration::from_secs(20)).map_err(|e| anyhow::anyhow!(e))
+    query_daemon(db_path, &req, Duration::from_secs(20))
+        .await
+        .map_err(|e| anyhow::anyhow!(e))
 }
 
-pub fn request_sessions(db_path: &Path) -> Result<Value> {
-    query_daemon_unix(
+pub async fn request_sessions(db_path: &Path) -> Result<Value> {
+    query_daemon(
         db_path,
         &json!({"sessions_list": true}),
         Duration::from_secs(5),
     )
+    .await
     .map_err(|e| anyhow::anyhow!(e))
 }
 
@@ -1236,61 +1407,24 @@ pub async fn proxy_status(db: &mut SqliteConnection) -> Result<Value> {
     Ok(json!(items))
 }
 
-fn sync_sock_path(db_path: &Path) -> PathBuf {
-    if let Some(raw) = std::env::var_os("AGELTO_DAEMON_SOCK") {
-        let p = PathBuf::from(raw);
-        if p.is_absolute() {
-            return p;
-        }
-    }
-    db_path.with_extension("sync.sock")
-}
-
-fn ping_sync_agent(db_path: &Path) -> Result<(), String> {
-    let sock_path = sync_sock_path(db_path);
-    let mut stream = UnixStream::connect(&sock_path).map_err(|e| {
-        format!(
-            "сокет {} недоступен ({e}); запустите `agelto-desktop-worker daemon`",
-            sock_path.display()
-        )
-    })?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-    stream
-        .write_all(b"{\"ping\":true}\n")
-        .map_err(|e| format!("не удалось отправить ping в sync.sock ({e})"))?;
-    let mut reader = BufReader::new(stream).take(4096);
-    let mut line = String::new();
-    let n = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("таймаут или сбой ответа sync.sock ({e}); проверьте работу daemon"))?;
-    if n == 0 {
-        return Err("sync.sock закрыл соединение без ответа".to_string());
+async fn ping_sync_agent(db_path: &Path) -> Result<(), String> {
+    let val = query_daemon(db_path, &json!({"ping": true}), Duration::from_millis(500)).await?;
+    if val["ok"] != true || val["daemon"] != "rust" {
+        return Err("некорректный ответ desktop-worker daemon".to_string());
     }
     Ok(())
 }
 
-fn fetch_local_proxy_port(db_path: &Path, name: &str) -> Result<Option<u16>, String> {
-    let sock_path = sync_sock_path(db_path);
-    let mut stream =
-        UnixStream::connect(&sock_path).map_err(|e| format!("sync.sock недоступен ({e})"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
-    let req = json!({"local_proxy": name}).to_string() + "\n";
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("ошибка записи в sync.sock ({e})"))?;
-    let mut reader = BufReader::new(stream).take(4096);
-    let mut line = String::new();
-    let n = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("таймаут чтения sync.sock ({e})"))?;
-    if n == 0 {
-        return Ok(None);
-    }
-    let val: Value =
-        serde_json::from_str(&line).map_err(|e| format!("некорректный JSON от daemon ({e})"))?;
-    Ok(val["port"].as_u64().and_then(|p| u16::try_from(p).ok()))
+async fn fetch_local_proxy_port(db_path: &Path, name: &str) -> Result<Option<u16>, String> {
+    let val = query_daemon(
+        db_path,
+        &json!({"local_proxy": name}),
+        Duration::from_millis(300),
+    )
+    .await?;
+    Ok(val["port"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok()))
 }
 
 pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -> Result<Value> {
@@ -1323,7 +1457,7 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
         warnings.push(msg);
     }
 
-    let sync_ping = ping_sync_agent(db_path);
+    let sync_ping = ping_sync_agent(db_path).await;
     let sync_agent_ok = sync_ping.is_ok();
     if let Err(err) = sync_ping {
         issues.push(format!(
@@ -1481,41 +1615,22 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
     }))
 }
 
-fn query_daemon_unix(
-    db_path: &Path,
-    req: &Value,
-    timeout: Duration,
-) -> std::result::Result<Value, String> {
-    let sock_path = sync_sock_path(db_path);
-    let mut stream = UnixStream::connect(&sock_path).map_err(|e| {
-        format!("sync.sock недоступен ({e}); запустите `agelto-desktop-worker daemon`")
-    })?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    let payload = req.to_string() + "\n";
-    stream
-        .write_all(payload.as_bytes())
-        .map_err(|e| format!("ошибка записи в sync.sock ({e})"))?;
-    let mut reader = BufReader::new(stream).take(65_536);
-    let mut line = String::new();
-    let n = reader.read_line(&mut line).map_err(|e| {
-        format!("таймаут чтения sync.sock ({e}); проверьте работу `agelto-desktop-worker daemon`")
-    })?;
-    if n == 0 {
-        return Err("sync.sock закрыл соединение без ответа".to_string());
-    }
-    serde_json::from_str(&line).map_err(|e| format!("некорректный JSON от daemon ({e})"))
+async fn query_daemon(db_path: &Path, req: &Value, timeout: Duration) -> Result<Value, String> {
+    local_control::query(db_path, req, timeout)
+        .await
+        .map_err(|error| format!("{error:#}"))
 }
 
-fn fetch_live_proxy_from_agent(
+async fn fetch_live_proxy_from_agent(
     db_path: &Path,
     name: &str,
 ) -> std::result::Result<Option<Value>, String> {
-    let val = query_daemon_unix(
+    let val = query_daemon(
         db_path,
         &json!({"profile": name}),
         Duration::from_millis(500),
-    )?;
+    )
+    .await?;
     if val.is_null() {
         return Ok(None);
     }
@@ -1525,16 +1640,18 @@ fn fetch_live_proxy_from_agent(
     Ok(Some(val))
 }
 
-fn fetch_download_poll_from_daemon(
+async fn fetch_download_poll_from_daemon(
     db_path: &Path,
     name: &str,
     allow_job: bool,
 ) -> (Value, Vec<i64>) {
-    match query_daemon_unix(
+    match query_daemon(
         db_path,
         &json!({"download_poll": name, "allow_job": allow_job}),
         Duration::from_millis(500),
-    ) {
+    )
+    .await
+    {
         Ok(val) if val.is_object() => {
             let job = val.get("downloadJob").cloned().unwrap_or(Value::Null);
             let cleanups = val
@@ -1608,12 +1725,9 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 let daemon_port_changed = mode_str == "proxy"
                     && status_str == "applied"
                     && applied_gen == desired_gen
-                    && ext_active_port.is_some_and(|ext_p| {
-                        matches!(
-                            fetch_local_proxy_port(path, name),
-                            Ok(Some(daemon_p)) if u64::from(daemon_p) != ext_p
-                        )
-                    });
+                    && ext_active_port.is_some()
+                    && matches!(fetch_local_proxy_port(path, name).await,
+                        Ok(Some(daemon_p)) if Some(u64::from(daemon_p)) != ext_active_port);
                 let needs_ram_rehydrate = mode_str == "proxy"
                     && status_str == "applied"
                     && applied_gen == desired_gen
@@ -1657,7 +1771,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                             .await?;
                         status_str = "pending_drain".to_string();
                     } else {
-                        match fetch_live_proxy_from_agent(path, name) {
+                        match fetch_live_proxy_from_agent(path, name).await {
                             Ok(Some(mut live)) => {
                                 let live_gen_matches = desired_gen.is_some()
                                     && live["generation"].as_str() == desired_gen.as_deref();
@@ -1750,7 +1864,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
             }
             let allow_download_job = allow_work && hold["work"].is_null() && work.is_null();
             let (download_job, cleanup_download_ids) =
-                fetch_download_poll_from_daemon(path, name, allow_download_job);
+                fetch_download_poll_from_daemon(path, name, allow_download_job).await;
             let expected_ver = expected_extension_version();
             let reported_ver = msg["extensionVersion"]
                 .as_str()
@@ -1891,11 +2005,12 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 obj.insert("profile".to_string(), json!(name));
                 obj.remove("id");
             }
-            query_daemon_unix(
+            query_daemon(
                 path,
                 &json!({"session_cookies": forwarded}),
                 Duration::from_secs(5),
             )
+            .await
             .map_err(|e| anyhow::anyhow!(e))
         }
         Some(
@@ -1917,7 +2032,8 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 obj.remove("id");
             }
             let timeout = Duration::from_secs(10);
-            query_daemon_unix(path, &json!({"download_event": forwarded}), timeout)
+            query_daemon(path, &json!({"download_event": forwarded}), timeout)
+                .await
                 .map_err(|e| anyhow::anyhow!(e))
         }
         Some("capture" | "problem") => {
@@ -2132,7 +2248,7 @@ mod tests {
     fn build_launch_args_includes_optimization_flags_without_headless_or_automation() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("jobs.sqlite");
-        let args = build_launch_args(&db, "pxm-opt", true, Ok(Some(18080))).unwrap();
+        let args = build_launch_args(&db, "pxm-opt", true, Ok(Some(18080)), false).unwrap();
 
         for required in [
             "--no-first-run",
@@ -2160,8 +2276,20 @@ mod tests {
                 "forbidden launch flag present: {forbidden}"
             );
         }
+        let managed_args = build_launch_args(&db, "pxm-opt", true, Ok(Some(18080)), true).unwrap();
+        assert!(
+            !managed_args
+                .iter()
+                .any(|arg| arg == "--disable-background-networking")
+        );
+        assert!(
+            managed_args
+                .iter()
+                .any(|arg| arg == "--proxy-server=http://127.0.0.1:18080")
+        );
     }
 
+    #[cfg(unix)]
     #[test]
     fn preferences_reconciliation_fails_closed_without_overwriting_corrupt_json_or_running_profile()
     {
@@ -2195,6 +2323,7 @@ mod tests {
         assert!(!is_profile_tier2_download_dir_effective(&db, "pxm-2"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn inspect_managed_policy_validates_missing_invalid_and_valid_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -2239,10 +2368,12 @@ mod tests {
         let ok = inspect_managed_policy(&policy_path);
         assert!(ok.installed);
         assert!(ok.valid);
+        assert!(ok.extension_updates_enabled);
         assert!(ok.issues.is_empty());
         assert!(ok.warning_summary().is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn detached_profile_supervisor_enforces_singleton_and_max_open_limit() {
         let dir = tempfile::tempdir().unwrap();
@@ -2277,6 +2408,7 @@ mod tests {
         assert_eq!(stopped_again["status"], "already_stopped");
     }
 
+    #[cfg(unix)]
     #[test]
     fn cleanup_stale_singleton_locks_removes_dead_lock_and_sets_normal_exit_type() {
         let dir = tempfile::tempdir().unwrap();
@@ -2294,8 +2426,11 @@ mod tests {
 
         // Live PID lock must never be removed.
         let my_pid = std::process::id();
-        std::os::unix::fs::symlink(format!("localhost-{my_pid}"), data_dir.join("SingletonLock"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            format!("localhost-{my_pid}"),
+            data_dir.join("SingletonLock"),
+        )
+        .unwrap();
         assert_eq!(cleanup_stale_singleton_locks(&data_dir), 0);
         assert!(fs::symlink_metadata(data_dir.join("SingletonLock")).is_ok());
         fs::remove_file(data_dir.join("SingletonLock")).unwrap();

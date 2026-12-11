@@ -122,6 +122,7 @@ services:
       AWS_BUCKET: ${MINIO_BUCKET:-agelto}
       AWS_ENDPOINT: http://minio:9000
       AWS_USE_PATH_STYLE_ENDPOINT: "true"
+      DESKTOP_S3_UPLOAD_ENDPOINT: ${DESKTOP_S3_UPLOAD_ENDPOINT:-}
       AI_FIXTURES_DISK: estimates_s3
       AWS_ESTIMATES_BUCKET: ${MINIO_ESTIMATES_BUCKET:-agelto-estimates}
       # Указываем пути к файлам secrets — entrypoint читает их в APP_KEY / DB_PASSWORD / REDIS_PASSWORD / AWS_SECRET_ACCESS_KEY

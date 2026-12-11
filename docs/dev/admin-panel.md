@@ -25,7 +25,7 @@ status: living
 | ИИ · Маршрутизация | `LlmRoutingPolicies` |
 | ИИ · Инструкции | `Prompts`, страница `PromptCompositionPage` («Сборка инструкции»), `ParsingDictionaries`, `PromptSuggestions` («Правки инструкций») |
 | ИИ · Качество | `Fixtures` («Эталонные документы»), `DatasetExamples` («Эталонные ответы») |
-| Прокси, Прокси · Диагностика | Подключает плагин Proxyma ([сетевой слой](network-layer.md)) |
+| Прокси, Прокси · Диагностика | Подключает плагин Proxyma ([сетевой слой](network-layer.md)); в группе «Прокси» также расположен ресурс `Network/DesktopWorkstations` («Браузерные узлы») |
 | Система | `PipelineSettingsPage` ([настройки](runtime-settings.md)), ссылка «Документация» |
 
 Порядок групп — порядок case в `App\Filament\Support\AdminNavigationGroup`, который панель передаёт в `navigationGroups()`: «Закупки» → «Площадки» →
@@ -78,6 +78,20 @@ Enum, которые Filament получает напрямую, реализу�
 - **Словари парсинга**, **каталог ИИ**, **политики маршрутизации** — [словари](ai/parsing-dictionaries.md),
   [каталог LLM](llm-catalog.md); на карточках инструкции, словаря и политики есть действие
   «Прогнать на эталонах» ([Golden Eval Gate](ai/golden-eval-gate.md)).
+- **Браузерные узлы** (`Network/DesktopWorkstations/DesktopWorkstationResource`, группа «Прокси»,
+  права `ProxyPermission`) — управление рабочими станциями `agelto-desktop-worker`
+  (`prc_desktop_workstations`) и привязками их профилей (`ProfileBindingsRelationManager`,
+  `prc_desktop_profile_bindings`) без прямого CRUD (все мутации идут через
+  `DesktopWorkstationSyncService`):
+  - регистрация новых узлов с опциональным `route_profile_key` и ротация Bearer-токена (токен
+    показывается один раз в постоянном уведомлении), включение/отключение узла;
+  - привязка профилей к свободным маршрутам Proxyma (или `allow_direct`) и отвязка с переходом в
+    fail-closed;
+  - выбор и смена драйвера браузера (`driver_kind`: `yandex_mv3` — «Яндекс Браузер (MV3)» или
+    `chromium_cdp` — «Chromium CDP (виртуальный)») как для одного профиля, так и массово для всех
+    профилей узла;
+  - управление состоянием запуска `desired_running` («Старт», «Стоп», «Снять управление» / «Авто»)
+    по отдельным профилям и по всему узлу ([устройство воркера](desktop-worker.md)).
 
 ## Авторизация (AzGuard)
 

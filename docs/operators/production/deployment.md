@@ -292,6 +292,10 @@ estimates buckets в объектном хранилище (Silo, совмест
 повторный запуск безопасен, а при ошибке скрипт называет шаг, на котором она произошла. Только затем
 `prod:workers:up` поднимает Horizon, `schedule:work` и Process daemons и ждёт их healthcheck.
 
+Если задан `DESKTOP_S3_UPLOAD_ENDPOINT`, `prod:storage:init` также настраивает суточное удаление
+текущих и предыдущих версий временных объектов под `desktop-multipart/` в основном бакете.
+Незавершённые multipart-загрузки удаляет фоновый процесс Silo.
+
 ### Шаг 7. Дождаться scheduler heartbeat и проверить runtime
 
 Scheduler записывает heartbeat по минутному расписанию, поэтому сразу после его старта readiness
@@ -366,6 +370,11 @@ docker compose --env-file "$ENV_FILE" --project-name "$COMPOSE_PROJECT_NAME" -f 
 
 Таблица — только registry-путь. Для текущего режима без CI используйте
 [повторный ручной релиз и rollback](manual-deployment.md#повторныи-ручнои-релиз-и-rollback).
+
+При релизе с управляющим WebSocket для desktop-worker передайте в `COMPOSE_FILE`
+основной production Compose и `docker/compose.desktop-control.yml`. Для нескольких
+экземпляров Centrifugo добавьте `docker/compose.desktop-control-cluster.yml` следом.
+[Секреты и настройка ingress](../../../tools/desktop-worker/README.md#управляющие-rpc-через-centrifugo-v6).
 
 | Изменение | Что подготовить вне production host | Команда на host | Что не делать |
 |---|---|---|---|

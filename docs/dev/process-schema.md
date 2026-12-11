@@ -207,6 +207,8 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100011_create_prc_parsing_drift_signals_table.php` | create | Создать таблицу сигналов дрейфа правил парсинга prc_parsing_drift_signals. |
 | `2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php` | alter | Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга. |
 | `2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php` | alter | Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов. |
+| `2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php` | alter | Хранить сессию S3 Multipart и квитанцию зафиксированной desktop-загрузки. |
+| `2026_12_10_100001_create_prc_desktop_centrifugo_outbox.php` | create | Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров. |
 
 ### Legacy tables
 
@@ -3712,6 +3714,24 @@ Indexes:
 - `prc_desktop_captures_work_uuid_work_revision_unique`: `CREATE UNIQUE INDEX prc_desktop_captures_work_uuid_work_revision_unique ON public.prc_desktop_captures USING btree (work_uuid, work_revision)`
 - `prc_desktop_captures_workstation_id_profile_name_index`: `CREATE INDEX prc_desktop_captures_workstation_id_profile_name_index ON public.prc_desktop_captures USING btree (workstation_id, profile_name)`
 
+#### prc_desktop_centrifugo_outbox
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| method | text / text | NO | text NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| partition | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `prc_desktop_centrifugo_outbox_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_desktop_centrifugo_outbox_pkey`: `CREATE UNIQUE INDEX prc_desktop_centrifugo_outbox_pkey ON public.prc_desktop_centrifugo_outbox USING btree (id)`
+
 #### prc_desktop_download_tasks
 
 Retention: runtime.
@@ -3746,6 +3766,7 @@ Retention: runtime.
 | task_kind | text / text | NO | text DEFAULT 'document'::text NOT NULL |
 | platform_code | text / text | YES | text |
 | context_payload | jsonb / jsonb | YES | jsonb |
+| multipart_upload | jsonb / jsonb | YES | jsonb |
 
 Constraints:
 - `prc_desktop_dl_tasks_document_kind_check`: `CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))`

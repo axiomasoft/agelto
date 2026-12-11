@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
 use App\Http\Controllers\Llm\AgentHubWebhookController;
+use App\Http\Controllers\Procurement\DesktopControlProxyController;
 use App\Http\Controllers\Procurement\DesktopDownloadController;
 use App\Http\Controllers\Procurement\DesktopWorkstationSyncController;
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
@@ -39,6 +40,18 @@ Route::prefix('api/desktop/v1')
             ->whereUuid('task')->name('desktop.v1.downloads.heartbeat');
         Route::post('downloads/{task}/fail', [DesktopDownloadController::class, 'fail'])
             ->whereUuid('task')->name('desktop.v1.downloads.fail');
+        Route::post('downloads/{task}/multipart/start', [DesktopDownloadController::class, 'multipartStart'])
+            ->whereUuid('task')->name('desktop.v1.downloads.multipart.start');
+        Route::post('downloads/{task}/multipart/complete', [DesktopDownloadController::class, 'multipartComplete'])
+            ->whereUuid('task')->name('desktop.v1.downloads.multipart.complete');
+    });
+
+Route::prefix('api/desktop/v1/centrifugo')
+    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:2400,1'])
+    ->withoutMiddleware(['web'])
+    ->group(function (): void {
+        Route::post('connect', [DesktopControlProxyController::class, 'connect'])->name('desktop.v1.centrifugo.connect');
+        Route::post('rpc', [DesktopControlProxyController::class, 'rpc'])->name('desktop.v1.centrifugo.rpc');
     });
 
 // Потоковый бинарный upload (до 256 MiB): БЕЗ EnforceJsonDepthMiddleware и БЕЗ web/CSRF.

@@ -10,7 +10,8 @@
 #   The argument is used only when AWS_ESTIMATES_BUCKET is unset (the dev environment).
 #
 # Environment: AWS_ENDPOINT, AWS_BUCKET, AWS_ESTIMATES_BUCKET, AWS_ACCESS_KEY_ID,
-# AWS_SECRET_ACCESS_KEY_FILE, MINIO_ROOT_USER (default agelto).
+# AWS_SECRET_ACCESS_KEY_FILE, MINIO_ROOT_USER (default agelto), DESKTOP_S3_UPLOAD_ENDPOINT
+# (when set, expires staging objects for direct desktop uploads).
 set -eu
 
 ADMIN_ALIAS=agelto-bootstrap
@@ -80,6 +81,44 @@ ensure_buckets() {
     done
 }
 
+ensure_desktop_multipart_expiration() {
+    [ -n "${DESKTOP_S3_UPLOAD_ENDPOINT:-}" ] || return 0
+
+    target="$ADMIN_ALIAS/$AWS_BUCKET"
+    status=0
+    MC_CONFIG_DIR="$mc_config" mc ilm rule ls --json "$target" > "$mc_config/lifecycle.json" || status=$?
+    rule_state=$(php -r '
+        $result = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        if ($argv[2] !== "0") {
+            if (($result["error"]["cause"]["error"]["Code"] ?? null) !== "NoSuchLifecycleConfiguration") {
+                exit(1);
+            }
+            echo "missing";
+            exit;
+        }
+        $rules = $result["config"]["Rules"] ?? null;
+        if (($result["status"] ?? null) !== "success" || !is_array($rules)) {
+            exit(1);
+        }
+        foreach ($rules as $rule) {
+            if (($rule["Status"] ?? null) === "Enabled"
+                && ($rule["Filter"] ?? null) === ["Prefix" => "desktop-multipart/"]
+                && ($rule["Expiration"]["Days"] ?? null) === 1
+                && ($rule["NoncurrentVersionExpiration"]["NoncurrentDays"] ?? null) === 1
+                && !isset($rule["NoncurrentVersionExpiration"]["NewerNoncurrentVersions"])) {
+                echo "present";
+                exit;
+            }
+        }
+        echo "missing";
+    ' "$mc_config/lifecycle.json" "$status") || fail "reading lifecycle rules for $AWS_BUCKET failed"
+    [ "$rule_state" = missing ] || return 0
+
+    # Silo expires incomplete uploads in its background scanner.
+    mc_step "configuring expiration of desktop multipart staging objects in $AWS_BUCKET" \
+        ilm rule add "$target" --prefix desktop-multipart/ --expire-days 1 --noncurrent-expire-days 1
+}
+
 ensure_policy() {
     sed -e "s/@AWS_BUCKET@/$AWS_BUCKET/g" -e "s/@AWS_ESTIMATES_BUCKET@/$estimates_bucket/g" \
         "$POLICY_TEMPLATE" > "$mc_config/app-policy.json" || fail "rendering the $POLICY_NAME policy failed"
@@ -123,6 +162,7 @@ check_inputs
 prepare_config
 connect_admin
 ensure_buckets
+ensure_desktop_multipart_expiration
 ensure_policy
 ensure_app_user
 ensure_policy_attached

@@ -479,6 +479,18 @@ exec /usr/bin/docker compose --project-directory /srv/agelto/repository \
 Все следующие команды — от deploy в checkout. `make ... COMPOSE_PROD=/srv/agelto/bin/compose`
 применяет override; просто переменная `COMPOSE_FILE` не заменяет явный `-f` в Make.
 
+Если нужен управляющий WebSocket для desktop-worker, добавьте в `/srv/agelto/bin/compose`
+`-f /srv/agelto/repository/docker/compose.desktop-control.yml`. Для нескольких экземпляров
+Centrifugo добавьте следом `-f /srv/agelto/repository/docker/compose.desktop-control-cluster.yml`.
+После миграций и настройки секретов обновите Centrifugo и сервисы, которые пишут в outbox.
+
+```bash
+/srv/agelto/bin/compose pull desktop-control
+/srv/agelto/bin/compose up -d --no-build --wait app horizon scheduler process-relay process-reconciler desktop-control
+```
+
+[Секреты и настройка ingress](../../../tools/desktop-worker/README.md#управляющие-rpc-через-centrifugo-v6).
+
 ## 4. Собрать локальную immutable пару
 
 ```bash

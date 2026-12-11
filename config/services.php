@@ -47,6 +47,15 @@ return [
         'chat_id' => env('TELEGRAM_CHAT_ID'),
     ],
 
+    'desktop_centrifugo' => [
+        'proxy_token' => $secret('DESKTOP_CENTRIFUGO_PROXY_TOKEN'),
+        'push_enabled' => env('DESKTOP_CENTRIFUGO_PUSH', false),
+    ],
+
+    'desktop_s3' => [
+        'upload_endpoint' => env('DESKTOP_S3_UPLOAD_ENDPOINT'),
+    ],
+
     'sprintbox' => [
         'base_url' => env('SPRINTBOX_API_BASE_URL', 'https://api.from.sh/sprintbox'),
         'login' => $secret('SPRINTBOX_API_LOGIN'),

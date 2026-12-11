@@ -9,6 +9,7 @@ use crate::ingest::{self, ANUBIS_PREFIX_BYTES, IngestJobRegistration, IngestServ
 use crate::profiles;
 use crate::proxy::{AuthFailureEvent, ProxyManager, UpstreamProxyConfig};
 use crate::session_broker::{self, BrokerDownloadOutcome, SessionBrokerMode, SessionStore};
+use crate::{desktop_os, local_control};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -20,13 +21,11 @@ use sqlx::{Connection, Row, SqliteConnection};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{RwLock, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -35,6 +34,7 @@ const MAX_SOCKETS: usize = 32;
 const SOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const SOCK_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+const PUSH_RECONCILE_INTERVAL: Duration = Duration::from_secs(15);
 const DEFAULT_DOWNLOAD_LEASE_SECS: u64 = 180;
 const HEARTBEAT_REMAINING_THRESHOLD_MS: u64 = 60_000;
 const HEARTBEAT_MIN_INTERVAL_MS: u64 = 20_000;
@@ -56,6 +56,8 @@ pub struct DaemonOptions {
     pub default_driver: DriverKind,
     pub chromium_bin: Option<PathBuf>,
     pub max_open_profiles: usize,
+    pub centrifugo: bool,
+    pub s3_multipart: bool,
 }
 
 #[derive(Clone)]
@@ -154,6 +156,8 @@ struct DaemonRuntime {
     base_url: String,
     token: Zeroizing<String>,
     control_client: reqwest::Client,
+    control_rpc: Option<crate::control_rpc::ControlRpc>,
+    s3_multipart: bool,
     upload_client: reqwest::Client,
     upload_heartbeat_interval: Duration,
     db_tx: mpsc::UnboundedSender<DownloadTaskDbUpdate>,
@@ -399,19 +403,17 @@ async fn read_safe_error_hint(res: reqwest::Response) -> String {
 
 fn acquire_sync_lock(lock_path: &Path) -> Result<File> {
     if let Some(parent) = lock_path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
+        desktop_os::create_private_dir(parent)?;
     }
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(lock_path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let mut file = desktop_os::private_open(
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true),
+        lock_path,
+    )?;
+    desktop_os::set_permissions(lock_path, 0o600)?;
     file.try_lock().with_context(|| {
         format!(
             "Another sync daemon is already holding {}",
@@ -426,10 +428,7 @@ fn acquire_sync_lock(lock_path: &Path) -> Result<File> {
 
 async fn connect_db(db_path: PathBuf) -> Result<SqliteConnection> {
     if let Some(parent) = db_path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
+        desktop_os::create_private_dir(parent)?;
     }
     let options = SqliteConnectOptions::new()
         .filename(db_path)
@@ -517,73 +516,46 @@ async fn apply_download_db_update(db: &mut SqliteConnection, upd: &DownloadTaskD
     .await;
 }
 
-fn spawn_unix_socket_server(
-    sock_path: &Path,
+fn spawn_local_server(
+    endpoint: &Path,
     runtime: Arc<DaemonRuntime>,
     cancel: CancellationToken,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    if let Some(parent) = sock_path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    if sock_path.exists() {
-        let _ = fs::remove_file(sock_path);
-    }
-
-    let listener = UnixListener::bind(sock_path)
-        .with_context(|| format!("bind daemon Unix socket at {}", sock_path.display()))?;
-    fs::set_permissions(sock_path, fs::Permissions::from_mode(0o600))?;
-
-    let expected_uid = unsafe { libc::geteuid() };
+    let mut listener = local_control::Listener::bind(endpoint)?;
     let sem = Arc::new(Semaphore::new(MAX_SOCKETS));
-
-    let handle = tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         loop {
-            tokio::select! {
+            let stream = tokio::select! {
                 _ = cancel.cancelled() => break,
-                accepted = listener.accept() => {
-                    match accepted {
-                        Ok((stream, _)) => {
-                            let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else {
-                                drop(stream);
-                                continue;
-                            };
-                            let rt = Arc::clone(&runtime);
-                            tokio::spawn(async move {
-                                let _permit = permit;
-                                handle_unix_client(stream, expected_uid, rt).await;
-                            });
-                        }
-                        Err(_) => {
-                            tokio::time::sleep(Duration::from_millis(25)).await;
-                        }
+                accepted = listener.accept() => match accepted {
+                    Ok(stream) => stream,
+                    Err(_) => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        continue;
                     }
-                }
-            }
+                },
+            };
+            let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else {
+                continue;
+            };
+            let rt = Arc::clone(&runtime);
+            tokio::spawn(async move {
+                let _permit = permit;
+                handle_local_client(stream, rt).await;
+            });
         }
-    });
-
-    Ok(handle)
+    }))
 }
 
-async fn handle_unix_client(stream: UnixStream, expected_uid: u32, runtime: Arc<DaemonRuntime>) {
-    let Ok(cred) = stream.peer_cred() else {
-        return;
-    };
-    if cred.uid() != expected_uid {
-        return;
-    }
-
-    let (read_half, mut write_half) = stream.into_split();
-    let mut reader = BufReader::new(read_half);
+async fn handle_local_client(stream: local_control::ServerStream, runtime: Arc<DaemonRuntime>) {
+    let (read_half, mut write_half) = tokio::io::split(stream);
+    let mut reader = BufReader::new(read_half).take(local_control::MAX_LINE_BYTES + 1);
     let mut line = String::new();
     let read_res = tokio::time::timeout(SOCK_READ_TIMEOUT, reader.read_line(&mut line)).await;
     let Ok(Ok(n)) = read_res else {
         return;
     };
-    if n == 0 || line.len() > 65_536 {
+    if n == 0 || n as u64 > local_control::MAX_LINE_BYTES {
         return;
     }
 
@@ -974,7 +946,7 @@ async fn stream_upload_file_to_agelto(
         .header(reqwest::header::AUTHORIZATION, auth_header.as_str())
         .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
         .header(reqwest::header::CONTENT_LENGTH, size_bytes)
-        .header("X-Content-SHA256", sha256_hex)
+        .header("X-Content-SHA256", &sha256_hex)
         .header("X-Transfer-Mode", transfer_mode)
         .header("X-Profile-Name", &profile)
         .header("X-Desktop-Lease-Attempt", server_lease_attempt.to_string());
@@ -1090,6 +1062,42 @@ async fn stream_upload_file_to_agelto(
         })
     };
 
+    let send = async {
+        if runtime.s3_multipart {
+            let endpoint = format!(
+                "{}/api/desktop/v1/downloads/{job_id}/multipart",
+                runtime.base_url
+            );
+            let multipart = crate::multipart_upload::Upload {
+                endpoint: &endpoint,
+                authorization: &auth_header,
+                path: &file_path,
+                profile: &profile,
+                lease_attempt: server_lease_attempt,
+                bytes: size_bytes,
+                sha256: &sha256_hex,
+                mode: transfer_mode,
+                filename: safe_filename.as_deref(),
+                content_type: content_type.as_deref(),
+            };
+            if let Some(receipt) = multipart.send(&runtime.upload_client).await? {
+                return Ok(receipt);
+            }
+        }
+
+        match req.body(reqwest::Body::from(file)).send().await {
+            Ok(response) if response.status().is_success() => Ok(response
+                .json()
+                .await
+                .unwrap_or_else(|_| json!({"ok": true}))),
+            Ok(response) => {
+                let status = response.status().as_u16();
+                Err((Some(status), read_safe_error_hint(response).await))
+            }
+            Err(error) => Err((None, sanitize_fail_detail(&error.to_string()))),
+        }
+    };
+
     let send_result = tokio::select! {
         _ = job_cancel.cancelled() => {
             Err((Some(409), "upload aborted due to lease loss or profile revocation".to_string()))
@@ -1098,21 +1106,7 @@ async fn stream_upload_file_to_agelto(
             let err = lease_err.lock().await.take().unwrap_or((Some(409), "lease lost during upload".to_string()));
             Err(err)
         }
-        res = req.body(reqwest::Body::from(file)).send() => {
-            match res {
-                Ok(resp) => {
-                    let status = resp.status();
-                    if status.is_success() {
-                        let body: Value = resp.json().await.unwrap_or_else(|_| json!({"ok": true}));
-                        Ok(body)
-                    } else {
-                        let hint = read_safe_error_hint(resp).await;
-                        Err((Some(status.as_u16()), hint))
-                    }
-                }
-                Err(e) => Err((None, sanitize_fail_detail(&e.to_string()))),
-            }
-        }
+        result = send => result,
     };
 
     hb_cancel.cancel();
@@ -1772,26 +1766,20 @@ fn try_rename_to_private_staging(
     let parent = dst
         .parent()
         .ok_or_else(|| (false, anyhow::anyhow!("missing staging parent directory")))?;
-    if let Err(e) = fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(parent)
-    {
+    if let Err(e) = desktop_os::create_private_dir(parent) {
         return Err((false, e.into()));
     }
     let _ = fs::remove_file(dst);
     match fs::rename(src, dst) {
         Ok(()) => {
-            if let Err(e) = fs::set_permissions(dst, fs::Permissions::from_mode(0o600)) {
+            if let Err(e) = desktop_os::set_permissions(dst, 0o600) {
                 return Err((false, e.into()));
             }
-            if let Ok(dir) = fs::File::open(parent) {
-                let _ = dir.sync_all();
-            }
+            let _ = desktop_os::sync_directory(parent);
             Ok(())
         }
         Err(err) => {
-            let is_exdev = err.raw_os_error() == Some(libc::EXDEV);
+            let is_exdev = err.kind() == std::io::ErrorKind::CrossesDevices;
             Err((is_exdev, err.into()))
         }
     }
@@ -1799,19 +1787,15 @@ fn try_rename_to_private_staging(
 
 fn copy_to_private_staging_blocking(src: &Path, dst: &Path) -> Result<()> {
     let parent = dst.parent().context("missing staging parent dir")?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(parent)?;
+    desktop_os::create_private_dir(parent)?;
     let _ = fs::remove_file(dst);
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     let mut in_f = fs::File::open(src)?;
     std::io::copy(&mut in_f, &mut tmp)?;
-    tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    desktop_os::set_permissions(tmp.path(), 0o600)?;
     tmp.as_file().sync_all()?;
     tmp.persist(dst)?;
-    fs::File::open(parent)?.sync_all()?;
+    desktop_os::sync_directory(parent)?;
     // Remove source ONLY after staging copy+fsync+persist+dir-fsync has completely succeeded.
     let _ = fs::remove_file(src);
     Ok(())
@@ -2282,21 +2266,17 @@ fn append_deadletter(deadletter_path: &Path, entry: &Value) -> Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(parent_dir)?;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(deadletter_path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    desktop_os::create_private_dir(parent_dir)?;
+    let mut file = desktop_os::private_open(
+        fs::OpenOptions::new().create(true).append(true),
+        deadletter_path,
+    )?;
+    desktop_os::set_permissions(deadletter_path, 0o600)?;
     writeln!(file, "{entry}")?;
     file.flush()?;
     file.sync_all()?;
     // Always fsync the parent directory before committing delivered=1 in SQLite.
-    fs::File::open(parent_dir)?.sync_all()?;
+    desktop_os::sync_directory(parent_dir)?;
     Ok(())
 }
 
@@ -2700,18 +2680,53 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
     let auth_header = Zeroizing::new(format!("Bearer {}", state.runtime.token.as_str()));
 
     // 1. Pull desired configs from server
-    let cfg_res = state
-        .runtime
-        .control_client
-        .get(format!("{}/api/desktop/v1/config", state.runtime.base_url))
-        .header(reqwest::header::AUTHORIZATION, auth_header.as_str())
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-        .context("config fetch transport error")?;
-
-    let status = cfg_res.status();
-    let retry_after = parse_retry_after(&cfg_res);
+    let rpc_config = match &state.runtime.control_rpc {
+        Some(rpc) => rpc.call("desktop:config", json!({})).await.ok(),
+        None => None,
+    };
+    let using_rpc = rpc_config.is_some();
+    let (status, retry_after, config) = if let Some(reply) = rpc_config {
+        (
+            reply.status(),
+            reply
+                .retry_after
+                .map(|seconds| Duration::from_secs(seconds).min(MAX_RETRY_AFTER)),
+            if reply.status().is_success() {
+                Ok(reply.body)
+            } else {
+                Err(reply.body["error"]
+                    .as_str()
+                    .map(sanitize_error_text)
+                    .unwrap_or_default())
+            },
+        )
+    } else {
+        let response = state
+            .runtime
+            .control_client
+            .get(format!("{}/api/desktop/v1/config", state.runtime.base_url))
+            .header(reqwest::header::AUTHORIZATION, auth_header.as_str())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .context("config fetch transport error")?;
+        let status = response.status();
+        let retry_after = parse_retry_after(&response);
+        let config = if status.is_success() {
+            Ok(response
+                .json::<Value>()
+                .await
+                .context("invalid config JSON from server")?)
+        } else if matches!(
+            status,
+            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+        ) {
+            Err(String::new())
+        } else {
+            Err(read_safe_error_hint(response).await)
+        };
+        (status, retry_after, config)
+    };
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         state.proxy_manager.revoke_all().await;
         abort_all_active_downloads(state.runtime).await;
@@ -2741,20 +2756,14 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         }
         .into());
     }
-    if !status.is_success() {
-        let hint = read_safe_error_hint(cfg_res).await;
-        let msg = if hint.is_empty() {
+    let cfg = config.map_err(|hint| SyncHttpError {
+        msg: if hint.is_empty() {
             format!("config fetch failed: HTTP {status}")
         } else {
             format!("config fetch failed: HTTP {status} ({hint})")
-        };
-        return Err(SyncHttpError { msg, retry_after }.into());
-    }
-
-    let cfg: Value = cfg_res
-        .json()
-        .await
-        .context("invalid config JSON from server")?;
+        },
+        retry_after,
+    })?;
     let workstation_id = cfg["workstation_id"].clone();
     let route_profile_key = cfg["route_profile_key"]
         .as_str()
@@ -3146,8 +3155,13 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
     }
 
     // 2.5. Execute queued card captures on non-MV3 drivers before delivering captures
-    process_driver_card_captures(state, &incoming_profiles, &connected_map, &status_by_profile)
-        .await?;
+    process_driver_card_captures(
+        state,
+        &incoming_profiles,
+        &connected_map,
+        &status_by_profile,
+    )
+    .await?;
 
     // 3. Deliver finished / problem events from local journal idempotently
     for _ in 0..16 {
@@ -3385,31 +3399,41 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                 continue;
             }
 
-            let claim_res = state
-                .runtime
-                .control_client
-                .post(format!(
-                    "{}/api/desktop/v1/downloads/next",
-                    state.runtime.base_url
-                ))
-                .header(reqwest::header::AUTHORIZATION, auth_header.as_str())
-                .header(reqwest::header::ACCEPT, "application/json")
-                .json(&json!({
-                    "profile_name": profile_name,
-                    "route_profile_key": effective_rpk,
-                    "lease_seconds": DEFAULT_DOWNLOAD_LEASE_SECS,
-                }))
-                .send()
-                .await;
-
-            let Ok(resp) = claim_res else {
-                continue;
-            };
-            if resp.status() == reqwest::StatusCode::NO_CONTENT || !resp.status().is_success() {
-                continue;
-            }
-            let Ok(body) = resp.json::<Value>().await else {
-                continue;
+            let claim = json!({
+                "profile_name": profile_name,
+                "route_profile_key": effective_rpk,
+                "lease_seconds": DEFAULT_DOWNLOAD_LEASE_SECS,
+            });
+            let body = if let Some(rpc) = state.runtime.control_rpc.as_ref().filter(|_| using_rpc) {
+                match rpc.call("desktop:next", claim).await {
+                    Ok(reply) if reply.status() == reqwest::StatusCode::OK => reply.body,
+                    _ => continue,
+                }
+            } else {
+                let Ok(response) = state
+                    .runtime
+                    .control_client
+                    .post(format!(
+                        "{}/api/desktop/v1/downloads/next",
+                        state.runtime.base_url
+                    ))
+                    .header(reqwest::header::AUTHORIZATION, auth_header.as_str())
+                    .header(reqwest::header::ACCEPT, "application/json")
+                    .json(&claim)
+                    .send()
+                    .await
+                else {
+                    continue;
+                };
+                if response.status() == reqwest::StatusCode::NO_CONTENT
+                    || !response.status().is_success()
+                {
+                    continue;
+                }
+                let Ok(body) = response.json::<Value>().await else {
+                    continue;
+                };
+                body
             };
             let Some(task) = body.get("task").filter(|t| t.is_object()) else {
                 continue;
@@ -3753,7 +3777,10 @@ async fn run_session_broker_download(
         }
         Ok(BrokerDownloadOutcome::FallbackRecommended(reason)) => {
             let _ = fs::remove_file(&staging_path);
-            eprintln!("[session-broker:{profile}] fallback to driver ({}) for {job_id}: {reason}", driver.kind());
+            eprintln!(
+                "[session-broker:{profile}] fallback to driver ({}) for {job_id}: {reason}",
+                driver.kind()
+            );
             let mut guard = rt.shared.write().await;
             if broker_mode == SessionBrokerMode::BrokerOnly {
                 if guard
@@ -3930,14 +3957,37 @@ pub fn parse_rfc3339_to_unix_ms(raw: &str) -> Option<u64> {
     )
 }
 
+async fn shutdown_signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            _ = sigterm.recv() => Ok(()),
+            interrupt = tokio::signal::ctrl_c() => interrupt.map_err(Into::into),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut close = tokio::signal::windows::ctrl_close()?;
+        tokio::select! {
+            _ = close.recv() => Ok(()),
+            interrupt = tokio::signal::ctrl_c() => interrupt.map_err(Into::into),
+        }
+    }
+}
+
 pub async fn run(opts: DaemonOptions) -> Result<()> {
     harden_process();
     let base_url = validate_server_url(&opts.server_url, opts.allow_insecure_http)?;
     let validated_bypass = validate_bypass_list(&opts.bypass_list)?;
 
-    let sock_path = opts
-        .socket_path
-        .unwrap_or_else(|| opts.db_path.with_extension("sync.sock"));
+    let sock_path = local_control::endpoint(&opts.db_path, opts.socket_path);
+    #[cfg(windows)]
+    ensure!(
+        opts.default_driver == DriverKind::YandexMv3 && opts.chromium_bin.is_none(),
+        "Windows поддерживает драйвер yandex_mv3"
+    );
     let lock_path = opts.db_path.with_extension("sync.lock");
     let deadletter_path = opts.db_path.with_extension("deadletter.jsonl");
     let staging_dir = opts
@@ -3957,6 +4007,15 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(opts.fetch_timeout_ms.max(500)))
         .build()?;
+    let control_rpc = if opts.centrifugo {
+        Some(crate::control_rpc::ControlRpc::start(
+            &base_url,
+            opts.token.clone(),
+            Duration::from_millis(opts.fetch_timeout_ms.clamp(500, 3000)),
+        )?)
+    } else {
+        None
+    };
 
     let upload_client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -3982,6 +4041,8 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         base_url: base_url.clone(),
         token: opts.token.clone(),
         control_client,
+        control_rpc,
+        s3_multipart: opts.s3_multipart,
         upload_client,
         upload_heartbeat_interval: DEFAULT_UPLOAD_HEARTBEAT_INTERVAL,
         db_tx,
@@ -3992,8 +4053,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
     });
 
     let sock_cancel = CancellationToken::new();
-    let sock_task =
-        spawn_unix_socket_server(&sock_path, Arc::clone(&runtime), sock_cancel.clone())?;
+    let sock_task = spawn_local_server(&sock_path, Arc::clone(&runtime), sock_cancel.clone())?;
 
     let mut sent_acks = HashMap::new();
     let mut created_profiles = HashSet::new();
@@ -4022,21 +4082,28 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         runtime.drivers.shutdown_all().await;
         runtime.ingest.shutdown().await;
         state.proxy_manager.shutdown().await;
-        let _ = fs::remove_file(&sock_path);
         return res;
     }
 
     let base_interval = Duration::from_millis(opts.interval_ms.max(100));
     let mut current_backoff = base_interval;
 
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut shutdown = std::pin::pin!(shutdown_signal());
 
     loop {
-        let sleep_dur = match sync_once(&mut state).await {
+        let (sleep_dur, sync_healthy) = match sync_once(&mut state).await {
             Ok(()) => {
                 current_backoff = base_interval;
-                base_interval
+                let interval = if runtime
+                    .control_rpc
+                    .as_ref()
+                    .is_some_and(|rpc| rpc.push_active())
+                {
+                    base_interval.max(PUSH_RECONCILE_INTERVAL)
+                } else {
+                    base_interval
+                };
+                (interval, true)
             }
             Err(sync_err) => {
                 eprintln!("[daemon] {}", sanitize_error_text(&sync_err.to_string()));
@@ -4050,30 +4117,22 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
                     Some(ra) if ra > Duration::ZERO => doubled.max(ra).min(MAX_RETRY_AFTER),
                     _ => doubled,
                 };
-                current_backoff
+                (current_backoff, false)
             }
         };
 
-        let deadline = tokio::time::Instant::now() + sleep_dur;
+        let now = tokio::time::Instant::now();
+        let mut deadline = now + sleep_dur;
+        let earliest_push_sync = now + base_interval.min(Duration::from_secs(1));
         loop {
             tokio::select! {
-                _ = sigterm.recv() => {
+                result = &mut shutdown => {
                     sock_cancel.cancel();
                     let _ = sock_task.await;
                     runtime.drivers.shutdown_all().await;
                     runtime.ingest.shutdown().await;
                     state.proxy_manager.shutdown().await;
-                    let _ = fs::remove_file(&sock_path);
-                    return Ok(());
-                }
-                _ = sigint.recv() => {
-                    sock_cancel.cancel();
-                    let _ = sock_task.await;
-                    runtime.drivers.shutdown_all().await;
-                    runtime.ingest.shutdown().await;
-                    state.proxy_manager.shutdown().await;
-                    let _ = fs::remove_file(&sock_path);
-                    return Ok(());
+                    return result;
                 }
                 maybe_auth = state.auth_rx.recv() => {
                     if let Some(evt) = maybe_auth {
@@ -4098,7 +4157,18 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
                     if let Some(upd) = maybe_db {
                         apply_download_db_update(state.db, &upd).await;
                         flush_download_db_updates(state.db, state.db_rx).await;
+                        if sync_healthy && runtime.control_rpc.as_ref().is_some_and(|rpc| rpc.push_active())
+                            && matches!(upd.status, "uploaded" | "failed" | "expired") {
+                            deadline = deadline.min(earliest_push_sync);
+                        }
                     }
+                }
+                _ = async {
+                    if let Some(rpc) = &runtime.control_rpc {
+                        rpc.wait_for_push().await;
+                    }
+                }, if sync_healthy && runtime.control_rpc.is_some() && deadline > earliest_push_sync => {
+                    deadline = earliest_push_sync;
                 }
                 _ = tokio::time::sleep_until(deadline) => break,
             }
@@ -4109,6 +4179,8 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn bypass_validator_strictly_bans_loopback_rule() {
@@ -4136,6 +4208,7 @@ mod tests {
         assert_eq!(parse_rfc3339_to_unix_ms("not-a-timestamp"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn tier2_path_containment_blocks_traversal_and_symlinks() {
         let dir = tempfile::tempdir().unwrap();
@@ -4211,6 +4284,7 @@ mod tests {
         assert_eq!(sanitize_upload_basename("..", job_id), None);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn fail_closed_provisioning_order_blocks_direct_launch_on_interruption() {
         let dir = tempfile::tempdir().unwrap();
@@ -4275,7 +4349,7 @@ mod tests {
             .await
             .unwrap();
         assert!(managed);
-        assert!(profiles::build_launch_args(&db_path, "pxm-10", managed, Ok(None)).is_err());
+        assert!(profiles::build_launch_args(&db_path, "pxm-10", managed, Ok(None), false).is_err());
     }
 
     async fn build_test_runtime(
@@ -4313,6 +4387,8 @@ mod tests {
             base_url,
             token: Zeroizing::new("unit-token".to_string()),
             control_client,
+            control_rpc: None,
+            s3_multipart: false,
             upload_client,
             upload_heartbeat_interval: upload_hb_interval,
             db_tx,
@@ -4583,18 +4659,18 @@ mod tests {
                             let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
                             let head_lower = head.to_ascii_lowercase();
                             let req_line = head.lines().next().unwrap_or("");
+                            let body_size = head_lower
+                                .lines()
+                                .find_map(|line| line.strip_prefix("content-length:"))
+                                .and_then(|value| value.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            while buf.len() < head_end + body_size {
+                                let Ok(n) = sock.read(&mut tmp).await else { return; };
+                                if n == 0 { return; }
+                                buf.extend_from_slice(&tmp[..n]);
+                            }
                             if req_line.contains("/heartbeat") {
-                                let cl: usize = head_lower
-                                    .lines()
-                                    .find_map(|l| l.strip_prefix("content-length:"))
-                                    .and_then(|v| v.trim().parse().ok())
-                                    .unwrap_or(0);
-                                while buf.len() < head_end + cl {
-                                    let Ok(n) = sock.read(&mut tmp).await else { break; };
-                                    if n == 0 { break; }
-                                    buf.extend_from_slice(&tmp[..n]);
-                                }
-                                let body_str = String::from_utf8_lossy(&buf[head_end..buf.len().min(head_end + cl)]);
+                                let body_str = String::from_utf8_lossy(&buf[head_end..head_end + body_size]);
                                 if body_str.contains("\"lease_attempt\":4") {
                                     hb_c.fetch_add(1, Ordering::SeqCst);
                                 }
@@ -5004,12 +5080,14 @@ mod tests {
         append_deadletter(&dl_path, &json!({"seq": 2})).unwrap();
         let content = fs::read_to_string(&dl_path).unwrap();
         assert_eq!(content.lines().count(), 2);
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&dl_path).unwrap().permissions().mode() & 0o777,
             0o600
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn running_profile_with_unconfigured_prefs_is_not_modified_and_gates_tier2() {
         let dir = tempfile::tempdir().unwrap();
@@ -5123,6 +5201,7 @@ mod tests {
         copy_to_private_staging_blocking(&src, &dst).unwrap();
         assert!(!src.exists());
         assert_eq!(fs::read(&dst).unwrap(), b"%PDF-1.7\ncross-fs-payload");
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
             0o600
@@ -5269,7 +5348,8 @@ mod tests {
                         } else {
                             ("204 No Content", String::new())
                         }
-                    } else if req_line.starts_with("POST /api/desktop/v1/downloads/job-cdp-1/upload")
+                    } else if req_line
+                        .starts_with("POST /api/desktop/v1/downloads/job-cdp-1/upload")
                     {
                         uploads_c
                             .lock()
@@ -5323,7 +5403,11 @@ mod tests {
         sync_once(&mut state).await.unwrap();
 
         let ack_list = acks.lock().await.clone();
-        assert_eq!(ack_list.len(), 1, "expected immediate applied ACK without MV3");
+        assert_eq!(
+            ack_list.len(),
+            1,
+            "expected immediate applied ACK without MV3"
+        );
         assert_eq!(ack_list[0]["profile"], "cdp-prof-1");
         assert_eq!(ack_list[0]["status"], "applied");
         assert_eq!(ack_list[0]["applied_generation"], "b1:direct");

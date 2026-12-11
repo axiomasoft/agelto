@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Catalog;
 
+use App\Repositories\Procurement\Document\DesktopCentrifugoOutbox;
 use App\Support\SecretRedactor;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -108,16 +109,20 @@ final readonly class DesktopWorkstationSyncService
 
     public function disableWorkstation(string $workstationId): void
     {
-        $updated = DB::table('prc_desktop_workstations')
-            ->where('id', $workstationId)
-            ->update([
-                'enabled' => false,
-                'updated_at' => now(),
-            ]);
+        DB::transaction(function () use ($workstationId): void {
+            $updated = DB::table('prc_desktop_workstations')
+                ->where('id', $workstationId)
+                ->update([
+                    'enabled' => false,
+                    'updated_at' => now(),
+                ]);
 
-        if ($updated === 0) {
-            throw new \DomainException("Workstation not found: {$workstationId}");
-        }
+            if ($updated === 0) {
+                throw new \DomainException("Workstation not found: {$workstationId}");
+            }
+
+            DesktopCentrifugoOutbox::credentialsRevoked($workstationId);
+        });
     }
 
     public function enableWorkstation(string $workstationId): void
@@ -138,16 +143,20 @@ final readonly class DesktopWorkstationSyncService
     public function rotateWorkstationToken(string $workstationId): array
     {
         $token = bin2hex(random_bytes(32));
-        $updated = DB::table('prc_desktop_workstations')
-            ->where('id', $workstationId)
-            ->update([
-                'token_hash' => hash('sha256', $token),
-                'updated_at' => now(),
-            ]);
+        DB::transaction(function () use ($workstationId, $token): void {
+            $updated = DB::table('prc_desktop_workstations')
+                ->where('id', $workstationId)
+                ->update([
+                    'token_hash' => hash('sha256', $token),
+                    'updated_at' => now(),
+                ]);
 
-        if ($updated === 0) {
-            throw new \DomainException("Workstation not found: {$workstationId}");
-        }
+            if ($updated === 0) {
+                throw new \DomainException("Workstation not found: {$workstationId}");
+            }
+
+            DesktopCentrifugoOutbox::credentialsRevoked($workstationId);
+        });
 
         return [
             'workstation_id' => $workstationId,
@@ -252,6 +261,8 @@ final readonly class DesktopWorkstationSyncService
                         'updated_at' => $now,
                     ]);
             }
+
+            DesktopCentrifugoOutbox::configurationChanged($workstationId);
 
             return [
                 'binding_id' => $bindingId,
@@ -511,48 +522,52 @@ final readonly class DesktopWorkstationSyncService
      */
     public function reconcileBindingsForWorkstation(string $workstationId): void
     {
-        $workstation = DB::table('prc_desktop_workstations')
-            ->where('id', $workstationId)
-            ->first(['id', 'route_profile_key']);
-        if ($workstation === null) {
-            throw new \DomainException("Workstation not found: {$workstationId}");
-        }
-
-        $routeProfileKey = self::nullableStr($workstation->route_profile_key);
-        $profileMemberIds = null;
-        if ($routeProfileKey !== null && $routeProfileKey !== '') {
-            $profileMemberIds = $this->reconcileRouteProfileBindings($workstationId, $routeProfileKey);
-        }
-
-        $bindings = DB::table('prc_desktop_profile_bindings')
-            ->where('workstation_id', $workstationId)
-            ->orderBy('profile_name')
-            ->get(['id', 'route_id', 'auto_managed', 'binding_revision', 'desired_generation', 'metadata']);
-
-        foreach ($bindings as $binding) {
-            $bindingRouteId = self::nullableStr($binding->route_id);
-            $bindingRevision = self::intVal($binding->binding_revision);
-            $removedFromProfile = (bool) $binding->auto_managed
-                && $profileMemberIds !== null
-                && $bindingRouteId !== null
-                && ! in_array($bindingRouteId, $profileMemberIds, true);
-
-            $descriptor = $this->computeDesiredDescriptor(
-                $bindingRevision,
-                $bindingRouteId,
-                $removedFromProfile,
-                self::metadataAllowsDirect($binding->metadata),
-            );
-
-            if ($binding->desired_generation !== $descriptor['generation']) {
-                DB::table('prc_desktop_profile_bindings')
-                    ->where('id', $binding->id)
-                    ->update([
-                        'desired_generation' => $descriptor['generation'],
-                        'updated_at' => DB::raw('clock_timestamp()'),
-                    ]);
+        DB::transaction(function () use ($workstationId): void {
+            $workstation = DB::table('prc_desktop_workstations')
+                ->where('id', $workstationId)
+                ->first(['id', 'route_profile_key']);
+            if ($workstation === null) {
+                throw new \DomainException("Workstation not found: {$workstationId}");
             }
-        }
+
+            $routeProfileKey = self::nullableStr($workstation->route_profile_key);
+            $profileMemberIds = null;
+            if ($routeProfileKey !== null && $routeProfileKey !== '') {
+                $profileMemberIds = $this->reconcileRouteProfileBindings($workstationId, $routeProfileKey);
+            }
+
+            $bindings = DB::table('prc_desktop_profile_bindings')
+                ->where('workstation_id', $workstationId)
+                ->orderBy('profile_name')
+                ->get(['id', 'route_id', 'auto_managed', 'binding_revision', 'desired_generation', 'metadata']);
+
+            foreach ($bindings as $binding) {
+                $bindingRouteId = self::nullableStr($binding->route_id);
+                $bindingRevision = self::intVal($binding->binding_revision);
+                $removedFromProfile = (bool) $binding->auto_managed
+                    && $profileMemberIds !== null
+                    && $bindingRouteId !== null
+                    && ! in_array($bindingRouteId, $profileMemberIds, true);
+
+                $descriptor = $this->computeDesiredDescriptor(
+                    $bindingRevision,
+                    $bindingRouteId,
+                    $removedFromProfile,
+                    self::metadataAllowsDirect($binding->metadata),
+                );
+
+                if ($binding->desired_generation !== $descriptor['generation']) {
+                    DB::table('prc_desktop_profile_bindings')
+                        ->where('id', $binding->id)
+                        ->update([
+                            'desired_generation' => $descriptor['generation'],
+                            'updated_at' => DB::raw('clock_timestamp()'),
+                        ]);
+                }
+            }
+
+            DesktopCentrifugoOutbox::configurationChanged($workstationId);
+        });
     }
 
     /**
@@ -1043,54 +1058,60 @@ final readonly class DesktopWorkstationSyncService
             throw new \InvalidArgumentException("Invalid workstation UUID: {$workstationId}");
         }
 
-        $exists = DB::table('prc_desktop_workstations')->where('id', $workstationId)->exists();
-        if (! $exists) {
-            throw new \DomainException("Workstation {$workstationId} not found.");
-        }
-
-        $query = DB::table('prc_desktop_profile_bindings')
-            ->where('workstation_id', $workstationId)
-            ->orderBy('profile_name');
-
-        if ($profileName !== null && trim($profileName) !== '') {
-            $query->where('profile_name', trim($profileName));
-        }
-
-        $bindings = $query->get(['id', 'profile_name', 'metadata']);
-        if ($profileName !== null && trim($profileName) !== '' && $bindings->isEmpty()) {
-            throw new \DomainException("Profile '{$profileName}' not found on workstation {$workstationId}.");
-        }
-
-        $updated = [];
-        foreach ($bindings as $binding) {
-            $meta = is_string($binding->metadata)
-                ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
-                : [];
-            if (! is_array($meta)) {
-                $meta = [];
+        return DB::transaction(function () use ($workstationId, $desiredRunning, $profileName): array {
+            $exists = DB::table('prc_desktop_workstations')->where('id', $workstationId)->lockForUpdate()->first(['id']);
+            if ($exists === null) {
+                throw new \DomainException("Workstation {$workstationId} not found.");
             }
 
-            if ($desiredRunning === null) {
-                unset($meta['desired_running']);
-            } else {
-                $meta['desired_running'] = $desiredRunning;
+            $query = DB::table('prc_desktop_profile_bindings')
+                ->where('workstation_id', $workstationId)
+                ->orderBy('profile_name');
+
+            if ($profileName !== null && trim($profileName) !== '') {
+                $query->where('profile_name', trim($profileName));
             }
 
-            DB::table('prc_desktop_profile_bindings')
-                ->where('id', $binding->id)
-                ->update([
-                    'metadata' => $meta === [] ? null : json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
-                    'updated_at' => DB::raw('clock_timestamp()'),
-                ]);
+            $bindings = $query->lockForUpdate()->get(['id', 'profile_name', 'metadata']);
+            if ($profileName !== null && trim($profileName) !== '' && $bindings->isEmpty()) {
+                throw new \DomainException("Profile '{$profileName}' not found on workstation {$workstationId}.");
+            }
 
-            $updated[] = self::str($binding->profile_name);
-        }
+            $updated = [];
+            foreach ($bindings as $binding) {
+                $meta = is_string($binding->metadata)
+                    ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
+                    : [];
+                if (! is_array($meta)) {
+                    $meta = [];
+                }
 
-        return [
-            'workstation_id' => $workstationId,
-            'desired_running' => $desiredRunning,
-            'updated_profiles' => $updated,
-        ];
+                if ($desiredRunning === null) {
+                    unset($meta['desired_running']);
+                } else {
+                    $meta['desired_running'] = $desiredRunning;
+                }
+
+                DB::table('prc_desktop_profile_bindings')
+                    ->where('id', $binding->id)
+                    ->update([
+                        'metadata' => $meta === [] ? null : json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                        'updated_at' => DB::raw('clock_timestamp()'),
+                    ]);
+
+                $updated[] = self::str($binding->profile_name);
+            }
+
+            if ($updated !== []) {
+                DesktopCentrifugoOutbox::configurationChanged($workstationId);
+            }
+
+            return [
+                'workstation_id' => $workstationId,
+                'desired_running' => $desiredRunning,
+                'updated_profiles' => $updated,
+            ];
+        });
     }
 
     /**
@@ -1186,6 +1207,10 @@ final readonly class DesktopWorkstationSyncService
                     ]);
 
                 $updated[] = self::str($binding->profile_name);
+            }
+
+            if ($updated !== []) {
+                DesktopCentrifugoOutbox::configurationChanged($workstationId);
             }
 
             return [

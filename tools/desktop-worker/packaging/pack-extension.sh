@@ -85,7 +85,19 @@ TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 cp -a "$EXT_DIR" "$TMP_DIR/agelto-extension"
 
-"$BROWSER" --pack-extension="$TMP_DIR/agelto-extension" --pack-extension-key="$KEY_PATH" >/dev/null 2>&1
+"$SCRIPT_DIR/generate-updates-xml.sh" "$VERSION" "${BASE_URL}/agelto-extension.crx" > "$TMP_DIR/updates.xml"
+python3 - "$TMP_DIR/agelto-extension/manifest.json" "${BASE_URL}/updates.xml" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = Path(sys.argv[1])
+contents = json.loads(manifest.read_text())
+contents["update_url"] = sys.argv[2]
+manifest.write_text(json.dumps(contents, ensure_ascii=False, indent=2) + "\n")
+PY
+
+"$BROWSER" --user-data-dir="$TMP_DIR/browser-profile" --pack-extension="$TMP_DIR/agelto-extension" --pack-extension-key="$KEY_PATH" >/dev/null 2>&1
 
 if [[ ! -f "$TMP_DIR/agelto-extension.crx" ]]; then
     echo "Ошибка: браузер не создал $TMP_DIR/agelto-extension.crx" >&2
@@ -93,11 +105,12 @@ if [[ ! -f "$TMP_DIR/agelto-extension.crx" ]]; then
 fi
 
 mkdir -p "$OUT_DIR"
-cp -f "$TMP_DIR/agelto-extension.crx" "$OUT_DIR/agelto-extension.crx"
-chmod 0644 "$OUT_DIR/agelto-extension.crx"
-
-"$SCRIPT_DIR/generate-updates-xml.sh" "$VERSION" "${BASE_URL}/agelto-extension.crx" > "$OUT_DIR/updates.xml"
-chmod 0644 "$OUT_DIR/updates.xml"
+PUBLISH_DIR=$(mktemp -d "$OUT_DIR/.crx-release.XXXXXX")
+trap 'rm -rf "$TMP_DIR" "$PUBLISH_DIR"' EXIT
+install -m 0644 "$TMP_DIR/agelto-extension.crx" "$PUBLISH_DIR/agelto-extension.crx"
+install -m 0644 "$TMP_DIR/updates.xml" "$PUBLISH_DIR/updates.xml"
+mv -f "$PUBLISH_DIR/agelto-extension.crx" "$OUT_DIR/agelto-extension.crx"
+mv -f "$PUBLISH_DIR/updates.xml" "$OUT_DIR/updates.xml"
 
 echo "Собрано расширение:"
 echo "  EXT_ID:      $ACTUAL_EXT_ID"

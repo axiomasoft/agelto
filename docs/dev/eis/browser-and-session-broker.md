@@ -38,6 +38,12 @@ status: living
      --crx public/desktop-extension/agelto-extension.crx
    ```
    Скрипт записывает `/etc/opt/yandex/browser/policies/managed/agelto-extension.json` и `/usr/share/YandexBrowser/extensions/dppclpdomednagohpngppiegpldkpofa.json`.
+   Повторный релиз, когда политика уже стоит, публикует только новый пакет и не переписывает JSON политики:
+   ```bash
+   sudo ./tools/desktop-worker/packaging/install-yandex-policy.sh \
+     --crx-only \
+     --crx public/desktop-extension/agelto-extension.crx
+   ```
 3. **Активация новой версии в уже существующих профилях (важно!):**
    Chromium применяет обновление `external_crx` в режиме *delayed update*:
    - при **первом** перезапуске профиля распаковывает `1.2.1_0` рядом со старой `1.2.0_0`;

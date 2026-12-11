@@ -23,12 +23,14 @@ use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\DesktopMultipartStorage;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use GuzzleHttp\Client;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -53,6 +55,7 @@ use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures;
+use Tests\Support\TestEnvironmentGuard;
 
 beforeEach(function (): void {
     PermitFixtures::clean();
@@ -204,6 +207,146 @@ function seedPendingDesktopTask(
 
     return $task->id;
 }
+
+test('RPC получает реальную аренду и сохраняет ограничение на одну задачу на профиль', function (): void {
+    $fixtures = new DownloadFixtures($this->wire);
+    $station = provisionAppliedWorkstation('ws-rpc-download', 'pxm-rpc');
+    [, $work] = $fixtures->running();
+    $task = seedPendingDesktopTask($fixtures, $work);
+    config()->set('services.desktop_centrifugo.proxy_token', 'test-control-proxy');
+
+    $request = [
+        'user' => $station['workstation_id'],
+        'method' => 'desktop:next',
+        'data' => [
+            'profile_name' => $station['profile_name'],
+            'route_profile_key' => 'eis-download',
+            'lease_seconds' => 180,
+        ],
+    ];
+    $headers = [
+        'X-Desktop-Control-Proxy' => 'test-control-proxy',
+        'Authorization' => 'Bearer '.$station['token'],
+    ];
+    $path = '/api/desktop/v1/centrifugo/rpc';
+    $this->postJson($path, $request, $headers)->assertOk()
+        ->assertJsonPath('result.data.status', 200)
+        ->assertJsonPath('result.data.body.task.id', $task)
+        ->assertJsonPath('result.data.body.task.lease_attempt', 1);
+    $this->postJson($path, $request, $headers)->assertOk()
+        ->assertJsonPath('result.data.status', 204)
+        ->assertJsonPath('result.data.body', null);
+});
+
+test('постановка и повтор задачи будят только станции её пула', function (): void {
+    $fixtures = new DownloadFixtures($this->wire);
+    $station = provisionAppliedWorkstation('ws-push-ready', 'pxm-push');
+    $other = provisionAppliedWorkstation('ws-push-other', 'pxm-other', 'other-pool', 'other-pool');
+    [, $work] = $fixtures->running();
+    config()->set('services.desktop_centrifugo.push_enabled', true);
+
+    $channel = 'desktop:#'.$station['workstation_id'];
+    $otherChannel = 'desktop:#'.$other['workstation_id'];
+    $ready = DB::table('prc_desktop_centrifugo_outbox')->whereRaw("payload->>'channel' = ?", [$channel]);
+    $outside = DB::table('prc_desktop_centrifugo_outbox')->whereRaw("payload->>'channel' = ?", [$otherChannel]);
+    try {
+        $task = seedPendingDesktopTask($fixtures, $work);
+        expect(seedPendingDesktopTask($fixtures, $work))->toBe($task)
+            ->and($ready->count())->toBe(1)
+            ->and($outside->count())->toBe(0);
+
+        $this->withToken($station['token'])->postJson('/api/desktop/v1/downloads/next', [
+            'profile_name' => $station['profile_name'], 'route_profile_key' => 'eis-download',
+        ])->assertOk()->assertJsonPath('task.id', $task);
+        $this->withToken($station['token'])->postJson("/api/desktop/v1/downloads/{$task}/fail", [
+            'profile_name' => $station['profile_name'], 'lease_attempt' => 1, 'error_code' => 'temporary', 'retryable' => true,
+        ])->assertOk()->assertJsonPath('status', 'pending');
+        expect($ready->count())->toBe(2)->and($outside->count())->toBe(0);
+    } finally {
+        $ready->delete();
+        $outside->delete();
+    }
+});
+
+test('загрузка двух подписанных частей в изолированный Silo фиксируется только после проверки файла', function (): void {
+    TestEnvironmentGuard::assertActiveTestDatabase(app());
+    $config = config()->array('filesystems.disks.s3');
+    if (getenv('PROCESS_CORE_TEST') !== '1' || ($config['endpoint'] ?? null) !== 'http://object-storage:9000'
+        || ($config['bucket'] ?? null) !== 'core-test') {
+        throw new LogicException('Multipart test requires the isolated core-test S3 bucket.');
+    }
+    $config['driver'] = 's3';
+    $config['root'] = 'rig-checks/desktop-multipart/'.Str::uuid();
+    config()->set('filesystems.disks.s3', $config);
+    config()->set('services.desktop_s3.upload_endpoint', 'http://object-storage:9000');
+    config()->set('documents.disk', 's3');
+    $disk = Storage::build($config);
+    Storage::set('s3', $disk);
+
+    $fixtures = new DownloadFixtures($this->wire);
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
+    $station = provisionAppliedWorkstation('ws-s3-direct', 'pxm-s3-direct');
+    [, $work] = $fixtures->running();
+    $task = seedPendingDesktopTask($fixtures, $work);
+    $headers = ['Authorization' => 'Bearer '.$station['token']];
+    $this->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $station['profile_name'], 'route_profile_key' => 'eis-download',
+    ], $headers)->assertOk()->assertJsonPath('task.id', $task)->assertJsonPath('task.max_bytes', 268435456);
+
+    $first = "%PDF-1.4\n".str_repeat('X', DesktopMultipartStorage::PART_BYTES - 9);
+    $second = "\n%%EOF\n";
+    $body = [
+        'profile_name' => $station['profile_name'],
+        'lease_attempt' => 1,
+        'size_bytes' => strlen($first) + strlen($second),
+        'sha256' => hash('sha256', $first.$second),
+        'part_sha256' => [base64_encode(hash('sha256', $first, true)), base64_encode(hash('sha256', $second, true))],
+        'transfer_mode' => 'mv3_loopback',
+        'filename' => 'fixture.pdf',
+    ];
+    $path = "/api/desktop/v1/downloads/{$task}/multipart";
+    try {
+        $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
+        $this->postJson($path.'/start', $body, $headers)->assertOk()->assertJsonPath('session_id', $session['session_id']);
+        $this->postJson($path.'/start', ['sha256' => str_repeat('0', 64)] + $body, $headers)->assertConflict();
+        $complete = ['session_id' => $session['session_id'], 'profile_name' => $station['profile_name'], 'lease_attempt' => 1];
+        $this->postJson($path.'/complete', $complete, $headers)->assertUnprocessable()
+            ->assertJsonPath('code', 'multipart_incomplete');
+        $this->postJson($path.'/complete', ['lease_attempt' => 2] + $complete, $headers)->assertConflict();
+
+        $http = new Client(['allow_redirects' => false, 'http_errors' => false, 'timeout' => 15]);
+        $lastPart = $session['parts'][1];
+        expect(parse_url($lastPart['url'], PHP_URL_HOST))->toBe('object-storage')
+            ->and($lastPart['headers']['x-amz-content-sha256'])->toBe('UNSIGNED-PAYLOAD');
+        $rejected = $http->request('PUT', $lastPart['url'], ['headers' => $lastPart['headers'], 'body' => str_repeat('Y', strlen($second))]);
+        expect($rejected->getStatusCode())->toBeGreaterThanOrEqual(400);
+        foreach ([$first, $second] as $idx => $chunk) {
+            $part = $session['parts'][$idx];
+            expect(parse_url($part['url'], PHP_URL_HOST))->toBe('object-storage');
+            $put = $http->request('PUT', $part['url'], ['headers' => $part['headers'], 'body' => $chunk]);
+            expect($put->getStatusCode())->toBe(200, (string) $put->getBody());
+        }
+
+        $response = $this->postJson($path.'/complete', $complete, $headers);
+        expect($response->status())->toBe(200, (string) $response->getContent());
+        $receipt = $response
+            ->assertJsonPath('sha256', $body['sha256'])
+            ->assertJsonPath('size_bytes', $body['size_bytes'])->json();
+        $this->postJson($path.'/complete', $complete, $headers)->assertOk()->assertExactJson($receipt);
+        $key = DB::table('prc_document_blobs')->where('id', $receipt['blob_id'])->value('object_key');
+        expect($disk->size($key))->toBe($body['size_bytes'])
+            ->and($disk->allFiles('desktop-multipart'))->toBe([]);
+    } finally {
+        $raw = DB::table('prc_desktop_download_tasks')->where('id', $task)->value('multipart_upload');
+        if (is_string($raw)) {
+            $stored = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+            app(DesktopMultipartStorage::class)->abort('s3', $stored['key'], $stored['upload_id']);
+        }
+        $disk->deleteDirectory('desktop-multipart');
+        $disk->deleteDirectory('documents/uploads');
+    }
+});
 
 test('полный цикл claim -> heartbeat -> бинарный upload > 1 MiB (обход EnforceJsonDepthMiddleware) -> 1 S3 PUT -> preCataloguedBlob -> consumed', function (): void {
     $f = new DownloadFixtures($this->wire);

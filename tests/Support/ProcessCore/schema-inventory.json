@@ -951,6 +951,20 @@
             "action": "alter",
             "owner_item": "Desktop detail part transport",
             "reason": "Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов."
+        },
+        {
+            "path": "database/migrations/2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php",
+            "sha256": "fe1ce1b80ab1a11c5642a7834fea14176480aa83effc2e95d256f5bf99897841",
+            "action": "alter",
+            "owner_item": "Desktop multipart transport",
+            "reason": "Хранить сессию S3 Multipart и квитанцию зафиксированной desktop-загрузки."
+        },
+        {
+            "path": "database/migrations/2026_12_10_100001_create_prc_desktop_centrifugo_outbox.php",
+            "sha256": "a4df5a6395022c657c9b15f6112f898ca8ff22d0bf5550481abceaa6cca662ae",
+            "action": "create",
+            "owner_item": "Desktop Centrifugo notifications",
+            "reason": "Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров."
         }
     ],
     "baseline": {
@@ -12894,10 +12908,84 @@
                     }
                 ]
             },
+            "prc_desktop_centrifugo_outbox": {
+                "owner": "Desktop Centrifugo notifications",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.prc_desktop_centrifugo_outbox (\n    id bigint NOT NULL,\n    method text NOT NULL,\n    payload jsonb NOT NULL,\n    partition integer DEFAULT 0 NOT NULL,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": "nextval('prc_desktop_centrifugo_outbox_id_seq'::regclass)",
+                        "column_name": "id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "method",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "payload",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "partition",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": "CURRENT_TIMESTAMP",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (id)",
+                        "name": "prc_desktop_centrifugo_outbox_pkey",
+                        "schema": "public",
+                        "table_name": "prc_desktop_centrifugo_outbox",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_centrifugo_outbox_pkey ON public.prc_desktop_centrifugo_outbox USING btree (id)",
+                        "indexname": "prc_desktop_centrifugo_outbox_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_desktop_centrifugo_outbox"
+                    }
+                ]
+            },
             "prc_desktop_download_tasks": {
                 "owner": "Desktop download tasks",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_download_tasks (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    task_kind text DEFAULT 'document'::text NOT NULL,\n    platform_code text,\n    context_payload jsonb,\n    CONSTRAINT prc_desktop_dl_tasks_document_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text]))),\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_platform_code_check CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
+                "definition": "CREATE TABLE public.prc_desktop_download_tasks (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    task_kind text DEFAULT 'document'::text NOT NULL,\n    platform_code text,\n    context_payload jsonb,\n    multipart_upload jsonb,\n    CONSTRAINT prc_desktop_dl_tasks_document_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text]))),\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_platform_code_check CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -13175,6 +13263,16 @@
                         "data_type": "jsonb",
                         "is_nullable": "YES",
                         "ordinal_position": 28,
+                        "table_name": "prc_desktop_download_tasks",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "multipart_upload",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 29,
                         "table_name": "prc_desktop_download_tasks",
                         "table_schema": "public",
                         "udt_name": "jsonb"

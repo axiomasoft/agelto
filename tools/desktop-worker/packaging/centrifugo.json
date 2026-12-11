@@ -1,0 +1,42 @@
+{
+  "client": {
+    "proxy": {
+      "connect": {
+        "enabled": true,
+        "http_headers": ["Authorization", "X-Forwarded-For", "X-Forwarded-Proto"],
+        "http": {
+          "static_headers": { "X-Desktop-Control-Proxy": "${CENTRIFUGO_VAR_DESKTOP_PROXY_TOKEN}" }
+        },
+        "timeout": "2s"
+      }
+    }
+  },
+  "channel": {
+    "namespaces": [
+      { "name": "desktop" }
+    ]
+  },
+  "rpc": {
+    "proxy": {
+      "http_headers": ["Authorization", "X-Forwarded-For", "X-Forwarded-Proto"],
+      "http": {
+        "static_headers": { "X-Desktop-Control-Proxy": "${CENTRIFUGO_VAR_DESKTOP_PROXY_TOKEN}" }
+      },
+      "timeout": "2s"
+    },
+    "namespaces": [
+      { "name": "desktop", "proxy_enabled": true }
+    ]
+  },
+  "consumers": [
+    {
+      "name": "desktop",
+      "type": "postgresql",
+      "enabled": false,
+      "postgresql": {
+        "outbox_table_name": "prc_desktop_centrifugo_outbox",
+        "partition_notification_channel": "agelto_desktop_outbox"
+      }
+    }
+  ]
+}

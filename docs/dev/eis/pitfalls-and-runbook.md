@@ -46,7 +46,7 @@ status: living
 ### 6. Delayed update `external_crx` в Яндекс Браузере
 - **Симптом:** обновили `manifest.json`, пересобрали `.crx`, прогнали `sudo install-yandex-policy.sh`, перезапустили профиль один раз — а `agelto-desktop-worker profiles` всё ещё показывает старую версию (`1.2.0` вместо `1.2.1`).
 - **Причина:** при первом старте Chromium только распаковывает новую папку (`1.2.1_0`) рядом со старой (`1.2.0_0`), оставляя активным старый service worker до следующего перезапуска.
-- **Решение:** при каждом обновлении `.crx` поднимать `version` в `tools/desktop-worker/extension/manifest.json` (и `FALLBACK_EXTENSION_VERSION` в `src/profiles.rs`) и перезапускать активные профили **дважды**, затем проверять `extensionUpToDate: true`.
+- **Решение:** при каждом обновлении `.crx` поднимать `version` в `tools/desktop-worker/extension/manifest.json`. Ожидаемая версия читается из этого манифеста (`expected_extension_version()` в `src/profiles.rs`). На станции, где пакет уже стоит через локальный `external_crx`, публикуйте только файл: `sudo tools/desktop-worker/packaging/install-yandex-policy.sh --crx-only --crx public/desktop-extension/agelto-extension.crx`. Полный запуск без `--crx-only` перезаписывает managed-политику. Затем перезапускайте активные профили **дважды** и проверяйте `extensionUpToDate: true`.
 
 ### 7. Рассинхрон пулов Proxyma, старые профили и потолок `origin_budget`
 - **Старые заблокированные профили (`eis-1..5`):** если их оставить в `prc_desktop_profile_bindings`, `agelto-desktop-worker doctor` будет постоянно предупреждать о `browser_disconnected`. После ввода новых VDS нерабочие прокси лучше полностью убрать из `resources/proxies/list.json` и таблицы привязок.

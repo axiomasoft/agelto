@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use encoding_rs::WINDOWS_1251;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -579,6 +581,14 @@ fn install_yandex_policy_устанавливает_жёсткую_полити�
         policy["ExtensionInstallForcelist"],
         json!(["dppclpdomednagohpngppiegpldkpofa;https://internal.example/agelto/updates.xml"])
     );
+    assert_eq!(
+        policy["ExtensionSettings"]["dppclpdomednagohpngppiegpldkpofa"],
+        json!({
+            "installation_mode": "force_installed",
+            "update_url": "https://internal.example/agelto/updates.xml",
+            "override_update_url": true,
+        })
+    );
     assert_eq!(policy["NativeMessagingBlocklist"], json!(["*"]));
     assert_eq!(
         policy["NativeMessagingAllowlist"],
@@ -593,6 +603,132 @@ fn install_yandex_policy_устанавливает_жёсткую_полити�
     assert_eq!(policy["CloudDocumentsDisabled"], true);
     assert!(policy.get("ProxySettings").is_none());
     assert!(policy.get("NativeMessagingUserLevelHosts").is_none());
+}
+
+#[test]
+fn install_yandex_policy_публикует_только_crx_и_не_трогает_политику() {
+    let dir = tempfile::tempdir().unwrap();
+    let ext_dir = dir.path().join("extensions");
+    let policy_dir = dir.path().join("policy");
+    std::fs::create_dir_all(&policy_dir).unwrap();
+    let policy_path = policy_dir.join("agelto-extension.json");
+    let preserved = b"{\"keep\":true}\n";
+    std::fs::write(&policy_path, preserved).unwrap();
+
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("extension/manifest.json");
+    let crx = dir.path().join("agelto-1.2.6.crx");
+    let other = dir.path().join("agelto-1.2.6-other.crx");
+    write_fixture_crx(&manifest, &crx, "1.2.6", "one");
+    write_fixture_crx(&manifest, &other, "1.2.6", "two");
+
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/install-yandex-policy.sh");
+    let publish = Command::new("bash")
+        .arg(&script)
+        .arg("--crx-only")
+        .arg("--crx")
+        .arg(&crx)
+        .arg("--extensions-dir")
+        .arg(&ext_dir)
+        .arg("--policy-dir")
+        .arg(&policy_dir)
+        .output()
+        .unwrap();
+    assert!(
+        publish.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&publish.stderr)
+    );
+
+    assert_eq!(std::fs::read(&policy_path).unwrap(), preserved);
+    let published = ext_dir.join("agelto-extension-1.2.6.crx");
+    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
+    let mode = std::fs::metadata(&published).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o644);
+    let descriptor_path = ext_dir.join("dppclpdomednagohpngppiegpldkpofa.json");
+    let descriptor: Value = serde_json::from_slice(&std::fs::read(&descriptor_path).unwrap()).unwrap();
+    assert_eq!(descriptor["external_version"], "1.2.6");
+    assert_eq!(
+        descriptor["external_crx"].as_str().unwrap(),
+        published.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert!(
+        std::fs::read_dir(&ext_dir)
+            .unwrap()
+            .all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with('.'))
+    );
+
+    let again = Command::new("bash")
+        .arg(&script)
+        .arg("--crx-only")
+        .arg("--crx")
+        .arg(&crx)
+        .arg("--extensions-dir")
+        .arg(&ext_dir)
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
+
+    let conflict = Command::new("bash")
+        .arg(&script)
+        .arg("--crx-only")
+        .arg("--crx")
+        .arg(&other)
+        .arg("--extensions-dir")
+        .arg(&ext_dir)
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(
+        String::from_utf8_lossy(&conflict.stderr).contains("Не удалось опубликовать")
+    );
+    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
+
+    let missing = Command::new("bash")
+        .arg(&script)
+        .arg("--crx-only")
+        .arg("--extensions-dir")
+        .arg(&ext_dir)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+}
+
+fn write_fixture_crx(manifest: &Path, dest: &Path, version: &str, payload: &str) {
+    let mut child = Command::new("python3")
+        .arg("-")
+        .arg(manifest)
+        .arg(dest)
+        .arg(version)
+        .arg(payload)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let script = r#"
+import io, json, sys, zipfile
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text())
+manifest["version"] = sys.argv[3]
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    archive.writestr("manifest.json", json.dumps(manifest))
+    archive.writestr("payload.txt", sys.argv[4])
+Path(sys.argv[2]).write_bytes(b"Cr24" + (3).to_bytes(4, "little") + (0).to_bytes(4, "little") + buf.getvalue())
+"#;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let finished = child.wait_with_output().unwrap();
+    assert!(
+        finished.status.success(),
+        "{}",
+        String::from_utf8_lossy(&finished.stderr)
+    );
 }
 
 fn send_native_msg(stdin: &mut impl Write, msg: &Value) {
@@ -1165,13 +1301,14 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let done_reply = read_native_msg(host_out);
     assert_eq!(done_reply["data"]["ok"], true);
 
+    let staging_part = dir.path().join("downloads").join(format!("{task1_id}.part"));
     let up_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         assert!(
             Instant::now() < up_deadline,
-            "timeout waiting for Tier-1 upload"
+            "timeout waiting for Tier-1 upload and staging cleanup"
         );
-        if !mock_state.lock().unwrap().uploads.is_empty() {
+        if !mock_state.lock().unwrap().uploads.is_empty() && !staging_part.exists() {
             break;
         }
         std::thread::sleep(Duration::from_millis(30));
@@ -1183,14 +1320,6 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
         assert_eq!(guard.uploads[0].2, expected_sha);
         assert_eq!(guard.uploads[0].3, expected_payload);
     }
-    assert!(
-        !dir.path()
-            .join("downloads")
-            .join(format!("{task1_id}.part"))
-            .exists(),
-        ".part staging file must be deleted after upload"
-    );
-
     // 2. Task 2: Tier-1 recommends Tier-2 fallback -> daemon escalates in-place to downloads_api ->
     //    Tier-2 Anubis HTML file is rejected before upload!
     let job2_dl = Instant::now() + Duration::from_secs(5);

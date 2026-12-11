@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Procurement;
 
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
+use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -13,6 +14,7 @@ use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\DesktopMultipartStorage;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -27,9 +29,17 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
-/** HTTP-контроллер задач резервного скачивания документов для desktop-worker (`/api/desktop/v1/downloads/*`). */
+/**
+ * HTTP-контроллер задач резервного скачивания документов для desktop-worker (`/api/desktop/v1/downloads/*`).
+ *
+ * @phpstan-type MultipartSession array{session_id: string, attempt: int, workstation: string, profile: string, disk: string,
+ *     key: string, upload_id: string, bytes: int, sha256: string, checksums: list<string>, expires_at: int, transfer_mode: string,
+ *     filename: ?string, content_type: string, receipt?: array<string, mixed>}
+ */
 final readonly class DesktopDownloadController
 {
     private const int DEFAULT_LEASE_SECONDS = 180;
@@ -191,11 +201,7 @@ final readonly class DesktopDownloadController
         $canonicalTaskId = strtolower(trim($task));
 
         // Атомарная сериализация upload по каноническому task_id до чтения потока и S3 PUT (исключает двойной S3 PUT при перекрытии запросов).
-        $lockAcquired = LedgerRow::one(
-            "SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0)) AS acquired",
-            [$canonicalTaskId],
-        )?->bool('acquired') === true;
-        if (! $lockAcquired) {
+        if (! $this->acquireUploadLock($canonicalTaskId)) {
             return $this->jsonError('Another upload is already in progress for this task.', 409, 'upload_in_progress');
         }
 
@@ -279,17 +285,9 @@ final readonly class DesktopDownloadController
                 return $this->jsonError('Temporary upload spool cannot be rewound.', 500, 'spool_rewind_failed');
             }
 
-            $taskKind = $preCheck['task_kind'] ?? 'document';
-            $isTextTask = in_array($taskKind, ['listing_csv', 'detail_part'], true);
-            $allowHtml = $taskKind === 'detail_part';
-            $detectedMime = MimeDetector::of($prefix);
-            $rawPlatform = $preCheck['platform_code'] ?? null;
-            $platform = is_string($rawPlatform) && $rawPlatform !== '' ? new PlatformCode($rawPlatform) : null;
-            if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix, $platform, $allowHtml)) {
-                return $this->jsonError('HTML or Anubis challenge payload rejected.', 422, 'anubis_or_html_payload');
-            }
-            if ($isTextTask && str_contains($prefix, "\0")) {
-                return $this->jsonError('Binary payload rejected for text acquisition task.', 422, 'invalid_csv_payload');
+            $document = $this->describeUpload($preCheck, $prefix, $decodedFilename, (string) $request->header('X-Http-Content-Type', ''));
+            if ($document instanceof JsonResponse) {
+                return $document;
             }
 
             $disk = $this->locations->currentDocumentsDisk();
@@ -303,50 +301,8 @@ final readonly class DesktopDownloadController
                 source: $spool,
             );
 
-            $resolvedFilename = $decodedFilename
-                ?? $this->sanitizeFilename($preCheck['expected_filename'] ?? '')
-                ?? match ($taskKind) {
-                    'listing_csv' => 'listing.csv',
-                    'detail_part' => 'detail-part.html',
-                    default => 'document',
-                };
-            $detectedExtension = DocumentExtensionDetector::fromContent($detectedMime, $prefix, $resolvedFilename);
-            $storedMime = $detectedMime;
-            if ($isTextTask) {
-                $httpContentType = (string) $request->header('X-Http-Content-Type', '');
-                if (preg_match('/\bcharset\s*=\s*["\']?([a-zA-Z0-9_.:-]{1,32})["\']?/i', $httpContentType, $charsetMatch) === 1) {
-                    $storedMime .= '; charset='.$charsetMatch[1];
-                }
-            }
-
-            $persisted = $this->tasks->markUploadedAndWakeWork(
-                taskId: $canonicalTaskId,
-                workstationId: $workstation['id'],
-                profileName: $profileName,
-                leaseAttempt: $leaseAttempt,
-                verified: $verified,
-                filename: $resolvedFilename,
-                mime: $storedMime,
-                transportTier: $transferMode,
-            );
-
-            if ($persisted['outcome'] !== 'uploaded' || ! isset($persisted['blob'])) {
-                return match ($persisted['outcome']) {
-                    'not_found' => $this->jsonError('Download task not found.', 404),
-                    'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
-                    default => $this->jsonError('Download task lease expired before upload commit.', 409),
-                };
-            }
-
-            $blob = $persisted['blob'];
-
-            return response()->json([
-                'task_id' => $canonicalTaskId,
-                'blob_id' => $blob->id->value,
-                'size_bytes' => $blob->sizeBytes,
-                'sha256' => $blob->hash->hex,
-                'detected_extension' => $detectedExtension,
-            ], 200, self::NO_STORE);
+            return $this->publishUpload($canonicalTaskId, $workstation['id'], $profileName, $leaseAttempt,
+                $verified, $document['filename'], $document['mime'], $transferMode, $document['extension']);
         } finally {
             if (is_resource($spool)) {
                 fclose($spool);
@@ -361,8 +317,272 @@ final readonly class DesktopDownloadController
                     ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
                 }
             }
-            DB::select("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))", [$canonicalTaskId]);
+            $this->releaseUploadLock($canonicalTaskId);
         }
+    }
+
+    public function multipartStart(Request $request, string $task, DesktopMultipartStorage $staging): JsonResponse
+    {
+        $station = $this->sync->authenticateWorkstation((string) $request->bearerToken());
+        if ($station === null) {
+            return $this->jsonError('Unauthorized workstation.', 401);
+        }
+        $disk = $this->locations->currentDocumentsDisk();
+        if (! $staging->enabled($disk)) {
+            return $this->jsonError('Direct multipart uploads are disabled.', 404, 'multipart_disabled');
+        }
+
+        /** @var array{profile_name: string, lease_attempt: int|numeric-string, size_bytes: int|numeric-string, sha256: string,
+         * part_sha256: list<string>, transfer_mode: string, filename?: string|null, content_type?: string|null} $data */
+        $data = $request->validate([
+            'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'lease_attempt' => ['required', 'integer', 'min:1'],
+            'size_bytes' => ['required', 'integer', 'min:1', 'max:'.DesktopMultipartStorage::MAX_BYTES],
+            'sha256' => ['required', 'string', 'regex:/^[0-9a-f]{64}$/D'],
+            'part_sha256' => ['required', 'array', 'list', 'min:1', 'max:32'],
+            'part_sha256.*' => ['required', 'string', 'regex:/^[A-Za-z0-9+\/]{42}[AEIMQUYcgkosw048]=$/D'],
+            'transfer_mode' => ['required', 'string', Rule::in(self::ALLOWED_TRANSFER_MODES)],
+            'filename' => ['nullable', 'string', 'max:255'],
+            'content_type' => ['nullable', 'string', 'max:255'],
+        ]);
+        $bytes = (int) $data['size_bytes'];
+        if (count($data['part_sha256']) !== DesktopMultipartStorage::partCount($bytes)) {
+            return $this->jsonError('Unexpected multipart part count.', 422, 'invalid_part_count');
+        }
+        $task = strtolower($task);
+        if (! $this->acquireUploadLock($task)) {
+            return $this->jsonError('Another upload is already in progress for this task.', 503, 'upload_in_progress');
+        }
+
+        try {
+            $attempt = (int) $data['lease_attempt'];
+            $ownership = $this->tasks->checkUploadOwnership($task, $station['id'], $data['profile_name'], $attempt);
+            if ($ownership['outcome'] !== 'ok') {
+                return $this->uploadOwnershipError($ownership['outcome']);
+            }
+            if ($bytes > min($ownership['max_bytes'] ?? $this->maxDownloadBytes(), $this->maxDownloadBytes())) {
+                return $this->jsonError('Payload exceeds max_bytes ceiling.', 413, 'payload_too_large');
+            }
+
+            $intent = [
+                'attempt' => $attempt,
+                'workstation' => $station['id'],
+                'profile' => $data['profile_name'],
+                'bytes' => $bytes,
+                'sha256' => $data['sha256'],
+                'checksums' => $data['part_sha256'],
+                'transfer_mode' => $data['transfer_mode'],
+                'filename' => $this->sanitizeFilename($data['filename'] ?? ''),
+                'content_type' => $data['content_type'] ?? '',
+            ];
+            $session = $this->readMultipartSession($task);
+            if ($session !== null && $session['attempt'] === $attempt) {
+                $storedIntent = array_replace($intent, array_intersect_key($session, $intent));
+                if ($session['expires_at'] <= time() || $storedIntent !== $intent) {
+                    return $this->jsonError('Multipart session expired or its parameters changed.', 409, 'multipart_conflict');
+                }
+            } else {
+                if ($session !== null) {
+                    try {
+                        $staging->abort($session['disk'], $session['key'], $session['upload_id']);
+                        $staging->delete($session['disk'], $session['key']);
+                    } catch (\Throwable $failure) {
+                        ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+                    }
+                }
+                $sessionId = (string) Str::uuid();
+                $key = 'desktop-multipart/'.$task.'/'.$sessionId;
+                $uploadId = $staging->start($disk, $key);
+                $session = $intent + [
+                    'session_id' => $sessionId,
+                    'disk' => $disk,
+                    'key' => $key,
+                    'upload_id' => $uploadId,
+                    'expires_at' => time() + DesktopMultipartStorage::UPLOAD_SECONDS,
+                ];
+                $updated = DB::update(
+                    "UPDATE prc_desktop_download_tasks SET multipart_upload = ?::jsonb
+                     WHERE id = ? AND status = 'leased' AND attempts = ? AND assigned_workstation_id = ?
+                       AND assigned_profile_name = ? AND lease_until > clock_timestamp()",
+                    [json_encode($session, JSON_THROW_ON_ERROR), $task, $attempt, $station['id'], $data['profile_name']],
+                );
+                if ($updated !== 1) {
+                    $staging->abort($disk, $key, $uploadId);
+
+                    return $this->uploadOwnershipError('conflict');
+                }
+            }
+
+            return response()->json([
+                'session_id' => $session['session_id'],
+                'parts' => $staging->signedParts($session['disk'], $session['key'], $session['upload_id'], $bytes, $data['part_sha256'], $session['expires_at']),
+            ], 200, self::NO_STORE);
+        } finally {
+            $this->releaseUploadLock($task);
+        }
+    }
+
+    public function multipartComplete(Request $request, string $task, DesktopMultipartStorage $staging): JsonResponse
+    {
+        $station = $this->sync->authenticateWorkstation((string) $request->bearerToken());
+        if ($station === null) {
+            return $this->jsonError('Unauthorized workstation.', 401);
+        }
+        /** @var array{session_id: string, profile_name: string, lease_attempt: int|numeric-string} $data */
+        $data = $request->validate([
+            'session_id' => ['required', 'uuid'],
+            'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'lease_attempt' => ['required', 'integer', 'min:1'],
+        ]);
+        $task = strtolower($task);
+        if (! $this->acquireUploadLock($task)) {
+            return $this->jsonError('Another upload is already in progress for this task.', 503, 'upload_in_progress');
+        }
+
+        $reservation = null;
+        try {
+            $session = $this->readMultipartSession($task);
+            if ($session === null || $session['session_id'] !== $data['session_id']) {
+                return $this->jsonError('Multipart session not found.', 404, 'multipart_not_found');
+            }
+            $attempt = (int) $data['lease_attempt'];
+            if ($session['workstation'] !== $station['id'] || $session['profile'] !== $data['profile_name']) {
+                return $this->uploadOwnershipError('forbidden');
+            }
+            if ($session['attempt'] !== $attempt) {
+                return $this->uploadOwnershipError('conflict');
+            }
+            if (isset($session['receipt'])) {
+                return response()->json($session['receipt'], 200, self::NO_STORE);
+            }
+            $ownership = $this->tasks->checkUploadOwnership($task, $station['id'], $data['profile_name'], $attempt);
+            if ($ownership['outcome'] !== 'ok' || $session['expires_at'] <= time()) {
+                return $this->uploadOwnershipError($ownership['outcome']);
+            }
+            $bytes = $session['bytes'];
+            if ($bytes > min($ownership['max_bytes'] ?? $this->maxDownloadBytes(), $this->maxDownloadBytes())) {
+                return $this->jsonError('Payload exceeds max_bytes ceiling.', 413, 'payload_too_large');
+            }
+
+            try {
+                $etag = $staging->complete($session['disk'], $session['key'], $session['upload_id'], $bytes, $session['checksums']);
+            } catch (\DomainException $error) {
+                return $this->jsonError($error->getMessage(), 422, 'multipart_incomplete');
+            }
+            $prefix = $staging->prefix($session['disk'], $session['key'], $etag);
+            $document = $this->describeUpload($ownership, $prefix, $session['filename'], $session['content_type']);
+            if ($document instanceof JsonResponse) {
+                $staging->delete($session['disk'], $session['key']);
+
+                return $document;
+            }
+
+            $reservation = $this->capacity->reserveStoredUpload(disk: $session['disk'], sizeBytes: $bytes);
+            $this->capacity->beginWrite($reservation);
+            $staging->copyToReservation($reservation, $session['key'], $etag);
+            $this->capacity->finishStoppedWrite($reservation);
+            $verified = $this->blobs->verify($reservation, new ContentHash($session['sha256']), $bytes);
+
+            $result = $this->publishUpload($task, $station['id'], $data['profile_name'], $attempt, $verified, $document['filename'],
+                $document['mime'], $session['transfer_mode'], $document['extension'], multipart: true);
+            if ($result->isSuccessful()) {
+                try {
+                    $staging->delete($session['disk'], $session['key']);
+                } catch (\Throwable $failure) {
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+                }
+            }
+
+            return $result;
+        } finally {
+            if ($reservation !== null) {
+                try {
+                    $this->gc->cleanup($reservation);
+                } catch (\Throwable $failure) {
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+                }
+            }
+            $this->releaseUploadLock($task);
+        }
+    }
+
+    /** @return MultipartSession|null */
+    private function readMultipartSession(string $task): ?array
+    {
+        $raw = LedgerRow::one('SELECT multipart_upload::text AS upload FROM prc_desktop_download_tasks WHERE id = ?', [$task])?->nullableString('upload');
+        /** @var MultipartSession|null $session Метаданные записываются только в multipartStart и markUploadedAndWakeWork. */
+        $session = $raw === null ? null : json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+
+        return $session;
+    }
+
+    private function acquireUploadLock(string $task): bool
+    {
+        return LedgerRow::one("SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0)) AS acquired", [$task])?->bool('acquired') === true;
+    }
+
+    private function releaseUploadLock(string $task): void
+    {
+        DB::select("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))", [$task]);
+    }
+
+    private function uploadOwnershipError(string $outcome): JsonResponse
+    {
+        return match ($outcome) {
+            'not_found' => $this->jsonError('Download task not found.', 404),
+            'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
+            default => $this->jsonError('Download task lease is inactive or expired.', 409),
+        };
+    }
+
+    /**
+     * @param  array{task_kind?: string, platform_code?: ?string, expected_filename?: ?string, ...}  $ownership
+     * @return array{filename: string, mime: string, extension: ?string}|JsonResponse
+     */
+    private function describeUpload(array $ownership, string $prefix, ?string $filename, string $contentType): array|JsonResponse
+    {
+        $taskKind = $ownership['task_kind'] ?? 'document';
+        $isTextTask = in_array($taskKind, ['listing_csv', 'detail_part'], true);
+        $mime = MimeDetector::of($prefix);
+        $rawPlatform = $ownership['platform_code'] ?? null;
+        $platform = $rawPlatform === null || $rawPlatform === '' ? null : new PlatformCode($rawPlatform);
+        if ($this->isDisallowedHtmlOrAnubis($mime, $prefix, $platform, $taskKind === 'detail_part')) {
+            return $this->jsonError('HTML or Anubis challenge payload rejected.', 422, 'anubis_or_html_payload');
+        }
+        if ($isTextTask && str_contains($prefix, "\0")) {
+            return $this->jsonError('Binary payload rejected for text acquisition task.', 422, 'invalid_csv_payload');
+        }
+
+        $filename ??= $this->sanitizeFilename($ownership['expected_filename'] ?? '') ?? match ($taskKind) {
+            'listing_csv' => 'listing.csv',
+            'detail_part' => 'detail-part.html',
+            default => 'document',
+        };
+        $extension = DocumentExtensionDetector::fromContent($mime, $prefix, $filename);
+        if ($isTextTask && preg_match('/\bcharset\s*=\s*["\']?([a-zA-Z0-9_.:-]{1,32})["\']?/i', $contentType, $charset) === 1) {
+            $mime .= '; charset='.$charset[1];
+        }
+
+        return ['filename' => $filename, 'mime' => $mime, 'extension' => $extension];
+    }
+
+    private function publishUpload(string $task, string $station, string $profile, int $attempt, VerifiedArtifact $verified,
+        string $filename, string $mime, string $transferMode, ?string $extension, bool $multipart = false): JsonResponse
+    {
+        $persisted = $this->tasks->markUploadedAndWakeWork($task, $station, $profile, $attempt, $verified, $filename, $mime,
+            $transferMode, multipart: $multipart, detectedExtension: $extension);
+        if ($persisted['outcome'] !== 'uploaded' || ! isset($persisted['blob'])) {
+            return $this->uploadOwnershipError($persisted['outcome']);
+        }
+        $blob = $persisted['blob'];
+
+        return response()->json([
+            'task_id' => $task,
+            'blob_id' => $blob->id->value,
+            'size_bytes' => $blob->sizeBytes,
+            'sha256' => $blob->hash->hex,
+            'detected_extension' => $extension,
+        ], 200, self::NO_STORE);
     }
 
     public function fail(Request $request, string $task): JsonResponse

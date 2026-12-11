@@ -5,7 +5,6 @@ use sqlx::{Connection, Row, SqliteConnection};
 use std::{
     fs,
     io::{ErrorKind, Write},
-    os::unix::fs::DirBuilderExt,
     path::Path,
 };
 use uuid::Uuid;
@@ -49,10 +48,7 @@ async fn export_result(db: &mut SqliteConnection, work: Uuid, dir: &Path) -> Res
     .fetch_one(&mut *db)
     .await?;
     let payload: &str = row.try_get("payload")?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    crate::desktop_os::create_private_dir(dir)?;
     let dest = dir.join(format!("{work}.json"));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(payload.as_bytes())?;
@@ -67,9 +63,9 @@ async fn export_result(db: &mut SqliteConnection, work: Uuid, dir: &Path) -> Res
             dest.display()
         );
     }
-    fs::File::open(dir)?.sync_all()?;
+    crate::desktop_os::sync_directory(dir)?;
     if let Some(parent) = dir.parent() {
-        fs::File::open(parent)?.sync_all()?;
+        crate::desktop_os::sync_directory(parent)?;
     }
     sqlx::query(
         "INSERT INTO desktop_result_files(work,revision) VALUES(?,?) ON CONFLICT(work) DO NOTHING",

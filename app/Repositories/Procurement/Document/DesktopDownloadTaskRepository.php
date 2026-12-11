@@ -87,6 +87,8 @@ final readonly class DesktopDownloadTaskRepository
             );
 
             if ($inserted === 1) {
+                DesktopCentrifugoOutbox::workAvailable($routeProfileKey);
+
                 return DesktopDownloadTask::query()->findOrFail($id);
             }
 
@@ -178,6 +180,8 @@ final readonly class DesktopDownloadTaskRepository
             );
 
             if ($inserted === 1) {
+                DesktopCentrifugoOutbox::workAvailable($routeProfileKey);
+
                 return DesktopDownloadTask::query()->findOrFail($id);
             }
 
@@ -641,6 +645,8 @@ final readonly class DesktopDownloadTaskRepository
         string $filename,
         string $mime,
         string $transportTier,
+        bool $multipart = false,
+        ?string $detectedExtension = null,
     ): array {
         $workId = LedgerRow::one('SELECT work_id FROM prc_desktop_download_tasks WHERE id = ?', [$taskId])?->string('work_id');
         if ($workId === null) {
@@ -657,6 +663,8 @@ final readonly class DesktopDownloadTaskRepository
             $filename,
             $mime,
             $transportTier,
+            $multipart,
+            $detectedExtension,
         ): array {
             // Порядок блокировок: capacity tier -> work -> task -> blobs.
             $this->capacity->lockDomains([$verified->reservation->domainId]);
@@ -742,6 +750,19 @@ final readonly class DesktopDownloadTaskRepository
                 return ['outcome' => 'conflict'];
             }
 
+            if ($multipart) {
+                DB::update(
+                    "UPDATE prc_desktop_download_tasks SET multipart_upload = jsonb_set(multipart_upload, '{receipt}', ?::jsonb) WHERE id = ?",
+                    [json_encode([
+                        'task_id' => $taskId,
+                        'blob_id' => $blob->id->value,
+                        'size_bytes' => $blob->sizeBytes,
+                        'sha256' => $blob->hash->hex,
+                        'detected_extension' => $detectedExtension,
+                    ], JSON_THROW_ON_ERROR), $taskId],
+                );
+            }
+
             if ($work->string('state') === WorkState::Deferred->value) {
                 $this->wakeDeferredWorkLocked($work, 'desktop_download_uploaded', $taskId, $workstationId);
             }
@@ -789,7 +810,7 @@ final readonly class DesktopDownloadTaskRepository
                 [$workId],
             );
             $task = LedgerRow::one(
-                "SELECT id, status, attempts, assigned_workstation_id, assigned_profile_name,
+                "SELECT id, status, attempts, route_profile_key, assigned_workstation_id, assigned_profile_name,
                         (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS lease_active,
                         COALESCE((context_payload->>'max_attempts')::int, ?) AS effective_max_attempts
                  FROM prc_desktop_download_tasks
@@ -831,6 +852,9 @@ final readonly class DesktopDownloadTaskRepository
 
             if ($nextStatus === 'failed' && ! $ownerTerminal && $work->string('state') === WorkState::Deferred->value) {
                 $this->wakeDeferredWorkLocked($work, 'desktop_download_failed', $taskId, $workstationId);
+            }
+            if ($nextStatus === 'pending') {
+                DesktopCentrifugoOutbox::workAvailable($task->string('route_profile_key'));
             }
 
             return [

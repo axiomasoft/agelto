@@ -1,8 +1,12 @@
 mod browser;
+mod control_rpc;
 mod daemon;
+mod desktop_os;
 mod driver;
 mod html_card;
 mod ingest;
+mod local_control;
+mod multipart_upload;
 mod profiles;
 mod proxy;
 mod session_broker;
@@ -12,7 +16,6 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow, SqliteSynchronous};
 use sqlx::{Connection, Row, SqliteConnection};
-use std::os::unix::fs::DirBuilderExt;
 use std::{io::Read, path::PathBuf, time::Duration};
 use uuid::Uuid;
 
@@ -23,6 +26,24 @@ struct Cli {
     db: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
+}
+
+fn default_browser() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("/usr/bin/yandex-browser");
+    #[cfg(windows)]
+    {
+        let paths = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(|dir| PathBuf::from(dir).join("Yandex/YandexBrowser/Application/browser.exe"));
+        paths
+            .into_iter()
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| {
+                PathBuf::from(r"C:\Program Files\Yandex\YandexBrowser\Application\browser.exe")
+            })
+    }
 }
 
 #[derive(Subcommand)]
@@ -42,7 +63,7 @@ enum Command {
     /// Open the dedicated profile in the regular desktop browser (foreground, interactive).
     ProfileOpen {
         name: String,
-        #[arg(long, default_value = "/usr/bin/yandex-browser")]
+        #[arg(long, default_value_os_t = default_browser())]
         browser: PathBuf,
     },
     /// Start a managed browser profile via the running daemon (detached, idempotent singleton).
@@ -69,7 +90,7 @@ enum Command {
     Sessions,
     /// Check workstation readiness (browser, policy, profiles, extension connection, proxy sync).
     Doctor {
-        #[arg(long, default_value = "/usr/bin/yandex-browser")]
+        #[arg(long, default_value_os_t = default_browser())]
         browser: PathBuf,
         #[arg(long)]
         driver: Option<String>,
@@ -81,6 +102,9 @@ enum Command {
         name: String,
         origin: String,
     },
+    /// Сохранить токен станции из stdin в хранилище DPAPI текущего пользователя.
+    #[cfg(windows)]
+    StoreToken,
     /// Run the unified Rust sync daemon and per-profile transparent local HTTP CONNECT proxy.
     Daemon {
         #[arg(long)]
@@ -99,7 +123,7 @@ enum Command {
         socket: Option<PathBuf>,
         #[arg(long, default_value_t = false)]
         once: bool,
-        #[arg(long, default_value = "/usr/bin/yandex-browser")]
+        #[arg(long, default_value_os_t = default_browser())]
         browser: PathBuf,
         #[arg(long)]
         driver: Option<String>,
@@ -341,23 +365,61 @@ pub(crate) fn resolve_asset(relative: &str) -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    let native_origin = {
+        let mut positional = std::env::args_os()
+            .skip(1)
+            .filter(|arg| !arg.to_string_lossy().starts_with("--parent-window="));
+        positional.next().filter(|origin| {
+            positional.next().is_none()
+                && origin.to_string_lossy().starts_with("chrome-extension://")
+        })
+    };
+    #[cfg(windows)]
+    let cli = if let Some(origin) = native_origin {
+        let db = std::env::var_os("AGELTO_NATIVE_DB")
+            .context("браузер должен быть запущен через desktop-worker daemon")?;
+        let profile = std::env::var("AGELTO_NATIVE_PROFILE")
+            .context("браузер не привязан к профилю desktop-worker")?;
+        Cli {
+            db: Some(db.into()),
+            command: Command::NativeHost {
+                name: profile,
+                origin: origin
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("некорректный origin расширения"))?,
+            },
+        }
+    } else {
+        Cli::parse()
+    };
+    #[cfg(unix)]
     let cli = Cli::parse();
     let path = match cli.db {
         Some(path) => std::path::absolute(path)?,
         None => {
+            #[cfg(unix)]
             let state = std::env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
                 .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
                 .context("no default state directory; specify --db")?
                 .join("agelto/desktop");
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&state)?;
+            #[cfg(windows)]
+            let state = desktop_os::windows::state_dir()?;
+            desktop_os::create_private_dir(&state)?;
             state.join("jobs.sqlite")
         }
     };
+    #[cfg(windows)]
+    if matches!(cli.command, Command::StoreToken) {
+        let mut token = zeroize::Zeroizing::new(String::new());
+        std::io::stdin().take(4097).read_to_string(&mut token)?;
+        let ciphertext = desktop_os::windows::protect_token(token.trim().as_bytes())?;
+        profiles::install_file(&path.with_extension("sync-token.dpapi"), &ciphertext, 0o600)?;
+        println!("Токен станции сохранён для текущего пользователя Windows");
+        return Ok(());
+    }
     if let Command::Daemon {
         server,
         token_env,
@@ -377,7 +439,18 @@ async fn main() -> Result<()> {
             .or_else(|| std::env::var("AGELTO_SYNC_URL").ok())
             .filter(|s| !s.trim().is_empty())
             .context("Set --server or AGELTO_SYNC_URL environment variable.")?;
+        #[cfg(unix)]
         let token = daemon::read_token_from_env(&token_env)?;
+        #[cfg(windows)]
+        let token = if token_env == "AGELTO_SYNC_TOKEN" && std::env::var_os(&token_env).is_none() {
+            let ciphertext = std::fs::read(path.with_extension("sync-token.dpapi")).context(
+                "сохраните токен станции через store-token или задайте AGELTO_SYNC_TOKEN",
+            )?;
+            let plaintext = desktop_os::windows::unprotect_token(&ciphertext)?;
+            zeroize::Zeroizing::new(std::str::from_utf8(&plaintext)?.to_string())
+        } else {
+            daemon::read_token_from_env(&token_env)?
+        };
         let default_driver = match driver {
             Some(raw) => raw.parse::<driver::DriverKind>()?,
             None => driver::DriverKind::from_env_or_default(),
@@ -396,6 +469,8 @@ async fn main() -> Result<()> {
             default_driver,
             chromium_bin,
             max_open_profiles,
+            centrifugo: std::env::var("AGELTO_SYNC_CENTRIFUGO").as_deref() == Ok("1"),
+            s3_multipart: std::env::var("AGELTO_SYNC_S3_MULTIPART").as_deref() == Ok("1"),
         })
         .await;
     }
@@ -433,18 +508,18 @@ async fn main() -> Result<()> {
             if let Some(ref n) = name {
                 profiles::registered(&mut db, n).await?;
             }
-            profiles::request_profile_start(&path, name.as_deref(), all)?
+            profiles::request_profile_start(&path, name.as_deref(), all).await?
         }
         Command::ProfileStop { name, all } => {
             if let Some(ref n) = name {
                 profiles::registered(&mut db, n).await?;
             }
-            profiles::request_profile_stop(&path, name.as_deref(), all)?
+            profiles::request_profile_stop(&path, name.as_deref(), all).await?
         }
         Command::ProxyDesired => profiles::set_proxy_desired(&mut db, input()?).await?,
         Command::ProxyDesiredSync => profiles::set_proxy_desired_sync(&mut db, input()?).await?,
         Command::ProxyStatus => profiles::proxy_status(&mut db).await?,
-        Command::Sessions => profiles::request_sessions(&path)?,
+        Command::Sessions => profiles::request_sessions(&path).await?,
         Command::Doctor {
             browser,
             driver,
@@ -456,13 +531,15 @@ async fn main() -> Result<()> {
                 None => None,
             };
             let yandex_drv = driver::yandex_mv3::YandexMv3Driver::new(browser.clone());
-            let mut cdp_cfg = driver::chromium_cdp::ChromiumCdpConfig::for_db_path(&path);
-            if let Some(bin) = chromium_bin {
-                cdp_cfg.binary = Some(bin);
-            }
-            let cdp_drv = driver::chromium_cdp::ChromiumCdpDriver::new(cdp_cfg);
             let yandex_diag = driver::BrowserDriver::doctor_checks(&yandex_drv, &path).await;
-            let cdp_diag = driver::BrowserDriver::doctor_checks(&cdp_drv, &path).await;
+            let cdp_diag = {
+                let mut cdp_cfg = driver::chromium_cdp::ChromiumCdpConfig::for_db_path(&path);
+                if let Some(bin) = chromium_bin {
+                    cdp_cfg.binary = Some(bin);
+                }
+                let cdp_drv = driver::chromium_cdp::ChromiumCdpDriver::new(cdp_cfg);
+                driver::BrowserDriver::doctor_checks(&cdp_drv, &path).await
+            };
 
             if let Some(obj) = report.as_object_mut() {
                 obj.insert(
@@ -484,7 +561,10 @@ async fn main() -> Result<()> {
                     let cdp_ok = obj["drivers"]["chromium_cdp"]["binary_exists"]
                         .as_bool()
                         .unwrap_or(false);
-                    let sync_ok = obj["sync_agent_running"].as_bool().unwrap_or(false);
+                    let sync_ok = obj.get("checks").is_some_and(|checks| {
+                        checks["sync_agent_running"].as_bool() == Some(true)
+                            && checks["maintenance_hold"].as_bool() == Some(false)
+                    });
                     obj.insert("ready".to_string(), json!(cdp_ok && sync_ok));
                 }
             }
@@ -504,6 +584,7 @@ async fn main() -> Result<()> {
             let managed = profiles::is_managed_proxy_profile(&mut db, &name).await?;
             db.close().await?;
             return profiles::launch(&path, &name, &browser, managed)
+                .await
                 .context("launch Yandex Browser");
         }
         Command::NativeHost { name, origin } => {
@@ -511,6 +592,8 @@ async fn main() -> Result<()> {
             return profiles::serve(&mut db, &path, &name, &origin).await;
         }
         Command::Daemon { .. } => unreachable!(),
+        #[cfg(windows)]
+        Command::StoreToken => unreachable!(),
         Command::QueueCard {
             work,
             procedure,

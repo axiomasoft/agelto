@@ -373,7 +373,15 @@ async fn handle_client(
         guard.clone()
     };
     let Some(active) = active else {
-        write_simple_response(&mut client, "HTTP/1.1 503 Service Unavailable", "").await;
+        // При закрытии сокета с непрочитанным запросом TCP может отбросить ответ 503.
+        tokio::select! {
+            _ = listener_cancel.cancelled() => {}
+            request = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_head(&mut client)) => {
+                if matches!(request, Ok(Ok(Some(_)))) {
+                    write_simple_response(&mut client, "HTTP/1.1 503 Service Unavailable", "").await;
+                }
+            }
+        }
         return;
     };
 

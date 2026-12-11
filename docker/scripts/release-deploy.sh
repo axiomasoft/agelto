@@ -35,6 +35,7 @@ compose=(
 )
 
 supervisor_overlay=false
+desktop_control_overlay=false
 compose_files=()
 if [[ -n "${COMPOSE_FILE:-}" ]]; then
     sep=${COMPOSE_PATH_SEPARATOR:-:}
@@ -47,6 +48,9 @@ if [[ -n "${COMPOSE_FILE:-}" ]]; then
         compose_files+=("$item")
         if [[ "$item" == */compose.supervisor.yml || "$item" == "$root_dir/docker/compose.supervisor.yml" ]]; then
             supervisor_overlay=true
+        fi
+        if [[ "$item" == "$root_dir/docker/compose.desktop-control.yml" ]]; then
+            desktop_control_overlay=true
         fi
     done
 fi
@@ -166,6 +170,9 @@ services=(app horizon horizon-prepare scheduler process-relay process-reconciler
 up_services=("${services[@]}")
 if "$supervisor_overlay"; then
     up_services+=(agelto-supervisor)
+fi
+if "$desktop_control_overlay"; then
+    up_services+=(desktop-control)
 fi
 "${compose[@]}" pull "${up_services[@]}"
 "${compose[@]}" up -d --no-build --wait --remove-orphans "${up_services[@]}"

@@ -111,6 +111,16 @@ grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.super
 grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.supervisor.yml up -d --no-build --wait --remove-orphans app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector agelto-supervisor" "$log_file" >/dev/null
 
 : > "$log_file"
+COMPOSE_FILE="docker-compose.prod.yml:docker/compose.desktop-control.yml" run_release_target prod:deploy:runtime
+grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.desktop-control.yml pull app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector desktop-control" "$log_file" >/dev/null
+grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.desktop-control.yml up -d --no-build --wait --remove-orphans app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector desktop-control" "$log_file" >/dev/null
+
+: > "$log_file"
+COMPOSE_FILE="docker-compose.prod.yml:docker/compose.desktop-control.yml:docker/compose.desktop-control-cluster.yml" run_release_target prod:deploy:runtime
+grep -F " -f $root_dir/docker/compose.desktop-control-cluster.yml config" "$log_file" >/dev/null
+grep -F " -f $root_dir/docker/compose.desktop-control-cluster.yml up -d --no-build --wait --remove-orphans app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector desktop-control" "$log_file" >/dev/null
+
+: > "$log_file"
 AGELTO_SUPERVISOR_ENABLED=1 run_release_target prod:deploy:runtime
 grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.supervisor.yml pull app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector agelto-supervisor" "$log_file" >/dev/null
 grep -F " -f $root_dir/docker-compose.prod.yml -f $root_dir/docker/compose.supervisor.yml up -d --no-build --wait --remove-orphans app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector agelto-supervisor" "$log_file" >/dev/null

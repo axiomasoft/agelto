@@ -1,3 +1,4 @@
+use crate::desktop_os;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -5,9 +6,8 @@ use rand::TryRng as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -35,6 +35,7 @@ const ABORTED_DOWNLOAD_GRACE: Duration = Duration::from_secs(5);
 const DOWNLOAD_FILE_POLL_ATTEMPTS: usize = 20;
 const DOWNLOAD_FILE_POLL_DELAY: Duration = Duration::from_millis(50);
 
+#[cfg(unix)]
 const DEFAULT_CHROMIUM_CANDIDATES: &[&str] = &[
     "/usr/bin/google-chrome",
     "/usr/bin/chromium",
@@ -2159,13 +2160,25 @@ pub fn resolve_chromium_binary(configured: Option<&Path>) -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed));
         }
     }
-    for candidate in DEFAULT_CHROMIUM_CANDIDATES {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
+    #[cfg(unix)]
+    return DEFAULT_CHROMIUM_CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file());
+
+    #[cfg(windows)]
+    ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .flat_map(|root| {
+            [
+                root.join("Google/Chrome/Application/chrome.exe"),
+                root.join("Chromium/Application/chrome.exe"),
+            ]
+        })
+        .find(|path| path.is_file())
 }
 
 pub fn resolve_ca_pem_path(configured: Option<&Path>) -> Option<PathBuf> {
@@ -2192,12 +2205,10 @@ pub fn resolve_ca_pem_path(configured: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn create_private_dir(path: &Path) -> Result<()> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
+    desktop_os::create_private_dir(path)
         .with_context(|| format!("failed to create private directory '{}'", path.display()))?;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    desktop_os::set_permissions(path, 0o700)
+        .with_context(|| format!("failed to restrict private directory '{}'", path.display()))?;
     Ok(())
 }
 
@@ -2244,11 +2255,7 @@ fn write_private_staging_file(
         sanitize_name(job_id),
         unique_token()
     ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&dest)
+    let mut file = desktop_os::private_open(OpenOptions::new().create_new(true).write(true), &dest)
         .with_context(|| format!("failed to create staging file '{}'", dest.display()))?;
     file.write_all(bytes)
         .with_context(|| format!("failed to write staging file '{}'", dest.display()))?;
@@ -2322,7 +2329,10 @@ fn finalize_downloaded_file(
         })?;
         let _ = fs::remove_file(src_path);
     }
-    let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o600));
+    if let Err(error) = desktop_os::set_permissions(&dest, 0o600) {
+        let _ = fs::remove_file(&dest);
+        return Err(error).with_context(|| format!("failed to restrict staged file '{}'", dest.display()));
+    }
 
     Ok((dest, sha256, total_bytes))
 }

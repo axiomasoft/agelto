@@ -1,3 +1,4 @@
+use crate::desktop_os;
 use anyhow::{Context, Result, ensure};
 use rand::TryRng as _;
 use serde::Deserialize;
@@ -5,7 +6,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -118,12 +118,9 @@ pub struct IngestServer {
 
 impl IngestServer {
     pub async fn start(staging_dir: PathBuf) -> Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&staging_dir)
+        desktop_os::create_private_dir(&staging_dir)
             .with_context(|| format!("create ingest staging dir {}", staging_dir.display()))?;
-        fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o700))?;
+        desktop_os::set_permissions(&staging_dir, 0o700)?;
 
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -1005,14 +1002,11 @@ async fn handle_put_chunk(
     }
 
     if job.file.is_none() {
-        let file = match OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&job.staging_path)
-            .await
-        {
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = match options.open(&job.staging_path).await {
             Ok(f) => f,
             Err(_) => {
                 job.invalidate_and_abort();
@@ -1027,7 +1021,7 @@ async fn handle_put_chunk(
                 return false;
             }
         };
-        let _ = fs::set_permissions(&job.staging_path, fs::Permissions::from_mode(0o600));
+        let _ = desktop_os::set_permissions(&job.staging_path, 0o600);
         job.file = Some(file);
     }
 
@@ -1438,6 +1432,8 @@ async fn write_response_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     async fn send_raw(port: u16, req: &[u8]) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -1689,6 +1685,7 @@ mod tests {
         assert_eq!(committed.sha256_hex, expected_sha);
         assert_eq!(committed.size_bytes, total as u64);
         assert_eq!(committed.filename.as_deref(), Some("ЛСР_01.zip"));
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&committed.staging_path)
                 .unwrap()

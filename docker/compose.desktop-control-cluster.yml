@@ -1,0 +1,17 @@
+# Apply after compose.desktop-control.yml to share push and disconnects across hosts.
+services:
+  desktop-control:
+    environment:
+      DESKTOP_CONTROL_CLUSTER_DSN_FILE: /run/secrets/desktop_control_cluster_dsn
+      CENTRIFUGO_BROKER_ENABLED: "true"
+      CENTRIFUGO_BROKER_TYPE: postgres
+      CENTRIFUGO_BROKER_POSTGRES_USE_NOTIFY: "true"
+      CENTRIFUGO_CONTROLLER_ENABLED: "true"
+      CENTRIFUGO_CONTROLLER_TYPE: postgres
+      CENTRIFUGO_CONTROLLER_POSTGRES_USE_NOTIFY: "true"
+    secrets:
+      - desktop_control_cluster_dsn
+
+secrets:
+  desktop_control_cluster_dsn:
+    file: ./local/secrets/desktop_control_cluster_dsn

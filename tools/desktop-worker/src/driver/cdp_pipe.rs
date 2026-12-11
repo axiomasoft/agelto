@@ -6,14 +6,17 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot};
+
+#[cfg_attr(unix, path = "cdp_pipe/unix.rs")]
+#[cfg_attr(windows, path = "cdp_pipe/windows.rs")]
+mod process;
+
+use process::Process;
 
 #[allow(dead_code)]
 pub const DEFAULT_CDP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -79,107 +82,14 @@ pub struct CdpPipeClient {
     pending: PendingMap,
     events_tx: broadcast::Sender<CdpEvent>,
     pipe_alive: Arc<AtomicBool>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Process>>,
     pid: u32,
 }
 
 impl CdpPipeClient {
     pub async fn spawn(config: CdpPipeConfig) -> Result<Self> {
-        let (c2b_read, c2b_write) = create_pipe_cloexec()?;
-        let (b2c_read, b2c_write) = create_pipe_cloexec()?;
-
-        let c2b_read_raw = c2b_read.as_raw_fd();
-        let c2b_write_raw = c2b_write.as_raw_fd();
-        let b2c_read_raw = b2c_read.as_raw_fd();
-        let b2c_write_raw = b2c_write.as_raw_fd();
-
-        let args = build_chromium_args(&config);
-        let mut cmd = Command::new(&config.binary);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        // SAFETY: The closure runs in the child process between fork() and exec()
-        // and only invokes async-signal-safe libc syscalls (setsid, fcntl, dup2, close).
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-
-                let mut read_end = c2b_read_raw;
-                let mut write_end = b2c_write_raw;
-
-                // Relocate descriptors that collide with target fds 3 or 4 before dup2.
-                if write_end == 3 {
-                    let relocated = libc::fcntl(write_end, libc::F_DUPFD_CLOEXEC, 5);
-                    if relocated == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    libc::close(write_end);
-                    write_end = relocated;
-                }
-                if read_end == 4 {
-                    let relocated = libc::fcntl(read_end, libc::F_DUPFD_CLOEXEC, 5);
-                    if relocated == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    libc::close(read_end);
-                    read_end = relocated;
-                }
-
-                // Chromium reads CDP commands from fd 3.
-                if read_end != 3 {
-                    if libc::dup2(read_end, 3) == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    libc::close(read_end);
-                }
-
-                // Chromium writes CDP responses and events to fd 4.
-                if write_end != 4 {
-                    if libc::dup2(write_end, 4) == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    libc::close(write_end);
-                }
-
-                // Ensure FD_CLOEXEC is cleared on fd 3 and fd 4 so Chromium inherits them.
-                if libc::fcntl(3, libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::fcntl(4, libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-
-                // Close parent-side ends if they were not overwritten by dup2 above.
-                if c2b_write_raw != 3 && c2b_write_raw != 4 {
-                    libc::close(c2b_write_raw);
-                }
-                if b2c_read_raw != 3 && b2c_read_raw != 4 {
-                    libc::close(b2c_read_raw);
-                }
-
-                Ok(())
-            });
-        }
-
-        let child = cmd.spawn().with_context(|| {
-            format!(
-                "failed to spawn Chromium binary '{}' with --remote-debugging-pipe",
-                config.binary.display()
-            )
-        })?;
-
-        // Close child-side ends in parent process.
-        drop(c2b_read);
-        drop(b2c_write);
-
+        let (writer, reader, child) = process::spawn(config)?;
         let pid = child.id();
-        let writer = File::from(c2b_write);
-        let reader = File::from(b2c_read);
-
         Ok(Self::from_parts(writer, reader, Some(child), pid))
     }
 
@@ -188,7 +98,7 @@ impl CdpPipeClient {
         Self::from_parts(writer, reader, None, 0)
     }
 
-    fn from_parts(writer: File, reader: File, child: Option<Child>, pid: u32) -> Self {
+    fn from_parts(writer: File, reader: File, child: Option<Process>, pid: u32) -> Self {
         let (writer_tx, mut writer_rx) = mpsc::channel::<Vec<u8>>(WRITER_CHANNEL_CAPACITY);
         let (events_tx, _) = broadcast::channel::<CdpEvent>(EVENT_CHANNEL_CAPACITY);
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
@@ -331,22 +241,16 @@ impl CdpPipeClient {
         if self.pid == 0 {
             return true;
         }
-        let mut child_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(child) = child_guard.as_mut() {
-            match child.try_wait() {
-                Ok(Some(_)) => {
-                    *child_guard = None;
-                    self.pipe_alive.store(false, Ordering::SeqCst);
-                    return false;
-                }
-                Ok(None) => {}
-                Err(_) => return false,
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        match child.as_mut().map(Process::is_running) {
+            Some(Ok(true)) => true,
+            Some(Err(_)) => false,
+            _ => {
+                *child = None;
+                self.pipe_alive.store(false, Ordering::SeqCst);
+                false
             }
-        } else {
-            return false;
         }
-        // SAFETY: Sending signal 0 only checks whether the process exists.
-        unsafe { libc::kill(self.pid as libc::pid_t, 0) == 0 }
     }
 
     pub fn pid(&self) -> u32 {
@@ -354,80 +258,50 @@ impl CdpPipeClient {
     }
 
     pub async fn shutdown(&self) {
-        self.pipe_alive.store(false, Ordering::SeqCst);
-        {
-            let mut writer_guard = self.writer_tx.lock().unwrap_or_else(|e| e.into_inner());
-            *writer_guard = None;
-        }
-
-        let Some(mut child) = self.take_child() else {
+        let Some(mut child) = self.close_pipe() else {
             return;
         };
-
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if matches!(child.is_running(), Ok(false)) {
             return;
         }
 
-        let pgid = -(child.id() as libc::pid_t);
-        // SAFETY: Child was started in its own session via setsid(), so -pid targets its process group.
-        unsafe {
-            libc::kill(pgid, libc::SIGTERM);
-        }
-
+        child.request_exit();
         let deadline = Instant::now() + SHUTDOWN_GRACE_PERIOD;
         while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
+            if matches!(child.is_running(), Ok(false)) {
                 return;
             }
             tokio::time::sleep(SHUTDOWN_POLL_INTERVAL).await;
         }
-
-        // SAFETY: Force-kill remaining processes in the child's process group.
-        unsafe {
-            libc::kill(pgid, libc::SIGKILL);
-        }
-        let _ = child.wait();
+        child.terminate_and_wait();
     }
 
-    fn take_child(&self) -> Option<Child> {
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        guard.take()
+    fn close_pipe(&self) -> Option<Process> {
+        self.pipe_alive.store(false, Ordering::SeqCst);
+        {
+            let mut writer = self.writer_tx.lock().unwrap_or_else(|e| e.into_inner());
+            *writer = None;
+        }
+        self.child.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn shutdown_blocking(&self) {
-        self.pipe_alive.store(false, Ordering::SeqCst);
-        {
-            let mut writer_guard = self.writer_tx.lock().unwrap_or_else(|e| e.into_inner());
-            *writer_guard = None;
-        }
-
-        let Some(mut child) = self.take_child() else {
+        let Some(mut child) = self.close_pipe() else {
             return;
         };
-
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if matches!(child.is_running(), Ok(false)) {
             return;
         }
 
-        let pgid = -(child.id() as libc::pid_t);
-        // SAFETY: Child was started in its own session via setsid(), so -pid targets its process group.
-        unsafe {
-            libc::kill(pgid, libc::SIGTERM);
-        }
-
+        child.request_exit();
         let deadline = Instant::now() + SHUTDOWN_GRACE_PERIOD;
         while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
+            if matches!(child.is_running(), Ok(false)) {
                 return;
             }
             std::thread::sleep(SHUTDOWN_POLL_INTERVAL);
         }
-
-        // SAFETY: Force-kill remaining processes in the child's process group.
-        unsafe {
-            libc::kill(pgid, libc::SIGKILL);
-        }
-        let _ = child.wait();
+        child.terminate_and_wait();
     }
 }
 
@@ -484,41 +358,6 @@ fn fail_all_pending(pending: &PendingMap, reason: &str) {
     for tx in waiters {
         let _ = tx.send(Err(anyhow!("{}", reason)));
     }
-}
-
-fn create_pipe_cloexec() -> Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0 as libc::c_int; 2];
-
-    #[cfg(target_os = "linux")]
-    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-
-    #[cfg(not(target_os = "linux"))]
-    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("failed to create unix pipe");
-    }
-
-    // SAFETY: pipe/pipe2 succeeded and returned two freshly opened unique file descriptors.
-    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        set_cloexec(read_fd.as_raw_fd())?;
-        set_cloexec(write_fd.as_raw_fd())?;
-    }
-
-    Ok((read_fd, write_fd))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn set_cloexec(fd: libc::c_int) -> Result<()> {
-    let rc = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    if rc == -1 {
-        return Err(std::io::Error::last_os_error()).context("failed to set FD_CLOEXEC");
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -754,8 +593,8 @@ mod tests {
 
     #[tokio::test]
     async fn nul_framing_correlates_ids_session_ids_and_events() {
-        let (c2b_read, c2b_write) = create_pipe_cloexec().expect("c2b pipe");
-        let (b2c_read, b2c_write) = create_pipe_cloexec().expect("b2c pipe");
+        let (c2b_read, c2b_write) = process::create_pipe().expect("c2b pipe");
+        let (b2c_read, b2c_write) = process::create_pipe().expect("b2c pipe");
 
         let client = CdpPipeClient::from_raw_pipes(File::from(c2b_write), File::from(b2c_read));
         let mut events_rx = client.subscribe_events();
