@@ -82,6 +82,8 @@ function declaredAdminRouteExtensions(): array
         ['procurement/ai/parsing-dictionaries/{record}', 'filament.admin.resources.procurement.ai.parsing-dictionaries.view', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ViewParsingDictionary'],
         ['procurement/ai/parsing-dictionaries/{record}/edit', 'filament.admin.resources.procurement.ai.parsing-dictionaries.edit', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\EditParsingDictionary'],
         ['procurement/estimates/{record}/compare', 'filament.admin.resources.procurement.estimates.compare', 'App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage'],
+        ['procurement/network/desktop-workstations', 'filament.admin.resources.procurement.network.desktop-workstations.index', 'App\Filament\Resources\Procurement\Network\DesktopWorkstations\Pages\ListDesktopWorkstations'],
+        ['procurement/network/desktop-workstations/{record}', 'filament.admin.resources.procurement.network.desktop-workstations.view', 'App\Filament\Resources\Procurement\Network\DesktopWorkstations\Pages\ViewDesktopWorkstation'],
         ['procurement/process/control-scopes', 'filament.admin.resources.procurement.process.control-scopes.index', 'App\Filament\Resources\Procurement\Process\ControlScopes\Pages\ListControlScopes'],
         ['procurement/process/incidents', 'filament.admin.resources.procurement.process.incidents.index', 'App\Filament\Resources\Procurement\Process\Incidents\Pages\ListIncidents'],
         ['procurement/process/runs/process-runs', 'filament.admin.resources.procurement.process.runs.process-runs.index', 'App\Filament\Resources\Procurement\Process\Runs\Pages\ListProcessRuns'],
@@ -144,7 +146,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(85)
+        ->toHaveCount(87)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use App\Models\Llm\Prompt;
 use Database\Seeders\PromptSeeder;
 
 test('сидер создаёт по одной активной protected-записи на каждое значение PromptStep', function (): void {
     app(PromptSeeder::class)->run();
 
-    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases()]));
+    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()]));
 
-    foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases()] as $step) {
+    foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()] as $step) {
         $prompt = Prompt::query()->where('step', $step->value)->where('is_active', true)->sole();
 
         expect($prompt->is_protected)->toBeTrue()
@@ -25,7 +26,7 @@ test('сидер идемпотентен — повторный запуск н
     app(PromptSeeder::class)->run();
     app(PromptSeeder::class)->run();
 
-    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases()]));
+    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()]));
 });
 
 test('деактивация исчезнувшего файла — is_active=false, не delete', function (): void {
@@ -117,8 +118,9 @@ test('сидер сохраняет операторскую (не-protected) з
         'extraction:global' => 3,
         'extraction:discovery' => 3,
         'extraction:rows' => 4,
-        'extraction:attached_full' => 1,
-        'extraction:repair' => 1,
+        'extraction:attached_full' => 2,
+        'extraction:tech_spec_summary' => 1,
+        'extraction:repair' => 2,
     ];
 
     foreach ($expectedVersions as $key => $version) {

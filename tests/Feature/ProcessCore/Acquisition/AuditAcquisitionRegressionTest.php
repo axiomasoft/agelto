@@ -611,8 +611,8 @@ test('команда process:diagnose с флагом --proxy-budgets вывод
         $detailProfId = StandaloneBusinessNetwork::profile([$r2], 'eis-detail');
 
         $tables = PackageSchema::tables();
-        DB::table($tables['targets'])->insert(['id' => $targetId, 'tenant_key' => 'system',
-            'target_key' => 'source:'.$targetId, 'canonical_origin' => $origin->value(), 'destination_policy_key' => 'default']);
+        // SourceCatalogSync registers the Proxyma target for every catalog target itself.
+        expect(DB::table($tables['targets'])->where('id', $targetId)->value('target_key'))->toBe('source:'.$targetId);
         $now = (new DateTimeImmutable)->format('Y-m-d H:i:s.uP');
         foreach ([[$r1, 200], [$r2, 403]] as [$rid, $status]) {
             $operation = LedgerFixtures::uuid()->value;

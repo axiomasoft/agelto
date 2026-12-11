@@ -32,6 +32,8 @@ test('два concurrent sync сохраняют один origin authority и ove
             ->and(DB::table('prc_source_targets')->where('platform_id', $platform->id)->orderBy('id')->get()->all())->toEqual($before);
     } finally {
         $targets = DB::table('prc_source_targets')->where('platform_id', $platform->id)->pluck('id');
+        // Catalog sync links each source target to its Proxyma target; drop the links first (FK).
+        DB::table('prc_proxyma_target_links')->whereIn('source_target_id', $targets)->delete();
         DB::table('prc_source_targets')->whereIn('id', $targets)->delete();
         Platform::query()->whereKey($platform->id)->delete();
     }

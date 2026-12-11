@@ -196,7 +196,8 @@ test('expired lease reopens с bounded backoff, delayed old completion не за
     foreach (['route_health', 'route_target_health', 'target_health'] as $scope) {
         expect($this->table($scope)->value('state'))->toBe('open')->and($this->table($scope)->value('open_until'))->toStartWith('2030-06-01 10:10:36');
     }
-    $this->moveSqlClock('2030-06-01T10:10:37Z');
+    // Past both the backoff and the old admitted demand's queue ticket (ticketTtlMs = 60 s), which holds capacity.
+    $this->moveSqlClock('2030-06-01T10:11:01Z');
     $this->reconciler->run($this->tenant);
     [$newIntent, $newClaim] = $this->healthProbe(20);
     expect($newClaim->token->value)->not->toBe($oldClaim->token->value);

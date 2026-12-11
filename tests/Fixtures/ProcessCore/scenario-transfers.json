@@ -6177,7 +6177,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
-                    "name": "объявленный package probe восстанавливает due target"
+                    "name": "объявленный package probe проверяет доступность цели"
                 }
             ],
             "reason": "Removed CsvSourceMethod is replaced by the typed EIS source and common transport. Strict logical CSV records, full-content digests, explicit route membership, current default profiles, TLS trust, bounded resource limits, physical request identities and duration receipts remain checked. Database registry routing/country guesses and isAvailable are replaced by registered config-only capabilities. Parsing is not blindly retried inline: a later explicit validation can recover; transient 503 physical retry retains the same egress and permit accounting.",

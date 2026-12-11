@@ -142,6 +142,11 @@ final class PlatformSourceRules
                 'App\\Contracts\\Procurement\\Platform\\PlatformUiExtension',
                 'App\\Contracts\\Procurement\\Platform\\ResolvesExternalCardUrl',
                 'App\\Models\\Procurement\\Procurement',
+                // Profile search URL is a read-only UI role: it reads the crawler profile and resolves
+                // OKPD2 external ids exactly like EisCrawlerPlatformForm, with no fetch or write path.
+                'App\\Contracts\\Procurement\\Platform\\ResolvesProfileSearchUrl',
+                'App\\Models\\Procurement\\Crawler\\Crawler',
+                'App\\Repositories\\Procurement\\Platform\\Okpd2NodeReadRepository',
             ],
             'tests/Support/Platforms/Contract/ContractRegistry.php' => [
                 'Tests\\Support\\Platforms\\Eis\\EisContractManifest',

@@ -129,7 +129,8 @@ test('missing required detail и schema failure не расходуют item bud
     $repository = FinalizeFixtures::authority([StageCode::Detail])['detail'];
     $responses = $platform === 'eis' ? [
         new TransportSucceeded(ContractRuntime::response(FixtureCorpus::read(EisContractManifest::CARD.'contract-common.html'), 'text/html')),
-        new TransportSucceeded(ContractRuntime::response('', 'text/html')),
+        // A 0-byte tab is a Varnish cold-cache deferral; an empty page still misses the required part.
+        new TransportSucceeded(ContractRuntime::response('<html><body></body></html>', 'text/html')),
     ] : [new TransportSucceeded(ContractRuntime::response('{"notice":{}}', 'application/json'))];
     $outbound = new RecordingOutbound($responses);
     contractBridgeHandler(StageCode::Detail, function (ExecutionContext $context) use ($platform, $outbound): StageOutcome {

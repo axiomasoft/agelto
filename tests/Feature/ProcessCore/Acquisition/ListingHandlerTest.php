@@ -75,7 +75,8 @@ test('real CSV parser reads 1200 records from row one and does not treat 5000 as
 test('actual handler maps invalid CSV to blocked without cursor summary or successor writes', function (): void {
     F::bind();
     $run = F::run();
-    $outbound = new RecordingOutbound([new TransportSucceeded(listingFixtureResponse(''))]);
+    // A 0-byte body is a Varnish cold-cache deferral now; a malformed non-empty CSV stays a schema defect.
+    $outbound = new RecordingOutbound([new TransportSucceeded(listingFixtureResponse("malformed;header\n"))]);
     $planner = new EisListingPartitioner;
     $handler = new ListingHandler(app(ListingStoreRepository::class), new EisListingSource(new EisPolicy(new Repository(config()->all())), $outbound, LedgerFixtures::uuid()),
         $planner, $planner, new FetchOutcomeBridge);
