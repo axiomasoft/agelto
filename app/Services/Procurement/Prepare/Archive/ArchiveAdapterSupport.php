@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -156,7 +157,7 @@ final class ArchiveAdapterSupport
             );
             $bytes = $result->bytes;
             if ($bytes !== $entry->declaredSize) {
-                throw new ArchiveValidationException('фактический размер записи не совпал с metadata');
+                throw new ArchiveValidationException('фактический размер записи не совпал с metadata', ArchiveViolation::CorruptMetadata);
             }
         } catch (BoundedStreamException $exception) {
             fclose($output);

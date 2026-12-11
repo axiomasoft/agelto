@@ -28,6 +28,7 @@ use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -708,7 +709,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if ($bundle instanceof DocKitFailure) {
                 ProcessLog::deliveryWarning('reference_bundle_skipped', [
                     'analysis_run_id' => $input->analysisRunId->value,
-                    'reason' => $bundle->value,
+                    'reason' => FailureNode::code($bundle),
+                    'recovery' => $bundle->recovery()->value,
                 ]);
 
                 return null;

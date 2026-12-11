@@ -10,6 +10,7 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument as GsfxDocumentDto;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
@@ -83,7 +84,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 $budget = ArchiveBudget::fromConfig();
                 [$depth, $ancestorEntries, $ancestorBytes] = ArchiveWorkspaceHelper::lineageUsage($version);
                 if ($depth >= $budget->maxDepth) {
-                    throw new ArchiveValidationException('превышена допустимая глубина вложенности архивов');
+                    throw new ArchiveValidationException('превышена допустимая глубина вложенности архивов', ArchiveViolation::NestingTooDeep);
                 }
                 if ($depth > 0) {
                     $budget = new ArchiveBudget(
@@ -117,7 +118,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
 
                 return PreparationResult::Unprocessable;
             } catch (ArchiveValidationException $exception) {
-                PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, UnprocessableReason::ZipBomb, $exception->getMessage());
+                PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, $exception->violation->unprocessableReason(), $exception->getMessage());
 
                 return PreparationResult::Unprocessable;
             }

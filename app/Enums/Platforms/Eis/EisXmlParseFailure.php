@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Enums\Platforms\Eis;
 
+use App\Contracts\Procurement\Errors\ClassifiedFailure;
+use App\Enums\Procurement\Errors\FailureNode;
+use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Enums\Procurement\Platform\AssessmentReason;
 
 /**
@@ -12,7 +15,7 @@ use App\Enums\Procurement\Platform\AssessmentReason;
  * Разделяет сбой источника (обрезанный или не-XML ответ), чужой документ и реальное
  * изменение схемы: только последнее должно считаться нарушением контракта адаптера.
  */
-enum EisXmlParseFailure: string
+enum EisXmlParseFailure: string implements ClassifiedFailure
 {
     /** Тело пустое или не начинается с разметки (HTML-заглушка без тегов, текст ошибки). */
     case NotXml = 'not_xml';
@@ -25,6 +28,20 @@ enum EisXmlParseFailure: string
 
     /** Корректный документ другой закупки (редирект или ошибка кэша источника). */
     case IdentityMismatch = 'identity_mismatch';
+
+    public function node(): FailureNode
+    {
+        return FailureNode::Crawl;
+    }
+
+    public function recovery(): FailureRecovery
+    {
+        return match ($this) {
+            self::NotXml, self::Malformed => FailureRecovery::Retry,
+            self::UnexpectedSchema => FailureRecovery::Escalate,
+            self::IdentityMismatch => FailureRecovery::Permanent,
+        };
+    }
 
     public function assessmentReason(): AssessmentReason
     {

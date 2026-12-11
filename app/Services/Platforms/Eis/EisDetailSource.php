@@ -36,6 +36,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -625,7 +626,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 'reg_number' => $request->identity->value->value,
                 'part' => $part,
                 'http_status' => $response->status,
-                'reason' => $parsed->value ?? 'http_status',
+                'reason' => $parsed !== null ? FailureNode::code($parsed) : 'crawl.http_status',
                 'html_fallback' => $this->policy->detailSourceMode !== 'xml',
             ]);
             $outcome = new FetchItemRejected(

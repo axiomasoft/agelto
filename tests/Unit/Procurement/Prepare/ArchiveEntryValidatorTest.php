@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Enums\Procurement\Document\ArchiveViolation;
+use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryValidator;
 use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
@@ -332,3 +334,24 @@ test('CP866 сср.xls, Win-1251 «Смета» — [ред. 2].xlsx, ZIP UTF-8 
         @unlink($infoZipPath);
     }
 });
+
+test('сообщает типизированную причину отказа, а не только текст', /** @param list<ArchiveEntry> $entries */ function (array $entries, ArchiveViolation $violation, UnprocessableReason $reason): void {
+    $caught = null;
+    try {
+        app(ArchiveEntryValidator::class)->validate($entries, archiveBudget());
+    } catch (ArchiveValidationException $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(ArchiveValidationException::class)
+        ->and($caught?->violation)->toBe($violation)
+        ->and($caught?->violation->unprocessableReason())->toBe($reason);
+})->with([
+    'path traversal' => [[archiveEntry('../etc/passwd')], ArchiveViolation::UnsafePath, UnprocessableReason::UnreadableFormat],
+    'case-fold collision' => [[archiveEntry('A.txt'), archiveEntry('a.txt')], ArchiveViolation::UnsafePath, UnprocessableReason::UnreadableFormat],
+    'symlink' => [[archiveEntry('link', type: 'symlink')], ArchiveViolation::SpecialEntry, UnprocessableReason::UnreadableFormat],
+    'negative size' => [[archiveEntry('a.txt', size: -1)], ArchiveViolation::CorruptMetadata, UnprocessableReason::UnreadableFormat],
+    'zero packed size' => [[archiveEntry('a.txt', size: 5, compressed: 0)], ArchiveViolation::CorruptMetadata, UnprocessableReason::UnreadableFormat],
+    'too many entries' => [[archiveEntry('a'), archiveEntry('b'), archiveEntry('c')], ArchiveViolation::ResourceLimit, UnprocessableReason::ZipBomb],
+    'compression ratio' => [[archiveEntry('a.txt', size: 10, compressed: 1)], ArchiveViolation::ResourceLimit, UnprocessableReason::ZipBomb],
+]);
