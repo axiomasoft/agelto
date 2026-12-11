@@ -35,7 +35,7 @@ final readonly class TestIdentity
     {
         return new self(
             self::validated(self::variable('TEST_TOKEN'), 'TEST_TOKEN'),
-            self::validated(self::variable('PROCESS_CORE_PROCESS') ?: null, 'PROCESS_CORE_PROCESS'),
+            self::validated(self::variable('PROCESS_CORE_PROCESS') ?: self::mutationProcess(), 'PROCESS_CORE_PROCESS'),
         );
     }
 
@@ -72,6 +72,19 @@ final readonly class TestIdentity
     public function filesystemProcess(): string
     {
         return $this->runtimeProcess ?? $this->token ?? 'serial';
+    }
+
+    /**
+     * pest --mutate re-runs the suite once per mutant in child processes that inherit the runner's
+     * environment. Sharing the runner's root, the first child's teardown deleted it and the runner's
+     * own teardown then failed, so each child takes a runtime root of its own (same database: the
+     * children run one at a time after the runner's tests).
+     */
+    private static function mutationProcess(): ?string
+    {
+        $mutated = self::variable('PEST_MUTATION_TESTING');
+
+        return $mutated === null || $mutated === '' ? null : 'runtime-mutation-'.getmypid();
     }
 
     private static function variable(string $name): ?string
