@@ -254,7 +254,7 @@
         {
             "provenance": "versioned AgentHub wire contract",
             "runtime": "resources/ai/schemas/agenthub_catalog.v1.schema.json",
-            "sha256": "bf874e82f7d88c44cfb37c8f780cf6dd47554558b3869aa345931a27dd394e0f",
+            "sha256": "f9230e34ba508b1fe5a68b31d3672a76f0d4a4af2a030210db2390639e2f6932",
             "source": "resources/ai/schemas/agenthub_catalog.v1.schema.json"
         },
         {

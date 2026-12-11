@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -21,14 +23,67 @@ pub struct ValidationIssue {
     pub code: String,
     pub path: String,
     pub message: String,
+    #[serde(skip)]
+    pub source_ref: Option<String>,
+    #[serde(skip)]
+    pub expected: Option<String>,
+    #[serde(skip)]
+    pub actual: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ValidationDiagnostic {
+    pub rule: String,
+    pub json_pointer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+    pub message: String,
 }
 
 pub fn validate_file(path: &Path) -> Result<ValidationReport> {
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read JSON {}", path.display()))?;
-    let val: Value = serde_json::from_str(&raw)
-        .with_context(|| format!("invalid JSON in {}", path.display()))?;
+    validate_str(&raw).with_context(|| format!("invalid JSON in {}", path.display()))
+}
+
+pub fn validate_stdin() -> Result<ValidationReport> {
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .context("failed to read JSON from stdin")?;
+    validate_str(&raw).context("invalid JSON on stdin")
+}
+
+pub fn validate_str(raw: &str) -> Result<ValidationReport> {
+    let val: Value = serde_json::from_str(raw)?;
     Ok(validate_value(&val))
+}
+
+pub fn to_diagnostics(
+    report: &ValidationReport,
+    include_warnings: bool,
+) -> Vec<ValidationDiagnostic> {
+    let mut out: Vec<ValidationDiagnostic> =
+        report.errors.iter().map(issue_to_diagnostic).collect();
+    if include_warnings {
+        out.extend(report.warnings.iter().map(issue_to_diagnostic));
+    }
+    out
+}
+
+fn issue_to_diagnostic(issue: &ValidationIssue) -> ValidationDiagnostic {
+    ValidationDiagnostic {
+        rule: issue.code.clone(),
+        json_pointer: issue.path.clone(),
+        source_ref: issue.source_ref.clone(),
+        expected: issue.expected.clone(),
+        actual: issue.actual.clone(),
+        message: issue.message.clone(),
+    }
 }
 
 pub fn validate_value(root: &Value) -> ValidationReport {
@@ -56,6 +111,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
             code: "missing_estimates_array".into(),
             path: "/".into(),
             message: "Expected top-level 'estimates' (canonical), 'e' (compact), or 'payload.estimates' array".into(),
+            source_ref: None,
+            expected: None,
+            actual: None,
         });
         return ValidationReport {
             ok: false,
@@ -68,6 +126,8 @@ pub fn validate_value(root: &Value) -> ValidationReport {
     };
 
     let is_compact = detected_format == "compact_v3";
+    let abs_tolerance = Decimal::new(5, 2); // 0.05
+    let rel_tolerance = Decimal::new(5, 3); // 0.005
     let mut total_rows = 0usize;
 
     for (est_idx, est) in estimates.iter().enumerate() {
@@ -78,6 +138,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                 code: "missing_rows".into(),
                 path: est_path,
                 message: format!("Estimate missing '{rows_key}' array"),
+                source_ref: None,
+                expected: None,
+                actual: None,
             });
             continue;
         };
@@ -88,6 +151,11 @@ pub fn validate_value(root: &Value) -> ValidationReport {
         for (r_i, row) in rows.iter().enumerate() {
             total_rows += 1;
             let row_path = format!("{est_path}/{rows_key}/{r_i}");
+            let source_ref = row
+                .get(if is_compact { "sr" } else { "source_ref" })
+                .and_then(Value::as_str)
+                .map(str::to_string);
+
             let idx_val = row
                 .get(if is_compact { "i" } else { "row_index" })
                 .and_then(Value::as_i64);
@@ -98,6 +166,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                             code: "duplicate_row_index".into(),
                             path: row_path.clone(),
                             message: format!("Duplicate row_index {idx}"),
+                            source_ref: source_ref.clone(),
+                            expected: None,
+                            actual: Some(idx.to_string()),
                         });
                     }
                     if let Some(prev) = prev_idx
@@ -107,6 +178,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                             code: "non_monotonic_row_index".into(),
                             path: row_path.clone(),
                             message: format!("row_index {idx} is not strictly greater than {prev}"),
+                            source_ref: source_ref.clone(),
+                            expected: None,
+                            actual: Some(idx.to_string()),
                         });
                     }
                     prev_idx = Some(idx);
@@ -116,6 +190,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                         code: "missing_row_index".into(),
                         path: row_path.clone(),
                         message: "Missing integer row_index".into(),
+                        source_ref: source_ref.clone(),
+                        expected: None,
+                        actual: None,
                     });
                 }
             }
@@ -128,6 +205,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                     code: "missing_name".into(),
                     path: row_path.clone(),
                     message: "Row name must be a non-empty string".into(),
+                    source_ref: source_ref.clone(),
+                    expected: None,
+                    actual: None,
                 });
             }
 
@@ -159,16 +239,23 @@ pub fn validate_value(root: &Value) -> ValidationReport {
 
             if let (Some(q), Some(u), Some(t)) = (qty, unit_price, total_price)
                 && !has_modifiers
+                && let Some(computed) = q.checked_mul(u)
             {
-                let computed = q * u;
                 let delta = (computed - t).abs();
-                if delta > 0.05 && delta > (t.abs() * 0.005) {
+                let rel_limit = t.abs().checked_mul(rel_tolerance).unwrap_or(Decimal::MAX);
+                if delta > abs_tolerance && delta > rel_limit {
+                    let computed_rounded = computed.round_dp(2);
+                    let t_rounded = t.round_dp(2);
+                    let delta_rounded = delta.round_dp(2);
                     warnings.push(ValidationIssue {
                         code: "row_arithmetic_mismatch".into(),
-                        path: row_path,
+                        path: format!("{row_path}/{ct_key}"),
                         message: format!(
-                            "qty({q}) * unit_price({u}) = {computed:.2}, printed total = {t:.2} (delta {delta:.2})"
+                            "qty({q}) * unit_price({u}) = {computed_rounded}, printed total = {t_rounded} (delta {delta_rounded})"
                         ),
+                        source_ref,
+                        expected: Some(computed_rounded.to_string()),
+                        actual: Some(t_rounded.to_string()),
                     });
                 }
             }
@@ -194,13 +281,18 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                     let val_key = if is_compact { "v" } else { "value" };
                     if let Some(gt_val) = parse_decimal_opt(t_node.get(val_key)) {
                         let delta = (decl - gt_val).abs();
-                        if delta > 0.05 {
+                        if delta > abs_tolerance {
+                            let decl_r = decl.round_dp(2);
+                            let gt_r = gt_val.round_dp(2);
                             warnings.push(ValidationIssue {
                                 code: "grand_total_mismatch".into(),
-                                path: est_path.clone(),
+                                path: format!("{est_path}/{total_amount_key}"),
                                 message: format!(
-                                    "estimate total_amount ({decl:.2}) != totals[grand_total] ({gt_val:.2})"
+                                    "estimate total_amount ({decl_r}) != totals[grand_total] ({gt_r})"
                                 ),
+                                source_ref: None,
+                                expected: Some(gt_r.to_string()),
+                                actual: Some(decl_r.to_string()),
                             });
                         }
                     }
@@ -223,7 +315,7 @@ fn check_decimal(
     val: Option<&Value>,
     path: &str,
     errors: &mut Vec<ValidationIssue>,
-) -> Option<f64> {
+) -> Option<Decimal> {
     let v = val?;
     if v.is_null() {
         return None;
@@ -233,6 +325,9 @@ fn check_decimal(
             code: "decimal_not_string".into(),
             path: path.to_string(),
             message: "Numeric fields must be encoded as decimal strings (e.g. '1234.56')".into(),
+            source_ref: None,
+            expected: None,
+            actual: None,
         });
         return None;
     };
@@ -243,24 +338,30 @@ fn check_decimal(
             message: format!(
                 "Invalid decimal string '{s}': use dot separator, no spaces or suffixes"
             ),
+            source_ref: None,
+            expected: None,
+            actual: Some(s.to_string()),
         });
         return None;
     }
-    match s.parse::<f64>() {
-        Ok(num) if num.is_finite() => Some(num),
-        _ => {
+    match s.parse::<Decimal>() {
+        Ok(num) => Some(num),
+        Err(_) => {
             errors.push(ValidationIssue {
                 code: "invalid_decimal_parse".into(),
                 path: path.to_string(),
                 message: format!("Cannot parse decimal '{s}'"),
+                source_ref: None,
+                expected: None,
+                actual: Some(s.to_string()),
             });
             None
         }
     }
 }
 
-fn parse_decimal_opt(val: Option<&Value>) -> Option<f64> {
-    val?.as_str()?.parse::<f64>().ok().filter(|n| n.is_finite())
+fn parse_decimal_opt(val: Option<&Value>) -> Option<Decimal> {
+    val?.as_str()?.parse::<Decimal>().ok()
 }
 
 #[cfg(test)]
@@ -288,6 +389,12 @@ mod tests {
         assert_eq!(report.total_rows, 2);
         assert_eq!(report.warnings.len(), 1);
         assert_eq!(report.warnings[0].code, "row_arithmetic_mismatch");
+
+        let diags = to_diagnostics(&report, true);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].rule, "row_arithmetic_mismatch");
+        assert_eq!(diags[0].expected.as_deref(), Some("300.00"));
+        assert_eq!(diags[0].actual.as_deref(), Some("250.00"));
     }
 
     #[test]

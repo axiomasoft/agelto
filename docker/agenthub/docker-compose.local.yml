@@ -1,0 +1,58 @@
+# Локальный Docker Compose профиль AgentHub для разработки с Agelto.
+# Запуск из корня agelto:
+#   docker compose -f docker/agenthub/docker-compose.local.yml up -d --build
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17}
+    restart: "no"
+    environment:
+      POSTGRES_DB: agenthub
+      POSTGRES_USER: agenthub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agenthub-dev-postgres}
+    volumes:
+      - agenthub_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agenthub -d agenthub"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  agenthub-server:
+    build:
+      context: ../..
+      dockerfile: docker/agenthub/Dockerfile
+      args:
+        AGENTHUB_IMAGE: ${AGENTHUB_IMAGE:-agenthub:runtime-document-analysis}
+    restart: "no"
+    stop_signal: SIGTERM
+    stop_grace_period: 45s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - apparmor:unconfined
+      - seccomp:unconfined
+      - systempaths=unconfined
+    cap_add:
+      - SYS_ADMIN
+    ports:
+      - "127.0.0.1:${AGENTHUB_PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: ${AGENTHUB_DATABASE_URL:-postgres://agenthub:${POSTGRES_PASSWORD:-agenthub-dev-postgres}@postgres:5432/agenthub}
+      AGENTHUB_ADMIN_TOKEN: ${AGENTHUB_ADMIN_TOKEN:-agenthub-dev-admin-token}
+      AGENTHUB_CLIENT_KEY_PEPPER: ${AGENTHUB_CLIENT_KEY_PEPPER:-agenthub-dev-pepper}
+      AGENTHUB_DEFAULT_CLIENT_SECRET: ${AGENTHUB_DEFAULT_CLIENT_SECRET:-agenthub-dev-client-secret}
+      AGENTHUB_SERVER_BIND_ADDR: "0.0.0.0:8080"
+      AGENTHUB_ADMIN_ALLOW_LOOPBACK: "true"
+      AGENTHUB_SANDBOX_CGROUP_MODE: "fallback_pgroup"
+      AGENTHUB_DOCLING_OCR_BASE_URL: "http://docling-ocr:8091"
+      AGENTHUB_DOCLING_OCR_ENABLED: ${AGENTHUB_DOCLING_OCR_ENABLED:-false}
+      RUST_LOG: ${RUST_LOG:-info,agenthub=info,embacle::http_api=warn,embacle::vendor_log=error}
+    volumes:
+      - agenthub_data:/var/lib/agenthub
+      - ${CLI_BUNDLES_DIR:-/opt/cli-bundles}:/opt/cli-bundles:ro
+
+volumes:
+  agenthub_pg_data:
+  agenthub_data:

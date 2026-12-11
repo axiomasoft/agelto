@@ -26,3 +26,39 @@ test('хеш запроса AgentHub совпадает с Rust для разд�
     // AgentHub's two SHA-256 digests over canonical serde_json::Value serialization.
     expect($codec->requestHash($wire, $attachments))->toBe('d7c18e00a11bfe30612d2b41b55a5cda6ab5009636599ec2875a0835a423f0ce');
 });
+
+test('AgentHubWireCodec шлёт v1.1-поля только при api_version >= 1.1', function (): void {
+    $codec = new AgentHubWireCodec;
+    $baseOptions = [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT,
+        'failover_policy' => 'none',
+        'agenthub_capability_packs' => ['document-analysis', 'agelto-estimates-kit'],
+        'agenthub_validator_config' => ['schema_version' => 1, 'mode' => 'strict'],
+    ];
+
+    $planV10 = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB),
+        new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
+            ...$baseOptions,
+            'agenthub_api_version' => '1.0',
+        ], ['effort' => 'low']),
+        FinancialFixtures::pricing(),
+        'fixture',
+    );
+    $bodyV10 = json_decode($codec->compile($planV10, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body, true);
+    expect($bodyV10)->not->toHaveKey('capability_packs')
+        ->and($bodyV10)->not->toHaveKey('validator_config');
+
+    $planV11 = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB),
+        new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
+            ...$baseOptions,
+            'agenthub_api_version' => '1.1',
+        ], ['effort' => 'low']),
+        FinancialFixtures::pricing(),
+        'fixture',
+    );
+    $bodyV11 = json_decode($codec->compile($planV11, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body, true);
+    expect($bodyV11['capability_packs'])->toBe(['document-analysis', 'agelto-estimates-kit'])
+        ->and($bodyV11['validator_config'])->toBe(['schema_version' => 1, 'mode' => 'strict']);
+});

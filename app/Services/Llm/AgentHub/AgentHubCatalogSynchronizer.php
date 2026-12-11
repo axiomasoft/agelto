@@ -36,7 +36,15 @@ final readonly class AgentHubCatalogSynchronizer
         if (! $validated->valid()) {
             throw new \RuntimeException('AgentHub вернул каталог с нарушением схемы.');
         }
-        /** @var array{revision: int|float, observed_at: string, targets: list<CatalogTarget>} $catalog */
+        /** @var array{
+         *   api_version?: string,
+         *   revision: int|float,
+         *   observed_at: string,
+         *   targets: list<CatalogTarget>,
+         *   capability_packs?: list<array{id: string, version: string, enabled: bool}>,
+         *   validators?: list<string>,
+         *   server_features?: list<string>
+         * } $catalog */
         $catalog = CanonicalJson::decodeAssocObject($response->body());
         $revision = $catalog['revision'];
         if (! is_int($revision)) {
@@ -67,7 +75,14 @@ final readonly class AgentHubCatalogSynchronizer
             $acceptedTargets[] = $target;
         }
 
-        $this->targets->sync($connectionId, $revision, $startedAt, $acceptedTargets);
+        $catalogMeta = [
+            'api_version' => is_string($catalog['api_version'] ?? null) ? $catalog['api_version'] : '1.0',
+            'capability_packs' => is_array($catalog['capability_packs'] ?? null) ? $catalog['capability_packs'] : [],
+            'validators' => is_array($catalog['validators'] ?? null) ? $catalog['validators'] : [],
+            'server_features' => is_array($catalog['server_features'] ?? null) ? $catalog['server_features'] : [],
+        ];
+
+        $this->targets->sync($connectionId, $revision, $startedAt, $acceptedTargets, $catalogMeta);
 
         return count($acceptedTargets);
     }

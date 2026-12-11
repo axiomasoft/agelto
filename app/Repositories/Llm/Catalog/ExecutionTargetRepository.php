@@ -102,10 +102,13 @@ final class ExecutionTargetRepository
         return $rows === [] ? 0 : DB::table('llm_execution_targets')->insertOrIgnore($rows);
     }
 
-    /** @param list<CatalogTarget> $targets */
-    public function sync(string $connection, int $revision, string $observedAt, array $targets): void
+    /**
+     * @param  list<CatalogTarget>  $targets
+     * @param  array{api_version?: string, capability_packs?: list<array<string, mixed>>, validators?: list<string>, server_features?: list<string>}  $catalogMeta
+     */
+    public function sync(string $connection, int $revision, string $observedAt, array $targets, array $catalogMeta = []): void
     {
-        DB::transaction(function () use ($connection, $revision, $observedAt, $targets): void {
+        DB::transaction(function () use ($connection, $revision, $observedAt, $targets, $catalogMeta): void {
             $provider = Provider::query()->where('code', 'agenthub')->where('is_active', true)->lockForUpdate()->sole();
             $options = $provider->connection_config ?? collect();
             $watermarks = $options->get('agenthub_catalog', []);
@@ -268,7 +271,14 @@ final class ExecutionTargetRepository
                 DB::table('llm_account_quota_snapshots')->upsert($batch, ['account_id', 'quota_group'], $quotaUpdate);
             }
 
-            $watermarks[$connection] = ['revision' => $revision, 'observed_at' => $observedAt];
+            $watermarks[$connection] = [
+                'revision' => $revision,
+                'observed_at' => $observedAt,
+                'api_version' => $catalogMeta['api_version'] ?? '1.0',
+                'capability_packs' => $catalogMeta['capability_packs'] ?? [],
+                'validators' => $catalogMeta['validators'] ?? [],
+                'server_features' => $catalogMeta['server_features'] ?? [],
+            ];
             $provider->connection_config = $options->put('agenthub_catalog', $watermarks);
             $provider->save();
         });

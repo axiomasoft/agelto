@@ -259,7 +259,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [agelto-supervisor, desktop-worker, doc-kit]
+        crate: [agelto-supervisor, desktop-worker, estimates-kit]
     defaults:
       run:
         working-directory: tools/${{ matrix.crate }}

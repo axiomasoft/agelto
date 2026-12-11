@@ -67,6 +67,23 @@ final class AgentHubWireCodec implements ProviderWireCodec
             ? trim($context->options['agenthub_preset'])
             : null;
         $passThrough = ($context->options['agenthub_pass_through'] ?? false) === true;
+        $apiVersion = $context->options['agenthub_api_version'] ?? null;
+        $supportsV11 = is_string($apiVersion) && version_compare($apiVersion, '1.1', '>=');
+        $v11Fields = [];
+        if ($supportsV11) {
+            if (is_array($context->options['agenthub_capability_packs'] ?? null)) {
+                $v11Fields['capability_packs'] = $context->options['agenthub_capability_packs'];
+            }
+            if (is_array($context->options['agenthub_extra_skills'] ?? null)) {
+                $v11Fields['extra_skills'] = $context->options['agenthub_extra_skills'];
+            }
+            if (is_array($context->options['agenthub_validator_config'] ?? null)) {
+                $v11Fields['validator_config'] = $context->options['agenthub_validator_config'];
+            }
+            if (is_string($context->options['agenthub_repair_prompt_template'] ?? null) && $context->options['agenthub_repair_prompt_template'] !== '') {
+                $v11Fields['repair_prompt_template'] = $context->options['agenthub_repair_prompt_template'];
+            }
+        }
 
         $payload = [
             'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
@@ -80,6 +97,7 @@ final class AgentHubWireCodec implements ProviderWireCodec
             'execution_mode' => 'async', 'max_repair_turns' => 0, 'allow_paid_fallback' => false,
             ...($preset !== null ? ['preset' => $preset] : []),
             ...($passThrough ? ['pass_through' => true] : []),
+            ...$v11Fields,
             ...(($context->options['billing_mode'] ?? null) === 'metered_api' ? ['max_cost_usd' => bcadd($plan->pricing->upperBound, '0', 6)] : []),
         ];
         $body = CanonicalJson::encode($payload);

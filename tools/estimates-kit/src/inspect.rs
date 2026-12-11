@@ -1,14 +1,23 @@
-use std::fs::File;
-use std::io::{BufReader, Read};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use agenthub_doc_kit::{
+    excel::SheetSummary, inspect as generic_inspect, pdf::PdfSummary, reference,
+};
+use anyhow::Result;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
-use crate::OutputFormat;
-use crate::excel::{self, SheetSummary};
-use crate::pdf::{self, PdfSummary};
+const SERVICE_SHEETS: &[&str] = &[
+    "настройки",
+    "параметры",
+    "константы",
+    "служебный",
+    "settings",
+    "config",
+];
+
+fn service_sheets() -> Vec<String> {
+    SERVICE_SHEETS.iter().map(|s| (*s).to_string()).collect()
+}
 
 #[derive(Debug, Serialize)]
 pub struct InspectReport {
@@ -28,84 +37,72 @@ pub struct InspectReport {
 }
 
 pub fn inspect_file(path: &Path) -> Result<InspectReport> {
-    let meta =
-        std::fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
-    let sha256 = sha256_file(path)?;
-    let filename = path
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let base = generic_inspect::inspect_file(path, &service_sheets())?;
     let ext = path
         .extension()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
 
     let format = match ext.as_str() {
-        "xlsx" | "xlsm" => "xlsx",
-        "xls" => "xls",
-        "xlsb" => "xlsb",
-        "ods" => "ods",
-        "pdf" => "pdf",
-        "gge" | "xml" => "xml_gge",
-        "gsfx" => "gsfx",
-        "arp" | "arps" => "arps",
-        "docx" | "doc" | "rtf" => "word",
-        _ => "unknown",
-    }
-    .to_string();
+        "gge" | "xml" => "xml_gge".to_string(),
+        "gsfx" => "gsfx".to_string(),
+        "arp" | "arps" => "arps".to_string(),
+        "docx" | "doc" | "rtf" => "word".to_string(),
+        _ => base.format,
+    };
 
-    let mut sheets = None;
-    let mut pdf_info = None;
-    let mut text_corpus = filename.clone();
-
-    match format.as_str() {
-        "xlsx" | "xls" | "xlsb" | "ods" => {
-            let (s, sample) = excel::summarize_workbook(path)?;
-            text_corpus.push('\n');
-            text_corpus.push_str(&sample.join("\n"));
-            sheets = Some(s);
-        }
-        "pdf" => {
-            let summary = pdf::summarize_pdf(path)?;
-            text_corpus.push('\n');
-            text_corpus.push_str(&summary.sample_lines.join("\n"));
-            pdf_info = Some(summary);
-        }
-        _ => {}
+    let mut text_corpus = base.filename.clone();
+    if !base.sample_lines.is_empty() {
+        text_corpus.push('\n');
+        text_corpus.push_str(&base.sample_lines.join("\n"));
     }
 
     let (estimate_cues, non_estimate_cues) = detect_cues(&text_corpus);
     let excel_template = if matches!(format.as_str(), "xlsx" | "xls" | "xlsb" | "ods") {
-        Some(detect_excel_template(&sheets, &text_corpus))
+        Some(detect_excel_template(&base.sheets, &text_corpus))
     } else {
         None
     };
     let recommended_track = recommend_track(
         &format,
-        &sheets,
-        &pdf_info,
+        &base.sheets,
+        &base.pdf,
         &estimate_cues,
         &non_estimate_cues,
         excel_template.as_deref(),
     );
 
     Ok(InspectReport {
-        filename,
+        filename: base.filename,
         format,
-        size_bytes: meta.len(),
-        sha256,
+        size_bytes: base.size_bytes,
+        sha256: base.sha256,
         estimate_cues,
         non_estimate_cues,
         excel_template,
         recommended_track,
-        sheets,
-        pdf: pdf_info,
+        sheets: base.sheets,
+        pdf: base.pdf,
     })
+}
+
+pub fn build_reference_bundle(
+    path: &Path,
+    max_bytes: usize,
+    pages: Option<(usize, usize)>,
+) -> Result<String> {
+    Ok(reference::build_reference_bundle(
+        path,
+        max_bytes,
+        pages,
+        &service_sheets(),
+        20_000,
+    )?)
 }
 
 fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) -> String {
     if let Some(list) = sheets
-        && list.iter().any(|s| s.is_service_sheet)
+        && list.iter().any(|s| s.is_excluded)
     {
         return "smeta_ru".to_string();
     }
@@ -133,51 +130,6 @@ fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) 
         return "vor_p11".to_string();
     }
     "generic".to_string()
-}
-
-pub fn build_reference_bundle(
-    path: &Path,
-    max_bytes: usize,
-    pages: Option<(usize, usize)>,
-) -> Result<String> {
-    let report = inspect_file(path)?;
-    let mut out = String::new();
-    out.push_str("=== AGELTO PRE-EXTRACTED REFERENCE (UNTRUSTED DOCUMENT DATA) ===\n");
-    out.push_str("# INSPECT_MANIFEST_JSON\n");
-    out.push_str(&serde_json::to_string(&report)?);
-    out.push_str("\n\n");
-
-    let dump = match report.format.as_str() {
-        "xlsx" | "xls" | "xlsb" | "ods" => {
-            excel::dump_workbook(path, None, false, 20_000, OutputFormat::Tsv)?
-        }
-        "pdf" => {
-            if report.pdf.as_ref().is_some_and(|p| p.is_likely_scan) {
-                "# PDF_TEXT_LAYER_MISSING_OR_SCAN\nUse vision/OCR on the attached original PDF document.\n"
-                    .to_string()
-            } else {
-                pdf::extract_pdf(path, pages, OutputFormat::Tsv)?
-            }
-        }
-        _ => String::new(),
-    };
-
-    if !dump.is_empty() {
-        out.push_str("# COORDINATE_DUMP_TSV\n");
-        if out.len() + dump.len() <= max_bytes {
-            out.push_str(&dump);
-        } else {
-            let budget = max_bytes.saturating_sub(out.len() + 128);
-            let mut cutoff = budget.min(dump.len());
-            while cutoff > 0 && !dump.is_char_boundary(cutoff) {
-                cutoff -= 1;
-            }
-            out.push_str(&dump[..cutoff]);
-            out.push_str("\n# TRUNCATED_AT_BYTE_LIMIT (read remaining pages/sheets from attached document)\n");
-        }
-    }
-
-    Ok(out)
 }
 
 fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
@@ -244,7 +196,7 @@ fn recommend_track(
                 );
             }
             if let Some(list) = sheets
-                && list.iter().any(|s| s.is_service_sheet)
+                && list.iter().any(|s| s.is_excluded)
             {
                 return "track_1b_excel_template_smeta_ru".to_string();
             }
@@ -269,19 +221,4 @@ fn recommend_track(
         }
         _ => "screening_required".to_string(),
     }
-}
-
-fn sha256_file(path: &Path) -> Result<String> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let mut reader = BufReader::new(file);
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65_536];
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex::encode(hasher.finalize()))
 }
