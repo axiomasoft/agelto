@@ -46,7 +46,11 @@ jobs:
           result=$(make core-test-tia) || status=$?
           printf '%s\n' "$result"
           test "$status" -eq 0
-          printf 'path=%s/tia-baseline\n' "$(jq -r .evidence <<< "$result")" >> "$GITHUB_OUTPUT"
+          # The root Makefile's catch-all rule may print `make[1]: Nothing to be done for 'Makefile'.` before the
+          # rig's JSON line, so take the evidence from the JSON object itself rather than from the whole output.
+          evidence=$(jq -rR 'fromjson? | objects | .evidence // empty' <<< "$result" | tail -n 1)
+          test -n "$evidence"
+          printf 'path=%s/tia-baseline\n' "$evidence" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pest-tia-baseline
