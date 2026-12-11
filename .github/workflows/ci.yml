@@ -234,6 +234,12 @@ jobs:
         with:
           workspaces: tools/${{ matrix.crate }}
           save-if: ${{ github.event_name == 'push' }}
+      # Ubuntu 24+ runners forbid unprivileged user namespaces through AppArmor, so the
+      # real-Chromium tests would hang on a sandbox-less Chrome. Lift that host rule instead
+      # of passing --no-sandbox, which would change what the tests prove.
+      - name: Allow the Chromium sandbox on the runner
+        if: matrix.crate == 'desktop-worker'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: rustfmt
         run: cargo fmt --check
       - name: Clippy (all targets, warnings denied)
