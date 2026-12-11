@@ -18,8 +18,8 @@ use super::cdp_pipe::{CdpEvent, CdpPipeClient, CdpPipeConfig, extract_spki_hashe
 use super::chips::ChipsCookieJar;
 use super::{
     BoxFuture, BrowserDriver, DriverCardCaptureOutcome, DriverCardCaptureRequest,
-    DriverDownloadOutcome, DriverDownloadRequest, DriverKind, DriverProfileContext,
-    DriverProfileHealth, DriverStagedDownload, ProxyApplyOutcome,
+    DriverDownloadError, DriverDownloadOutcome, DriverDownloadRequest, DriverKind,
+    DriverProfileContext, DriverProfileHealth, DriverStagedDownload, ProxyApplyOutcome,
 };
 
 pub const DEFAULT_MAX_CONCURRENT_CONTEXTS: usize = 4;
@@ -833,11 +833,7 @@ impl ChromiumCdpDriver {
                     if let Some(code) = status
                         && code >= 400
                     {
-                        bail!(
-                            "inline document request for '{}' failed with HTTP {}",
-                            final_url,
-                            code
-                        );
+                        return Err(DriverDownloadError::HttpStatus(code).into());
                     }
                     let body_res = client
                         .send_with_timeout(
@@ -867,17 +863,16 @@ impl ChromiumCdpDriver {
                     };
 
                     let size_bytes = bytes.len() as u64;
-                    ensure!(
-                        size_bytes > 0,
-                        "inline response body for '{}' is empty",
-                        final_url
-                    );
-                    ensure!(
-                        size_bytes <= req.max_bytes,
-                        "inline response body ({} bytes) exceeds max_bytes ({})",
-                        size_bytes,
-                        req.max_bytes
-                    );
+                    if size_bytes == 0 {
+                        return Err(DriverDownloadError::EmptyBody.into());
+                    }
+                    if size_bytes > req.max_bytes {
+                        return Err(DriverDownloadError::TooLarge {
+                            bytes: size_bytes,
+                            max_bytes: req.max_bytes,
+                        }
+                        .into());
+                    }
 
                     let (staging_path, sha256) =
                         write_private_staging_file(&req.staging_dir, &req.job_id, &bytes)?;
@@ -1591,11 +1586,11 @@ impl ChromiumCdpDriver {
                             .filter(|v| v.is_finite() && *v > 0.0)
                             && (total as u64) > req.max_bytes
                         {
-                            bail!(
-                                "browser download totalBytes ({}) exceeds max_bytes ({})",
-                                total as u64,
-                                req.max_bytes
-                            );
+                            return Err(DriverDownloadError::TooLarge {
+                                bytes: total as u64,
+                                max_bytes: req.max_bytes,
+                            }
+                            .into());
                         }
                         if let Some(received) = event
                             .params
@@ -1604,11 +1599,11 @@ impl ChromiumCdpDriver {
                             .filter(|v| v.is_finite() && *v > 0.0)
                             && (received as u64) > req.max_bytes
                         {
-                            bail!(
-                                "browser download receivedBytes ({}) exceeds max_bytes ({})",
-                                received as u64,
-                                req.max_bytes
-                            );
+                            return Err(DriverDownloadError::TooLarge {
+                                bytes: received as u64,
+                                max_bytes: req.max_bytes,
+                            }
+                            .into());
                         }
 
                         match event.params.get("state").and_then(Value::as_str) {
@@ -2301,16 +2296,20 @@ fn finalize_downloaded_file(
             break;
         }
         total_bytes = total_bytes.saturating_add(n as u64);
-        ensure!(
-            total_bytes <= max_bytes,
-            "downloaded file exceeds max_bytes ({})",
-            max_bytes
-        );
+        if total_bytes > max_bytes {
+            return Err(DriverDownloadError::TooLarge {
+                bytes: total_bytes,
+                max_bytes,
+            }
+            .into());
+        }
         hasher.update(&buf[..n]);
     }
     drop(file);
 
-    ensure!(total_bytes > 0, "downloaded file '{}' is empty", src_path.display());
+    if total_bytes == 0 {
+        return Err(DriverDownloadError::EmptyBody.into());
+    }
 
     let sha256 = hex::encode(hasher.finalize());
     let dest = staging_dir.join(format!(
@@ -2406,6 +2405,33 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn finalize_downloaded_file_reports_typed_size_failures() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let oversized = tmp.path().join("big.bin");
+        fs::write(&oversized, vec![7u8; 2048]).expect("write");
+        let error = finalize_downloaded_file(&oversized, tmp.path(), "job", 1024).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<DriverDownloadError>(),
+            Some(&DriverDownloadError::TooLarge {
+                bytes: 2048,
+                max_bytes: 1024
+            })
+        );
+        assert!(
+            oversized.exists(),
+            "rejected source must stay for inspection"
+        );
+
+        let empty = tmp.path().join("empty.bin");
+        fs::write(&empty, b"").expect("write");
+        let error = finalize_downloaded_file(&empty, tmp.path(), "job", 1024).unwrap_err();
+        assert_eq!(
+            DriverDownloadError::classify(&error),
+            ("varnish_empty".to_string(), true)
+        );
+    }
 
     #[tokio::test]
     async fn apply_proxy_state_enforces_fail_closed_rules() {

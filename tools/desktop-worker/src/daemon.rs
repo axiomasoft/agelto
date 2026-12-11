@@ -2,13 +2,15 @@ use crate::SCHEMA;
 use crate::driver::chromium_cdp::{ChromiumCdpConfig, ChromiumCdpDriver};
 use crate::driver::yandex_mv3::YandexMv3Driver;
 use crate::driver::{
-    BrowserDriver, DriverCardCaptureOutcome, DriverCardCaptureRequest, DriverDownloadOutcome,
-    DriverDownloadRequest, DriverKind, DriverProfileContext, DriverRegistry, ProxyApplyOutcome,
+    BrowserDriver, DriverCardCaptureOutcome, DriverCardCaptureRequest, DriverDownloadError,
+    DriverDownloadOutcome, DriverDownloadRequest, DriverKind, DriverProfileContext, DriverRegistry,
+    ProxyApplyOutcome,
 };
 use crate::ingest::{self, ANUBIS_PREFIX_BYTES, IngestJobRegistration, IngestServer};
 use crate::profiles;
 use crate::proxy::{AuthFailureEvent, ProxyManager, UpstreamProxyConfig};
 use crate::session_broker::{self, BrokerDownloadOutcome, SessionBrokerMode, SessionStore};
+use crate::upload_failure::UploadFailure;
 use crate::{desktop_os, local_control};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
@@ -1935,15 +1937,16 @@ async fn run_tier2_upload_task(
             });
         }
         Err((status_opt, hint)) => {
-            if !matches!(status_opt, Some(401 | 409)) {
+            let failure = UploadFailure::classify(status_opt, &hint);
+            if let Some(code) = failure.error_code() {
                 send_download_fail(
                     Arc::clone(&rt),
                     job_id_bg.clone(),
                     profile_bg.clone(),
                     server_lease_attempt_bg,
-                    "source_unavailable".to_string(),
+                    code.to_string(),
                     Some(hint),
-                    true,
+                    failure.retryable(),
                     false,
                 )
                 .await;
@@ -2047,23 +2050,16 @@ async fn run_staged_upload_task(
             });
         }
         Err((status_opt, hint)) => {
-            let (err_code, retryable) = match status_opt {
-                Some(413) => ("max_bytes_exceeded", false),
-                Some(422) if hint.contains("anubis") || hint.contains("html") => {
-                    ("anubis_blocked", true)
-                }
-                Some(401 | 403 | 404 | 409) => ("lease_expired", false),
-                _ => ("source_unavailable", true),
-            };
-            if !matches!(status_opt, Some(401 | 409)) {
+            let failure = UploadFailure::classify(status_opt, &hint);
+            if let Some(code) = failure.error_code() {
                 send_download_fail(
                     Arc::clone(&rt),
                     job_id_bg.clone(),
                     profile_bg.clone(),
                     server_lease_attempt_bg,
-                    err_code.to_string(),
+                    code.to_string(),
                     Some(hint),
-                    retryable,
+                    failure.retryable(),
                     false,
                 )
                 .await;
@@ -2180,14 +2176,15 @@ async fn run_driver_download(
         }
         Err(err) => {
             let detail = sanitize_error_text(&err.to_string());
+            let (code, retryable) = DriverDownloadError::classify(&err);
             send_download_fail(
                 Arc::clone(&rt),
                 job_id.clone(),
                 profile.clone(),
                 server_lease_attempt,
-                "source_unavailable".to_string(),
+                code,
                 Some(detail),
-                true,
+                retryable,
                 false,
             )
             .await;
