@@ -20,7 +20,7 @@ final readonly class AcquisitionTick
 
     public function tick(): void
     {
-        Crawler::query()->where('is_active', true)->orderBy('id')->eachById(function (Crawler $profile): void {
+        Crawler::query()->with('registry.platform')->where('is_active', true)->orderBy('id')->eachById(function (Crawler $profile): void {
             try {
                 $cron = trim((string) $profile->schedule);
                 if ($cron !== '') {

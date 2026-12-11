@@ -107,6 +107,7 @@ use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
@@ -291,6 +292,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Relation::morphMap(['user' => User::class]);
+        // An N+1 query fails tests and local runs instead of reaching production; production keeps
+        // the lazy load so a missed eager load degrades performance, not availability.
+        Model::preventLazyLoading(! $this->app->isProduction());
 
         if ($this->app->environment('production') && (
             (bool) config('app.debug') !== false

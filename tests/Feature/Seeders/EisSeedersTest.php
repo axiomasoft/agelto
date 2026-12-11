@@ -65,7 +65,7 @@ test('сид заводит два профиля обхода — архивн�
 
     $platform = Platform::query()->where('code', 'eis')->sole();
     $registry = Registry::query()->where('platform_id', $platform->id)->where('code', 'fz44')->sole();
-    $crawlers = Crawler::query()->where('registry_id', $registry->id)->get()->keyBy('name');
+    $crawlers = Crawler::query()->with('registry')->where('registry_id', $registry->id)->get()->keyBy('name');
 
     expect($crawlers)->toHaveCount(3);
 
@@ -120,7 +120,7 @@ test('сид заводит профили с сортировкой выдач�
 
     $platform = Platform::query()->where('code', 'eis')->sole();
     $registry = Registry::query()->where('platform_id', $platform->id)->where('code', 'fz44')->sole();
-    $crawlers = Crawler::query()->where('registry_id', $registry->id)->get()->keyBy('name');
+    $crawlers = Crawler::query()->with('registry')->where('registry_id', $registry->id)->get()->keyBy('name');
 
     $archive = $crawlers['ЕИС 44-ФЗ — архив 2025 (завершённые)'];
     expect($archive->filter->sortField)->toBe(ListingSortField::Published)
