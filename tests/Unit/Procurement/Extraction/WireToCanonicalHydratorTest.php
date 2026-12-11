@@ -6,6 +6,7 @@ namespace Tests\Unit\Procurement\Extraction;
 
 use App\Enums\Llm\ProviderErrorCode;
 use App\Enums\Llm\ProviderErrorKind;
+use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Services\Llm\Providers\AgentHubReceiptPolicy;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
@@ -105,8 +106,8 @@ test('doc kit runner validates compact json when binary built', function (): voi
     $runner = new DocKitRunner;
     if (! $runner->isAvailable()) {
         // In containerized test rigs where `tools/doc-kit/target` is not mounted,
-        // verify graceful null return without skipping the test case.
-        self::assertNull($runner->validateEstimateJson('/nonexistent.json'));
+        // verify the typed `Unavailable` failure without skipping the test case.
+        self::assertSame(DocKitFailure::Unavailable, $runner->validateEstimateJson('/nonexistent.json'));
 
         return;
     }
