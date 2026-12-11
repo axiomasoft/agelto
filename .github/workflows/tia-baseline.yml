@@ -1,7 +1,8 @@
 name: TIA baseline
 
 # The graph only changes when PHP sources or tests change, so a push that touches neither
-# does not re-record it. There is no schedule: dispatch it manually when the 30-day artifact has expired.
+# does not re-record it. No cron: after a quiet month the 30-day artifact expires and Pest
+# simply runs every test until the next recording; refresh it with workflow_dispatch.
 on:
   push:
     branches: [main]

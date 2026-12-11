@@ -29,7 +29,9 @@ env:
 
 jobs:
   # Path-aware routing: decides which expensive jobs a change actually needs. Manual and
-  # release runs enable every area; the release evidence jobs run for release and full manual runs, the routine jobs for pull requests, pushes and routine manual runs.
+  # release runs enable every area; the release evidence jobs run for release and full manual
+  # runs, the routine jobs for pull requests, pushes and routine manual runs. There is no cron:
+  # the owner starts deep runs on demand (paid minutes once the repository is private).
   changes:
     name: Detect changed areas
     runs-on: ubuntu-26.04
@@ -45,6 +47,9 @@ jobs:
       rust: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.rust == 'true' }}
       routine: ${{ steps.full.outputs.routine }}
       release: ${{ steps.full.outputs.release }}
+      # JSON list of added or modified migrations; empty on manual and release runs, which
+      # carry no diff. Squawk in preflight lints only these files.
+      migrations: ${{ steps.filter.outputs.migrations_files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +87,10 @@ jobs:
         if: steps.full.outputs.all != 'true'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
+          list-files: json
           filters: |
+            migrations:
+              - added|modified: 'database/migrations/*.php'
             php:
               - 'app/**'
               - 'bootstrap/**'
@@ -175,6 +183,43 @@ jobs:
           key: ${{ steps.composer-restore.outputs.cache-primary-key }}
       - name: CI contract (actionlint, pinned actions, job wiring)
         run: bash docker/tests/ci-contract.sh
+      # Workflow security audit (template injection, credential persistence, impostor commits,
+      # known-vulnerable actions). The action installs a hash-locked zizmor wheel; the regular
+      # persona keeps false positives out, and any finding fails the gate.
+      - name: zizmor (workflow security)
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          inputs: .github
+          config: .github/zizmor.yml
+          advanced-security: false
+          annotations: true
+      # Squawk flags migration statements that lock or rewrite a live table (index without
+      # CONCURRENTLY, constraint without NOT VALID, type change, ...). db:migration-sql renders
+      # each changed migration in pretend mode; the throwaway PostgreSQL only answers the server
+      # version query of the schema grammar.
+      - name: Squawk (changed PostgreSQL migrations)
+        if: needs.changes.outputs.migrations != '' && needs.changes.outputs.migrations != '[]'
+        env:
+          MIGRATIONS: ${{ needs.changes.outputs.migrations }}
+          SQUAWK_VERSION: 2.75.0
+          SQUAWK_SHA256: 52aca7f94616f2fee276d6815ed96d34f307e74227166a20ff3f7318d56369ca
+          POSTGRES_IMAGE: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          DB_DATABASE: postgres
+          DB_USERNAME: postgres
+          DB_PASSWORD: ''
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/squawk" \
+            "https://github.com/sbdchd/squawk/releases/download/v$SQUAWK_VERSION/squawk-linux-musl-x64"
+          echo "$SQUAWK_SHA256  $RUNNER_TEMP/squawk" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/squawk"
+          docker run -d --rm --name squawk-postgres -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust "$POSTGRES_IMAGE"
+          timeout 60 bash -c 'until docker exec squawk-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done'
+          mapfile -t changed < <(jq -r '.[]' <<< "$MIGRATIONS")
+          SQUAWK="$RUNNER_TEMP/squawk" bash docker/scripts/squawk-migrations.sh "${changed[@]}"
       - name: Rig and tooling unit tests
         run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
       - name: Pint
@@ -250,6 +295,24 @@ jobs:
             node --check "$script"
           done
           shellcheck -S warning packaging/*.sh
+
+  # RustSec advisories (vulnerable, unmaintained, unsound, yanked), licenses and sources for
+  # every Rust tool, by one policy in tools/deny.toml. Seconds per crate, so one job loops over
+  # all lock files and reports each before failing. New advisories on unchanged tools are
+  # caught by the on-demand deep-checks workflow.
+  rust-supply-chain:
+    name: Rust supply chain (cargo-deny)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-cargo-deny
+      - name: cargo deny check (every tools/* crate)
+        run: bash docker/scripts/cargo-deny-tools.sh
 
   quality:
     name: Quality and static analysis
@@ -625,10 +688,12 @@ jobs:
           coverage: none
       - name: Audit locked frontend dependencies
         run: pnpm audit --audit-level=high
+      # Shell variables, not template expansion: expressions are pasted into the script
+      # before it runs, so the shell must read them from the environment.
       - name: Build immutable image pair
         run: |
-          make image:build IMAGE_TAG=${{ env.IMAGE_TAG }}
-          docker build --build-arg SOURCE_SHA=${{ github.sha }} -t agelto/postgres:${{ env.IMAGE_TAG }} docker/postgres
+          make image:build IMAGE_TAG="$IMAGE_TAG"
+          docker build --build-arg SOURCE_SHA="$GITHUB_SHA" -t "agelto/postgres:$IMAGE_TAG" docker/postgres
       # The scans block on HIGH/CRITICAL findings that have a fixed package. Debian marks most
       # base-image findings "affected" with no fix, and those cannot be removed by a rebuild.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -697,7 +762,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [changes, preflight, rust, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
+    needs: [changes, preflight, rust, rust-supply-chain, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -713,7 +778,7 @@ jobs:
               print(f"{name}: {result}")
           required = {"changes"}
           if os.environ["RELEASE"] == "true":
-              required.update({"preflight", "rust", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
+              required.update({"preflight", "rust", "rust-supply-chain", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
           bad = {name for name, result in results.items() if result not in ("success", "skipped")}
           bad.update(name for name in required if results.get(name) != "success")
           if bad:

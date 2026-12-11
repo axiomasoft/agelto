@@ -1,0 +1,52 @@
+# cargo-deny policy shared by every Rust tool under tools/ (each crate has its own Cargo.lock;
+# cargo-deny finds this file by walking up from the crate). CI runs it per crate in the
+# rust-supply-chain job of .github/workflows/ci.yml.
+
+[graph]
+# The tools ship for Linux and Windows hosts; other targets only add noise.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# Every RustSec vulnerability, unmaintained and unsound notice fails; yanked versions too,
+# because a yanked release is usually pulled for a correctness or security bug.
+yanked = "deny"
+unmaintained = "all"
+ignore = [
+    # Bundled SQLite < 3.54 can leak page-cache bytes when it opens a database together with a
+    # crafted -wal file of another page size. desktop-worker only opens its own state database
+    # under the operator's profile directory, never files from a less trusted party. The fix
+    # needs sqlx 0.9 (libsqlite3-sys 0.39), a breaking upgrade of the storage layer tracked as
+    # proposal 30 in QUALITY-PROPOSALS.md; remove this entry with that upgrade.
+    { id = "RUSTSEC-2026-0459", reason = "desktop-worker opens only its own SQLite files; fix needs sqlx 0.9" },
+]
+
+[licenses]
+# Permissive licenses only: the tools are distributed with the commercial product.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# One policy for three lock files: a license allowed for one tool need not appear in each.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# The tools themselves are not published and carry no license field.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

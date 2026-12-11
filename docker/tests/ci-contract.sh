@@ -7,16 +7,17 @@ cd "$root_dir"
 
 ci_workflow=.github/workflows/ci.yml
 tia_workflow=.github/workflows/tia-baseline.yml
+deep_workflow=.github/workflows/deep-checks.yml
 core_setup=.github/actions/setup-core-test/action.yml
 vendor_setup=.github/actions/setup-vendors/action.yml
 
-for required_file in "$ci_workflow" "$tia_workflow" "$core_setup" "$vendor_setup" .github/CODEOWNERS docker/scripts/coverage-gate.py; do
+for required_file in "$ci_workflow" "$tia_workflow" "$deep_workflow" "$core_setup" "$vendor_setup" .github/CODEOWNERS docker/scripts/coverage-gate.py; do
     test -f "$required_file" || { echo "Missing CI carrier: $required_file" >&2; exit 1; }
 done
 
 docker run --rm -v "$root_dir:/workspace:ro" -w /workspace --entrypoint actionlint \
     rhysd/actionlint@sha256:ef8299f97635c4c30e2298f48f30763ab782a4ad2c95b744649439a039421e36 \
-    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml
+    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml .github/workflows/deep-checks.yml
 
 grep -q '^  pull_request:$' "$ci_workflow"
 grep -q '^  push:$' "$ci_workflow"
@@ -26,6 +27,16 @@ grep -q '^concurrency:$' "$ci_workflow"
 grep -q '^  cancel-in-progress: true$' "$ci_workflow"
 if grep -rnE 'pull_request_target|write-all|continue-on-error|verify:[[:space:]]*false|secrets\.[A-Za-z_]+.*cache|cache.*secrets' .github/workflows; then
     echo 'Forbidden workflow configuration' >&2
+    exit 1
+fi
+# Deep runs are started on demand only (paid minutes once the repository is private), and
+# dependency updates are reviewed by hand, so no cron triggers and no update bots.
+if grep -rnE '^[[:space:]]*schedule:' .github/workflows; then
+    echo 'Workflows must not run on a schedule; use workflow_dispatch' >&2
+    exit 1
+fi
+if ls .github/dependabot.y*ml .github/renovate.json* renovate.json* 2>/dev/null | grep -q .; then
+    echo 'Automated dependency-update bots are not used in this repository' >&2
     exit 1
 fi
 
@@ -82,7 +93,7 @@ for name in ('release-samples', 'coverage-shards', 'coverage-merge', 'release-qu
 for name in ('quality', 'tests'):
     assert "needs.changes.outputs.routine == 'true'" in jobs[name], f'{name} runs only on the routine path'
 routing = jobs['changes'].split('      - id: full\n', 1)[1].split('      - id: filter\n', 1)[0]
-for event, routine, release in (('pull_request', 'true', 'false'), ('push', 'true', 'false'), ('schedule', 'false', 'true'), ('release', 'false', 'true')):
+for event, routine, release in (('pull_request', 'true', 'false'), ('push', 'true', 'false'), ('release', 'false', 'true')):
     run = subprocess.run(['bash', '-c', textwrap.dedent(routing.split('        run: |\n', 1)[1])], capture_output=True, text=True,
                          env={'EVENT': event, 'SCOPE': '', 'GITHUB_OUTPUT': '/dev/stdout'}, check=True)
     assert f'routine={routine}' in run.stdout and f'release={release}' in run.stdout, (event, run.stdout)
@@ -124,7 +135,7 @@ assert 'check-sample-budget.py' in jobs['coverage-merge']
 assert 'release-quality-groups.py verify' in jobs['release-quality']
 assert '--require-coverage-shards' in jobs['release-quality']
 assert 'check-release-quality.py' in jobs['release-quality']
-for step in ('ci-contract.sh', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
+for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'docker/scripts/squawk-migrations.sh', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
     assert step in jobs['preflight'], f'preflight must run {step}'
 gate = jobs['ci-gate']
 assert '    if: always()' in gate and 'toJSON(needs)' in gate
@@ -142,7 +153,7 @@ def check_gate(release_path, statuses, success):
     assert (run.returncode == 0) == success, (release_path, statuses, run.stdout, run.stderr)
 
 check_gate('true', release, True)
-for name in ('changes', 'preflight', 'rust', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
+for name in ('changes', 'preflight', 'rust', 'rust-supply-chain', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
     check_gate('true', {**release, name: 'skipped'}, False)
 check_gate('false', {**release, 'load': 'skipped'}, True)
 for status in ('failure', 'cancelled'):
@@ -156,6 +167,29 @@ crates = re.search(r'^        crate: \[(.*)\]$', jobs['rust'], re.M).group(1).sp
 assert sorted(crates) == sorted(p.parent.name for p in Path('tools').glob('*/Cargo.toml')), crates
 for step in ('cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings', 'cargo test --locked'):
     assert step in jobs['rust'], f'rust must run {step}'
+# Squawk lints exactly the added or modified migrations that path routing lists.
+migrations_filter = jobs['changes'].split('            migrations:\n', 1)[1].split('            php:\n', 1)[0]
+assert "added|modified: 'database/migrations/*.php'" in migrations_filter
+assert 'list-files: json' in jobs['changes'] and 'steps.filter.outputs.migrations_files' in jobs['changes']
+assert 'needs.changes.outputs.migrations' in jobs['preflight']
+# Every Rust tool's lock file is checked by cargo-deny under the shared policy.
+assert re.search(r'^    needs: changes$', jobs['rust-supply-chain'], re.M)
+assert "if: needs.changes.outputs.rust == 'true'" in jobs['rust-supply-chain']
+assert './.github/actions/setup-cargo-deny' in jobs['rust-supply-chain']
+assert 'docker/scripts/cargo-deny-tools.sh' in jobs['rust-supply-chain']
+# Deep checks start only by hand; mutation testing stays serial (pestphp/pest#1937) and guarded.
+deep = (workflows / 'deep-checks.yml').read_text()
+assert re.search(r'^on:\n  workflow_dispatch:\n', deep, re.M), 'deep-checks.yml must start only via workflow_dispatch'
+assert not re.search(r'^  (push|pull_request|release|workflow_run):', deep, re.M), 'deep-checks.yml must have no automatic trigger'
+deep_jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n((?:^ {4,}.*\n|^\n)*)', deep.split('jobs:\n', 1)[1], re.M))
+assert set(deep_jobs) == {'mutation', 'flaky', 'rust-advisories'}, sorted(deep_jobs)
+assert all('timeout-minutes:' in body for body in deep_jobs.values()), 'every deep check needs a timeout'
+assert 'docker/scripts/mutation-run.py' in deep_jobs['mutation'] and '--parallel' not in deep_jobs['mutation']
+assert '--parallel' not in Path('docker/scripts/mutation-run.py').read_text().split('def mutate_command', 1)[1].split('def ', 1)[0]
+profiles = json.loads(Path('tests/mutation-profiles.json').read_text())['profiles']
+assert sorted(profiles) == sorted(re.search(r'profile: \[(.*)\]', deep_jobs['mutation']).group(1).split(', ')), 'matrix must list every mutation profile'
+assert 'actions: read' in deep_jobs['flaky'] and 'docker/scripts/flaky-report.py collect' in deep_jobs['flaky']
+assert 'docker/scripts/cargo-deny-tools.sh advisories' in deep_jobs['rust-advisories']
 PYCODE
 grep -Fq 'coverage_contract' docker/scripts/check-release-quality.py
 grep -Fq 'DocsIntegrityTest.php' docker/tests/process-core/rig.py
@@ -172,7 +206,7 @@ grep -Fq 'playwright-report/**' "$ci_workflow"
 grep -Fq 'test-results/**' "$ci_workflow"
 [[ $(grep -Fc 'uses: ./.github/actions/setup-vendors' "$ci_workflow") -eq 3 ]]
 grep -Fq 'make image:build' "$ci_workflow"
-grep -Fq 'docker build --build-arg SOURCE_SHA=${{ github.sha }} -t agelto/postgres:' "$ci_workflow"
+grep -Fq 'docker build --build-arg SOURCE_SHA="$GITHUB_SHA" -t "agelto/postgres:$IMAGE_TAG"' "$ci_workflow"
 grep -Fq 'pnpm audit --audit-level=high' "$ci_workflow"
 [[ $(grep -Ec 'aquasecurity/trivy-action@[0-9a-f]{40}' "$ci_workflow") -eq 6 ]]
 grep -Fq 'include-hidden-files: true' "$tia_workflow"

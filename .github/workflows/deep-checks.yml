@@ -1,0 +1,109 @@
+name: Deep checks
+
+# Slow or noisy checks that no change has to wait for. They run only when the owner starts
+# them (Actions → Deep checks → Run workflow): no cron, because minutes are paid once the
+# repository is private, and no update bots. See docs/dev/ci.md, "Глубокие проверки".
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: 'all, or one check: mutation, flaky, rust-advisories'
+        type: choice
+        options: [all, mutation, flaky, rust-advisories]
+        default: all
+      flaky-branch:
+        description: 'Branch whose CI runs the flaky report reads (empty = every branch)'
+        type: string
+        default: main
+      flaky-runs:
+        description: 'How many recent CI runs the flaky report reads (1-100)'
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ENV_FILE: .env.example
+
+jobs:
+  # Targeted mutation testing of the classes listed in tests/mutation-profiles.json. Serial on
+  # purpose: pest --mutate --parallel reports false scores (pestphp/pest#1937).
+  mutation:
+    name: Mutation (${{ matrix.profile }})
+    if: inputs.check == 'all' || inputs.check == 'mutation'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [llm-cost, process-db-failures]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-core-test
+      - name: pest --mutate on the profile's classes
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: python3 docker/scripts/mutation-run.py "$PROFILE" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-${{ matrix.profile }}-${{ github.sha }}
+          path: storage/app/testing/process-core/reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Reads the JUnit artifacts CI already keeps (14 days) and lists tests that both passed and
+  # failed on one commit. Nothing is re-run, so the report sees every real failure.
+  flaky:
+    name: Flaky-test report
+    if: inputs.check == 'all' || inputs.check == 'flaky'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Collect JUnit artifacts of recent CI runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.flaky-branch }}
+          RUNS: ${{ inputs.flaky-runs }}
+        run: |
+          python3 docker/scripts/flaky-report.py collect --repo "$REPO" --runs "$RUNS" \
+            ${BRANCH:+--branch "$BRANCH"} --out "$RUNNER_TEMP/junit"
+      - name: Analyze
+        run: |
+          python3 docker/scripts/flaky-report.py analyze "$RUNNER_TEMP/junit" \
+            --summary "$GITHUB_STEP_SUMMARY" --json "$RUNNER_TEMP/flaky-report.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-report-${{ github.sha }}
+          path: ${{ runner.temp }}/flaky-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # CI checks advisories only when tools/** changes; new RustSec advisories against unchanged
+  # lockfiles surface here.
+  rust-advisories:
+    name: Rust advisories (cargo-deny)
+    if: inputs.check == 'all' || inputs.check == 'rust-advisories'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-cargo-deny
+      - name: cargo deny check advisories (every tools/* crate)
+        run: bash docker/scripts/cargo-deny-tools.sh advisories

@@ -1,0 +1,7 @@
+# zizmor runs in preflight with the default (regular) persona; any finding fails the job.
+rules:
+  # The `$/` self-repository syntax is newer than the pinned actionlint, and the CI contract
+  # (docker/tests/ci-contract.sh) matches local actions by their `./.github/actions/` path.
+  # A local action path cannot be redirected to another repository, so there is no risk to fix.
+  self-repository:
+    disable: true
