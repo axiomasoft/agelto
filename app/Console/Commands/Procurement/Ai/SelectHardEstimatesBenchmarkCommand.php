@@ -8,12 +8,14 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
  * Selects the top-N hardest estimate documents from the database (scans/images, large PDFs,
  * multi-estimate/complex Excel files, previously flagged discrepancies) and writes a structured
  * benchmark manifest to `storage/app/benchmark/<run-id>/selection.json` for AgentHub model testing.
  */
+#[AsCommand(name: 'ai:benchmark:select-hard')]
 final class SelectHardEstimatesBenchmarkCommand extends Command
 {
     protected $signature = 'ai:benchmark:select-hard
