@@ -5,13 +5,14 @@
 
 ## CI и quality gates
 
-### 1. Опубликовать в Proxyma типизированное истечение окна отправки и освобождение аренды
-Код и тесты main писались под локальную версию Proxyma, которой нет ни в одном коммите репозитория:
-`Proxyma\Domain\Execution\DispatchWindowExpired`, константа `QueueLimits::MAX_TICKET_TTL_MS` и немедленное
-освобождение аренды (`lease_released_at`, `inflight`) при позднем отказе. В закреплённой версии аренда
-освобождается только реконсилером после `expires_at`, поэтому `ProviderJointSendTest` («latest-start истёкший после
-commit») остаётся красным. Нужно выпустить эти изменения в Proxyma, поднять пин в `docker/private-vendors.lock.json`
-и вернуть в `ProviderDispatch` освобождение резерва при доказанной неотправке.
+### 1. Опубликовать в Proxyma типизированное истечение окна отправки (`DispatchWindowExpired`, `MAX_TICKET_TTL_MS`)
+Корень падения `ProviderJointSendTest` («latest-start истёкший после commit») был в Proxyma: поздний отказ отправки
+(`dispatch_outcome=not_dispatched`) не освобождал lease, `inflight` висел до реконсилера после `expires_at`.
+Исправлено в `axiomasoft/proxyma` (коммит `181c7c0` в ветке `fix/release-lease-on-not-dispatched`), пин в
+`docker/private-vendors.lock.json` и `runtime-inputs.json` поднят на него. Пока ветка не влита в `main` Proxyma,
+пин указывает на коммит этой ветки; влить нужно fast-forward/merge-коммитом, а не squash, иначе SHA исчезнет из истории.
+Оставшееся из исходного замечания: типизированный `DispatchWindowExpired` и константа `QueueLimits::MAX_TICKET_TTL_MS`
+в Proxyma так и не появились — код `agelto` их не использует, отдельное предложение к Proxyma.
 
 ### 2. Общий shellcheck-гейт для всех скриптов
 Сейчас shellcheck проверяет только `tools/desktop-worker/packaging`. В `docker/scripts` есть предупреждения
