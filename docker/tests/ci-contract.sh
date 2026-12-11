@@ -134,7 +134,7 @@ assert 'check-sample-budget.py' in jobs['coverage-merge']
 assert 'release-quality-groups.py verify' in jobs['release-quality']
 assert '--require-coverage-shards' in jobs['release-quality']
 assert 'check-release-quality.py' in jobs['release-quality']
-for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
+for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'docker/scripts/squawk-migrations.sh', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
     assert step in jobs['preflight'], f'preflight must run {step}'
 gate = jobs['ci-gate']
 assert '    if: always()' in gate and 'toJSON(needs)' in gate
@@ -158,6 +158,11 @@ check_gate('false', {**release, 'load': 'skipped'}, True)
 for status in ('failure', 'cancelled'):
     check_gate('false', {**release, 'tests': status}, False)
 assert all('timeout-minutes:' in body for body in jobs.values()), 'every job needs a timeout'
+# Squawk lints exactly the added or modified migrations that path routing lists.
+migrations_filter = jobs['changes'].split('            migrations:\n', 1)[1].split('            php:\n', 1)[0]
+assert "added|modified: 'database/migrations/*.php'" in migrations_filter
+assert 'list-files: json' in jobs['changes'] and 'steps.filter.outputs.migrations_files' in jobs['changes']
+assert 'needs.changes.outputs.migrations' in jobs['preflight']
 # Every Rust tool's lock file is checked by cargo-deny under the shared policy.
 assert re.search(r'^    needs: changes$', jobs['rust-supply-chain'], re.M)
 assert "if: needs.changes.outputs.rust == 'true'" in jobs['rust-supply-chain']

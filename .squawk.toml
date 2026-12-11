@@ -1,0 +1,22 @@
+# Squawk lints the SQL of changed PostgreSQL migrations in CI preflight
+# (docker/scripts/squawk-migrations.sh). It is tuned to catch statements that lock or rewrite
+# a live table: indexes without CONCURRENTLY, constraints and foreign keys without NOT VALID,
+# column type changes, NOT NULL and volatile defaults on existing columns, drops and renames.
+pg_version = "19.0"
+
+excluded_rules = [
+    # Column style the Laravel schema builder emits for every table (bigserial ids, varchar,
+    # integer/smallint, timestamp(0), char). These are design choices, not lock hazards, and
+    # would flag every new table.
+    "prefer-identity",
+    "prefer-text-field",
+    "prefer-bigint-over-int",
+    "prefer-bigint-over-smallint",
+    "prefer-timestamp-tz",
+    "ban-char-field",
+    # Squawk wants SET lock_timeout / statement_timeout in each file. Laravel runs migrations on
+    # the shared connection, so the timeout belongs to the migration run, not to each file;
+    # see proposal 31 in QUALITY-PROPOSALS.md.
+    "require-lock-timeout",
+    "require-statement-timeout",
+]
