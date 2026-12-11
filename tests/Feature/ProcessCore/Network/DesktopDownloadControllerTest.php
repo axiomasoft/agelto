@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Document\MultipartSessionReplacement;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -32,6 +33,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
@@ -309,8 +311,13 @@ test('загрузка двух подписанных частей в изол�
     try {
         $expired = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
         DB::update("UPDATE prc_desktop_download_tasks SET multipart_upload = jsonb_set(multipart_upload, '{expires_at}', to_jsonb(1)) WHERE id = ?", [$task]);
+        Log::spy();
         $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
         expect($session['session_id'])->not->toBe($expired['session_id']);
+        Log::shouldHaveReceived('info')->once()->with('desktop.multipart.session_replaced', Mockery::on(
+            static fn (array $context): bool => $context['reason'] === MultipartSessionReplacement::Expired->value
+                && $context['previous_session_id'] === $expired['session_id'],
+        ));
         $this->postJson($path.'/complete', ['session_id' => $expired['session_id'], 'profile_name' => $station['profile_name'], 'lease_attempt' => 1], $headers)
             ->assertNotFound()->assertJsonPath('code', 'multipart_not_found');
         $this->postJson($path.'/start', $body, $headers)->assertOk()->assertJsonPath('session_id', $session['session_id']);
