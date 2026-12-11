@@ -117,6 +117,8 @@ final readonly class AnalysisSendPolicy
         ProcessLog::deliveryWarning('analysis_send_blocked', [
             'reason' => $blocked->value,
             'denied_message' => $denied->getMessage(),
+            'exception_file' => $denied->getFile(),
+            'exception_line' => $denied->getLine(),
         ]);
 
         return new StageBlocked($blocked);

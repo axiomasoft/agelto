@@ -174,7 +174,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         } catch (AdmissionRejected $denied) {
             $this->revoke($operation);
             $denial = self::admissionDenial($denied->reason);
-            if ($denial === ProviderSendDenial::Configuration) {
+            if (in_array($denial, [ProviderSendDenial::Configuration, ProviderSendDenial::HandlerHold], true)) {
                 ProcessLog::deliveryWarning('provider_send_admission_rejected', [
                     'reason' => $denied->reason,
                     'target_id' => $this->target->value,
@@ -255,7 +255,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         } catch (AdmissionRejected|AuthorizationDenied|\DomainException|\InvalidArgumentException $denied) {
             $this->revoke($operation);
             $denial = self::admissionDenial($denied instanceof AdmissionRejected ? $denied->reason : '');
-            if ($denial === ProviderSendDenial::Configuration) {
+            if (in_array($denial, [ProviderSendDenial::Configuration, ProviderSendDenial::HandlerHold], true)) {
                 ProcessLog::deliveryWarning('provider_send_admission_rejected', [
                     'reason' => $denied instanceof AdmissionRejected ? $denied->reason : $denied::class,
                     'target_id' => $this->target->value,

@@ -163,7 +163,7 @@ test('sync сохраняет фактический vendor (grok/claude), не 
     $repo->sync('default', 1, '2026-12-08T00:00:00Z', [
         [
             'account_id' => '33333333-3333-4333-8333-333333333333',
-            'model_id' => 'grok-4.7',
+            'model_id' => 'grok-4.6',
             'kind' => 'cli',
             'provider' => 'grok',
             'label' => 'grok-cli-1',
@@ -202,7 +202,7 @@ test('sync сохраняет фактический vendor (grok/claude), не 
         ],
     ]);
 
-    $grok = LlmModel::query()->where('model_key', 'grok-4.7')->sole();
+    $grok = LlmModel::query()->where('model_key', 'grok-4.6')->sole();
     $claude = LlmModel::query()->where('model_key', 'claude-4.5-sonnet')->sole();
 
     expect($grok->vendor)->toBe('grok')
@@ -214,7 +214,7 @@ test('sync сохраняет фактический vendor (grok/claude), не 
         ->and($claude->inputPer1mMicros())->toBe(3_000_000)
         ->and($claude->cachedInputPer1mMicros())->toBe(300_000)
         ->and($claude->outputPer1mMicros())->toBe(15_000_000)
-        ->and(ExecutionTarget::query()->selectable()->whereIn('remote_model_id', ['grok-4.7', 'claude-4.5-sonnet'])->exists())->toBeFalse();
+        ->and(ExecutionTarget::query()->selectable()->whereIn('remote_model_id', ['grok-4.6', 'claude-4.5-sonnet'])->exists())->toBeFalse();
 });
 
 test('AgentHub picker/launch исключает direct_api цели и требует непустые remote_connection_id и remote_account_id', function (): void {

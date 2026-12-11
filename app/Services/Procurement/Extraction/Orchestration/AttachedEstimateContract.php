@@ -219,7 +219,7 @@ final class AttachedEstimateContract
      *
      * @throws \InvalidArgumentException
      */
-    public function validateStructure(string $raw, CanonicalSchema $schema): array
+    public function validateStructure(string $raw, CanonicalSchema $schema, bool $allowEmpty = false): array
     {
         $normalizedRaw = WireToCanonicalHydrator::hydrateRawJsonIfCompact($raw);
         if (! ($this->validator ?? self::sharedValidator())->validate($normalizedRaw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
@@ -227,7 +227,7 @@ final class AttachedEstimateContract
         }
         $decoded = CanonicalJson::decodeAssocObject($normalizedRaw);
 
-        return $this->validateDecodedPayload($decoded, validateArithmetic: false);
+        return $this->validateDecodedPayload($decoded, validateArithmetic: false, allowEmpty: $allowEmpty);
     }
 
     /**
@@ -263,6 +263,7 @@ final class AttachedEstimateContract
         array $anomalousRowLocations = [],
         bool $validateWholeEstimateTotals = true,
         bool $validateArithmetic = true,
+        bool $allowEmpty = false,
     ): array {
         $this->assertStorableStrings($decoded);
         if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
@@ -271,6 +272,7 @@ final class AttachedEstimateContract
         /** @var AttachedResult $data Validated against the pinned attached estimate schema above. */
         $data = $decoded;
         $ordinals = [];
+        $hasNonEmptyEstimate = false;
         foreach ($data['estimates'] as &$estimate) {
             $ordinal = $estimate['ordinal'];
             if (! is_int($ordinal) || $ordinal < 1 || $ordinal > 32_767 || isset($ordinals[$ordinal])) {
@@ -304,7 +306,7 @@ final class AttachedEstimateContract
             foreach ($estimate['rows'] as $row) {
                 $index = $row['row_index'];
                 if (! is_int($index) || $index < 1 || $index > 2_147_483_647 || $index === $previous || trim($row['source_location']) === '' || trim($row['name']) === ''
-                    || ($row['row_type'] !== 'item' && ($row['resources'] ?? []) !== [])) {
+                    || (in_array($row['row_type'], ['section_header', 'subsection_header'], true) && ($row['resources'] ?? []) !== [])) {
                     throw new \InvalidArgumentException('Некорректная строка сметы.');
                 }
                 $previous = $index;
@@ -329,7 +331,10 @@ final class AttachedEstimateContract
                     $this->decimal($row['equipment_costs']['zsr_cost'], 4);
                 }
                 foreach ($row['modifiers'] ?? [] as $modifier) {
-                    $this->decimal($modifier['value'], 7);
+                    $modVal = $modifier['value'];
+                    if (preg_match('/^-?[0-9]+(?:\.[0-9]+)?$/D', $modVal) === 1) {
+                        $this->decimal($modVal, 7);
+                    }
                 }
                 if (isset($row['ks3_amounts'])) {
                     $this->decimal($row['ks3_amounts']['since_start'], 2);
@@ -359,6 +364,10 @@ final class AttachedEstimateContract
                 }
             }
             $this->validateTotals($estimate['totals']);
+            $totalAmount = $estimate['total_amount'] ?? null;
+            if ($estimate['rows'] !== [] || $estimate['totals'] !== [] || (is_string($totalAmount) && trim($totalAmount) !== '')) {
+                $hasNonEmptyEstimate = true;
+            }
             if ($validateArithmetic) {
                 $this->validateArithmetic(
                     $estimate,
@@ -370,18 +379,27 @@ final class AttachedEstimateContract
         }
         unset($estimate);
 
+        if ($validateWholeEstimateTotals && ! $allowEmpty && ! $hasNonEmptyEstimate) {
+            throw new \InvalidArgumentException('Пустой результат разбора сметы: отсутствуют строки, итоги и общая сумма.');
+        }
+
         return $data;
     }
 
     /** @param AttachedEstimate $estimate */
-    public function validateEstimateTotals(array $estimate, ?ExtractionArithmeticPolicy $arithmetic = null): void
-    {
+    public function validateEstimateTotals(
+        array $estimate,
+        ?ExtractionArithmeticPolicy $arithmetic = null,
+        bool $validateArithmetic = true,
+    ): void {
         $this->validateTotals($estimate['totals']);
-        $this->validateArithmetic(
-            $estimate,
-            $arithmetic,
-            validateWholeEstimateTotals: true,
-        );
+        if ($validateArithmetic) {
+            $this->validateArithmetic(
+                $estimate,
+                $arithmetic,
+                validateWholeEstimateTotals: true,
+            );
+        }
     }
 
     /**
@@ -558,7 +576,9 @@ final class AttachedEstimateContract
             return;
         }
         $maxIntegerDigits = $scale === 4 ? 14 : 16;
-        $pattern = "/^-?[0-9]{1,{$maxIntegerDigits}}(?:\.[0-9]{1,{$scale}})?$/D";
+        // Целая часть строго ограничена под numeric(p, s) в БД; избыточные дробные знаки
+        // (например 51.255% для sp_rate_applied или Excel float) округляются при записи в БД.
+        $pattern = "/^-?[0-9]{1,{$maxIntegerDigits}}(?:\.[0-9]{1,20})?$/D";
         if (preg_match($pattern, $value) !== 1) {
             throw new \InvalidArgumentException('Число сметы выходит за пределы допустимой точности.');
         }

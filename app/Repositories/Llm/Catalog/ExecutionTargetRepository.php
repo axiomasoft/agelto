@@ -348,6 +348,15 @@ final class ExecutionTargetRepository
         array $target,
         array $summary,
     ): LlmAccount {
+        if (trim($budgetAccount) !== '') {
+            DB::statement(
+                'INSERT INTO llm_budget_accounts (account_id, currency, unknown_count_threshold, policy_actor, policy_reason)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (account_id) DO NOTHING',
+                [trim($budgetAccount), 'USD', 1, 'system:agenthub_sync', 'agenthub_catalog_sync'],
+            );
+        }
+
         $executionVia = $target['kind'] === 'cli' ? 'agenthub_cli' : 'agenthub_api';
         $rawTier = $target['billing_tier'] ?? null;
         if (is_string($rawTier) && $rawTier !== '') {

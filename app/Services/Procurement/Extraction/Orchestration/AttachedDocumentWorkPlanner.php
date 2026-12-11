@@ -15,14 +15,14 @@ use App\Services\Procurement\Screening\PdfPageSlicer;
 
 /**
  * Shared attached-work planner for both ScreeningFinalizer and LaunchCandidateAnalysisAction.
- * Dispatches one whole-file job for non-PDF attachments and PDFs <= 120 pages (even multi-estimate),
- * and bounded qpdf slices only when a PDF exceeds 120 pages.
+ * Dispatches one whole-file job for non-PDF attachments and PDFs <= 20 pages,
+ * and bounded qpdf slices (up to 20 pages with 2-page read-only overlap) when a PDF exceeds 20 pages.
  */
 final readonly class AttachedDocumentWorkPlanner
 {
-    public const int MAX_WHOLE_PDF_PAGES = 120;
+    public const int MAX_WHOLE_PDF_PAGES = 20;
 
-    public const int OVERLAP_PAGES = 1;
+    public const int OVERLAP_PAGES = 2;
 
     public function __construct(private ?PdfPageSlicer $pdfSlicer = null) {}
 

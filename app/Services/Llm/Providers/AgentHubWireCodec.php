@@ -107,7 +107,7 @@ final class AgentHubWireCodec implements ProviderWireCodec
             return null;
         }
         $bytes = match (true) {
-            property_exists($value, 'raw_output') => is_string($value->raw_output) ? $value->raw_output : null,
+            is_string($value->raw_output ?? null) => $value->raw_output,
             is_string($value->output ?? null) => $value->output,
             ($value->output ?? null) instanceof \stdClass => CanonicalJson::encode($value->output),
             default => null,

@@ -39,6 +39,7 @@ final readonly class AnalysisRunReadRepository
         $work = DB::table('prc_process_work as w')->whereRaw('('.self::WORK_LINK.')')
             ->selectRaw("min(w.created_at) AS started_at,max(w.updated_at) AS last_updated_at,
                 count(*) FILTER (WHERE w.state IN ('ready','admitted','running','deferred','blocked')) AS active_count,
+                count(*) FILTER (WHERE w.state IN ('ready','admitted','running','deferred')) AS in_flight_count,
                 bool_or(w.state='failed_item') AS failed,bool_or(w.state='cancelled') AS cancelled,
                 bool_or(w.state='superseded') AS superseded,bool_or(w.state='blocked') AS blocked,
                 bool_or(w.state='deferred') AS deferred,bool_or(w.state='running') AS running,
@@ -103,9 +104,10 @@ final readonly class AnalysisRunReadRepository
     }
 
     /** @return Builder<AnalysisRun> */
-    private function active(): Builder
+    private function active(bool $includeBlocked = true): Builder
     {
-        return $this->query()->where('execution.active_count', '>', 0)
+        return $this->query()
+            ->where($includeBlocked ? 'execution.active_count' : 'execution.in_flight_count', '>', 0)
             ->whereExists(static fn (\Illuminate\Database\Query\Builder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
                 ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')->whereColumn('v.id', 'prc_analysis_runs.document_version_id')
                 ->whereColumn('d.head_generation', 'prc_analysis_runs.expected_document_head_generation')
@@ -120,7 +122,7 @@ final readonly class AnalysisRunReadRepository
     /** @return Builder<AnalysisRun> */
     public function activeCandidates(int $versionId): Builder
     {
-        return $this->active()->where('document_version_id', $versionId)->where('run_role', 'candidate');
+        return $this->active(includeBlocked: false)->where('document_version_id', $versionId)->where('run_role', 'candidate');
     }
 
     public function findActive(int $versionId): ?AnalysisRun

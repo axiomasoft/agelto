@@ -26,6 +26,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     curl \
+    poppler-utils \
     qpdf \
     libicu-dev \
     libpq-dev \

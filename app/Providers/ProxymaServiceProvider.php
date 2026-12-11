@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Services\Procurement\Network\ProxymaReconcileCategory;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
@@ -28,6 +29,7 @@ use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Authorization\CatalogAccess;
+use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\OutboundExecutor;
 use Proxyma\Application\Execution\OutcomePolicyRegistry;
 use Proxyma\Application\Execution\ProxyResolver;
@@ -59,6 +61,7 @@ use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\ProxymaFilamentServiceProvider;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
 use Proxyma\Laravel\ProxymaServiceProvider as PackageProxymaServiceProvider;
@@ -135,6 +138,67 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     private function bindAgeltoOverrides(): void
     {
+        $this->app->bind(DestinationPolicy::class, static function (Application $app): DestinationPolicy {
+            $dns = $app->make(DnsResolver::class);
+            $privateTargets = [];
+            $allowedPorts = [80, 443];
+
+            if ($app->environment(['local', 'development']) && (bool) $app->make(ConfigRepository::class)->get('llm.agenthub.enabled', false)) {
+                $connections = $app->make(ConfigRepository::class)->get('llm.agenthub.connections', []);
+                if (is_array($connections)) {
+                    $db = $app->make(DatabaseManager::class)->connection();
+                    foreach ($connections as $connection) {
+                        $origin = is_array($connection) ? ($connection['origin'] ?? null) : null;
+                        if (! is_string($origin) || trim($origin) === '') {
+                            continue;
+                        }
+                        try {
+                            $canonical = CanonicalOrigin::fromUrl($origin);
+                        } catch (\Throwable) {
+                            continue;
+                        }
+                        if (! in_array($canonical->port, $allowedPorts, true)) {
+                            $allowedPorts[] = $canonical->port;
+                        }
+                        $addresses = [];
+                        try {
+                            $addresses = $dns->resolve($canonical->host, 2000);
+                        } catch (\Throwable) {
+                            continue;
+                        }
+                        $privateAddresses = array_values(array_filter(
+                            $addresses,
+                            static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP) !== false
+                                && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false,
+                        ));
+                        if ($privateAddresses === []) {
+                            continue;
+                        }
+                        try {
+                            $targetIds = $db->table('prc_proxyma_target_links as l')
+                                ->join('prc_source_targets as s', 's.id', '=', 'l.source_target_id')
+                                ->where('s.provider_key', 'agenthub')
+                                ->where('s.capability', 'provider')
+                                ->where('s.canonical_origin', $canonical->value())
+                                ->whereNull('s.retired_at')
+                                ->pluck('l.target_id')
+                                ->all();
+                        } catch (\Throwable) {
+                            continue;
+                        }
+                        foreach ($targetIds as $targetId) {
+                            if (is_string($targetId) && $targetId !== '') {
+                                $privateTargets[$targetId][$canonical->host] = $privateAddresses;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return new DestinationPolicy($dns, $privateTargets, $allowedPorts);
+        });
+        $this->app->bind(DestinationResolver::class, DestinationPolicy::class);
+
         $this->app->bind(PolicyResolver::class, static function (Application $app): PolicyResolver {
             $configuration = $app->make(ConfigRepository::class);
             $config = $configuration->get('proxyma.policy', []);

@@ -11,7 +11,7 @@ use Database\Seeders\BaseSeeder;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
 
-test('LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации', function (): void {
+test('LlmCatalogSeeder создаёт 3 провайдера, 8 активных моделей (включая grok-4.7) и 24 политики маршрутизации', function (): void {
     (new LlmCatalogSeeder)->run();
 
     $gemini = Provider::query()->where('code', 'gemini')->sole();
@@ -37,12 +37,14 @@ test('LlmCatalogSeeder создаёт 3 провайдера, 7 активных
         'gpt-6-luna',
         'gpt-6.1-terra',
         'gemini-4-hydrogen',
+        'grok-4.7',
         'gpt-6.2-sol',
         'gpt-6.1-sol',
         'gemini-4-neon',
         'gpt-6.2-astra',
     ])->and(LlmModel::query()->where('model_key', 'gemini-4-argon')->exists())->toBeFalse()
-        ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24);
+        ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24)
+        ->and(DB::table('llm_budget_accounts')->where('account_id', 'agenthub-default')->exists())->toBeTrue();
 
     /** @var LlmModel $terra */
     $terra = LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole();
@@ -83,7 +85,7 @@ test('LlmCatalogSeeder идемпотентен и сохраняет опера
     (new LlmCatalogSeeder)->run();
 
     expect(Provider::query()->count())->toBe(3)
-        ->and(LlmModel::query()->count())->toBe(7)
+        ->and(LlmModel::query()->count())->toBe(8)
         ->and(LlmRoutingPolicy::query()->count())->toBe(24)
         ->and(Provider::query()->where('code', 'gemini')->sole()->connection_config->all())->toBe(['timeout_seconds' => 45])
         ->and(LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole()->is_active)->toBeFalse()
@@ -94,7 +96,7 @@ test('BaseSeeder запускает LlmCatalogSeeder вместо удалённ
     $this->seed(BaseSeeder::class);
 
     expect(Provider::query()->where('is_active', true)->count())->toBe(3)
-        ->and(LlmModel::query()->where('is_active', true)->count())->toBe(7)
+        ->and(LlmModel::query()->where('is_active', true)->count())->toBe(8)
         ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24)
         ->and(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
 });

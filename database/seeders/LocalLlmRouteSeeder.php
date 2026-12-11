@@ -9,6 +9,7 @@ use App\Services\Procurement\Proxyma\Catalog\SourceTargetProxymaSynchronizer;
 use App\Support\Config\LlmAccountManifest;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Proxyma\Contracts\Bindings\BindingCommands;
 use Proxyma\Contracts\Bindings\BindingQueries;
 use Proxyma\Contracts\Catalog\CatalogCommands;
@@ -46,6 +47,9 @@ final class LocalLlmRouteSeeder extends Seeder
         /** @var array<string, Account> $accounts */
         $accounts = config()->array('llm.estimate_accounts');
         $providers = array_unique(array_column(array_filter($accounts, static fn (array $a): bool => $a['local_router']), 'provider'));
+        if (config('llm.agenthub.enabled') === true && ! in_array('agenthub', $providers, true)) {
+            $providers[] = 'agenthub';
+        }
         if ($providers === []) {
             return;
         }
@@ -104,5 +108,22 @@ final class LocalLlmRouteSeeder extends Seeder
         foreach ($providers as $provider) {
             $targets->syncOwner(null, $provider);
         }
+
+        // Локальный direct-маршрут llm.local готов к работе сразу без предварительного внешнего probe.
+        $localRouteId = $id('route')->value;
+        $localProfileId = $id('profile:llm.local')->value;
+        $now = now();
+        DB::table('pxm_profile_health')
+            ->where('profile_id', $localProfileId)
+            ->where('state', 'unknown')
+            ->update(['state' => 'closed', 'last_success_at' => $now, 'stable_since' => $now]);
+        DB::table('pxm_route_health')
+            ->where('route_id', $localRouteId)
+            ->where('state', 'unknown')
+            ->update(['state' => 'closed', 'last_success_at' => $now, 'stable_since' => $now]);
+        DB::table('pxm_route_target_health')
+            ->where('route_id', $localRouteId)
+            ->where('state', 'unknown')
+            ->update(['state' => 'closed', 'last_success_at' => $now, 'stable_since' => $now]);
     }
 }

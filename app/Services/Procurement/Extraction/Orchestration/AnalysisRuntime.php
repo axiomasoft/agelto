@@ -21,7 +21,10 @@ final class AnalysisRuntime
 
     public static function versionFor(StageCode $stage): string
     {
-        return $stage === StageCode::Screening ? 'analysis/3' : self::VERSION;
+        return match ($stage) {
+            StageCode::Screening, StageCode::Extraction => 'analysis/3',
+            default => self::VERSION,
+        };
     }
 
     public function register(StageRegistry $registry): void
@@ -29,7 +32,7 @@ final class AnalysisRuntime
         $registry->register(StageCode::Screening, self::versionFor(StageCode::Screening));
         $registry->bindFinalization(StageCode::Screening, new ScreeningStageCodec, app(ScreeningFinalizer::class));
         $registry->bindHandler(StageCode::Screening, app(ScreeningHandler::class));
-        $registry->register(StageCode::Extraction, self::VERSION);
+        $registry->register(StageCode::Extraction, self::versionFor(StageCode::Extraction));
         $registry->bindFinalization(StageCode::Extraction, new ExtractionStageCodec, app(ChunkCommitter::class));
         $registry->bindHandler(StageCode::Extraction, app(ExtractionHandler::class));
         $registry->register(StageCode::Publication, self::VERSION);

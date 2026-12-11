@@ -84,14 +84,14 @@ final class WireToCanonicalHydrator
         }
 
         if (isset($decoded['estimates']) && is_array($decoded['estimates'])) {
-            return CanonicalJson::encode($decoded);
+            return CanonicalJson::encode(self::normalizeCanonicalIndexValues($decoded));
         }
 
         if (! isset($decoded['e']) || ! is_array($decoded['e'])) {
             return $raw;
         }
 
-        $hydrated = self::hydrateCompact(self::stringKeyed($decoded));
+        $hydrated = self::normalizeCanonicalIndexValues(self::hydrateCompact(self::stringKeyed($decoded)));
 
         return CanonicalJson::encode($hydrated);
     }
@@ -443,6 +443,90 @@ final class WireToCanonicalHydrator
         }
 
         return $out;
+    }
+
+    /**
+     * Normalizes composite БИМ `index_value` strings (e.g. `"32.15; 14.87; 7.94"` for ОТ; ЭМ; МР)
+     * across both canonical v2 and hydrated compact v3 payloads: single comma-decimals are normalized
+     * to dot-decimals, while multi-value / non-numeric index strings are preserved in `index_code`
+     * with `index_value` cleared to `null` so numeric DB columns and contract validation never reject
+     * valid element-wise БИМ estimates.
+     *
+     * @param  array<mixed, mixed>  $payload
+     * @return array<mixed, mixed>
+     */
+    private static function normalizeCanonicalIndexValues(array $payload): array
+    {
+        if (! isset($payload['estimates']) || ! is_array($payload['estimates'])) {
+            return $payload;
+        }
+
+        foreach ($payload['estimates'] as $estIdx => $estimate) {
+            if (! is_array($estimate) || ! isset($estimate['rows']) || ! is_array($estimate['rows'])) {
+                continue;
+            }
+            $rows = $estimate['rows'];
+            foreach ($rows as $rowIdx => $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $row = self::normalizeIndexPair($row);
+                if (isset($row['resources']) && is_array($row['resources'])) {
+                    foreach ($row['resources'] as $resIdx => $resource) {
+                        if (is_array($resource)) {
+                            $row['resources'][$resIdx] = self::normalizeIndexPair($resource);
+                        }
+                    }
+                }
+                $rows[$rowIdx] = $row;
+            }
+            $estimate['rows'] = $rows;
+            $payload['estimates'][$estIdx] = $estimate;
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $entry
+     * @return array<mixed, mixed>
+     */
+    private static function normalizeIndexPair(array $entry): array
+    {
+        if (! array_key_exists('index_value', $entry) || ! is_string($entry['index_value'])) {
+            return $entry;
+        }
+
+        $trimmed = trim($entry['index_value']);
+        if ($trimmed === '') {
+            $entry['index_value'] = null;
+
+            return $entry;
+        }
+
+        if (preg_match('/^-?[0-9]+(?:\.[0-9]+)?$/D', $trimmed) === 1) {
+            $entry['index_value'] = $trimmed;
+
+            return $entry;
+        }
+
+        if (preg_match('/^-?[0-9]+,[0-9]+$/D', $trimmed) === 1) {
+            $entry['index_value'] = str_replace(',', '.', $trimmed);
+
+            return $entry;
+        }
+
+        // Composite or descriptive index (e.g. "32.15; 14.87; 7.94" or "ОТ=32.15 / ЭМ=14.87"):
+        // preserve the raw text in `index_code` and clear the scalar numeric `index_value`.
+        $existingCode = is_string($entry['index_code'] ?? null) ? trim($entry['index_code']) : '';
+        if ($existingCode === '') {
+            $entry['index_code'] = $trimmed;
+        } elseif (! str_contains($existingCode, $trimmed)) {
+            $entry['index_code'] = $existingCode.' ('.$trimmed.')';
+        }
+        $entry['index_value'] = null;
+
+        return $entry;
     }
 
     /**

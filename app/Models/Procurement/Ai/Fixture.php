@@ -88,7 +88,7 @@ final class Fixture extends Model
     /**
      * Единственный носитель контракта кода эталона: `<CLASS>-<FORMAT>-<FORM>-<NNN>`.
      */
-    public const string CODE_PATTERN = '/^(EST|NEG)-(XLSX|XLS|PDF|GSFX|DOCX|JPG)-[A-Z0-9]{2,10}-[0-9]{3}$/';
+    public const string CODE_PATTERN = '/^(EST|NEG)-(XLSX|XLS|PDF|GSFX|DOCX|DOC|RTF|JPG)-[A-Z0-9]{2,10}-[0-9]{3}$/';
 
     protected function casts(): array
     {
@@ -180,7 +180,7 @@ final class Fixture extends Model
             }
         }
 
-        if (preg_match('/^(EST|NEG)-(?:XLSX|XLS|PDF|GSFX|DOCX|JPG)-[A-Z0-9]{2,10}-[0-9]{3}$/', $this->code, $matches) === 1) {
+        if (preg_match('/^(EST|NEG)-(?:XLSX|XLS|PDF|GSFX|DOCX|DOC|RTF|JPG)-[A-Z0-9]{2,10}-[0-9]{3}$/', $this->code, $matches) === 1) {
             return FixtureClass::from(strtolower($matches[1]));
         }
 

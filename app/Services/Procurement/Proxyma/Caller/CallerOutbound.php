@@ -301,6 +301,15 @@ final readonly class CallerOutbound
             }
         }
 
+        if ($result instanceof X\ExecutionBlocked && $result->reason === X\BlockedReason::ConfigurationHold) {
+            Log::channel('network')->warning('Proxyma outbound blocked: configuration_hold', [
+                'target_id' => $plan->targetId->value,
+                'method' => $plan->method,
+                'url' => $plan->url->template(),
+                'details' => $result->safeDetails,
+            ]);
+        }
+
         return new TransportBlocked($result instanceof X\ExecutionBlocked
             ? (E\NetworkBlockedReason::tryFrom($result->reason->value) ?? E\NetworkBlockedReason::ConfigurationHold)
             : E\NetworkBlockedReason::PolicyReview, $last, $blockedEvidence);

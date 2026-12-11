@@ -203,7 +203,7 @@ final readonly class ProviderNetwork
     }
 
     /** Probe limits in `pxm_budgets` must not throttle ordinary LLM generation traffic. */
-    private static function withoutProbeBudgets(EffectivePolicy $policy): EffectivePolicy
+    public static function withoutProbeBudgets(EffectivePolicy $policy): EffectivePolicy
     {
         $filtered = array_values(array_filter(
             $policy->budgets,

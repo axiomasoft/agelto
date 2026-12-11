@@ -18,11 +18,13 @@ use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
@@ -754,4 +756,549 @@ test('AttachedEstimateContract принимает 7 знаков после за
     );
     $ks3Res = $contract->verifyEstimate($ks3Payload['estimates'][0]);
     expect($ks3Res->structuredValidationNotes()['non_additive_with_estimates'] ?? null)->toBeTrue();
+});
+
+test('AttachedEstimateContract допускает разбивку resources в subtotal и summary_row (ССРСС), но запрещает в заголовках разделов', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+
+    $breakdownResources = [
+        [
+            'resource_type' => 'other',
+            'code' => null,
+            'name' => 'Строительные работы',
+            'unit' => null,
+            'quantity' => null,
+            'is_deductible' => false,
+            'price_base' => null,
+            'price_curr' => '13032.65',
+            'index_code' => null,
+            'index_value' => null,
+            'transport_cost' => null,
+            'zsr_cost' => null,
+        ],
+        [
+            'resource_type' => 'equipment',
+            'code' => null,
+            'name' => 'Оборудование',
+            'unit' => null,
+            'quantity' => null,
+            'is_deductible' => false,
+            'price_base' => null,
+            'price_curr' => '15793.64',
+            'index_code' => null,
+            'index_value' => null,
+            'transport_cost' => null,
+            'zsr_cost' => null,
+        ],
+    ];
+
+    $baseRow = validV2AttachedPayload()['estimates'][0]['rows'][0];
+    $payload = validV2AttachedPayload(
+        estimateOverrides: [
+            'total_amount' => '28826.29',
+            'rows' => [
+                [
+                    ...$baseRow,
+                    'row_index' => 1,
+                    'row_type' => 'section_header',
+                    'source_position_number' => null,
+                    'code' => null,
+                    'name' => 'Глава 2. Основные объекты строительства',
+                    'unit' => null,
+                    'quantity' => null,
+                    'is_deductible' => false,
+                    'unit_price_curr' => null,
+                    'index_code' => null,
+                    'index_value' => null,
+                    'total_price_curr' => null,
+                    'work_type_name' => null,
+                    'vor_formula' => null,
+                    'vor_project_link' => null,
+                    'equipment_costs' => null,
+                    'modifiers' => [],
+                    'quality' => null,
+                    'source_location' => 'sheet:ССРСС:row:25',
+                    'resources' => [],
+                ],
+                [
+                    ...$baseRow,
+                    'row_index' => 2,
+                    'row_type' => 'subtotal',
+                    'source_position_number' => null,
+                    'code' => null,
+                    'name' => 'Итого по Главе 2',
+                    'unit' => null,
+                    'quantity' => null,
+                    'is_deductible' => false,
+                    'unit_price_curr' => null,
+                    'index_code' => null,
+                    'index_value' => null,
+                    'total_price_curr' => '28826.29',
+                    'work_type_name' => null,
+                    'vor_formula' => null,
+                    'vor_project_link' => null,
+                    'equipment_costs' => null,
+                    'modifiers' => [],
+                    'quality' => null,
+                    'source_location' => 'sheet:ССРСС:row:29',
+                    'resources' => $breakdownResources,
+                ],
+                [
+                    ...$baseRow,
+                    'row_index' => 3,
+                    'row_type' => 'summary_row',
+                    'source_position_number' => null,
+                    'code' => null,
+                    'name' => 'Итого по сводному расчету',
+                    'unit' => null,
+                    'quantity' => null,
+                    'is_deductible' => false,
+                    'unit_price_curr' => null,
+                    'index_code' => null,
+                    'index_value' => null,
+                    'total_price_curr' => '28826.29',
+                    'work_type_name' => null,
+                    'vor_formula' => null,
+                    'vor_project_link' => null,
+                    'equipment_costs' => null,
+                    'modifiers' => [],
+                    'quality' => null,
+                    'source_location' => 'sheet:ССРСС:row:79',
+                    'resources' => $breakdownResources,
+                ],
+            ],
+            'totals' => [[
+                'node_id' => 'grand',
+                'parent_id' => null,
+                'label' => 'Итого по сводному расчету',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '28826.29',
+                'chapter_number' => null,
+                'source_location' => 'sheet:ССРСС:row:79',
+            ]],
+        ],
+        passportOverrides: [
+            'estimate_type' => 'summary_estimate',
+            'form_variant' => 'summary_estimate_3_01',
+            'tax_regime' => 'transitional_vat_20',
+            'vat_rate' => '20',
+            'input_vat_compensation_amount' => null,
+            'unit_scale_rub' => 1000,
+            'rows_expected' => null,
+        ],
+    );
+
+    $validated = $contract->validateStructure(CanonicalJson::encode($payload), $schema);
+    expect($validated['estimates'][0]['rows'])->toHaveCount(3)
+        ->and($validated['estimates'][0]['rows'][1]['resources'])->toHaveCount(2)
+        ->and($validated['estimates'][0]['rows'][2]['resources'])->toHaveCount(2);
+
+    // Заголовки разделов и подразделов по-прежнему не могут нести ресурсы.
+    foreach (['section_header', 'subsection_header'] as $headerType) {
+        $bad = $payload;
+        $bad['estimates'][0]['rows'][0]['row_type'] = $headerType;
+        $bad['estimates'][0]['rows'][0]['resources'] = $breakdownResources;
+
+        expect(fn () => $contract->validateStructure(CanonicalJson::encode($bad), $schema))
+            ->toThrow(InvalidArgumentException::class, 'Некорректная строка сметы.');
+    }
+});
+
+test('AttachedEstimateContract::validateStructure отклоняет пустой каркас сметы без строк, итогов и суммы', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+
+    $empty = validV2AttachedPayload(
+        estimateOverrides: [
+            'rows' => [],
+            'totals' => [],
+            'total_amount' => null,
+        ],
+    );
+
+    expect(fn () => $contract->validateStructure(CanonicalJson::encode($empty), $schema))
+        ->toThrow(InvalidArgumentException::class, 'Пустой результат разбора сметы: отсутствуют строки, итоги и общая сумма.');
+
+    // При allowEmpty: true (хвостовой/титульный слайс multi-slice PDF без сметных строк) структура принимается до mergeSlices().
+    $emptyAllowed = $contract->validateStructure(CanonicalJson::encode($empty), $schema, allowEmpty: true);
+    expect($emptyAllowed['estimates'])->toHaveCount(1)
+        ->and($emptyAllowed['estimates'][0]['rows'])->toBe([]);
+
+    // Наличие хотя бы 1 итога или непустого total_amount считается непустым результатом.
+    $withTotalOnly = validV2AttachedPayload(
+        estimateOverrides: [
+            'rows' => [],
+            'totals' => [[
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Всего',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '100.00',
+                'chapter_number' => null,
+                'source_location' => 'page:1:line:5',
+            ]],
+            'total_amount' => null,
+        ],
+    );
+    expect($contract->validateStructure(CanonicalJson::encode($withTotalOnly), $schema)['estimates'])->toHaveCount(1);
+
+    $withAmountOnly = validV2AttachedPayload(
+        estimateOverrides: [
+            'rows' => [],
+            'totals' => [],
+            'total_amount' => '100.00',
+        ],
+    );
+    expect($contract->validateStructure(CanonicalJson::encode($withAmountOnly), $schema)['estimates'])->toHaveCount(1);
+});
+
+test('AttachedDocumentExtractionHandler::compactStructuredXmlReference сжимает GSFX, GGE и fallback JSON без потери данных', function (): void {
+    $gsfx = json_encode([
+        'passport' => ['doc_type' => 'sdtSmeta', 'loc_num' => '02-01-01', 'total' => '12345.67', 'object_name' => null],
+        'chapters' => [[
+            'caption' => 'Раздел 1. Лестницы',
+            'positions' => [[
+                'number' => '1',
+                'code' => 'ГЭСНр61-01-001-09',
+                'name' => 'Штукатурка стен',
+                'unit' => '100 м2',
+                'quantity' => '0,35',
+                'price_base' => null,
+                'price_curr' => '12345.67',
+                'work_type_id' => '10076',
+                'index_code' => '_',
+                'resources' => [[
+                    'resource_type' => 'Mat',
+                    'code' => '01.7.03.01-0001',
+                    'name' => 'Вода',
+                    'unit' => 'м3',
+                    'quantity' => '0,5',
+                    'price_base' => null,
+                    'price_curr' => '28,57',
+                ]],
+            ]],
+            'chapters' => [],
+        ]],
+        'work_type_groups' => [[
+            'caption' => 'Ремонт',
+            'work_types' => [
+                ['id' => '10076', 'caption' => 'Штукатурные работы', 'nacl_curr' => '89', 'plan_curr' => '44'],
+                ['id' => '99999', 'caption' => 'Неиспользуемый вид работ', 'nacl_curr' => '50', 'plan_curr' => '30'],
+            ],
+        ]],
+        'unmapped' => ['NoiseTag' => 400],
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+    $gsfxDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gsfx);
+    expect($gsfxDigest)->toContain('# STRUCTURED_XML_DIGEST format=gsfx')
+        ->and($gsfxDigest)->toContain('total=12345.67')
+        ->and($gsfxDigest)->toContain('10076')
+        ->and($gsfxDigest)->not->toContain('Неиспользуемый вид работ')
+        ->and($gsfxDigest)->not->toContain('NoiseTag')
+        ->and($gsfxDigest)->toContain('ГЭСНр61-01-001-09')
+        ->and($gsfxDigest)->toContain('Вода')
+        ->and(strlen($gsfxDigest))->toBeLessThan(strlen($gsfx));
+
+    $gge = json_encode([
+        'schema_family' => 'gge_rim',
+        'schema_version' => '1_01',
+        'guid' => null,
+        'sections' => [[
+            'num' => null,
+            'name' => 'Жилые комнаты',
+            'section_price' => ['other' => '0', 'total' => '16849185.81'],
+        ]],
+        'items' => [[
+            'kind' => 'item',
+            'section_index' => 0,
+            'section_num' => null,
+            'section_name' => 'Жилые комнаты',
+            'num' => '1',
+            'prefix' => 'ГЭСНр',
+            'code' => '57-01-002-01',
+            'name' => 'Разборка покрытий полов',
+            'unit' => '100 м2',
+            'quantity' => '12.393',
+            'quantity_formula' => '(4,25*2,7)/100',
+            'quantity_total' => '12.393',
+            'price_cur' => null,
+            'price_base' => null,
+            'overheads_price_cur' => '33935.5',
+            'profits_price_cur' => '18683.59',
+            'is_deductible' => false,
+            'resources' => [[
+                'resource_type' => 'material',
+                'num' => null,
+                'code' => '999-9900',
+                'name' => 'Строительный мусор',
+                'unit' => 'т',
+                'price_cur' => '0',
+                'price_per_unit_cur' => '0',
+            ]],
+        ]],
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+    $ggeDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gge);
+    expect($ggeDigest)->toContain('# STRUCTURED_XML_DIGEST format=gge_rim schema_version=1_01')
+        ->and($ggeDigest)->toContain('total=16849185.81')
+        ->and($ggeDigest)->toContain('ГЭСНр 57-01-002-01')
+        ->and($ggeDigest)->toContain('33935.5')
+        ->and($ggeDigest)->toContain('Строительный мусор')
+        ->and(strlen($ggeDigest))->toBeLessThan(strlen($gge));
+
+    $genericJson = json_encode(['a' => '1', 'empty' => null, 'arr' => [], 'unmapped' => ['x' => 1]], JSON_PRETTY_PRINT);
+    expect(AttachedDocumentExtractionHandler::compactStructuredXmlReference($genericJson))->toBe('{"a":"1"}')
+        ->and(AttachedDocumentExtractionHandler::compactStructuredXmlReference("  обычный текст  \n"))->toBe('обычный текст');
+});
+
+test('WireToCanonicalHydrator нормализует составной БИМ index_value в строках и ресурсах, сохраняя сырые индексы в index_code', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+
+    // 1. Canonical v2 payload с составными БИМ индексами ОТ/ЭМ/МР и запятой-разделителем:
+    $payload = validV2AttachedPayload(
+        rowOverrides: [
+            'index_code' => 'ОТ-46; ЭМ-46; М-46',
+            'index_value' => '32.15; 14.87; 7.94',
+            'resources' => [[
+                'resource_type' => 'material',
+                'code' => 'ФССЦ-01',
+                'name' => 'Кабель',
+                'unit' => 'м',
+                'quantity' => '10.000',
+                'is_deductible' => false,
+                'price_base' => '10.00',
+                'price_curr' => '79.40',
+                'index_code' => null,
+                'index_value' => '7.94; 8.12',
+                'transport_cost' => null,
+                'zsr_cost' => null,
+            ]],
+        ],
+    );
+
+    $validated = $contract->validateStructure(CanonicalJson::encode($payload), $schema);
+    $row = $validated['estimates'][0]['rows'][0];
+    expect($row['index_value'])->toBeNull()
+        ->and($row['index_code'])->toBe('ОТ-46; ЭМ-46; М-46 (32.15; 14.87; 7.94)')
+        ->and($row['resources'][0]['index_value'])->toBeNull()
+        ->and($row['resources'][0]['index_code'])->toBe('7.94; 8.12');
+
+    // 2. Одиночный числовой индекс с запятой нормализуется в десятичное число с точкой:
+    $commaPayload = validV2AttachedPayload(
+        rowOverrides: [
+            'index_code' => 'И-01',
+            'index_value' => '12,345',
+        ],
+    );
+    $validatedComma = $contract->validateStructure(CanonicalJson::encode($commaPayload), $schema);
+    expect($validatedComma['estimates'][0]['rows'][0]['index_value'])->toBe('12.345')
+        ->and($validatedComma['estimates'][0]['rows'][0]['index_code'])->toBe('И-01');
+
+    // 3. Compact v3 wire format также нормализует составной index_value:
+    $compact = json_encode([
+        'e' => [[
+            'o' => 1,
+            'cur' => 'RUB',
+            'pg' => 1,
+            'ta' => '100.00',
+            'r' => [[
+                'i' => 1,
+                't' => 'P',
+                'n' => 'Позиция БИМ',
+                'q' => '1',
+                'cu' => '100.00',
+                'ct' => '100.00',
+                'ic' => 'ОТ-01; ЭМ-01; М-01',
+                'iv' => '28.44; 16.02; 6.71',
+            ]],
+            'tt' => [['id' => 't1', 'l' => 'Всего', 'k' => 'gt', 'v' => '100.00']],
+        ]],
+    ], JSON_THROW_ON_ERROR);
+    $validatedCompact = $contract->validateStructure($compact, $schema);
+    expect($validatedCompact['estimates'][0]['rows'][0]['index_value'])->toBeNull()
+        ->and($validatedCompact['estimates'][0]['rows'][0]['index_code'])->toBe('ОТ-01; ЭМ-01; М-01 (28.44; 16.02; 6.71)');
+});
+
+test('multi-slice валидация структуры принимает слайс с коэффициентом (qty * price != total) без InvalidArgumentException и проверяет целостность дерева итогов', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+
+    // Строка с коэффициентом (например к=1.15 или индексом), где qty * unit_price_curr = 200 != total_price_curr = 230.00.
+    $slicePayload = validV2AttachedPayload(
+        estimateOverrides: [
+            'total_amount' => '230.00',
+            'totals' => [[
+                'node_id' => 'g1',
+                'parent_id' => null,
+                'label' => 'Всего',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '230.00',
+                'chapter_number' => null,
+                'source_location' => 'page:20:line:15',
+            ]],
+        ],
+        passportOverrides: [
+            'tax_regime' => 'vat_exempt_no_compensation',
+            'vat_rate' => null,
+            'input_vat_compensation_amount' => null,
+        ],
+        rowOverrides: [
+            'quantity' => '2.000',
+            'unit_price_curr' => '100.00',
+            'index_value' => null,
+            'total_price_curr' => '230.00',
+            'equipment_costs' => null,
+            'modifiers' => [['code' => 'К=1.15', 'value' => '1.15', 'kind' => 'price']],
+            'resources' => [],
+        ],
+    );
+
+    // validateStructure (используемый для multi-slice слайсов) принимает структуру, не падая на расхождении qty*price != total.
+    $structured = $contract->validateStructure(CanonicalJson::encode($slicePayload), $schema);
+    expect($structured['estimates'][0]['rows'][0]['total_price_curr'])->toBe('230.00');
+
+    // validateEstimateTotals(..., validateArithmetic: false) при склейке слайсов пропускает арифметические расхождения
+    // (полная верификация выполняется при публикации), но по-прежнему отклоняет цикл/битого родителя в дереве итогов.
+    $contract->validateEstimateTotals($structured['estimates'][0], validateArithmetic: false);
+
+    $brokenTree = $structured['estimates'][0];
+    $brokenTree['totals'][0]['parent_id'] = 'missing_parent';
+    expect(fn () => $contract->validateEstimateTotals($brokenTree, validateArithmetic: false))
+        ->toThrow(InvalidArgumentException::class, 'Дерево итогов содержит цикл или неизвестного родителя.');
+});
+
+test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхватывает text_grid с приоритетом text > text_grid > structured_xml', function (): void {
+    Storage::fake('local');
+
+    $platformId = DB::table('prc_platforms')->insertGetId([
+        'uuid' => (string) Str::uuid(),
+        'code' => 'eis',
+        'name' => 'ЕИС',
+        'is_active' => true,
+        'is_public' => true,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $domainId = (string) Str::uuid();
+    DB::table('prc_storage_domains')->insert([
+        'id' => $domainId,
+        'domain_key' => 'local-ref-test',
+        'capacity_bytes' => 10_000_000_000,
+        'high_watermark_bytes' => 9_000_000_000,
+        'accounted_durable_bytes' => 0,
+        'policy_version' => 1,
+    ]);
+    $docBlobId = (string) Str::uuid();
+    $docHash = hash('sha256', 'truncated-filename-xls');
+    DB::table('prc_document_blobs')->insert([
+        'id' => $docBlobId,
+        'storage_domain_id' => $domainId,
+        'content_hash' => DB::raw("decode('{$docHash}', 'hex')"),
+        'disk' => 'local',
+        'object_key' => 'documents/truncated',
+        'size_bytes' => 1024,
+        'verified_at' => now(),
+    ]);
+    $docId = DB::table('prc_documents')->insertGetId([
+        'uuid' => (string) Str::uuid(),
+        'platform_id' => $platformId,
+        'title' => 'Смета с обрезанным именем',
+        'status' => 'downloaded',
+        'head_generation' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $verId = DB::table('prc_document_versions')->insertGetId([
+        'document_id' => $docId,
+        'revision_no' => 1,
+        'blob_id' => $docBlobId,
+        'first_seen_at' => now(),
+        'content_hash' => DB::raw("decode('{$docHash}', 'hex')"),
+        'size_bytes' => 1024,
+        'filename' => 'Выполнение ремонтных работ без расширения',
+        'extension' => '',
+        'mime' => 'application/octet-stream',
+        'storage_path' => 'documents/truncated',
+        'disk' => 'local',
+        'downloaded_at' => now(),
+        'analysis_generation' => 1,
+    ]);
+
+    $prepHash = hash('sha256', 'prep-ref-test');
+    $insertRep = static function (string $kind, string $path, string $content) use ($verId, $domainId, $prepHash): void {
+        Storage::disk('local')->put($path, $content);
+        $repBlobId = (string) Str::uuid();
+        $contentHash = hash('sha256', $kind.':'.$content);
+        DB::table('prc_document_blobs')->insert([
+            'id' => $repBlobId,
+            'storage_domain_id' => $domainId,
+            'content_hash' => DB::raw("decode('{$contentHash}', 'hex')"),
+            'disk' => 'local',
+            'object_key' => $path,
+            'size_bytes' => strlen($content),
+            'verified_at' => now(),
+        ]);
+        DB::table('prc_document_representations')->insert([
+            'document_version_id' => $verId,
+            'kind' => $kind,
+            'blob_id' => $repBlobId,
+            'preparation_recipe_hash' => DB::raw("decode('{$prepHash}', 'hex')"),
+            'content_hash' => DB::raw("decode('{$contentHash}', 'hex')"),
+            'range_key' => 'full',
+            'tool_version' => 'prepare/1',
+            'coverage_manifest' => json_encode(['source_units' => 1, 'covered' => [[0, 1]], 'missing' => []], JSON_THROW_ON_ERROR),
+            'coverage_manifest_schema_version' => 1,
+            'storage_path' => $path,
+            'disk' => 'local',
+            'size_bytes' => strlen($content),
+            'mime' => 'text/plain',
+            'generated_at' => now(),
+        ]);
+    };
+
+    // 1. Только structured_xml -> возвращает компактный дайджест.
+    $insertRep('structured_xml', 'reps/xml.json', json_encode(['a' => 'xml_only', 'empty' => null], JSON_THROW_ON_ERROR));
+    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('{"a":"xml_only"}');
+
+    // 2. Появился text_grid -> приоритет выше structured_xml (legacy BIFF .xls и обрезанные имена).
+    $insertRep('text_grid', 'reps/grid.txt', "## TEXT_GRID_FORMAT: escaped_v1\n[sheet:1:row:1]\n1\tСмета");
+    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))
+        ->toContain('TEXT_GRID_FORMAT: escaped_v1');
+
+    // 3. Появился text -> наивысший приоритет.
+    $insertRep('text', 'reps/ocr.txt', 'OCR plain text');
+    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('OCR plain text');
+});
+
+test('AttachedDocumentExtractionHandler::sliceOcrTextByPageRange вырезает диапазон страниц по [page:N], --- Page N ---, \\f и безопасно откатывается без маркеров', function (): void {
+    // 1. Канонические маркеры [page:N]
+    $anchored = "[page:1]\nТитул\n[page:2]\nПозиция 1\n[page:3]\nПозиция 2\n[page:4]\nПодписи\n";
+    $sliced = AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($anchored, 2, 3);
+    expect($sliced)->toContain('[page:2]')
+        ->and($sliced)->toContain('Позиция 1')
+        ->and($sliced)->toContain('[page:3]')
+        ->and($sliced)->toContain('Позиция 2')
+        ->and($sliced)->not->toContain('Титул')
+        ->and($sliced)->not->toContain('Подписи');
+
+    // 2. Альтернативные маркеры === Страница N === / --- Page N ---
+    $alt = "=== Страница 1 ===\nШапка\n=== Страница 2 ===\nРаздел 1\n=== Страница 3 ===\nИтог\n";
+    $altSliced = AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($alt, 2, 2);
+    expect($altSliced)->toContain('Раздел 1')
+        ->and($altSliced)->not->toContain('Шапка')
+        ->and($altSliced)->not->toContain('Итог');
+
+    // 3. Form-feed \f
+    $ff = "Стр 1\fСтр 2\fСтр 3\fСтр 4";
+    expect(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($ff, 2, 3))->toBe("Стр 2\fСтр 3");
+
+    // 4. Fallback на весь текст, если маркеров нет или диапазон вне файла
+    $plain = "Обычный текст без маркеров страниц\nСтрока 2";
+    expect(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($plain, 1, 2))->toBe($plain)
+        ->and(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($anchored, 10, 20))->toBe($anchored);
 });

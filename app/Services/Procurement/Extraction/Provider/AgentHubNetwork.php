@@ -18,6 +18,7 @@ use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -256,6 +257,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
                 ...$extraProfiles,
                 new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
             ],
+            originBudget: new OriginBudgetPolicy(120, 12, 8),
             probeUrl: $origin->value().'/v1/catalog',
         );
     }

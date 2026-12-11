@@ -1618,16 +1618,16 @@ test('AnalysisDocumentResultRepository isolates slice estimate_ordinal, deduplic
     }
 });
 
-test('AttachedDocumentWorkPlanner dispatches single work for <=120p/non-PDF and bounded slices for >120p including LaunchCandidateAnalysisAction', function (): void {
+test('AttachedDocumentWorkPlanner dispatches single work for <=20p/non-PDF and bounded slices for >20p including LaunchCandidateAnalysisAction', function (): void {
     $period = resetTrack3Storage();
-    [, , $run90] = makeTrack3WindowRun(pageCount: 90);
-    app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($run90));
-    $discovery90 = new DiscoveryCheckpoint([], array_merge(array_fill(0, 45, 1), array_fill(0, 45, 2)));
-    $planned90 = (new AttachedDocumentWorkPlanner)->planForRun($run90, discovery: $discovery90);
-    expect($planned90)->toHaveCount(1)
-        ->and($planned90[0]->sliceIndex)->toBeNull();
+    [, , $run18] = makeTrack3WindowRun(pageCount: 18);
+    app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($run18));
+    $discovery18 = new DiscoveryCheckpoint([], array_merge(array_fill(0, 9, 1), array_fill(0, 9, 2)));
+    $planned18 = (new AttachedDocumentWorkPlanner)->planForRun($run18, discovery: $discovery18);
+    expect($planned18)->toHaveCount(1)
+        ->and($planned18[0]->sliceIndex)->toBeNull();
 
-    // Non-PDF attachment even with >120 pages metadata -> single whole-file job
+    // Non-PDF attachment even with >20 pages metadata -> single whole-file job
     $xlsxDoc = DocumentStorageFixtures::document();
     $xlsxDomain = DocumentStorageFixtures::domain();
     $xlsxSrc = DocumentStorageFixtures::observe(
@@ -1636,13 +1636,13 @@ test('AttachedDocumentWorkPlanner dispatches single work for <=120p/non-PDF and 
         new SourceDocumentMetadata('big.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
     );
     $xlsxRep = DocumentStorageFixtures::upload('xlsx-rep', $xlsxDomain);
-    $xlsxRepId = app(ProcessTransaction::class)->run(function () use ($xlsxSrc, $xlsxRep, $run90, $xlsxDomain): int {
+    $xlsxRepId = app(ProcessTransaction::class)->run(function () use ($xlsxSrc, $xlsxRep, $run18, $xlsxDomain): int {
         app(StorageCapacityRepository::class)->lockDomains([$xlsxDomain]);
 
         return app(DocumentRepresentationRepository::class)->storeLocked(
             $xlsxSrc->head,
             $xlsxRep,
-            $run90->recipe->preparationHash,
+            $run18->recipe->preparationHash,
             RepresentationKind::Text,
             'complete',
             'fixture/1',
@@ -1650,13 +1650,13 @@ test('AttachedDocumentWorkPlanner dispatches single work for <=120p/non-PDF and 
             new RepresentationCoverage(CoverageUnit::Page, 150, [new DocumentRange(0, 150)], []),
         );
     });
-    $runXlsx = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $xlsxSrc->id, $xlsxRepId, $xlsxRep->hash, $run90->recipe, 1, $xlsxSrc->head->generation, 2, 'xlsx-test');
+    $runXlsx = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $xlsxSrc->id, $xlsxRepId, $xlsxRep->hash, $run18->recipe, 1, $xlsxSrc->head->generation, 2, 'xlsx-test');
     app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($runXlsx));
     expect((new AttachedDocumentWorkPlanner)->planForRun($runXlsx))->toHaveCount(1);
 
-    // >120p PDF reanalysis via LaunchCandidateAnalysisAction -> bounded slices with unique work owners
-    [, , $basisRun] = makeTrack3WindowRun(pageCount: 135);
-    $sealedPlan = (new WindowPlanner)->plan($basisRun, 1, new PageRange(0, 135), $basisRun->source?->anchors ?? []);
+    // >20p PDF reanalysis via LaunchCandidateAnalysisAction -> bounded slices with unique work owners (37p -> 2 slices: 1..20 + 19..37 lead=2)
+    [, , $basisRun] = makeTrack3WindowRun(pageCount: 37);
+    $sealedPlan = (new WindowPlanner)->plan($basisRun, 1, new PageRange(0, 37), $basisRun->source?->anchors ?? []);
     app(ProcessTransaction::class)->run(function () use ($basisRun, $sealedPlan): void {
         app(AnalysisRepository::class)->storeRunLocked($basisRun);
         foreach ($sealedPlan->windows as $window) {

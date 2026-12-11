@@ -329,6 +329,40 @@ final readonly class AnalysisDocumentResultRepository
                 }
 
                 $merged = $byOrdinal[$ordinal];
+                $incomingIsEmpty = $estimate['rows'] === []
+                    && $estimate['totals'] === []
+                    && $this->normalizedNonEmpty($estimate['total_amount'] ?? null) === null;
+                $mergedIsEmpty = $merged['rows'] === []
+                    && $merged['totals'] === []
+                    && $this->normalizedNonEmpty($merged['total_amount'] ?? null) === null;
+                if ($incomingIsEmpty) {
+                    continue;
+                }
+                if ($mergedIsEmpty) {
+                    $estimate['ordinal'] = $ordinal;
+                    $estimate['totals'] = $prefixedTotals;
+                    $keptRows = [];
+                    $seenRowCoords[$ordinal] = [];
+                    $rowSliceIndices[$ordinal] = [];
+                    foreach ($estimate['rows'] as $row) {
+                        $coordKey = $this->rowCoordinateKey($row);
+                        if (isset($seenRowCoords[$ordinal][$coordKey])) {
+                            $existingIdx = $seenRowCoords[$ordinal][$coordKey];
+                            $this->assertCompatibleDuplicateRow($keptRows[$existingIdx], $row);
+                            $keptRows[$existingIdx] = $this->mergeDuplicateRowFields($keptRows[$existingIdx], $row);
+
+                            continue;
+                        }
+                        $idx = count($keptRows);
+                        $keptRows[] = $row;
+                        $seenRowCoords[$ordinal][$coordKey] = $idx;
+                        $rowSliceIndices[$ordinal][$idx] = $sliceIndex;
+                    }
+                    $estimate['rows'] = $keptRows;
+                    $byOrdinal[$ordinal] = $estimate;
+
+                    continue;
+                }
                 $this->assertCompatibleEstimateIdentity($merged, $estimate);
                 if (($merged['estimate_number'] ?? null) === null && isset($estimate['estimate_number'])) {
                     $merged['estimate_number'] = $estimate['estimate_number'];
@@ -388,6 +422,7 @@ final readonly class AnalysisDocumentResultRepository
         $contract = new AttachedEstimateContract;
         $rowProvenance = [];
         $totalProvenance = [];
+        $hasNonEmptyEstimate = false;
         foreach ($byOrdinal as $ordinal => &$est) {
             $est['ordinal'] = $ordinal;
             $nextIndex = 1;
@@ -405,13 +440,21 @@ final readonly class AnalysisDocumentResultRepository
             }
             $totalProvenance[(string) $ordinal] = $totalMap;
 
+            if ($est['rows'] !== [] || $est['totals'] !== [] || $this->normalizedNonEmpty($est['total_amount'] ?? null) !== null) {
+                $hasNonEmptyEstimate = true;
+            }
+
             try {
-                $contract->validateEstimateTotals($est, $arithmetic);
+                $contract->validateEstimateTotals($est, $arithmetic, validateArithmetic: false);
             } catch (\InvalidArgumentException) {
                 throw new PublicationBlocked(BlockedReason::SemanticReviewRequired);
             }
         }
         unset($est);
+
+        if (! $hasNonEmptyEstimate) {
+            throw new PublicationBlocked(BlockedReason::SemanticReviewRequired);
+        }
 
         return [
             'canonical_json' => CanonicalJson::encode(['estimates' => array_values($byOrdinal)]),

@@ -278,7 +278,14 @@ final readonly class RequestRepository
             return $ordinal;
         }
         $previous = $this->get($prior->string('physical_call_id'));
-        if (! in_array($previous->outcome, ['not_sent', ReceiptOutcome::NonbillableRetry->value, ReceiptOutcome::NonbillableCacheMiss->value], true)) {
+        $zeroCostSubscriptionRetry = $previous->outcome === ReceiptOutcome::BilledError->value
+            && ($plan->context->options['billing_mode'] ?? null) === 'subscription_quota'
+            && ($previous->context->options['billing_mode'] ?? null) === 'subscription_quota'
+            && $previous->recordedAssessment !== null
+            && $previous->recordedAssessment->cost !== null
+            && bccomp($previous->recordedAssessment->cost, '0', 8) === 0;
+        if (! $zeroCostSubscriptionRetry
+            && ! in_array($previous->outcome, ['not_sent', ReceiptOutcome::NonbillableRetry->value, ReceiptOutcome::NonbillableCacheMiss->value], true)) {
             throw new OperationDenied('retry_charge_unproven');
         }
         $cacheMisses = ProviderRow::one("SELECT count(*) AS count FROM llm_provider_calls WHERE logical_request_id=? AND outcome='known_nonbillable_cache_miss'", [$requestId])?->int('count') ?? 0;

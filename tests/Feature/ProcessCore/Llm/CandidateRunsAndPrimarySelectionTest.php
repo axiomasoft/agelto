@@ -22,6 +22,10 @@ use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\Llm\ExecutionTarget;
+use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
+use App\Models\Llm\Provider;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Llm\Request\RequestRepository;
@@ -248,12 +252,129 @@ test('повтор запуска возвращает тот же разбор 
         ->and(DB::table('prc_process_work')->where('origin_run_id', $id)->count())->toBe(1);
 });
 
+test('заблокированный кандидат не занимает слот лимита параллельных разборов', function (): void {
+    [$basis] = publishedEstimateBasis();
+    config(['llm.max_concurrent_candidates_per_document' => 1]);
+    $launch = app(LaunchCandidateAnalysisAction::class);
+    $blockedId = $launch->launch(candidateCommand($basis));
+
+    DB::table('prc_process_work')
+        ->where('origin_run_id', $blockedId)
+        ->update(['state' => 'blocked', 'reason_code' => 'invalid_recipe_configuration']);
+
+    expect(app(AnalysisRunReadRepository::class)->activeCandidates($basis->documentVersionId)->count())->toBe(0);
+
+    $nextId = $launch->launch(candidateCommand($basis));
+    expect($nextId)->not->toBe($blockedId)
+        ->and(app(AnalysisRunReadRepository::class)->activeCandidates($basis->documentVersionId)->count())->toBe(1);
+});
+
 test('запуск кандидата отклоняет некорректный UUID исходного разбора', function (): void {
     [$basis] = publishedEstimateBasis();
     $command = new CandidateLaunchCommand(ProcessUuid::random()->value, $basis->documentVersionId, 'invalid',
         AnalysisInputMode::WindowedStructured, 'local');
 
     expect(fn () => app(LaunchCandidateAnalysisAction::class)->launch($command))->toThrow(InvalidArgumentException::class);
+});
+
+test('в режиме attached_document_dialogue кандидат допускает fallback на неопубликованный current_analysis_run_id, а оконный режим требует published', function (): void {
+    [$basis] = publishedEstimateBasis();
+
+    // Симулируем документ после prepare/screening без опубликованного результата (как у 19 документов hard50).
+    DB::table('prc_document_versions')
+        ->where('id', $basis->documentVersionId)
+        ->update(['published_analysis_run_id' => null, 'current_analysis_run_id' => $basis->id->value]);
+    DB::table('prc_analysis_runs')
+        ->where('id', $basis->id->value)
+        ->update(['publication_status' => 'unpublished', 'publication_digest' => null]);
+
+    $launch = app(LaunchCandidateAnalysisAction::class);
+
+    // Оконный режим по-прежнему строго требует опубликованный исходный разбор.
+    expect(fn () => $launch->launch(new CandidateLaunchCommand(
+        ProcessUuid::random()->value,
+        $basis->documentVersionId,
+        null,
+        AnalysisInputMode::WindowedStructured,
+        'local',
+    )))->toThrow(InvalidArgumentException::class, 'Требуется опубликованный исходный разбор этой версии.');
+
+    // Attached-режим без опубликованного разбора берёт current_analysis_run_id как basis_run_id.
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections.default.origin' => 'https://agenthub.test',
+        'llm.agenthub.connections.default.budget_account' => 'agenthub-fixture',
+        'llm.agenthub.connections.default.request_timeout_seconds' => 30,
+        'llm.agenthub.connections.default.poll_interval_seconds' => 1,
+        'llm.credentials.agenthub_default' => 'fixture-only-token',
+    ]);
+    $provider = Provider::query()->updateOrCreate(
+        ['code' => 'agenthub'],
+        ['driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway', 'is_active' => true, 'connection_config' => []],
+    );
+    $model = LlmModel::query()->updateOrCreate(
+        ['model_key' => 'grok-4.7'],
+        [
+            'vendor' => 'xai',
+            'display_name' => 'Grok 4.7',
+            'complexity_tier' => 'medium',
+            'context_window_tokens' => 256_000,
+            'max_output_tokens' => 65_536,
+            'allowed_efforts' => ['low', 'medium'],
+            'default_effort' => 'medium',
+            'capabilities' => ['schema_mode' => 'native_file', 'normalized_files' => true, 'supports_attachments' => true],
+            'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 0, 'output_per_1m' => 0],
+            'is_active' => true,
+            'sort_order' => 100,
+        ],
+    );
+    $accountId = ProcessUuid::random()->value;
+    LlmAccount::query()->create([
+        'id' => $accountId,
+        'provider_id' => $provider->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => 'default',
+        'remote_account_id' => ProcessUuid::random()->value,
+        'remote_provider' => 'grok',
+        'label' => 'grok-fixture',
+        'budget_account_id' => 'agenthub-fixture',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'max_concurrency' => 4,
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+    $targetId = ProcessUuid::random()->value;
+    ExecutionTarget::query()->create([
+        'id' => $targetId,
+        'account_id' => $accountId,
+        'model_id' => $model->id,
+        'remote_model_id' => 'grok-4.7',
+        'quota_group' => 'grok',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities_override' => ['schema_mode' => 'native_file', 'normalized_files' => true, 'supports_attachments' => true],
+        'availability' => 'ready',
+        'priority' => 100,
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    $candidateId = $launch->launch(new CandidateLaunchCommand(
+        ProcessUuid::random()->value,
+        $basis->documentVersionId,
+        null,
+        AnalysisInputMode::AttachedDocumentDialogue,
+        $targetId,
+        'medium',
+    ));
+
+    $candidateRun = app(AnalysisRepository::class)->getRun(new ProcessUuid($candidateId));
+    expect($candidateRun->basisRunId?->value)->toBe($basis->id->value)
+        ->and($candidateRun->representationId)->toBe($basis->representationId)
+        ->and($candidateRun->runRole->value)->toBe('candidate')
+        ->and($candidateRun->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue);
 });
 
 test('кандидат и его работа используют текущее поколение документа при той же версии', function (): void {

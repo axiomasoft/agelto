@@ -57,7 +57,7 @@ final readonly class LaunchCandidateAnalysisAction
             $versionId = $command->documentVersionId;
             $document = LedgerRow::one('SELECT d.id,d.head_generation,d.current_version_id,d.platform_id,d.procurement_id FROM prc_documents d
                 JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
-            $version = LedgerRow::one('SELECT analysis_generation,published_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
+            $version = LedgerRow::one('SELECT analysis_generation,published_analysis_run_id,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
             $existing = LedgerRow::one('SELECT requested_reason FROM prc_analysis_runs WHERE id=?', [$id->value]);
             if ($existing !== null) {
                 if ($existing->string('requested_reason') !== $reason) {
@@ -72,11 +72,24 @@ final readonly class LaunchCandidateAnalysisAction
             if ($this->reader->activeCandidates($versionId)->count() >= config()->integer('llm.max_concurrent_candidates_per_document', 5)) {
                 throw new \InvalidArgumentException('Достигнут лимит параллельных разборов.');
             }
-            $basisId = new ProcessUuid($command->basisRunId ?? $version->nullableString('published_analysis_run_id')
-                ?? throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.'));
-            if (LedgerRow::one("SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=?
-                AND publication_status='published' FOR UPDATE", [$basisId->value, $versionId]) === null) {
-                throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.');
+            if ($attached) {
+                $basisId = new ProcessUuid($command->basisRunId
+                    ?? $version->nullableString('published_analysis_run_id')
+                    ?? $version->nullableString('current_analysis_run_id')
+                    ?? throw new \InvalidArgumentException('Требуется исходный разбор этой версии.'));
+                if (LedgerRow::one(
+                    'SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=? AND representation_id IS NOT NULL FOR UPDATE',
+                    [$basisId->value, $versionId],
+                ) === null) {
+                    throw new \InvalidArgumentException('Требуется исходный разбор этой версии с подготовленным представлением.');
+                }
+            } else {
+                $basisId = new ProcessUuid($command->basisRunId ?? $version->nullableString('published_analysis_run_id')
+                    ?? throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.'));
+                if (LedgerRow::one("SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=?
+                    AND publication_status='published' FOR UPDATE", [$basisId->value, $versionId]) === null) {
+                    throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.');
+                }
             }
             $basis = $this->analyses->getRun($basisId);
             $planningBasis = $basis;
@@ -191,7 +204,11 @@ final readonly class LaunchCandidateAnalysisAction
         }
 
         if ($cursor->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
-            $plans = $this->plans->plans($cursor);
+            try {
+                $plans = $this->plans->plans($cursor);
+            } catch (PublicationBlocked) {
+                return null;
+            }
 
             return $planner->segmentRangesFromPlans($plans, $pageCount);
         }

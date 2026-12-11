@@ -231,6 +231,60 @@ final class LlmCatalogSeeder extends Seeder
             ],
         ],
         [
+            'model_key' => 'grok-4.7',
+            'vendor' => 'grok',
+            'display_name' => 'Grok 4.7',
+            'complexity_tier' => 'high',
+            'context_window_tokens' => 256_000,
+            'long_context_threshold_tokens' => null,
+            'max_output_tokens' => 32_768,
+            'allowed_efforts' => ['low', 'medium', 'high'],
+            'default_effort' => 'medium',
+            'knowledge_cutoff_date' => null,
+            'is_active' => true,
+            'sort_order' => 35,
+            'capabilities' => [
+                'wire_protocol' => 'agenthub_cli',
+                'native_json_schema' => true,
+                'strict_json_schema' => false,
+                'raw_pdf_vision' => false,
+                'files_api' => false,
+                'native_excel_input' => false,
+                'explicit_context_cache' => false,
+                'implicit_context_cache' => false,
+                'prompt_cache_breakpoints' => false,
+                'prompt_cache_ttls' => [],
+                'prompt_cache_min_tokens' => 0,
+                'supports_attachments' => true,
+                'supports_temperature_only_when_effort_none' => false,
+                'supports_temperature_with_reasoning' => false,
+                'supports_batch_api' => false,
+                'supports_flex_tier' => false,
+                'supports_background_mode' => false,
+                'supports_interactions_page_options' => false,
+                'allows_free_tier_commercial' => false,
+            ],
+            'pricing' => [
+                'schema_version' => 2,
+                'currency' => 'USD',
+                'input_per_1m' => 0,
+                'cached_input_per_1m' => 0,
+                'cache_write_30m_per_1m' => 0,
+                'cache_write_12h_per_1m' => 0,
+                'output_per_1m' => 0,
+                'thinking_per_1m' => 0,
+                'thinking_included_in_output' => false,
+                'long_context_input_multiplier' => '1.0',
+                'long_context_output_multiplier' => '1.0',
+                'batch_multiplier' => null,
+                'flex_multiplier' => null,
+                'bg_2h_multiplier' => null,
+                'bg_8h_multiplier' => null,
+                'priority_multiplier' => null,
+                'cache_storage_per_1m_hour' => 0,
+            ],
+        ],
+        [
             'model_key' => 'gpt-6.2-sol',
             'vendor' => 'openai',
             'display_name' => 'GPT-6.2 Sol',
@@ -533,7 +587,8 @@ final class LlmCatalogSeeder extends Seeder
                         'sort_order' => $model['sort_order'],
                     ],
                 );
-                $modelIdsByKey[$model['model_key']] = $record->id;
+                $modelKey = is_string($model['model_key']) ? $model['model_key'] : '';
+                $modelIdsByKey[$modelKey] = $record->id;
             }
 
             foreach (self::ROUTING_POLICIES as $policy) {
@@ -559,6 +614,22 @@ final class LlmCatalogSeeder extends Seeder
                         'is_active' => true,
                     ],
                 );
+            }
+
+            $connections = config('llm.agenthub.connections', []);
+            if (is_array($connections)) {
+                foreach ($connections as $connection) {
+                    $budgetAccount = is_array($connection) ? ($connection['budget_account'] ?? null) : null;
+                    if (! is_string($budgetAccount) || trim($budgetAccount) === '') {
+                        continue;
+                    }
+                    DB::statement(
+                        'INSERT INTO llm_budget_accounts (account_id, currency, unknown_count_threshold, policy_actor, policy_reason)
+                         VALUES (?, ?, ?, ?, ?)
+                         ON CONFLICT (account_id) DO NOTHING',
+                        [trim($budgetAccount), 'USD', 1, 'seeder:llm_catalog', 'agenthub_default_budget_account'],
+                    );
+                }
             }
         });
 

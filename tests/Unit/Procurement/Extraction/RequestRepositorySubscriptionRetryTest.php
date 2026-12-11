@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\ProviderOperationIds;
+use App\Dto\Llm\Requests\ReceiptAssessment;
+use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ReceiptOutcome;
+use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\Provider;
+use App\Repositories\Llm\Request\FinancialReservationRepository;
+use App\Repositories\Llm\Request\RequestRepository;
+use App\Services\Llm\Execution\ProviderOperationPlan;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+uses(RefreshDatabase::class);
+
+function makeSubscriptionRetryPlan(string $account, string $billingMode): ProviderOperationPlan
+{
+    $pricing = new PricingSnapshot('USD', 'catalog/1', OperationPurpose::Generate, 256_000, 65_536, 0, true, 0, 0, 0, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
+    $plan = new ProviderOperationPlan(
+        identity: new RequestIdentity(
+            recipeHash: hash('sha256', 'recipe-'.$billingMode),
+            inputHash: hash('sha256', 'input-'.$billingMode),
+            purpose: OperationPurpose::Generate,
+            semanticReaskOrdinal: 0,
+            replayIntentId: (string) Str::uuid(),
+        ),
+        context: new PinnedLlmContext(
+            provider: 'agenthub',
+            account: $account,
+            apiVersion: 'v1',
+            model: 'grok-4.7',
+            routePolicyVersion: 'agenthub/1',
+            options: [
+                'billing_mode' => $billingMode,
+                'remote_account_id' => (string) Str::uuid(),
+                'failover_policy' => 'none',
+            ],
+            thinking: ['effort' => 'medium'],
+        ),
+        pricing: $pricing,
+        consumerCorrelationId: (string) Str::uuid(),
+        maxPhysicalAttempts: 3,
+    );
+
+    return $plan;
+}
+
+test('RequestRepository разрешает безопасный повтор после verified billed_error с cost=0 для subscription_quota, но сохраняет retry_charge_unproven для metered_api и non-zero cost', function (): void {
+    $finance = app(FinancialReservationRepository::class);
+    $requests = app(RequestRepository::class);
+
+    $account = 'agenthub-sub-test';
+    Provider::query()->updateOrCreate(
+        ['code' => 'agenthub'],
+        ['driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway', 'is_active' => true, 'connection_config' => []],
+    );
+    $periodId = DB::transaction(static function () use ($finance, $account): string {
+        $finance->configureAccount($account, 'USD', 1, '100.00000000', 'unit-test', 'test');
+
+        return $finance->openPeriod($account, 'USD', now()->subDay()->toIso8601String(), now()->addDay()->toIso8601String(), '100.00000000');
+    });
+
+    // 1. subscription_quota + verified billed_error + cost=0.00000000 -> повтор разрешён (ordinal=2)
+    $subPlan = makeSubscriptionRetryPlan($account, 'subscription_quota');
+    $attempt1 = (string) Str::uuid();
+    $attempt2 = (string) Str::uuid();
+    $firstAuth = DB::transaction(fn () => $requests->authorize($subPlan, $attempt1, 1, $periodId, ProviderOperationIds::allocate()));
+    DB::transaction(function () use ($requests, $firstAuth): void {
+        $requests->claimFinancialLocked($firstAuth);
+        $call = $requests->get($firstAuth->physicalCallId);
+        $requests->acceptReceiptLocked(new VerifiedReceipt(
+            $call,
+            hash('sha256', 'timeout-receipt'),
+            200,
+            '{"error":"JobDeadline"}',
+            new ReceiptAssessment(ReceiptOutcome::BilledError, '0.00000000', 'agenthub/1:subscription_quota'),
+        ));
+    });
+
+    $secondAuth = DB::transaction(fn () => $requests->authorize($subPlan, $attempt2, 2, $periodId, ProviderOperationIds::allocate()));
+    expect($secondAuth->logicalRequestId)->toBe($firstAuth->logicalRequestId)
+        ->and($secondAuth->physicalCallId)->not->toBe($firstAuth->physicalCallId)
+        ->and((int) DB::table('llm_provider_calls')->where('physical_call_id', $secondAuth->physicalCallId)->value('ordinal'))->toBe(2);
+
+    // 2. metered_api + verified billed_error (даже при cost=0) -> retry_charge_unproven
+    $meteredPlan = makeSubscriptionRetryPlan($account, 'metered_api');
+    $mAuth = DB::transaction(fn () => $requests->authorize($meteredPlan, (string) Str::uuid(), 1, $periodId, ProviderOperationIds::allocate()));
+    DB::transaction(function () use ($requests, $mAuth): void {
+        $requests->claimFinancialLocked($mAuth);
+        $call = $requests->get($mAuth->physicalCallId);
+        $requests->acceptReceiptLocked(new VerifiedReceipt(
+            $call,
+            hash('sha256', 'metered-error'),
+            200,
+            '{"error":"upstream"}',
+            new ReceiptAssessment(ReceiptOutcome::BilledError, '0.00000000', 'direct/1:metered_api'),
+        ));
+    });
+
+    expect(fn () => DB::transaction(fn () => $requests->authorize($meteredPlan, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
+        ->toThrow(OperationDenied::class, 'retry_charge_unproven');
+
+    // 3. subscription_quota с ненулевым фактическим списанием -> retry_charge_unproven
+    $nonzeroSubPlan = makeSubscriptionRetryPlan($account, 'subscription_quota');
+    $nzAuth = DB::transaction(fn () => $requests->authorize($nonzeroSubPlan, (string) Str::uuid(), 1, $periodId, ProviderOperationIds::allocate()));
+    DB::transaction(function () use ($requests, $nzAuth): void {
+        $requests->claimFinancialLocked($nzAuth);
+        $call = $requests->get($nzAuth->physicalCallId);
+        $requests->acceptReceiptLocked(new VerifiedReceipt(
+            $call,
+            hash('sha256', 'nonzero-sub'),
+            200,
+            '{"error":"paid_fallback"}',
+            new ReceiptAssessment(ReceiptOutcome::BilledError, '0.01000000', 'agenthub/1:fallback_paid'),
+        ));
+    });
+
+    expect(fn () => DB::transaction(fn () => $requests->authorize($nonzeroSubPlan, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
+        ->toThrow(OperationDenied::class, 'retry_charge_unproven');
+});
