@@ -954,7 +954,7 @@
         },
         {
             "path": "database/migrations/2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php",
-            "sha256": "fe1ce1b80ab1a11c5642a7834fea14176480aa83effc2e95d256f5bf99897841",
+            "sha256": "3c2dac1fdb09d4880ef201a1a5ff83225c9fc0f4aaad8eccb3ba2c2422273bcc",
             "action": "alter",
             "owner_item": "Desktop multipart transport",
             "reason": "Хранить сессию S3 Multipart и квитанцию зафиксированной desktop-загрузки."
@@ -972,6 +972,13 @@
             "action": "alter",
             "owner_item": "ControLlm schema adoption",
             "reason": "Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes)."
+        },
+        {
+            "path": "database/migrations/2026_12_11_235910_migrate_prc_desktop_to_browsehub.php",
+            "sha256": "aac8cad6845db0b663ab4f2ae5554c6e0378c24fb43586629d34fa8eb8a54ee3",
+            "action": "alter",
+            "owner_item": "BrowseHub schema adoption",
+            "reason": "Перенести prc_desktop_* таблицы в контракт axiomasoft/browsehub-core 1.0.0 (bh_workstations, bh_profile_bindings, bh_tasks, bh_control_outbox, prc_browsehub_task_links)."
         }
     ],
     "baseline": {
@@ -1882,6 +1889,924 @@
                         "indexname": "azg_subject_revisions_pkey",
                         "schemaname": "public",
                         "tablename": "azg_subject_revisions"
+                    }
+                ]
+            },
+            "bh_control_outbox": {
+                "owner": "BrowseHub",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.bh_control_outbox (\n    id bigint NOT NULL,\n    method text NOT NULL,\n    payload jsonb NOT NULL,\n    partition integer DEFAULT 0 NOT NULL,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "nextval('bh_control_outbox_id_seq'::regclass)"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "column_name": "method",
+                        "ordinal_position": 2,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "column_name": "payload",
+                        "ordinal_position": 3,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "column_name": "partition",
+                        "ordinal_position": 4,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "column_name": "created_at",
+                        "ordinal_position": 5,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "bh_control_outbox",
+                        "name": "bh_control_outbox_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_control_outbox",
+                        "indexname": "bh_control_outbox_partition_id_idx",
+                        "indexdef": "CREATE INDEX bh_control_outbox_partition_id_idx ON public.bh_control_outbox USING btree (partition, id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_control_outbox",
+                        "indexname": "bh_control_outbox_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX bh_control_outbox_pkey ON public.bh_control_outbox USING btree (id)"
+                    }
+                ]
+            },
+            "bh_profile_bindings": {
+                "owner": "BrowseHub",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.bh_profile_bindings (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    namespace character varying(32) DEFAULT 'default'::character varying NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_ref character varying(191),\n    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,\n    auto_managed boolean DEFAULT false NOT NULL,\n    binding_revision bigint DEFAULT '1'::bigint NOT NULL,\n    desired_generation character varying(128),\n    applied_generation character varying(128),\n    apply_status character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL,\n    apply_error character varying(255),\n    applied_at timestamp(0) with time zone,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "workstation_id",
+                        "ordinal_position": 2,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "namespace",
+                        "ordinal_position": 3,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": "'default'::character varying"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "profile_name",
+                        "ordinal_position": 4,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "route_ref",
+                        "ordinal_position": 5,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "metadata",
+                        "ordinal_position": 6,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": "'{}'::jsonb"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "auto_managed",
+                        "ordinal_position": 7,
+                        "data_type": "boolean",
+                        "udt_name": "bool",
+                        "is_nullable": "NO",
+                        "column_default": "false"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "binding_revision",
+                        "ordinal_position": 8,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "'1'::bigint"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "desired_generation",
+                        "ordinal_position": 9,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "applied_generation",
+                        "ordinal_position": 10,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "apply_status",
+                        "ordinal_position": 11,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": "'pending_sync'::character varying"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "apply_error",
+                        "ordinal_position": 12,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "applied_at",
+                        "ordinal_position": 13,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "last_seen_at",
+                        "ordinal_position": 14,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "created_at",
+                        "ordinal_position": 15,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "column_name": "updated_at",
+                        "ordinal_position": 16,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "name": "bh_profile_bindings_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "name": "bh_profile_bindings_workstation_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (workstation_id) REFERENCES bh_workstations(id) ON DELETE CASCADE"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_profile_bindings",
+                        "name": "bh_profile_bindings_workstation_id_profile_name_unique",
+                        "type": "u",
+                        "definition": "UNIQUE (workstation_id, profile_name)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_profile_bindings",
+                        "indexname": "bh_profile_bindings_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX bh_profile_bindings_pkey ON public.bh_profile_bindings USING btree (id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_profile_bindings",
+                        "indexname": "bh_profile_bindings_route_ref_index",
+                        "indexdef": "CREATE INDEX bh_profile_bindings_route_ref_index ON public.bh_profile_bindings USING btree (route_ref)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_profile_bindings",
+                        "indexname": "bh_profile_bindings_workstation_id_profile_name_unique",
+                        "indexdef": "CREATE UNIQUE INDEX bh_profile_bindings_workstation_id_profile_name_unique ON public.bh_profile_bindings USING btree (workstation_id, profile_name)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_profile_bindings",
+                        "indexname": "bh_profile_bindings_ws_route_unique",
+                        "indexdef": "CREATE UNIQUE INDEX bh_profile_bindings_ws_route_unique ON public.bh_profile_bindings USING btree (workstation_id, route_ref) WHERE (route_ref IS NOT NULL)"
+                    }
+                ]
+            },
+            "bh_tasks": {
+                "owner": "BrowseHub",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.bh_tasks (\n    id uuid NOT NULL,\n    consumer_key character varying(64) NOT NULL,\n    consumer_ref character varying(191) NOT NULL,\n    idempotency_key character varying(191) NOT NULL,\n    operation_kind character varying(32) NOT NULL,\n    namespace character varying(32),\n    target_url text NOT NULL,\n    referer_url text,\n    allowed_redirect_hosts jsonb,\n    expected_filename text,\n    route_pool_key character varying(128) NOT NULL,\n    challenge_profile_key character varying(64),\n    allow_html boolean DEFAULT false NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    context_payload jsonb DEFAULT '{}'::jsonb NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name character varying(48),\n    status character varying(24) DEFAULT 'pending'::character varying NOT NULL,\n    transport_tier character varying(32),\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    artifact_ref character varying(255),\n    artifact_filename text,\n    artifact_mime text,\n    artifact_size_bytes bigint,\n    artifact_sha256 bytea,\n    error_code character varying(64),\n    error_detail text,\n    multipart_upload jsonb,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT bh_tasks_allowed_redirect_hosts_check CHECK (((allowed_redirect_hosts IS NULL) OR (jsonb_typeof(allowed_redirect_hosts) = 'array'::text))),\n    CONSTRAINT bh_tasks_artifact_sha256_check CHECK (((artifact_sha256 IS NULL) OR (octet_length(artifact_sha256) = 32))),\n    CONSTRAINT bh_tasks_artifact_size_bytes_check CHECK (((artifact_size_bytes IS NULL) OR (artifact_size_bytes >= 0))),\n    CONSTRAINT bh_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT bh_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT bh_tasks_context_payload_check CHECK ((pg_column_size(context_payload) <= 65536)),\n    CONSTRAINT bh_tasks_leased_check CHECK ((((status)::text = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT bh_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT bh_tasks_namespace_check CHECK (((namespace IS NULL) OR ((namespace)::text ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT bh_tasks_operation_kind_check CHECK (((operation_kind)::text = ANY ((ARRAY['fetch_binary'::character varying, 'fetch_text'::character varying, 'browser_navigate'::character varying])::text[]))),\n    CONSTRAINT bh_tasks_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying, 'consumed'::character varying, 'failed'::character varying])::text[]))),\n    CONSTRAINT bh_tasks_transport_tier_check CHECK (((transport_tier IS NULL) OR ((transport_tier)::text = ANY ((ARRAY['session_broker'::character varying, 'browser_fetch'::character varying, 'browser_download'::character varying, 'mv3_loopback'::character varying, 'chrome_downloads'::character varying])::text[])))),\n    CONSTRAINT bh_tasks_uploaded_check CHECK ((((status)::text = ANY ((ARRAY['uploaded'::character varying, 'consumed'::character varying])::text[])) = ((artifact_ref IS NOT NULL) AND (artifact_sha256 IS NOT NULL) AND (artifact_size_bytes IS NOT NULL))))\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "consumer_key",
+                        "ordinal_position": 2,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "consumer_ref",
+                        "ordinal_position": 3,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "idempotency_key",
+                        "ordinal_position": 4,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "operation_kind",
+                        "ordinal_position": 5,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "namespace",
+                        "ordinal_position": 6,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "target_url",
+                        "ordinal_position": 7,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "referer_url",
+                        "ordinal_position": 8,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "allowed_redirect_hosts",
+                        "ordinal_position": 9,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "expected_filename",
+                        "ordinal_position": 10,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "route_pool_key",
+                        "ordinal_position": 11,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "challenge_profile_key",
+                        "ordinal_position": 12,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "allow_html",
+                        "ordinal_position": 13,
+                        "data_type": "boolean",
+                        "udt_name": "bool",
+                        "is_nullable": "NO",
+                        "column_default": "false"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "max_bytes",
+                        "ordinal_position": 14,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "268435456"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "context_payload",
+                        "ordinal_position": 15,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": "'{}'::jsonb"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "assigned_workstation_id",
+                        "ordinal_position": 16,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "assigned_profile_name",
+                        "ordinal_position": 17,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "status",
+                        "ordinal_position": 18,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": "'pending'::character varying"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "transport_tier",
+                        "ordinal_position": 19,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "attempts",
+                        "ordinal_position": 20,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "lease_until",
+                        "ordinal_position": 21,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "last_heartbeat_at",
+                        "ordinal_position": 22,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "bytes_transferred",
+                        "ordinal_position": 23,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "artifact_ref",
+                        "ordinal_position": 24,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "artifact_filename",
+                        "ordinal_position": 25,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "artifact_mime",
+                        "ordinal_position": 26,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "artifact_size_bytes",
+                        "ordinal_position": 27,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "artifact_sha256",
+                        "ordinal_position": 28,
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "error_code",
+                        "ordinal_position": 29,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "error_detail",
+                        "ordinal_position": 30,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "multipart_upload",
+                        "ordinal_position": 31,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "created_at",
+                        "ordinal_position": 32,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_tasks",
+                        "column_name": "updated_at",
+                        "ordinal_position": 33,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_allowed_redirect_hosts_check",
+                        "type": "c",
+                        "definition": "CHECK (((allowed_redirect_hosts IS NULL) OR (jsonb_typeof(allowed_redirect_hosts) = 'array'::text)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_artifact_sha256_check",
+                        "type": "c",
+                        "definition": "CHECK (((artifact_sha256 IS NULL) OR (octet_length(artifact_sha256) = 32)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_artifact_size_bytes_check",
+                        "type": "c",
+                        "definition": "CHECK (((artifact_size_bytes IS NULL) OR (artifact_size_bytes >= 0)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_assigned_workstation_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (assigned_workstation_id) REFERENCES bh_workstations(id) ON DELETE SET NULL"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_attempts_check",
+                        "type": "c",
+                        "definition": "CHECK ((attempts >= 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_bytes_transferred_check",
+                        "type": "c",
+                        "definition": "CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_context_payload_check",
+                        "type": "c",
+                        "definition": "CHECK ((pg_column_size(context_payload) <= 65536))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_leased_check",
+                        "type": "c",
+                        "definition": "CHECK ((((status)::text = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_max_bytes_check",
+                        "type": "c",
+                        "definition": "CHECK ((max_bytes > 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_namespace_check",
+                        "type": "c",
+                        "definition": "CHECK (((namespace IS NULL) OR ((namespace)::text ~ '^[a-z0-9_-]{1,32}$'::text)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_operation_kind_check",
+                        "type": "c",
+                        "definition": "CHECK (((operation_kind)::text = ANY ((ARRAY['fetch_binary'::character varying, 'fetch_text'::character varying, 'browser_navigate'::character varying])::text[])))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_status_check",
+                        "type": "c",
+                        "definition": "CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying, 'consumed'::character varying, 'failed'::character varying])::text[])))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_transport_tier_check",
+                        "type": "c",
+                        "definition": "CHECK (((transport_tier IS NULL) OR ((transport_tier)::text = ANY ((ARRAY['session_broker'::character varying, 'browser_fetch'::character varying, 'browser_download'::character varying, 'mv3_loopback'::character varying, 'chrome_downloads'::character varying])::text[]))))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_tasks",
+                        "name": "bh_tasks_uploaded_check",
+                        "type": "c",
+                        "definition": "CHECK ((((status)::text = ANY ((ARRAY['uploaded'::character varying, 'consumed'::character varying])::text[])) = ((artifact_ref IS NOT NULL) AND (artifact_sha256 IS NOT NULL) AND (artifact_size_bytes IS NOT NULL))))"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_active_idem_unique",
+                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_active_idem_unique ON public.bh_tasks USING btree (consumer_key, idempotency_key) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying])::text[]))"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_assigned_ws_idx",
+                        "indexdef": "CREATE INDEX bh_tasks_assigned_ws_idx ON public.bh_tasks USING btree (assigned_workstation_id) WHERE (assigned_workstation_id IS NOT NULL)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_claim_idx",
+                        "indexdef": "CREATE INDEX bh_tasks_claim_idx ON public.bh_tasks USING btree (route_pool_key, created_at, id) WHERE ((status)::text = 'pending'::text)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_consumer_idx",
+                        "indexdef": "CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_lease_expiry_idx",
+                        "indexdef": "CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_tasks",
+                        "indexname": "bh_tasks_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)"
+                    }
+                ]
+            },
+            "bh_workstations": {
+                "owner": "BrowseHub",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.bh_workstations (\n    id uuid NOT NULL,\n    name character varying(128) NOT NULL,\n    route_pool_key character varying(128),\n    token_hash character varying(64) NOT NULL,\n    enabled boolean DEFAULT true NOT NULL,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "name",
+                        "ordinal_position": 2,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "route_pool_key",
+                        "ordinal_position": 3,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "token_hash",
+                        "ordinal_position": 4,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "enabled",
+                        "ordinal_position": 5,
+                        "data_type": "boolean",
+                        "udt_name": "bool",
+                        "is_nullable": "NO",
+                        "column_default": "true"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "last_seen_at",
+                        "ordinal_position": 6,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "created_at",
+                        "ordinal_position": 7,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "updated_at",
+                        "ordinal_position": 8,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "bh_workstations",
+                        "column_name": "capabilities",
+                        "ordinal_position": 9,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": "'{}'::jsonb"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "bh_workstations",
+                        "name": "bh_workstations_name_key",
+                        "type": "u",
+                        "definition": "UNIQUE (name)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_workstations",
+                        "name": "bh_workstations_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "bh_workstations",
+                        "name": "bh_workstations_token_hash_key",
+                        "type": "u",
+                        "definition": "UNIQUE (token_hash)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_workstations",
+                        "indexname": "bh_workstations_name_key",
+                        "indexdef": "CREATE UNIQUE INDEX bh_workstations_name_key ON public.bh_workstations USING btree (name)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_workstations",
+                        "indexname": "bh_workstations_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX bh_workstations_pkey ON public.bh_workstations USING btree (id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "bh_workstations",
+                        "indexname": "bh_workstations_token_hash_key",
+                        "indexdef": "CREATE UNIQUE INDEX bh_workstations_token_hash_key ON public.bh_workstations USING btree (token_hash)"
                     }
                 ]
             },
@@ -3741,6 +4666,123 @@
                         "indexname": "llm_budget_reservations_pkey",
                         "schemaname": "public",
                         "tablename": "llm_budget_reservations"
+                    }
+                ]
+            },
+            "llm_call_scopes": {
+                "owner": "LLM provider call runtime state",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    spend_scope_key text\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "physical_call_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "provider_state",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 2,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "expires_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
+                        "ordinal_position": 3,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "CURRENT_TIMESTAMP",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "CURRENT_TIMESTAMP",
+                        "column_name": "updated_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "spend_scope_key",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 6,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))",
+                        "name": "llm_call_scopes_expiry_check",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
+                        "name": "llm_call_scopes_physical_call_id_foreign",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (physical_call_id)",
+                        "name": "llm_call_scopes_pkey",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))",
+                        "name": "llm_call_scopes_spend_scope_key_check",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
+                        "indexname": "llm_call_scopes_expires_at_idx",
+                        "schemaname": "public",
+                        "tablename": "llm_call_scopes"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)",
+                        "indexname": "llm_call_scopes_pkey",
+                        "schemaname": "public",
+                        "tablename": "llm_call_scopes"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)",
+                        "indexname": "llm_call_scopes_spend_scope_key_idx",
+                        "schemaname": "public",
+                        "tablename": "llm_call_scopes"
                     }
                 ]
             },
@@ -11705,6 +12747,157 @@
                     }
                 ]
             },
+            "prc_browsehub_task_links": {
+                "owner": "Procurement",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.prc_browsehub_task_links (\n    task_id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    task_kind text NOT NULL,\n    uploaded_blob_id uuid,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_bh_links_doc_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_browsehub_task_links_task_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "task_id",
+                        "ordinal_position": 1,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "work_id",
+                        "ordinal_position": 2,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "document_id",
+                        "ordinal_position": 3,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "task_kind",
+                        "ordinal_position": 4,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "uploaded_blob_id",
+                        "ordinal_position": 5,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "is_active",
+                        "ordinal_position": 6,
+                        "data_type": "boolean",
+                        "udt_name": "bool",
+                        "is_nullable": "NO",
+                        "column_default": "true"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "created_at",
+                        "ordinal_position": 7,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "column_name": "updated_at",
+                        "ordinal_position": 8,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_bh_links_doc_kind_check",
+                        "type": "c",
+                        "definition": "CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_browsehub_task_links_document_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE RESTRICT"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_browsehub_task_links_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (task_id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_browsehub_task_links_task_kind_check",
+                        "type": "c",
+                        "definition": "CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_browsehub_task_links_uploaded_blob_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (uploaded_blob_id) REFERENCES prc_document_blobs(id) ON DELETE SET NULL"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_browsehub_task_links",
+                        "name": "prc_browsehub_task_links_work_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links",
+                        "indexname": "prc_bh_links_active_work_unique",
+                        "indexdef": "CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links",
+                        "indexname": "prc_bh_links_blob_idx",
+                        "indexdef": "CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links",
+                        "indexname": "prc_browsehub_task_links_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)"
+                    }
+                ]
+            },
             "prc_cancellations": {
                 "owner": "Procurement",
                 "retention": "business",
@@ -12832,859 +14025,411 @@
                     }
                 ]
             },
-            "prc_desktop_centrifugo_outbox": {
-                "owner": "Desktop Centrifugo notifications",
+            "prc_desktop_download_tasks_legacy": {
+                "owner": "Procurement",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_centrifugo_outbox (\n    id bigint NOT NULL,\n    method text NOT NULL,\n    payload jsonb NOT NULL,\n    partition integer DEFAULT 0 NOT NULL,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
+                "definition": "CREATE TABLE public.prc_desktop_download_tasks_legacy (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    task_kind text DEFAULT 'document'::text NOT NULL,\n    platform_code text,\n    context_payload jsonb,\n    multipart_upload jsonb,\n    CONSTRAINT prc_desktop_dl_tasks_document_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text]))),\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_platform_code_check CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
                 "columns": [
                     {
-                        "column_default": "nextval('prc_desktop_centrifugo_outbox_id_seq'::regclass)",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "id",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "method",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 2,
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "payload",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
-                        "ordinal_position": 3,
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": "0",
-                        "column_name": "partition",
-                        "data_type": "integer",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "table_schema": "public",
-                        "udt_name": "int4"
-                    },
-                    {
-                        "column_default": "CURRENT_TIMESTAMP",
-                        "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    }
-                ],
-                "constraints": [
-                    {
-                        "definition": "PRIMARY KEY (id)",
-                        "name": "prc_desktop_centrifugo_outbox_pkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_centrifugo_outbox",
-                        "type": "p"
-                    }
-                ],
-                "indexes": [
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_centrifugo_outbox_pkey ON public.prc_desktop_centrifugo_outbox USING btree (id)",
-                        "indexname": "prc_desktop_centrifugo_outbox_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_centrifugo_outbox"
-                    }
-                ]
-            },
-            "prc_desktop_download_tasks": {
-                "owner": "Desktop download tasks",
-                "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_download_tasks (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    task_kind text DEFAULT 'document'::text NOT NULL,\n    platform_code text,\n    context_payload jsonb,\n    multipart_upload jsonb,\n    CONSTRAINT prc_desktop_dl_tasks_document_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text]))),\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_platform_code_check CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
-                "columns": [
-                    {
-                        "column_default": null,
-                        "column_name": "id",
                         "data_type": "uuid",
+                        "udt_name": "uuid",
                         "is_nullable": "NO",
-                        "ordinal_position": 1,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "work_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
                         "ordinal_position": 2,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "document_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
                         "ordinal_position": 3,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "source_url",
-                        "data_type": "text",
-                        "is_nullable": "NO",
                         "ordinal_position": 4,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "referer_url",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 5,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "expected_filename",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 6,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "route_profile_key",
                         "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 7,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": "268435456",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "route_profile_key",
+                        "ordinal_position": 7,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "max_bytes",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 8,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "268435456"
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "assigned_workstation_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
                         "ordinal_position": 9,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "assigned_profile_name",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 10,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": "'pending'::text",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "status",
-                        "data_type": "text",
-                        "is_nullable": "NO",
                         "ordinal_position": 11,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": "'pending'::text"
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "transport_tier",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 12,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "attempts",
+                        "ordinal_position": 13,
                         "data_type": "integer",
+                        "udt_name": "int4",
                         "is_nullable": "NO",
-                        "ordinal_position": 13,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "int4"
+                        "column_default": "0"
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "lease_until",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
                         "ordinal_position": 14,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "last_heartbeat_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
                         "ordinal_position": 15,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "bytes_transferred",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
                         "ordinal_position": 16,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "uploaded_blob_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
                         "ordinal_position": 17,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "uploaded_filename",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 18,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "uploaded_mime",
-                        "data_type": "text",
-                        "is_nullable": "YES",
                         "ordinal_position": 19,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "uploaded_size_bytes",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
                         "ordinal_position": 20,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "uploaded_sha256",
-                        "data_type": "bytea",
-                        "is_nullable": "YES",
-                        "ordinal_position": 21,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "bytea"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "error_code",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 22,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "error_detail",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 23,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": "clock_timestamp()",
-                        "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 24,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "clock_timestamp()",
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 25,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "'document'::text",
-                        "column_name": "task_kind",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 26,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "platform_code",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 27,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "context_payload",
-                        "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 28,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "multipart_upload",
-                        "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 29,
-                        "table_name": "prc_desktop_download_tasks",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    }
-                ],
-                "constraints": [
-                    {
-                        "definition": "CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))",
-                        "name": "prc_desktop_dl_tasks_document_kind_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))",
-                        "name": "prc_desktop_dl_tasks_kind_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))",
-                        "name": "prc_desktop_dl_tasks_leased_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))",
-                        "name": "prc_desktop_dl_tasks_platform_code_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))",
-                        "name": "prc_desktop_dl_tasks_uploaded_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (assigned_workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE SET NULL",
-                        "name": "prc_desktop_download_tasks_assigned_workstation_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "f"
-                    },
-                    {
-                        "definition": "CHECK ((attempts >= 0))",
-                        "name": "prc_desktop_download_tasks_attempts_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))",
-                        "name": "prc_desktop_download_tasks_bytes_transferred_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE RESTRICT",
-                        "name": "prc_desktop_download_tasks_document_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "f"
-                    },
-                    {
-                        "definition": "CHECK ((max_bytes > 0))",
-                        "name": "prc_desktop_download_tasks_max_bytes_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "PRIMARY KEY (id)",
-                        "name": "prc_desktop_download_tasks_pkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "p"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (uploaded_blob_id) REFERENCES prc_document_blobs(id) ON DELETE RESTRICT",
-                        "name": "prc_desktop_download_tasks_uploaded_blob_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "f"
-                    },
-                    {
-                        "definition": "CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32)))",
-                        "name": "prc_desktop_download_tasks_uploaded_sha256_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))",
-                        "name": "prc_desktop_download_tasks_uploaded_size_bytes_check",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT",
-                        "name": "prc_desktop_download_tasks_work_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_download_tasks",
-                        "type": "f"
-                    }
-                ],
-                "indexes": [
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))",
-                        "indexname": "prc_desktop_dl_tasks_active_work_unique",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_download_tasks"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))",
-                        "indexname": "prc_desktop_dl_tasks_claim_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_download_tasks"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks USING btree (work_id, task_kind, created_at DESC, id DESC)",
-                        "indexname": "prc_desktop_dl_tasks_kind_work_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_download_tasks"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks USING btree (lease_until) WHERE (status = 'leased'::text)",
-                        "indexname": "prc_desktop_dl_tasks_lease_expiry_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_download_tasks"
-                    },
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks USING btree (id)",
-                        "indexname": "prc_desktop_download_tasks_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_download_tasks"
-                    }
-                ]
-            },
-            "prc_desktop_profile_bindings": {
-                "owner": "Desktop workstation sync",
-                "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_profile_bindings (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    platform_code character varying(32) DEFAULT 'default'::character varying NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_id uuid,\n    metadata jsonb,\n    auto_managed boolean DEFAULT false NOT NULL,\n    binding_revision bigint DEFAULT '1'::bigint NOT NULL,\n    desired_generation character varying(128),\n    applied_generation character varying(128),\n    apply_status character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL,\n    apply_error character varying(255),\n    applied_at timestamp(0) with time zone,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone,\n    updated_at timestamp(0) with time zone\n);",
-                "columns": [
-                    {
-                        "column_default": null,
-                        "column_name": "id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 1,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "workstation_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 2,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": "'default'::character varying",
-                        "column_name": "platform_code",
-                        "data_type": "character varying",
-                        "is_nullable": "NO",
-                        "ordinal_position": 3,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "profile_name",
-                        "data_type": "character varying",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "route_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 5,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "metadata",
-                        "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 6,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": "false",
-                        "column_name": "auto_managed",
-                        "data_type": "boolean",
-                        "is_nullable": "NO",
-                        "ordinal_position": 7,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "bool"
-                    },
-                    {
-                        "column_default": "'1'::bigint",
-                        "column_name": "binding_revision",
                         "data_type": "bigint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 8,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "desired_generation",
-                        "data_type": "character varying",
+                        "udt_name": "int8",
                         "is_nullable": "YES",
-                        "ordinal_position": 9,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "applied_generation",
-                        "data_type": "character varying",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "uploaded_sha256",
+                        "ordinal_position": 21,
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
                         "is_nullable": "YES",
-                        "ordinal_position": 10,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
+                        "column_default": null
                     },
                     {
-                        "column_default": "'pending_sync'::character varying",
-                        "column_name": "apply_status",
-                        "data_type": "character varying",
-                        "is_nullable": "NO",
-                        "ordinal_position": 11,
-                        "table_name": "prc_desktop_profile_bindings",
                         "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "apply_error",
-                        "data_type": "character varying",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "error_code",
+                        "ordinal_position": 22,
+                        "data_type": "text",
+                        "udt_name": "text",
                         "is_nullable": "YES",
-                        "ordinal_position": 12,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "applied_at",
-                        "data_type": "timestamp with time zone",
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "error_detail",
+                        "ordinal_position": 23,
+                        "data_type": "text",
+                        "udt_name": "text",
                         "is_nullable": "YES",
-                        "ordinal_position": 13,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "last_seen_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 14,
-                        "table_name": "prc_desktop_profile_bindings",
                         "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
+                        "table_name": "prc_desktop_download_tasks_legacy",
                         "column_name": "created_at",
+                        "ordinal_position": 24,
                         "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 15,
-                        "table_name": "prc_desktop_profile_bindings",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
                     },
                     {
-                        "column_default": null,
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 16,
-                        "table_name": "prc_desktop_profile_bindings",
                         "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "updated_at",
+                        "ordinal_position": 25,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "task_kind",
+                        "ordinal_position": 26,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": "'document'::text"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "platform_code",
+                        "ordinal_position": 27,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "context_payload",
+                        "ordinal_position": 28,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "column_name": "multipart_upload",
+                        "ordinal_position": 29,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
                     }
                 ],
                 "constraints": [
                     {
-                        "definition": "PRIMARY KEY (id)",
-                        "name": "prc_desktop_profile_bindings_pkey",
                         "schema": "public",
-                        "table_name": "prc_desktop_profile_bindings",
-                        "type": "p"
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_dl_tasks_document_kind_check",
+                        "type": "c",
+                        "definition": "CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))"
                     },
                     {
-                        "definition": "FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE",
-                        "name": "prc_desktop_profile_bindings_workstation_id_foreign",
                         "schema": "public",
-                        "table_name": "prc_desktop_profile_bindings",
-                        "type": "f"
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_dl_tasks_kind_check",
+                        "type": "c",
+                        "definition": "CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))"
                     },
                     {
-                        "definition": "UNIQUE (workstation_id, profile_name)",
-                        "name": "prc_desktop_profile_bindings_workstation_id_profile_name_unique",
                         "schema": "public",
-                        "table_name": "prc_desktop_profile_bindings",
-                        "type": "u"
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_dl_tasks_leased_check",
+                        "type": "c",
+                        "definition": "CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_dl_tasks_platform_code_check",
+                        "type": "c",
+                        "definition": "CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_dl_tasks_uploaded_check",
+                        "type": "c",
+                        "definition": "CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_attempts_check",
+                        "type": "c",
+                        "definition": "CHECK ((attempts >= 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_bytes_transferred_check",
+                        "type": "c",
+                        "definition": "CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_max_bytes_check",
+                        "type": "c",
+                        "definition": "CHECK ((max_bytes > 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_uploaded_sha256_check",
+                        "type": "c",
+                        "definition": "CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks_legacy",
+                        "name": "prc_desktop_download_tasks_uploaded_size_bytes_check",
+                        "type": "c",
+                        "definition": "CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_pkey ON public.prc_desktop_profile_bindings USING btree (id)",
-                        "indexname": "prc_desktop_profile_bindings_pkey",
                         "schemaname": "public",
-                        "tablename": "prc_desktop_profile_bindings"
+                        "tablename": "prc_desktop_download_tasks_legacy",
+                        "indexname": "prc_desktop_dl_tasks_active_work_unique",
+                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks_legacy USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_desktop_profile_bindings_route_id_index ON public.prc_desktop_profile_bindings USING btree (route_id)",
-                        "indexname": "prc_desktop_profile_bindings_route_id_index",
                         "schemaname": "public",
-                        "tablename": "prc_desktop_profile_bindings"
+                        "tablename": "prc_desktop_download_tasks_legacy",
+                        "indexname": "prc_desktop_dl_tasks_claim_idx",
+                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks_legacy USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_workstation_id_profile_name_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, profile_name)",
-                        "indexname": "prc_desktop_profile_bindings_workstation_id_profile_name_unique",
                         "schemaname": "public",
-                        "tablename": "prc_desktop_profile_bindings"
+                        "tablename": "prc_desktop_download_tasks_legacy",
+                        "indexname": "prc_desktop_dl_tasks_kind_work_idx",
+                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks_legacy USING btree (work_id, task_kind, created_at DESC, id DESC)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_ws_route_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, route_id) WHERE (route_id IS NOT NULL)",
-                        "indexname": "prc_desktop_profile_bindings_ws_route_unique",
                         "schemaname": "public",
-                        "tablename": "prc_desktop_profile_bindings"
-                    }
-                ]
-            },
-            "prc_desktop_workstations": {
-                "owner": "Desktop workstation sync",
-                "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_workstations (\n    id uuid NOT NULL,\n    name character varying(128) NOT NULL,\n    route_profile_key character varying(128),\n    token_hash character varying(64) NOT NULL,\n    enabled boolean DEFAULT true NOT NULL,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone,\n    updated_at timestamp(0) with time zone\n);",
-                "columns": [
-                    {
-                        "column_default": null,
-                        "column_name": "id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 1,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "tablename": "prc_desktop_download_tasks_legacy",
+                        "indexname": "prc_desktop_dl_tasks_lease_expiry_idx",
+                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks_legacy USING btree (lease_until) WHERE (status = 'leased'::text)"
                     },
                     {
-                        "column_default": null,
-                        "column_name": "name",
-                        "data_type": "character varying",
-                        "is_nullable": "NO",
-                        "ordinal_position": 2,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "route_profile_key",
-                        "data_type": "character varying",
-                        "is_nullable": "YES",
-                        "ordinal_position": 3,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "token_hash",
-                        "data_type": "character varying",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "varchar"
-                    },
-                    {
-                        "column_default": "true",
-                        "column_name": "enabled",
-                        "data_type": "boolean",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "bool"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "last_seen_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 6,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 7,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 8,
-                        "table_name": "prc_desktop_workstations",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    }
-                ],
-                "constraints": [
-                    {
-                        "definition": "UNIQUE (name)",
-                        "name": "prc_desktop_workstations_name_unique",
-                        "schema": "public",
-                        "table_name": "prc_desktop_workstations",
-                        "type": "u"
-                    },
-                    {
-                        "definition": "PRIMARY KEY (id)",
-                        "name": "prc_desktop_workstations_pkey",
-                        "schema": "public",
-                        "table_name": "prc_desktop_workstations",
-                        "type": "p"
-                    },
-                    {
-                        "definition": "UNIQUE (token_hash)",
-                        "name": "prc_desktop_workstations_token_hash_unique",
-                        "schema": "public",
-                        "table_name": "prc_desktop_workstations",
-                        "type": "u"
-                    }
-                ],
-                "indexes": [
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_name_unique ON public.prc_desktop_workstations USING btree (name)",
-                        "indexname": "prc_desktop_workstations_name_unique",
                         "schemaname": "public",
-                        "tablename": "prc_desktop_workstations"
-                    },
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_pkey ON public.prc_desktop_workstations USING btree (id)",
-                        "indexname": "prc_desktop_workstations_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_workstations"
-                    },
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_token_hash_unique ON public.prc_desktop_workstations USING btree (token_hash)",
-                        "indexname": "prc_desktop_workstations_token_hash_unique",
-                        "schemaname": "public",
-                        "tablename": "prc_desktop_workstations"
+                        "tablename": "prc_desktop_download_tasks_legacy",
+                        "indexname": "prc_desktop_download_tasks_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks_legacy USING btree (id)"
                     }
                 ]
             },
@@ -34262,123 +35007,6 @@
                         "indexname": "users_pkey",
                         "schemaname": "public",
                         "tablename": "users"
-                    }
-                ]
-            },
-            "llm_call_scopes": {
-                "owner": "LLM provider call runtime state",
-                "retention": "runtime",
-                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    spend_scope_key text\n);",
-                "columns": [
-                    {
-                        "column_default": null,
-                        "column_name": "physical_call_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 1,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "provider_state",
-                        "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 2,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "expires_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 3,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "CURRENT_TIMESTAMP",
-                        "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "CURRENT_TIMESTAMP",
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "spend_scope_key",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 6,
-                        "table_name": "llm_call_scopes",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    }
-                ],
-                "constraints": [
-                    {
-                        "definition": "CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))",
-                        "name": "llm_call_scopes_expiry_check",
-                        "schema": "public",
-                        "table_name": "llm_call_scopes",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
-                        "name": "llm_call_scopes_physical_call_id_foreign",
-                        "schema": "public",
-                        "table_name": "llm_call_scopes",
-                        "type": "f"
-                    },
-                    {
-                        "definition": "PRIMARY KEY (physical_call_id)",
-                        "name": "llm_call_scopes_pkey",
-                        "schema": "public",
-                        "table_name": "llm_call_scopes",
-                        "type": "p"
-                    },
-                    {
-                        "definition": "CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))",
-                        "name": "llm_call_scopes_spend_scope_key_check",
-                        "schema": "public",
-                        "table_name": "llm_call_scopes",
-                        "type": "c"
-                    }
-                ],
-                "indexes": [
-                    {
-                        "indexdef": "CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
-                        "indexname": "llm_call_scopes_expires_at_idx",
-                        "schemaname": "public",
-                        "tablename": "llm_call_scopes"
-                    },
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)",
-                        "indexname": "llm_call_scopes_pkey",
-                        "schemaname": "public",
-                        "tablename": "llm_call_scopes"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)",
-                        "indexname": "llm_call_scopes_spend_scope_key_idx",
-                        "schemaname": "public",
-                        "tablename": "llm_call_scopes"
                     }
                 ]
             }

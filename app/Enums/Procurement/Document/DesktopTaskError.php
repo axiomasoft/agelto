@@ -33,12 +33,16 @@ enum DesktopTaskError: string implements ClassifiedFailure
     case AnubisOrHtmlPayload = 'anubis_or_html_payload';
     case AntibotBlocked = 'antibot_blocked';
     case AntibotOrHtmlPayload = 'antibot_or_html_payload';
+    case ChallengeBlocked = 'challenge_blocked';
+    case ChallengeOrHtmlPayload = 'challenge_or_html_payload';
     case Http403 = 'http_403';
     case Http429 = 'http_429';
 
     // Временные: сбой браузера, сети, холодный кэш, неожиданный формат ответа.
     case SourceUnavailable = 'source_unavailable';
     case VarnishEmpty = 'varnish_empty';
+    case UpstreamErrorPage = 'upstream_error_page';
+    case UpstreamEmptyBody = 'upstream_empty_body';
     case InvalidCsvPayload = 'invalid_csv_payload';
 
     public function node(): FailureNode
@@ -52,8 +56,10 @@ enum DesktopTaskError: string implements ClassifiedFailure
             self::MaxBytesExceeded, self::RedirectDisallowed, self::ProtectQuarantined, self::Http404, self::Http410,
             self::LeaseAttemptsExhausted, self::LeaseExpired, self::OwnerTerminal, self::SupersededReading => FailureRecovery::Permanent,
             self::AnubisBlocked, self::AnubisOrHtmlPayload, self::AntibotBlocked, self::AntibotOrHtmlPayload,
+            self::ChallengeBlocked, self::ChallengeOrHtmlPayload,
             self::Http403, self::Http429 => FailureRecovery::RetryAfterPause,
-            self::SourceUnavailable, self::VarnishEmpty, self::InvalidCsvPayload => FailureRecovery::Retry,
+            self::SourceUnavailable, self::VarnishEmpty, self::UpstreamErrorPage, self::UpstreamEmptyBody,
+            self::InvalidCsvPayload => FailureRecovery::Retry,
         };
     }
 

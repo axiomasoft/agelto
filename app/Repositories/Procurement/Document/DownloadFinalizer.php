@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
@@ -65,7 +66,7 @@ final readonly class DownloadFinalizer implements StagePublicationRepository
                 throw new \InvalidArgumentException('Pre-catalogued download blob mismatch.');
             }
             $revision = $this->versions->observeBlobLocked($result->head, $blob, $result->metadata);
-            app(DesktopDownloadTaskRepository::class)->markConsumedLocked($owner->workId->value, $blob->id->value);
+            app(AgeltoBrowseHubTasks::class)->markConsumedLocked($owner->workId->value, $blob->id->value);
         } else {
             $revision = $this->versions->observeLocked($result->head, $result->artifact, $result->metadata);
         }

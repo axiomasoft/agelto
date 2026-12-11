@@ -28,12 +28,12 @@ use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Procurement;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentReferenceLocks;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Acquisition\Detail\HeadSnapshot;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
@@ -98,7 +98,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         }
         $this->parts->progress($input, $progress);
         if ($progress->desktopTaskId !== null) {
-            $desktopTasks = app(DesktopDownloadTaskRepository::class);
+            $desktopTasks = app(AgeltoBrowseHubTasks::class);
             if ($progress->desktopTaskRejected) {
                 $desktopTasks->markDetailTaskRejectedForProcurementLocked(
                     $input->procurementId,
@@ -176,7 +176,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         )?->string('intent_id') ?? $input->intentId->value;
         $this->parts->progress($input, $result->progress);
         if ($result->desktopTaskId !== null) {
-            app(DesktopDownloadTaskRepository::class)->markDetailTaskConsumedForProcurementLocked(
+            app(AgeltoBrowseHubTasks::class)->markDetailTaskConsumedForProcurementLocked(
                 $input->procurementId,
                 StageCode::Detail->value,
                 $result->desktopTaskId,

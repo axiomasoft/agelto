@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Read-only диагностика очереди desktop-задач (`prc_desktop_download_tasks`) в разрезе `task_kind`,
+ * Read-only диагностика очереди BrowseHub-задач (`bh_tasks` + `prc_browsehub_task_links`) в разрезе `task_kind`,
  * возраста ожидающих/загруженных задач, истёкших аренд и задач терминальных владельцев.
  *
  * @phpstan-type DesktopKindMetrics array{
@@ -49,6 +50,8 @@ final readonly class DesktopQueueInspector
             $byKind[$kind] = self::emptyKindMetrics();
         }
 
+        $tasksTable = SchemaTables::table('tasks');
+
         /** @var list<object{
          *     task_kind: mixed,
          *     pending: mixed,
@@ -64,7 +67,7 @@ final readonly class DesktopQueueInspector
          * }> $rows */
         $rows = DB::select("
             SELECT
-                t.task_kind,
+                l.task_kind,
                 COUNT(*) FILTER (WHERE t.status = 'pending') AS pending,
                 COUNT(*) FILTER (WHERE t.status = 'leased') AS leased,
                 COUNT(*) FILTER (WHERE t.status = 'uploaded') AS uploaded,
@@ -78,9 +81,10 @@ final readonly class DesktopQueueInspector
                       AND w.state IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
                 ) AS terminal_owner_active,
                 COALESCE(AVG(t.attempts) FILTER (WHERE t.status IN ('consumed', 'completed')), 0) AS avg_claims_completed
-            FROM prc_desktop_download_tasks t
-            LEFT JOIN prc_process_work w ON w.id = t.work_id
-            GROUP BY t.task_kind
+            FROM {$tasksTable} t
+            JOIN prc_browsehub_task_links l ON l.task_id = t.id
+            LEFT JOIN prc_process_work w ON w.id = l.work_id
+            GROUP BY l.task_kind
         ");
 
         $totals = [
@@ -147,7 +151,7 @@ final readonly class DesktopQueueInspector
 
         if ($report['terminal_owner_active'] > 0) {
             $findings['desktop_terminal_owner_tasks'] = sprintf(
-                'В prc_desktop_download_tasks есть %d активных задач с терминальным владельцем prc_process_work (проверьте ReconcileDaemon)',
+                'В очереди BrowseHub есть %d активных задач с терминальным владельцем prc_process_work (проверьте ReconcileDaemon)',
                 $report['terminal_owner_active'],
             );
         }

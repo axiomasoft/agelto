@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Database\Seeders\Platforms\Eis;
 
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -247,7 +248,7 @@ final class EisCrawlerProxySeeder extends Seeder
 
     private function syncDesktopProfileBindings(string $browserProfile, string $routeId): void
     {
-        $workstationIds = DB::table('prc_desktop_workstations')
+        $workstationIds = DB::table(SchemaTables::table('workstations'))
             ->where('enabled', true)
             ->pluck('id');
 
@@ -255,7 +256,7 @@ final class EisCrawlerProxySeeder extends Seeder
             return;
         }
 
-        $sync = app(DesktopWorkstationSyncService::class);
+        $sync = app(WorkstationSyncService::class);
         foreach ($workstationIds as $workstationId) {
             if (! is_string($workstationId) || $workstationId === '') {
                 continue;
@@ -263,8 +264,8 @@ final class EisCrawlerProxySeeder extends Seeder
             $sync->bindProfile(
                 workstationId: $workstationId,
                 profileName: $browserProfile,
-                routeId: $routeId,
-                platformCode: 'eis',
+                routeRef: $routeId,
+                namespace: 'eis',
             );
         }
     }

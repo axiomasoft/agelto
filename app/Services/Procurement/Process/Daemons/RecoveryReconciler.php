@@ -13,10 +13,10 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
@@ -262,7 +262,7 @@ final class RecoveryReconciler
     /** Завершает активные desktop-задачи, чьи родительские работы уже перешли в терминальное состояние. */
     public function reconcileTerminalDesktopTasks(): int
     {
-        return app(DesktopDownloadTaskRepository::class)->reconcileTerminalOwnerTasks(self::BATCH);
+        return app(AgeltoBrowseHubTasks::class)->reconcileTerminalOwnerTasks(self::BATCH);
     }
 
     /** Historical detector: durable unchecked fault attempts, окно от finished_at кандидата. */

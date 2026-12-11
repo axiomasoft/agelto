@@ -13,10 +13,8 @@ use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\ProxymaMaintenanceContext;
 use App\Services\Procurement\Proxyma\Panel\AgeltoAuthorizer;
 use App\Services\Procurement\Proxyma\Panel\AgeltoBindingTargetResolver;
-use App\Services\Procurement\Proxyma\Panel\AgeltoCatalogExtension;
 use App\Services\Procurement\Proxyma\Panel\AgeltoExtensionPlugin;
 use App\Services\Procurement\Proxyma\Panel\AgeltoTenantContext;
-use App\Services\Procurement\Proxyma\Panel\SyncBrowserProfileOnCatalogMutation;
 use App\Services\Procurement\Proxyma\Transport\TlsTrustAdapter;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -50,14 +48,7 @@ use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Contracts\Policy\PolicyResolver as PolicyResolverContract;
 use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
-use Proxyma\Domain\Catalog\Events\EndpointCredentialsRotated;
-use Proxyma\Domain\Catalog\Events\EndpointRetired;
-use Proxyma\Domain\Catalog\Events\EndpointUpserted;
-use Proxyma\Domain\Catalog\Events\RouteEnabledChanged;
-use Proxyma\Domain\Catalog\Events\RouteProfileUpserted;
-use Proxyma\Domain\Catalog\Events\RouteUpserted;
 use Proxyma\Filament\Contracts\BindingTargetResolver;
-use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\ProxymaFilamentServiceProvider;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\ConnectionScope;
@@ -95,7 +86,6 @@ final class ProxymaServiceProvider extends ServiceProvider
         $this->app->scoped(ProxymaMaintenanceContext::class);
         $this->app->bind(Authorizer::class, AgeltoAuthorizer::class);
         $this->app->bind(TenantContextResolver::class, AgeltoTenantContext::class);
-        $this->app->bind(CatalogExtension::class, AgeltoCatalogExtension::class);
         $this->app->bind(BindingTargetResolver::class, AgeltoBindingTargetResolver::class);
         $this->app->register(ProxymaFilamentServiceProvider::class);
 
@@ -111,13 +101,6 @@ final class ProxymaServiceProvider extends ServiceProvider
         $this->app->booted(function (): void {
             $this->bindAgeltoOverrides();
         });
-
-        $events->listen(EndpointUpserted::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointUpserted']);
-        $events->listen(EndpointCredentialsRotated::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointCredentialsRotated']);
-        $events->listen(EndpointRetired::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointRetired']);
-        $events->listen(RouteUpserted::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleRouteUpserted']);
-        $events->listen(RouteEnabledChanged::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleRouteEnabledChanged']);
-        $events->listen(RouteProfileUpserted::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleRouteProfileUpserted']);
 
         if (! $this->app->runningInConsole()) {
             return;

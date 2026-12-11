@@ -28,7 +28,6 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Models\Procurement\Procurement;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -37,6 +36,7 @@ use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\Acquisition\Listing\ListingPublicationLocks;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionProvenance;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Parsing\ParsingRuleSetResolver;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
@@ -91,7 +91,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 $successors[$id->value] = $this->store->storeTask($crawlRun, $id, $input->crawlBlockId, $nextTask);
             }
             $this->store->receipt($input, ListingReceipt::page($result->page, $outcome, $reason, $uninterrupted, $references, $result->activeRulesHash));
-            app(DesktopDownloadTaskRepository::class)->markListingConsumedLocked($input->crawlBlockId->value, $result->desktopTaskId);
+            app(AgeltoBrowseHubTasks::class)->markListingConsumedLocked($input->crawlBlockId->value, $result->desktopTaskId);
 
             return array_values($successors);
         } finally {

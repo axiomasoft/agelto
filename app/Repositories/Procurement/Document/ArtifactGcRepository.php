@@ -12,41 +12,13 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\ArtifactDeletionState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /** Deletion and cleanup lifecycle for unreferenced blobs and upload reservations. No object I/O here. */
 final readonly class ArtifactGcRepository
 {
-    private const string UNREFERENCED_BLOB_PREDICATE = "NOT EXISTS (SELECT 1 FROM prc_storage_reservations s WHERE s.disk = b.disk AND s.object_key = b.object_key AND s.status = 'writing')
-              AND NOT EXISTS (
-                  SELECT 1 FROM prc_storage_reservations s
-                  JOIN prc_process_work w ON w.id = s.work_id
-                  WHERE s.disk = b.disk AND s.object_key = b.object_key
-                    AND w.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM prc_storage_reservations s
-                  JOIN prc_outbound_operations o ON o.id = s.operation_id
-                  WHERE s.disk = b.disk AND s.object_key = b.object_key
-                    AND o.state = 'open'
-              )
-              AND NOT EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.blob_id = b.id)
-              AND NOT EXISTS (SELECT 1 FROM prc_document_representations r WHERE r.blob_id = b.id)
-              AND NOT EXISTS (
-                  SELECT 1 FROM prc_desktop_download_tasks dt
-                  LEFT JOIN prc_process_work dtw ON dtw.id = dt.work_id
-                  WHERE dt.uploaded_blob_id = b.id
-                    AND (
-                        dt.status = 'uploaded'
-                        OR (
-                            dt.status = 'consumed'
-                            AND dtw.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
-                        )
-                    )
-              )
-              AND NOT EXISTS (SELECT 1 FROM prc_analysis_chunks c WHERE c.output_ref->>'disk' = b.disk AND c.output_ref->>'key' = b.object_key)";
-
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}
 
     public function markDeletion(BlobReference $blob, int $graceSeconds): ?BlobDeletion
@@ -102,7 +74,7 @@ final readonly class ArtifactGcRepository
             if ($row->int('deletion_generation') !== $deletion->generation || $row->nullableString('deletion_marked_at') === null || $this->referenced($blob)) {
                 return false;
             }
-            DB::delete("DELETE FROM prc_desktop_download_tasks WHERE uploaded_blob_id = ? AND status = 'consumed'", [$blob->id->value]);
+            DB::update('UPDATE prc_browsehub_task_links SET uploaded_blob_id = NULL, updated_at = clock_timestamp() WHERE uploaded_blob_id = ? AND is_active = false', [$blob->id->value]);
             DB::delete('DELETE FROM prc_document_blobs WHERE id=?', [$blob->id->value]);
             DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes=accounted_durable_bytes-? WHERE id=?', [$blob->sizeBytes, $blob->domainId->value]);
 
@@ -196,7 +168,7 @@ final readonly class ArtifactGcRepository
 
         $rows = LedgerRow::all("SELECT b.*, b.verified_at::text AS verified_at_cursor, encode(b.content_hash, 'hex') AS hash FROM prc_document_blobs b
             WHERE b.verified_at <= clock_timestamp() - (? * interval '1 second')
-              AND ".self::UNREFERENCED_BLOB_PREDICATE
+              AND ".$this->unreferencedBlobPredicate()
             .$cursorClause.' ORDER BY b.verified_at, b.id LIMIT ?', $bindings);
 
         return array_map(static fn (LedgerRow $row): UnreferencedBlobCandidate => new UnreferencedBlobCandidate(
@@ -223,8 +195,43 @@ final readonly class ArtifactGcRepository
     private function referenced(BlobReference $blob): bool
     {
         return LedgerRow::one(
-            'SELECT 1 FROM (SELECT ?::uuid AS id, ?::text AS disk, ?::text AS object_key) b WHERE NOT ('.self::UNREFERENCED_BLOB_PREDICATE.')',
+            'SELECT 1 FROM (SELECT ?::uuid AS id, ?::text AS disk, ?::text AS object_key) b WHERE NOT ('.$this->unreferencedBlobPredicate().')',
             [$blob->id->value, $blob->disk, $blob->objectKey],
         ) !== null;
+    }
+
+    private function unreferencedBlobPredicate(): string
+    {
+        $tasksTable = SchemaTables::table('tasks');
+
+        return "NOT EXISTS (SELECT 1 FROM prc_storage_reservations s WHERE s.disk = b.disk AND s.object_key = b.object_key AND s.status = 'writing')
+              AND NOT EXISTS (
+                  SELECT 1 FROM prc_storage_reservations s
+                  JOIN prc_process_work w ON w.id = s.work_id
+                  WHERE s.disk = b.disk AND s.object_key = b.object_key
+                    AND w.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM prc_storage_reservations s
+                  JOIN prc_outbound_operations o ON o.id = s.operation_id
+                  WHERE s.disk = b.disk AND s.object_key = b.object_key
+                    AND o.state = 'open'
+              )
+              AND NOT EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.blob_id = b.id)
+              AND NOT EXISTS (SELECT 1 FROM prc_document_representations r WHERE r.blob_id = b.id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM prc_browsehub_task_links l
+                  JOIN {$tasksTable} t ON t.id = l.task_id
+                  LEFT JOIN prc_process_work dtw ON dtw.id = l.work_id
+                  WHERE (l.uploaded_blob_id = b.id OR t.artifact_ref = b.id::text)
+                    AND (
+                        t.status = 'uploaded'
+                        OR (
+                            t.status = 'consumed'
+                            AND dtw.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+                        )
+                    )
+              )
+              AND NOT EXISTS (SELECT 1 FROM prc_analysis_chunks c WHERE c.output_ref->>'disk' = b.disk AND c.output_ref->>'key' = b.object_key)";
     }
 }

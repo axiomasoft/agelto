@@ -41,10 +41,10 @@ use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\ArtifactRepository;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
@@ -578,16 +578,10 @@ final readonly class DownloadHandler implements StageHandler
 
     private function awaitPendingDesktopTask(DownloadProgress $progress, ExecutionContext $execution): ?StageOutcome
     {
-        $status = DB::table('prc_desktop_download_tasks')
-            ->where('id', $progress->desktopTaskId)
-            ->value('status');
-        if ($status === null) {
-            $workId = $execution->lease()->workId->value->value;
-            $status = DB::table('prc_desktop_download_tasks')
-                ->where('work_id', $workId)
-                ->whereIn('status', ['pending', 'leased', 'uploaded'])
-                ->value('status');
-        }
+        $status = app(AgeltoBrowseHubTasks::class)->taskStatus(
+            $progress->desktopTaskId,
+            $execution->lease()->workId->value->value,
+        );
 
         if (is_string($status)) {
             if (in_array($status, ['pending', 'leased', 'uploaded'], true)) {
@@ -621,17 +615,7 @@ final readonly class DownloadHandler implements StageHandler
         array $settings,
     ): ?StageOutcome {
         $workId = $execution->lease()->workId->value->value;
-        $task = LedgerRow::one(
-            "SELECT id, status, route_profile_key, uploaded_blob_id, uploaded_filename, uploaded_mime,
-                    uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex, error_code
-             FROM prc_desktop_download_tasks
-             WHERE work_id = ?
-             ORDER BY CASE WHEN status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
-                      created_at DESC,
-                      id DESC
-             LIMIT 1",
-            [$workId],
-        );
+        $task = app(AgeltoBrowseHubTasks::class)->latestTaskForWork($workId);
 
         if ($task === null) {
             return null;
@@ -838,7 +822,7 @@ final readonly class DownloadHandler implements StageHandler
         string $errorCode,
         string $detail,
     ): StageOutcome {
-        app(DesktopDownloadTaskRepository::class)->markUploadedRejected($taskId, $errorCode, $detail);
+        app(AgeltoBrowseHubTasks::class)->markUploadedRejected($taskId, $errorCode, $detail);
 
         $nextRetries = $progress->desktopUploadRetries + 1;
         if ($nextRetries > self::MAX_DESKTOP_UPLOAD_RETRIES) {
@@ -1111,7 +1095,7 @@ final readonly class DownloadHandler implements StageHandler
         $workId = $execution->lease()->workId->value->value;
 
         if (DB::table('prc_process_work')->where('id', $workId)->exists()) {
-            $task = app(DesktopDownloadTaskRepository::class)->enqueueForWork(
+            $task = app(AgeltoBrowseHubTasks::class)->enqueueDocumentForWork(
                 workId: $execution->lease()->workId->value,
                 documentId: $input->documentId,
                 sourceUrl: $plan->request->url->reveal(),

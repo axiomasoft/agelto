@@ -10,6 +10,7 @@ use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Services\Procurement\Process\Diagnostics\DesktopQueueInspector;
 use App\Settings\PipelineConcurrencySettings;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -522,8 +523,8 @@ final readonly class EstimatePipelineTelemetryService
     /** @return LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> */
     private function workstations(int $page, int $perPage): LengthAwarePaginator
     {
-        $paginator = DB::table('prc_desktop_workstations')
-            ->selectRaw("id, name, route_profile_key, enabled, last_seen_at, (enabled AND last_seen_at IS NOT NULL AND last_seen_at >= clock_timestamp() - interval '5 minutes') AS is_online")
+        $paginator = DB::table(SchemaTables::table('workstations'))
+            ->selectRaw("id, name, route_pool_key AS route_profile_key, enabled, last_seen_at, (enabled AND last_seen_at IS NOT NULL AND last_seen_at >= clock_timestamp() - interval '5 minutes') AS is_online")
             ->orderBy('name')
             ->orderBy('id')
             ->paginate(perPage: $perPage, pageName: 'workstationsPage', page: $page);

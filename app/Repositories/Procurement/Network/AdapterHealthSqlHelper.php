@@ -21,6 +21,7 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -172,16 +173,18 @@ final readonly class AdapterHealthSqlHelper
 
     private static function completedDesktopListingTask(string $taskId, string $ownerType, string $ownerId): bool
     {
-        $completedClause = "((t.status IN ('uploaded', 'consumed') AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL AND t.uploaded_size_bytes > 0)
+        $tasksTable = SchemaTables::table('tasks');
+        $completedClause = "((t.status IN ('uploaded', 'consumed') AND (l.uploaded_blob_id IS NOT NULL OR t.artifact_ref IS NOT NULL) AND t.artifact_sha256 IS NOT NULL AND t.artifact_size_bytes > 0)
             OR (t.status = 'failed' AND t.transport_tier IS NOT NULL AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')))";
 
         if ($ownerType === 'process_attempt') {
             return LedgerRow::one(
                 "SELECT 1 AS ok
-                 FROM prc_desktop_download_tasks t
-                 JOIN prc_process_attempts a ON a.work_id = t.work_id
+                 FROM {$tasksTable} t
+                 JOIN prc_browsehub_task_links l ON l.task_id = t.id
+                 JOIN prc_process_attempts a ON a.work_id = l.work_id
                  WHERE t.id = ?
-                   AND t.task_kind IN ('listing_csv', 'detail_part')
+                   AND l.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
                    AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND a.id = ?",
@@ -192,11 +195,12 @@ final readonly class AdapterHealthSqlHelper
         if ($ownerType === 'outbound_operation') {
             return LedgerRow::one(
                 "SELECT 1 AS ok
-                 FROM prc_desktop_download_tasks t
-                 JOIN prc_process_attempts a ON a.work_id = t.work_id
+                 FROM {$tasksTable} t
+                 JOIN prc_browsehub_task_links l ON l.task_id = t.id
+                 JOIN prc_process_attempts a ON a.work_id = l.work_id
                  JOIN prc_outbound_operations o ON o.parent_attempt_id = a.id
                  WHERE t.id = ?
-                   AND t.task_kind IN ('listing_csv', 'detail_part')
+                   AND l.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
                    AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND o.id = ?",

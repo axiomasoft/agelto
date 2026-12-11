@@ -24,26 +24,24 @@ use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
 use App\Repositories\Procurement\Document\ArtifactRepository;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use App\Support\Files\MimeDetector;
 use League\Flysystem\FilesystemException;
 
 /**
- * Реализация браузерного транспорта листинга поверх очереди `prc_desktop_download_tasks`.
+ * Реализация браузерного транспорта листинга поверх очереди BrowseHub (`bh_tasks` + `prc_browsehub_task_links`).
  * Никаких HTTP/S3 вызовов внутри транзакций БД; дедлайны только от `clock_timestamp()` (`$context->dbNow()`).
  */
 final readonly class DesktopBrowserListingTransport implements DesktopListingTransport
 {
     public function __construct(
-        private DesktopDownloadTaskRepository $tasks,
-        private DesktopWorkstationSyncService $workstations,
+        private AgeltoBrowseHubTasks $tasks,
         private BlobStore $blobs,
         private ResponseDecoder $decoder,
         private PlatformChallengeResolver $challenges,
@@ -225,7 +223,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         array $readingContext = [],
         string $stageLabel = 'listing',
     ): TransportDeferred {
-        if (! $this->workstations->hasEligibleDownloadProfile($routeProfileKey, $allowDirect)) {
+        if (! $this->tasks->hasEligibleDownloadProfile($routeProfileKey, $allowDirect)) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
                 'stage' => $stageLabel,
                 'platform' => $platformCode,
@@ -265,7 +263,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             ...($readingKey !== null ? ['reading_key' => $readingKey] : []),
             ...($readingContext !== [] ? ['reading' => $readingContext] : []),
         ];
-        $this->tasks->enqueueListingCsvForWork(
+        $this->tasks->enqueueTextTaskForWork(
             workId: $workId,
             platformCode: $platformCode,
             sourceUrl: $sourceUrl,

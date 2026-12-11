@@ -210,6 +210,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php` | alter | Хранить сессию S3 Multipart и квитанцию зафиксированной desktop-загрузки. |
 | `2026_12_10_100001_create_prc_desktop_centrifugo_outbox.php` | create | Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров. |
 | `2026_12_11_235900_adopt_controllm_schema.php` | alter | Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes). |
+| `2026_12_11_235910_migrate_prc_desktop_to_browsehub.php` | alter | Перенести prc_desktop_* таблицы в контракт axiomasoft/browsehub-core 1.0.0 (bh_workstations, bh_profile_bindings, bh_tasks, bh_control_outbox, prc_browsehub_task_links). |
 
 ### Legacy tables
 
@@ -1890,6 +1891,150 @@ Constraints:
 Indexes:
 - `azg_subject_revisions_pkey`: `CREATE UNIQUE INDEX azg_subject_revisions_pkey ON public.azg_subject_revisions USING btree (panel, subject_type, subject_id)`
 
+#### bh_control_outbox
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| method | text / text | NO | text NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| partition | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `bh_control_outbox_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `bh_control_outbox_partition_id_idx`: `CREATE INDEX bh_control_outbox_partition_id_idx ON public.bh_control_outbox USING btree (partition, id)`
+- `bh_control_outbox_pkey`: `CREATE UNIQUE INDEX bh_control_outbox_pkey ON public.bh_control_outbox USING btree (id)`
+
+#### bh_profile_bindings
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| workstation_id | uuid / uuid | NO | uuid NOT NULL |
+| namespace | character varying / varchar | NO | character varying(32) DEFAULT 'default'::character varying NOT NULL |
+| profile_name | character varying / varchar | NO | character varying(48) NOT NULL |
+| route_ref | character varying / varchar | YES | character varying(191) |
+| metadata | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| auto_managed | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| binding_revision | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
+| desired_generation | character varying / varchar | YES | character varying(128) |
+| applied_generation | character varying / varchar | YES | character varying(128) |
+| apply_status | character varying / varchar | NO | character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL |
+| apply_error | character varying / varchar | YES | character varying(255) |
+| applied_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `bh_profile_bindings_pkey`: `PRIMARY KEY (id)`
+- `bh_profile_bindings_workstation_id_fkey`: `FOREIGN KEY (workstation_id) REFERENCES bh_workstations(id) ON DELETE CASCADE`
+- `bh_profile_bindings_workstation_id_profile_name_unique`: `UNIQUE (workstation_id, profile_name)`
+
+Indexes:
+- `bh_profile_bindings_pkey`: `CREATE UNIQUE INDEX bh_profile_bindings_pkey ON public.bh_profile_bindings USING btree (id)`
+- `bh_profile_bindings_route_ref_index`: `CREATE INDEX bh_profile_bindings_route_ref_index ON public.bh_profile_bindings USING btree (route_ref)`
+- `bh_profile_bindings_workstation_id_profile_name_unique`: `CREATE UNIQUE INDEX bh_profile_bindings_workstation_id_profile_name_unique ON public.bh_profile_bindings USING btree (workstation_id, profile_name)`
+- `bh_profile_bindings_ws_route_unique`: `CREATE UNIQUE INDEX bh_profile_bindings_ws_route_unique ON public.bh_profile_bindings USING btree (workstation_id, route_ref) WHERE (route_ref IS NOT NULL)`
+
+#### bh_tasks
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| consumer_key | character varying / varchar | NO | character varying(64) NOT NULL |
+| consumer_ref | character varying / varchar | NO | character varying(191) NOT NULL |
+| idempotency_key | character varying / varchar | NO | character varying(191) NOT NULL |
+| operation_kind | character varying / varchar | NO | character varying(32) NOT NULL |
+| namespace | character varying / varchar | YES | character varying(32) |
+| target_url | text / text | NO | text NOT NULL |
+| referer_url | text / text | YES | text |
+| allowed_redirect_hosts | jsonb / jsonb | YES | jsonb |
+| expected_filename | text / text | YES | text |
+| route_pool_key | character varying / varchar | NO | character varying(128) NOT NULL |
+| challenge_profile_key | character varying / varchar | YES | character varying(64) |
+| allow_html | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| max_bytes | bigint / int8 | NO | bigint DEFAULT 268435456 NOT NULL |
+| context_payload | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| assigned_workstation_id | uuid / uuid | YES | uuid |
+| assigned_profile_name | character varying / varchar | YES | character varying(48) |
+| status | character varying / varchar | NO | character varying(24) DEFAULT 'pending'::character varying NOT NULL |
+| transport_tier | character varying / varchar | YES | character varying(32) |
+| attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| last_heartbeat_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| bytes_transferred | bigint / int8 | YES | bigint |
+| artifact_ref | character varying / varchar | YES | character varying(255) |
+| artifact_filename | text / text | YES | text |
+| artifact_mime | text / text | YES | text |
+| artifact_size_bytes | bigint / int8 | YES | bigint |
+| artifact_sha256 | bytea / bytea | YES | bytea |
+| error_code | character varying / varchar | YES | character varying(64) |
+| error_detail | text / text | YES | text |
+| multipart_upload | jsonb / jsonb | YES | jsonb |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `bh_tasks_allowed_redirect_hosts_check`: `CHECK (((allowed_redirect_hosts IS NULL) OR (jsonb_typeof(allowed_redirect_hosts) = 'array'::text)))`
+- `bh_tasks_artifact_sha256_check`: `CHECK (((artifact_sha256 IS NULL) OR (octet_length(artifact_sha256) = 32)))`
+- `bh_tasks_artifact_size_bytes_check`: `CHECK (((artifact_size_bytes IS NULL) OR (artifact_size_bytes >= 0)))`
+- `bh_tasks_assigned_workstation_id_fkey`: `FOREIGN KEY (assigned_workstation_id) REFERENCES bh_workstations(id) ON DELETE SET NULL`
+- `bh_tasks_attempts_check`: `CHECK ((attempts >= 0))`
+- `bh_tasks_bytes_transferred_check`: `CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))`
+- `bh_tasks_context_payload_check`: `CHECK ((pg_column_size(context_payload) <= 65536))`
+- `bh_tasks_leased_check`: `CHECK ((((status)::text = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))`
+- `bh_tasks_max_bytes_check`: `CHECK ((max_bytes > 0))`
+- `bh_tasks_namespace_check`: `CHECK (((namespace IS NULL) OR ((namespace)::text ~ '^[a-z0-9_-]{1,32}$'::text)))`
+- `bh_tasks_operation_kind_check`: `CHECK (((operation_kind)::text = ANY ((ARRAY['fetch_binary'::character varying, 'fetch_text'::character varying, 'browser_navigate'::character varying])::text[])))`
+- `bh_tasks_pkey`: `PRIMARY KEY (id)`
+- `bh_tasks_status_check`: `CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying, 'consumed'::character varying, 'failed'::character varying])::text[])))`
+- `bh_tasks_transport_tier_check`: `CHECK (((transport_tier IS NULL) OR ((transport_tier)::text = ANY ((ARRAY['session_broker'::character varying, 'browser_fetch'::character varying, 'browser_download'::character varying, 'mv3_loopback'::character varying, 'chrome_downloads'::character varying])::text[]))))`
+- `bh_tasks_uploaded_check`: `CHECK ((((status)::text = ANY ((ARRAY['uploaded'::character varying, 'consumed'::character varying])::text[])) = ((artifact_ref IS NOT NULL) AND (artifact_sha256 IS NOT NULL) AND (artifact_size_bytes IS NOT NULL))))`
+
+Indexes:
+- `bh_tasks_active_idem_unique`: `CREATE UNIQUE INDEX bh_tasks_active_idem_unique ON public.bh_tasks USING btree (consumer_key, idempotency_key) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying])::text[]))`
+- `bh_tasks_assigned_ws_idx`: `CREATE INDEX bh_tasks_assigned_ws_idx ON public.bh_tasks USING btree (assigned_workstation_id) WHERE (assigned_workstation_id IS NOT NULL)`
+- `bh_tasks_claim_idx`: `CREATE INDEX bh_tasks_claim_idx ON public.bh_tasks USING btree (route_pool_key, created_at, id) WHERE ((status)::text = 'pending'::text)`
+- `bh_tasks_consumer_idx`: `CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)`
+- `bh_tasks_lease_expiry_idx`: `CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)`
+- `bh_tasks_pkey`: `CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)`
+
+#### bh_workstations
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| name | character varying / varchar | NO | character varying(128) NOT NULL |
+| route_pool_key | character varying / varchar | YES | character varying(128) |
+| token_hash | character varying / varchar | NO | character varying(64) NOT NULL |
+| enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+
+Constraints:
+- `bh_workstations_name_key`: `UNIQUE (name)`
+- `bh_workstations_pkey`: `PRIMARY KEY (id)`
+- `bh_workstations_token_hash_key`: `UNIQUE (token_hash)`
+
+Indexes:
+- `bh_workstations_name_key`: `CREATE UNIQUE INDEX bh_workstations_name_key ON public.bh_workstations USING btree (name)`
+- `bh_workstations_pkey`: `CREATE UNIQUE INDEX bh_workstations_pkey ON public.bh_workstations USING btree (id)`
+- `bh_workstations_token_hash_key`: `CREATE UNIQUE INDEX bh_workstations_token_hash_key ON public.bh_workstations USING btree (token_hash)`
+
 #### cache
 
 Retention: runtime.
@@ -2212,6 +2357,30 @@ Indexes:
 - `llm_budget_reservations_operation_id_key`: `CREATE UNIQUE INDEX llm_budget_reservations_operation_id_key ON public.llm_budget_reservations USING btree (operation_id)`
 - `llm_budget_reservations_period_state_idx`: `CREATE INDEX llm_budget_reservations_period_state_idx ON public.llm_budget_reservations USING btree (period_id, state)`
 - `llm_budget_reservations_pkey`: `CREATE UNIQUE INDEX llm_budget_reservations_pkey ON public.llm_budget_reservations USING btree (id)`
+
+#### llm_call_scopes
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| provider_state | jsonb / jsonb | YES | jsonb |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| spend_scope_key | text / text | YES | text |
+
+Constraints:
+- `llm_call_scopes_expiry_check`: `CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))`
+- `llm_call_scopes_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
+- `llm_call_scopes_pkey`: `PRIMARY KEY (physical_call_id)`
+- `llm_call_scopes_spend_scope_key_check`: `CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))`
+
+Indexes:
+- `llm_call_scopes_expires_at_idx`: `CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `llm_call_scopes_pkey`: `CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)`
+- `llm_call_scopes_spend_scope_key_idx`: `CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)`
 
 #### llm_context_caches
 
@@ -3498,6 +3667,34 @@ Indexes:
 - `prc_bids_procurement_id_index`: `CREATE INDEX prc_bids_procurement_id_index ON public.prc_bids USING btree (procurement_id)`
 - `prc_bids_protocol_id_index`: `CREATE INDEX prc_bids_protocol_id_index ON public.prc_bids USING btree (protocol_id)`
 
+#### prc_browsehub_task_links
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| task_id | uuid / uuid | NO | uuid NOT NULL |
+| work_id | uuid / uuid | NO | uuid NOT NULL |
+| document_id | bigint / int8 | YES | bigint |
+| task_kind | text / text | NO | text NOT NULL |
+| uploaded_blob_id | uuid / uuid | YES | uuid |
+| is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_bh_links_doc_kind_check`: `CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))`
+- `prc_browsehub_task_links_document_id_fkey`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE RESTRICT`
+- `prc_browsehub_task_links_pkey`: `PRIMARY KEY (task_id)`
+- `prc_browsehub_task_links_task_kind_check`: `CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))`
+- `prc_browsehub_task_links_uploaded_blob_id_fkey`: `FOREIGN KEY (uploaded_blob_id) REFERENCES prc_document_blobs(id) ON DELETE SET NULL`
+- `prc_browsehub_task_links_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT`
+
+Indexes:
+- `prc_bh_links_active_work_unique`: `CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)`
+- `prc_bh_links_blob_idx`: `CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)`
+- `prc_browsehub_task_links_pkey`: `CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)`
+
 #### prc_cancellations
 
 Retention: business.
@@ -3697,25 +3894,7 @@ Indexes:
 - `prc_desktop_captures_work_uuid_work_revision_unique`: `CREATE UNIQUE INDEX prc_desktop_captures_work_uuid_work_revision_unique ON public.prc_desktop_captures USING btree (work_uuid, work_revision)`
 - `prc_desktop_captures_workstation_id_profile_name_index`: `CREATE INDEX prc_desktop_captures_workstation_id_profile_name_index ON public.prc_desktop_captures USING btree (workstation_id, profile_name)`
 
-#### prc_desktop_centrifugo_outbox
-
-Retention: runtime.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | bigint / int8 | NO | bigint NOT NULL |
-| method | text / text | NO | text NOT NULL |
-| payload | jsonb / jsonb | NO | jsonb NOT NULL |
-| partition | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-
-Constraints:
-- `prc_desktop_centrifugo_outbox_pkey`: `PRIMARY KEY (id)`
-
-Indexes:
-- `prc_desktop_centrifugo_outbox_pkey`: `CREATE UNIQUE INDEX prc_desktop_centrifugo_outbox_pkey ON public.prc_desktop_centrifugo_outbox USING btree (id)`
-
-#### prc_desktop_download_tasks
+#### prc_desktop_download_tasks_legacy
 
 Retention: runtime.
 
@@ -3757,82 +3936,19 @@ Constraints:
 - `prc_desktop_dl_tasks_leased_check`: `CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))`
 - `prc_desktop_dl_tasks_platform_code_check`: `CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))`
 - `prc_desktop_dl_tasks_uploaded_check`: `CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))`
-- `prc_desktop_download_tasks_assigned_workstation_id_fkey`: `FOREIGN KEY (assigned_workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE SET NULL`
 - `prc_desktop_download_tasks_attempts_check`: `CHECK ((attempts >= 0))`
 - `prc_desktop_download_tasks_bytes_transferred_check`: `CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))`
-- `prc_desktop_download_tasks_document_id_fkey`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE RESTRICT`
 - `prc_desktop_download_tasks_max_bytes_check`: `CHECK ((max_bytes > 0))`
 - `prc_desktop_download_tasks_pkey`: `PRIMARY KEY (id)`
-- `prc_desktop_download_tasks_uploaded_blob_id_fkey`: `FOREIGN KEY (uploaded_blob_id) REFERENCES prc_document_blobs(id) ON DELETE RESTRICT`
 - `prc_desktop_download_tasks_uploaded_sha256_check`: `CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32)))`
 - `prc_desktop_download_tasks_uploaded_size_bytes_check`: `CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))`
-- `prc_desktop_download_tasks_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT`
 
 Indexes:
-- `prc_desktop_dl_tasks_active_work_unique`: `CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))`
-- `prc_desktop_dl_tasks_claim_idx`: `CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))`
-- `prc_desktop_dl_tasks_kind_work_idx`: `CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks USING btree (work_id, task_kind, created_at DESC, id DESC)`
-- `prc_desktop_dl_tasks_lease_expiry_idx`: `CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks USING btree (lease_until) WHERE (status = 'leased'::text)`
-- `prc_desktop_download_tasks_pkey`: `CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks USING btree (id)`
-
-#### prc_desktop_profile_bindings
-
-Retention: runtime.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| workstation_id | uuid / uuid | NO | uuid NOT NULL |
-| platform_code | character varying / varchar | NO | character varying(32) DEFAULT 'default'::character varying NOT NULL |
-| profile_name | character varying / varchar | NO | character varying(48) NOT NULL |
-| route_id | uuid / uuid | YES | uuid |
-| metadata | jsonb / jsonb | YES | jsonb |
-| auto_managed | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| binding_revision | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
-| desired_generation | character varying / varchar | YES | character varying(128) |
-| applied_generation | character varying / varchar | YES | character varying(128) |
-| apply_status | character varying / varchar | NO | character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL |
-| apply_error | character varying / varchar | YES | character varying(255) |
-| applied_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| updated_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-
-Constraints:
-- `prc_desktop_profile_bindings_pkey`: `PRIMARY KEY (id)`
-- `prc_desktop_profile_bindings_workstation_id_foreign`: `FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE`
-- `prc_desktop_profile_bindings_workstation_id_profile_name_unique`: `UNIQUE (workstation_id, profile_name)`
-
-Indexes:
-- `prc_desktop_profile_bindings_pkey`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_pkey ON public.prc_desktop_profile_bindings USING btree (id)`
-- `prc_desktop_profile_bindings_route_id_index`: `CREATE INDEX prc_desktop_profile_bindings_route_id_index ON public.prc_desktop_profile_bindings USING btree (route_id)`
-- `prc_desktop_profile_bindings_workstation_id_profile_name_unique`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_workstation_id_profile_name_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, profile_name)`
-- `prc_desktop_profile_bindings_ws_route_unique`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_ws_route_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, route_id) WHERE (route_id IS NOT NULL)`
-
-#### prc_desktop_workstations
-
-Retention: runtime.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| name | character varying / varchar | NO | character varying(128) NOT NULL |
-| route_profile_key | character varying / varchar | YES | character varying(128) |
-| token_hash | character varying / varchar | NO | character varying(64) NOT NULL |
-| enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
-| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| updated_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-
-Constraints:
-- `prc_desktop_workstations_name_unique`: `UNIQUE (name)`
-- `prc_desktop_workstations_pkey`: `PRIMARY KEY (id)`
-- `prc_desktop_workstations_token_hash_unique`: `UNIQUE (token_hash)`
-
-Indexes:
-- `prc_desktop_workstations_name_unique`: `CREATE UNIQUE INDEX prc_desktop_workstations_name_unique ON public.prc_desktop_workstations USING btree (name)`
-- `prc_desktop_workstations_pkey`: `CREATE UNIQUE INDEX prc_desktop_workstations_pkey ON public.prc_desktop_workstations USING btree (id)`
-- `prc_desktop_workstations_token_hash_unique`: `CREATE UNIQUE INDEX prc_desktop_workstations_token_hash_unique ON public.prc_desktop_workstations USING btree (token_hash)`
+- `prc_desktop_dl_tasks_active_work_unique`: `CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks_legacy USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))`
+- `prc_desktop_dl_tasks_claim_idx`: `CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks_legacy USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))`
+- `prc_desktop_dl_tasks_kind_work_idx`: `CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks_legacy USING btree (work_id, task_kind, created_at DESC, id DESC)`
+- `prc_desktop_dl_tasks_lease_expiry_idx`: `CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks_legacy USING btree (lease_until) WHERE (status = 'leased'::text)`
+- `prc_desktop_download_tasks_pkey`: `CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks_legacy USING btree (id)`
 
 #### prc_detail_snapshots
 
@@ -7230,30 +7346,6 @@ Constraints:
 Indexes:
 - `users_email_unique`: `CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)`
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
-
-#### llm_call_scopes
-
-Retention: runtime.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
-| provider_state | jsonb / jsonb | YES | jsonb |
-| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-| spend_scope_key | text / text | YES | text |
-
-Constraints:
-- `llm_call_scopes_expiry_check`: `CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))`
-- `llm_call_scopes_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
-- `llm_call_scopes_pkey`: `PRIMARY KEY (physical_call_id)`
-- `llm_call_scopes_spend_scope_key_check`: `CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))`
-
-Indexes:
-- `llm_call_scopes_expires_at_idx`: `CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
-- `llm_call_scopes_pkey`: `CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)`
-- `llm_call_scopes_spend_scope_key_idx`: `CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)`
 
 <!-- schema-inventory:end -->
 
