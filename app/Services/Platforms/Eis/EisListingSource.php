@@ -31,6 +31,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Platforms\Eis\EisXmlParseFailure;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -246,8 +247,8 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 return $invalid(AssessmentReason::Overflow);
             }
             $rssResult = (new EisRssListingParser)->parseDetailed($body);
-            if ($rssResult === null) {
-                return $invalid(AssessmentReason::SchemaMismatch);
+            if ($rssResult instanceof EisXmlParseFailure) {
+                return $invalid($rssResult->assessmentReason());
             }
             if ($rssResult->hasDefects()) {
                 return $invalid(

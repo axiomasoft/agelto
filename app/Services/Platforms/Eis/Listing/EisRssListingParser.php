@@ -14,7 +14,9 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Platforms\Eis\EisXmlParseFailure;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
+use App\Services\Platforms\Eis\EisXmlLoader;
 
 /**
  * Разбор RSS-ленты расширенного поиска ЕИС (`/epz/order/extendedsearch/rss`)
@@ -26,31 +28,26 @@ final readonly class EisRssListingParser
 {
     public function parse(string $xml): ?ProcurementSummaries
     {
-        return $this->parseDetailed($xml)?->summaries;
+        $result = $this->parseDetailed($xml);
+
+        return $result instanceof EisRssParseResult ? $result->summaries : null;
     }
 
-    public function parseDetailed(string $xml): ?EisRssParseResult
+    /**
+     * Обрезанная или не-XML лента — сбой источника; корректный XML без `/rss/channel` — изменение схемы.
+     */
+    public function parseDetailed(string $xml): EisRssParseResult|EisXmlParseFailure
     {
-        $trimmed = ltrim($xml, "\xEF\xBB\xBF \t\r\n");
-        if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
-            return null;
-        }
-
-        $doc = new \DOMDocument;
-        $loaded = @$doc->loadXML($trimmed, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
-        if (! $loaded || ! $doc->documentElement instanceof \DOMElement) {
-            return null;
+        $doc = EisXmlLoader::load($xml);
+        if ($doc instanceof EisXmlParseFailure) {
+            return $doc;
         }
 
         $xpath = new \DOMXPath($doc);
         $channelNodes = $xpath->query('/rss/channel');
-        if ($channelNodes === false || $channelNodes->length === 0) {
-            return null;
-        }
-
         $items = $xpath->query('/rss/channel/item');
-        if ($items === false) {
-            return null;
+        if ($channelNodes === false || $channelNodes->length === 0 || $items === false) {
+            return EisXmlParseFailure::UnexpectedSchema;
         }
 
         $summaries = [];

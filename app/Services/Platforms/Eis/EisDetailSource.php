@@ -615,13 +615,22 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             return $response;
         }
         $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';
+        // Не-200 (например, у старого извещения нет печатной XML-формы) — сбой источника, а не схемы.
         $parsed = $response->status === 200
-            ? (new EisXmlNoticeParser)->parse($body, $request->identity, $this->policy->documentHosts)
+            ? (new EisXmlNoticeParser)->parseOrFailure($body, $request->identity, $this->policy->documentHosts)
             : null;
-        if ($parsed === null) {
+        if (! is_array($parsed)) {
+            $reason = $parsed?->assessmentReason() ?? AssessmentReason::InvalidResponse;
+            CardDomHelper::logWarning('XML-печатная форма ЕИС не разобрана', [
+                'reg_number' => $request->identity->value->value,
+                'part' => $part,
+                'http_status' => $response->status,
+                'reason' => $parsed->value ?? 'http_status',
+                'html_fallback' => $this->policy->detailSourceMode !== 'xml',
+            ]);
             $outcome = new FetchItemRejected(
                 ItemFailureReason::ContractRejected,
-                new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, ContentHash::of($body)),
+                new ResponseAssessment(Completeness::Unavailable, $reason, ContentHash::of($body)),
             );
             $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
 
