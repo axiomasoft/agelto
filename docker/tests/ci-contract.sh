@@ -7,16 +7,17 @@ cd "$root_dir"
 
 ci_workflow=.github/workflows/ci.yml
 tia_workflow=.github/workflows/tia-baseline.yml
+deep_workflow=.github/workflows/deep-checks.yml
 core_setup=.github/actions/setup-core-test/action.yml
 vendor_setup=.github/actions/setup-vendors/action.yml
 
-for required_file in "$ci_workflow" "$tia_workflow" "$core_setup" "$vendor_setup" .github/CODEOWNERS docker/scripts/coverage-gate.py; do
+for required_file in "$ci_workflow" "$tia_workflow" "$deep_workflow" "$core_setup" "$vendor_setup" .github/CODEOWNERS docker/scripts/coverage-gate.py; do
     test -f "$required_file" || { echo "Missing CI carrier: $required_file" >&2; exit 1; }
 done
 
 docker run --rm -v "$root_dir:/workspace:ro" -w /workspace --entrypoint actionlint \
     rhysd/actionlint@sha256:ef8299f97635c4c30e2298f48f30763ab782a4ad2c95b744649439a039421e36 \
-    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml
+    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml .github/workflows/deep-checks.yml
 
 grep -q '^  pull_request:$' "$ci_workflow"
 grep -q '^  push:$' "$ci_workflow"
@@ -169,6 +170,19 @@ assert "if: needs.changes.outputs.rust == 'true'" in jobs['rust-supply-chain']
 assert "'tools/**'" in jobs['changes'].split('            rust:\n', 1)[1].split('\n\n', 1)[0]
 assert './.github/actions/setup-cargo-deny' in jobs['rust-supply-chain']
 assert 'docker/scripts/cargo-deny-tools.sh' in jobs['rust-supply-chain']
+# Deep checks start only by hand; mutation testing stays serial (pestphp/pest#1937) and guarded.
+deep = (workflows / 'deep-checks.yml').read_text()
+assert re.search(r'^on:\n  workflow_dispatch:\n', deep, re.M), 'deep-checks.yml must start only via workflow_dispatch'
+assert not re.search(r'^  (push|pull_request|release|workflow_run):', deep, re.M), 'deep-checks.yml must have no automatic trigger'
+deep_jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n((?:^ {4,}.*\n|^\n)*)', deep.split('jobs:\n', 1)[1], re.M))
+assert set(deep_jobs) == {'mutation', 'flaky', 'rust-advisories'}, sorted(deep_jobs)
+assert all('timeout-minutes:' in body for body in deep_jobs.values()), 'every deep check needs a timeout'
+assert 'docker/scripts/mutation-run.py' in deep_jobs['mutation'] and '--parallel' not in deep_jobs['mutation']
+assert '--parallel' not in Path('docker/scripts/mutation-run.py').read_text().split('def mutate_command', 1)[1].split('def ', 1)[0]
+profiles = json.loads(Path('tests/mutation-profiles.json').read_text())['profiles']
+assert sorted(profiles) == sorted(re.search(r'profile: \[(.*)\]', deep_jobs['mutation']).group(1).split(', ')), 'matrix must list every mutation profile'
+assert 'actions: read' in deep_jobs['flaky'] and 'docker/scripts/flaky-report.py collect' in deep_jobs['flaky']
+assert 'docker/scripts/cargo-deny-tools.sh advisories' in deep_jobs['rust-advisories']
 PYCODE
 grep -Fq 'coverage_contract' docker/scripts/check-release-quality.py
 grep -Fq 'DocsIntegrityTest.php' docker/tests/process-core/rig.py
