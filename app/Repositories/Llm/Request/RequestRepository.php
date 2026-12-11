@@ -681,7 +681,7 @@ final readonly class RequestRepository
             ->join('llm_budget_periods as p', 'p.id', '=', 'b.period_id')
             ->where('b.state', 'reserved')
             ->whereIn('r.state', ['unknown', 'abandoned_unknown'])
-            ->whereRaw("coalesce(c.sent_at, c.send_claimed_at, c.created_at) < clock_timestamp() - (? || ' hours')::interval", [(string) $olderThanHours])
+            ->whereRaw("coalesce(c.sent_at, c.send_claimed_at) < clock_timestamp() - (? || ' hours')::interval", [(string) $olderThanHours])
             ->select([
                 'b.id as reservation_id',
                 'b.period_id',
