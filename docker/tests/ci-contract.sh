@@ -134,7 +134,7 @@ assert 'check-sample-budget.py' in jobs['coverage-merge']
 assert 'release-quality-groups.py verify' in jobs['release-quality']
 assert '--require-coverage-shards' in jobs['release-quality']
 assert 'check-release-quality.py' in jobs['release-quality']
-for step in ('ci-contract.sh', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
+for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
     assert step in jobs['preflight'], f'preflight must run {step}'
 gate = jobs['ci-gate']
 assert '    if: always()' in gate and 'toJSON(needs)' in gate
@@ -174,7 +174,7 @@ grep -Fq 'playwright-report/**' "$ci_workflow"
 grep -Fq 'test-results/**' "$ci_workflow"
 [[ $(grep -Fc 'uses: ./.github/actions/setup-vendors' "$ci_workflow") -eq 3 ]]
 grep -Fq 'make image:build' "$ci_workflow"
-grep -Fq 'docker build --build-arg SOURCE_SHA=${{ github.sha }} -t agelto/postgres:' "$ci_workflow"
+grep -Fq 'docker build --build-arg SOURCE_SHA="$GITHUB_SHA" -t "agelto/postgres:$IMAGE_TAG"' "$ci_workflow"
 grep -Fq 'pnpm audit --audit-level=high' "$ci_workflow"
 [[ $(grep -Ec 'aquasecurity/trivy-action@[0-9a-f]{40}' "$ci_workflow") -eq 6 ]]
 grep -Fq 'include-hidden-files: true' "$tia_workflow"

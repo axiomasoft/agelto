@@ -34,7 +34,7 @@ status: living
 
 ```mermaid
 flowchart LR
-    C[changes<br/>области и путь] --> PF[preflight ≈2 мин<br/>actionlint, Pint, PHPStan с кэшем,<br/>unit-тесты стенда]
+    C[changes<br/>области и путь] --> PF[preflight ≈2 мин<br/>actionlint, zizmor, Pint, PHPStan с кэшем,<br/>unit-тесты стенда]
     C --> BS[build-security<br/>образ + Trivy]
     PF --> Q[quality]
     PF --> T[tests ×4 шарда<br/>по времени, воркер на ядро]
@@ -99,8 +99,9 @@ Composer и pnpm и vendor-репозитории.
 
 ## Preflight и кэши
 
-`preflight` — быстрый барьер без тестового стенда: actionlint и контракт CI, unit-тесты
-инструментов стенда, Pint и оба прогона PHPStan. Дорогие задачи ждут его, поэтому ошибка стиля
+`preflight` — быстрый барьер без тестового стенда: actionlint и контракт CI, аудит безопасности
+workflow через zizmor (`.github/zizmor.yml`, персона `regular`, любая находка роняет задачу),
+unit-тесты инструментов стенда, Pint и оба прогона PHPStan. Дорогие задачи ждут его, поэтому ошибка стиля
 или типов стоит минуты, а не часы.
 
 | Кэш | Где | Ключ | Кто пишет |
