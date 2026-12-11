@@ -620,6 +620,21 @@ final readonly class DesktopDownloadController
             retryable: $retryable,
         );
 
+        if (in_array($result['outcome'], ['requeued', 'failed'], true)) {
+            // Единственная точка, где видно, почему задача воркера ушла в повтор или стала терминальной.
+            ProcessLog::deliveryWarning('desktop_task_failed', [
+                'task_id' => $canonicalTaskId,
+                'workstation_id' => $workstation['id'],
+                'profile_name' => $profileName,
+                'lease_attempt' => $leaseAttempt,
+                'error_code' => $errorCode,
+                'recovery' => DesktopTaskError::recoveryOf($errorCode)->value,
+                'worker_retryable' => (bool) ($validated['retryable'] ?? false),
+                'outcome' => $result['outcome'],
+                'attempts' => $result['attempts'] ?? null,
+            ]);
+        }
+
         return match ($result['outcome']) {
             'not_found' => $this->jsonError('Download task not found.', 404),
             'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
