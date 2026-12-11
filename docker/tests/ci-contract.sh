@@ -28,6 +28,16 @@ if grep -rnE 'pull_request_target|write-all|continue-on-error|verify:[[:space:]]
     echo 'Forbidden workflow configuration' >&2
     exit 1
 fi
+# Deep runs are started on demand only (paid minutes once the repository is private), and
+# dependency updates are reviewed by hand, so no cron triggers and no update bots.
+if grep -rnE '^[[:space:]]*schedule:' .github/workflows; then
+    echo 'Workflows must not run on a schedule; use workflow_dispatch' >&2
+    exit 1
+fi
+if ls .github/dependabot.y*ml .github/renovate.json* renovate.json* 2>/dev/null | grep -q .; then
+    echo 'Automated dependency-update bots are not used in this repository' >&2
+    exit 1
+fi
 
 python3 - <<'PY'
 import re
@@ -82,7 +92,7 @@ for name in ('release-samples', 'coverage-shards', 'coverage-merge', 'release-qu
 for name in ('quality', 'tests'):
     assert "needs.changes.outputs.routine == 'true'" in jobs[name], f'{name} runs only on the routine path'
 routing = jobs['changes'].split('      - id: full\n', 1)[1].split('      - id: filter\n', 1)[0]
-for event, routine, release in (('pull_request', 'true', 'false'), ('push', 'true', 'false'), ('schedule', 'false', 'true'), ('release', 'false', 'true')):
+for event, routine, release in (('pull_request', 'true', 'false'), ('push', 'true', 'false'), ('release', 'false', 'true')):
     run = subprocess.run(['bash', '-c', textwrap.dedent(routing.split('        run: |\n', 1)[1])], capture_output=True, text=True,
                          env={'EVENT': event, 'SCOPE': '', 'GITHUB_OUTPUT': '/dev/stdout'}, check=True)
     assert f'routine={routine}' in run.stdout and f'release={release}' in run.stdout, (event, run.stdout)

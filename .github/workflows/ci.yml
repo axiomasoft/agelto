@@ -4,8 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: '0 4 * * 1'
   release:
     types: [published]
   workflow_dispatch:
@@ -28,9 +26,10 @@ env:
   IMAGE_TAG: ci-${{ github.sha }}
 
 jobs:
-  # Path-aware routing: decides which expensive jobs a change actually needs. Scheduled,
-  # manual and release runs enable every area; the release evidence jobs run for scheduled,
-  # release and full manual runs, the routine jobs for pull requests, pushes and routine manual runs.
+  # Path-aware routing: decides which expensive jobs a change actually needs. Manual and
+  # release runs enable every area; the release evidence jobs run for release and full manual
+  # runs, the routine jobs for pull requests, pushes and routine manual runs. There is no cron:
+  # the owner starts deep runs on demand (paid minutes once the repository is private).
   changes:
     name: Detect changed areas
     runs-on: ubuntu-26.04
