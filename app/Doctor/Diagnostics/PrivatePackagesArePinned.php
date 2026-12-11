@@ -31,6 +31,14 @@ final class PrivatePackagesArePinned extends Diagnostic
             ],
             'semver' => true,
         ],
+        'controllm' => [
+            'packages' => [
+                'packages/core' => 'axiomasoft/controllm-core',
+                'packages/filament' => 'axiomasoft/controllm-filament',
+                'packages/proxyma-bridge' => 'axiomasoft/controllm-proxyma-bridge',
+            ],
+            'semver' => true,
+        ],
         'packman' => [
             'packages' => [
                 'packages/core' => 'axiomasoft/packman',

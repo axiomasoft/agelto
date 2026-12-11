@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1bb17bc128a7361b8497c52ea629415b",
+    "content-hash": "12daaaf42fc000c3fce529bd0e9163b8",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -352,6 +352,185 @@
                 "security": "https://github.com/axiomasoft/azguard-private/blob/main/SECURITY.md",
                 "source": "https://github.com/axiomasoft/azguard"
             },
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/controllm-core",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/controllm/packages/core",
+                "reference": "6698ca7825e2946fad642ece393ded30d13ec498"
+            },
+            "require": {
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "ext-mbstring": "*",
+                "ext-openssl": "*",
+                "ext-pdo": "*",
+                "ext-pdo_pgsql": "*",
+                "illuminate/console": "^13.0",
+                "illuminate/contracts": "^13.0",
+                "illuminate/database": "^13.0",
+                "illuminate/http": "^13.0",
+                "illuminate/support": "^13.0",
+                "php": ">=8.4 <8.7",
+                "psr/log": "^3.0",
+                "ramsey/uuid": "^4.7",
+                "symfony/http-foundation": "^7.4 || ^8.0"
+            },
+            "suggest": {
+                "axiomasoft/proxyma-core": "Optional governed egress transport via axiomasoft/controllm-proxyma-bridge."
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "ControLlm\\Laravel\\ControLlmServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "core",
+                    "stability": "alpha",
+                    "error-prefix": "controllm",
+                    "owns": [
+                        "Application",
+                        "Attributes",
+                        "Configuration",
+                        "Contracts",
+                        "Database",
+                        "Diagnostics",
+                        "Domain",
+                        "Errors",
+                        "Infrastructure",
+                        "Laravel",
+                        "Panels",
+                        "Plugins"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "ControLlm\\": "src/",
+                    "ControLlm\\Database\\Factories\\": "database/factories/",
+                    "ControLlm\\Database\\Seeders\\": "database/seeders/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "ControLlm core — governed LLM catalog, deterministic target routing, immutable request/budget ledger, and schema runtime for Laravel.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/controllm-filament",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/controllm/packages/filament",
+                "reference": "79564076a4d3639e3d425586ab1c3e66bc7e58a9"
+            },
+            "require": {
+                "axiomasoft/controllm-core": "self.version",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-filament": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "filament/filament": "^5.0",
+                "php": ">=8.4 <8.7"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "ControLlm\\Filament\\Laravel\\ControLlmFilamentServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "integration",
+                    "stability": "alpha",
+                    "error-prefix": "controllm",
+                    "owns": [
+                        "Contracts",
+                        "Internal",
+                        "Laravel",
+                        "Pages",
+                        "Resources",
+                        "Support",
+                        "Widgets"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "ControLlm\\Filament\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "ControLlm Filament 5 panel integration — admin catalog browser, routing policy inspector, and prompt composition page.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/controllm-proxyma-bridge",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/controllm/packages/proxyma-bridge",
+                "reference": "18ba761eaa9d66cdf57a6a289cf8c59ed80a3778"
+            },
+            "require": {
+                "axiomasoft/controllm-core": "self.version",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/proxyma-core": "^1.1",
+                "php": ">=8.4 <8.7"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "ControLlm\\ProxymaBridge\\Laravel\\ControLlmProxymaBridgeServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "integration",
+                    "stability": "alpha",
+                    "error-prefix": "controllm",
+                    "owns": [
+                        "Billing",
+                        "Contracts",
+                        "Laravel",
+                        "Plugins",
+                        "Policy",
+                        "Proof",
+                        "Transport"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "ControLlm\\ProxymaBridge\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "ControLlm Proxyma bridge — governed egress transport, dispatch proof verification, and joint lock coordination.",
             "transport-options": {
                 "symlink": false,
                 "relative": true
@@ -15812,5 +15991,5 @@
         "php": "^8.6"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.11.0"
 }

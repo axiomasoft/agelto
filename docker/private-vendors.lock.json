@@ -75,6 +75,31 @@
           "version": "0.1.2"
         }
       ]
+    },
+    {
+      "key": "controllm",
+      "repository": {
+        "host": "github.com",
+        "path": "axiomasoft/controllm"
+      },
+      "commit": "601d25a910109b7f41f8e6fc0254c996242538bc",
+      "packages": [
+        {
+          "name": "axiomasoft/controllm-core",
+          "path": "packages/core",
+          "version": "1.0.0"
+        },
+        {
+          "name": "axiomasoft/controllm-filament",
+          "path": "packages/filament",
+          "version": "1.0.0"
+        },
+        {
+          "name": "axiomasoft/controllm-proxyma-bridge",
+          "path": "packages/proxyma-bridge",
+          "version": "1.0.0"
+        }
+      ]
     }
   ]
 }

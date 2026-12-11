@@ -31,6 +31,7 @@ local/vendors/*/*
 !local/vendors/azguard/packages/
 !local/vendors/proxyma/packages/
 !local/vendors/packman/packages/
+!local/vendors/controllm/packages/
 local/vendors/*/packages/*
 !local/vendors/azguard/packages/core/
 !local/vendors/azguard/packages/filament/
@@ -41,6 +42,9 @@ local/vendors/*/packages/*
 !local/vendors/packman/packages/plugins/
 !local/vendors/packman/packages/panels/
 !local/vendors/packman/packages/filament/
+!local/vendors/controllm/packages/core/
+!local/vendors/controllm/packages/filament/
+!local/vendors/controllm/packages/proxyma-bridge/
 # Git metadata for the test rig is mounted at runtime, never built into an image.
 docker/tests/process-core/runtime-inputs/
 **/.git

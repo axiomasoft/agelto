@@ -140,11 +140,14 @@ RUN pnpm build && pnpm documentation:build
 
 FROM app-base AS dependencies
 WORKDIR /var/www/html
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman . /var/www/html
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm . /var/www/html
 COPY local/vendors/azguard/packages/core /var/www/html/local/vendors/azguard/packages/core
 COPY local/vendors/azguard/packages/filament /var/www/html/local/vendors/azguard/packages/filament
 COPY local/vendors/proxyma/packages/core /var/www/html/local/vendors/proxyma/packages/core
 COPY local/vendors/proxyma/packages/filament /var/www/html/local/vendors/proxyma/packages/filament
+COPY local/vendors/controllm/packages/core /var/www/html/local/vendors/controllm/packages/core
+COPY local/vendors/controllm/packages/filament /var/www/html/local/vendors/controllm/packages/filament
+COPY local/vendors/controllm/packages/proxyma-bridge /var/www/html/local/vendors/controllm/packages/proxyma-bridge
 COPY local/vendors/packman/packages/core /var/www/html/local/vendors/packman/packages/core
 COPY local/vendors/packman/packages/schema /var/www/html/local/vendors/packman/packages/schema
 COPY local/vendors/packman/packages/plugins /var/www/html/local/vendors/packman/packages/plugins
@@ -166,7 +169,7 @@ ENV PHP_OPCACHE_ENABLE=1 \
     PHP_OPCACHE_MAX_ACCELERATED_FILES=32531 \
     PHP_OPCACHE_JIT=off \
     PHP_OPCACHE_JIT_BUFFER_SIZE=0
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman . /var/www/html
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm . /var/www/html
 COPY --from=dependencies /var/www/html/vendor /var/www/html/vendor
 COPY --from=frontend /build/public/build /var/www/html/public/build
 COPY --from=frontend /build/var/private-documentation /var/private-documentation
@@ -190,11 +193,14 @@ RUN --mount=type=bind,source=docker/php/install-prepare-tools.sh,target=/tmp/ins
 
 FROM app-base AS doctor-dependencies
 WORKDIR /var/www/html
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman . /var/www/html
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm . /var/www/html
 COPY local/vendors/azguard/packages/core /var/www/html/local/vendors/azguard/packages/core
 COPY local/vendors/azguard/packages/filament /var/www/html/local/vendors/azguard/packages/filament
 COPY local/vendors/proxyma/packages/core /var/www/html/local/vendors/proxyma/packages/core
 COPY local/vendors/proxyma/packages/filament /var/www/html/local/vendors/proxyma/packages/filament
+COPY local/vendors/controllm/packages/core /var/www/html/local/vendors/controllm/packages/core
+COPY local/vendors/controllm/packages/filament /var/www/html/local/vendors/controllm/packages/filament
+COPY local/vendors/controllm/packages/proxyma-bridge /var/www/html/local/vendors/controllm/packages/proxyma-bridge
 COPY local/vendors/packman/packages/core /var/www/html/local/vendors/packman/packages/core
 COPY local/vendors/packman/packages/schema /var/www/html/local/vendors/packman/packages/schema
 COPY local/vendors/packman/packages/plugins /var/www/html/local/vendors/packman/packages/plugins
@@ -207,7 +213,7 @@ RUN --mount=type=cache,id=agelto-composer-cache,target=/tmp/composer-cache \
 FROM app-base AS doctor
 ARG SOURCE_SHA
 ARG VENDOR_LOCK_SHA
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman . /var/www/html
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm . /var/www/html
 COPY --from=doctor-dependencies /var/www/html/vendor /var/www/html/vendor
 RUN install -d -m 0755 /usr/share/agelto \
     && printf '%s\n' "$VENDOR_LOCK_SHA" > /usr/share/agelto/vendor-lock.sha \
