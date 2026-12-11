@@ -91,10 +91,9 @@ impl AlertManager {
             }
         }
 
-        if let (Some(token_env), Some(chat_id)) = (
-            &self.cfg.telegram_bot_token_env,
-            &self.cfg.telegram_chat_id,
-        ) && let Ok(token) = std::env::var(token_env)
+        if let (Some(token_env), Some(chat_id)) =
+            (&self.cfg.telegram_bot_token_env, &self.cfg.telegram_chat_id)
+            && let Ok(token) = std::env::var(token_env)
         {
             let token = token.trim();
             if !token.is_empty() {

@@ -10,7 +10,11 @@ use agelto_supervisor::config::Config;
 use agelto_supervisor::start_supervisor;
 
 #[derive(Parser)]
-#[command(name = "agelto-supervisor", version, about = "Unified server controller and watchdog for Agelto")]
+#[command(
+    name = "agelto-supervisor",
+    version,
+    about = "Unified server controller and watchdog for Agelto"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

@@ -36,15 +36,20 @@ pub fn validate_value(root: &Value) -> ValidationReport {
     let mut warnings = Vec::new();
 
     // Support both canonical v2/v3 (`estimates[]`) and compact wire (`e[]` or `r[]`).
-    let (detected_format, estimates_opt) = if let Some(arr) = root.get("estimates").and_then(Value::as_array) {
-        ("canonical_v2_v3".to_string(), Some(arr.as_slice()))
-    } else if let Some(arr) = root.get("e").and_then(Value::as_array) {
-        ("compact_v3".to_string(), Some(arr.as_slice()))
-    } else if let Some(payload) = root.get("payload").and_then(|p| p.get("estimates")).and_then(Value::as_array) {
-        ("envelope_v3".to_string(), Some(payload.as_slice()))
-    } else {
-        ("unknown".to_string(), None)
-    };
+    let (detected_format, estimates_opt) =
+        if let Some(arr) = root.get("estimates").and_then(Value::as_array) {
+            ("canonical_v2_v3".to_string(), Some(arr.as_slice()))
+        } else if let Some(arr) = root.get("e").and_then(Value::as_array) {
+            ("compact_v3".to_string(), Some(arr.as_slice()))
+        } else if let Some(payload) = root
+            .get("payload")
+            .and_then(|p| p.get("estimates"))
+            .and_then(Value::as_array)
+        {
+            ("envelope_v3".to_string(), Some(payload.as_slice()))
+        } else {
+            ("unknown".to_string(), None)
+        };
 
     let Some(estimates) = estimates_opt else {
         errors.push(ValidationIssue {
@@ -115,7 +120,9 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                 }
             }
 
-            let name = row.get(if is_compact { "n" } else { "name" }).and_then(Value::as_str);
+            let name = row
+                .get(if is_compact { "n" } else { "name" })
+                .and_then(Value::as_str);
             if name.is_none_or(|s| s.trim().is_empty()) {
                 errors.push(ValidationIssue {
                     code: "missing_name".into(),
@@ -129,9 +136,21 @@ pub fn validate_value(root: &Value) -> ValidationReport {
             let cu_key = if is_compact { "cu" } else { "unit_price_curr" };
             let ct_key = if is_compact { "ct" } else { "total_price_curr" };
 
-            let qty = check_decimal(row.get(qty_key), &format!("{row_path}/{qty_key}"), &mut errors);
-            let unit_price = check_decimal(row.get(cu_key), &format!("{row_path}/{cu_key}"), &mut errors);
-            let total_price = check_decimal(row.get(ct_key), &format!("{row_path}/{ct_key}"), &mut errors);
+            let qty = check_decimal(
+                row.get(qty_key),
+                &format!("{row_path}/{qty_key}"),
+                &mut errors,
+            );
+            let unit_price = check_decimal(
+                row.get(cu_key),
+                &format!("{row_path}/{cu_key}"),
+                &mut errors,
+            );
+            let total_price = check_decimal(
+                row.get(ct_key),
+                &format!("{row_path}/{ct_key}"),
+                &mut errors,
+            );
 
             let has_modifiers = row
                 .get(if is_compact { "md" } else { "modifiers" })
@@ -163,7 +182,10 @@ pub fn validate_value(root: &Value) -> ValidationReport {
             &format!("{est_path}/{total_amount_key}"),
             &mut errors,
         );
-        if let (Some(decl), Some(totals)) = (declared_total, est.get(totals_key).and_then(Value::as_array)) {
+        if let (Some(decl), Some(totals)) = (
+            declared_total,
+            est.get(totals_key).and_then(Value::as_array),
+        ) {
             for t_node in totals {
                 let kind = t_node
                     .get(if is_compact { "k" } else { "kind" })
@@ -197,7 +219,11 @@ pub fn validate_value(root: &Value) -> ValidationReport {
     }
 }
 
-fn check_decimal(val: Option<&Value>, path: &str, errors: &mut Vec<ValidationIssue>) -> Option<f64> {
+fn check_decimal(
+    val: Option<&Value>,
+    path: &str,
+    errors: &mut Vec<ValidationIssue>,
+) -> Option<f64> {
     let v = val?;
     if v.is_null() {
         return None;
@@ -214,7 +240,9 @@ fn check_decimal(val: Option<&Value>, path: &str, errors: &mut Vec<ValidationIss
         errors.push(ValidationIssue {
             code: "invalid_decimal_format".into(),
             path: path.to_string(),
-            message: format!("Invalid decimal string '{s}': use dot separator, no spaces or suffixes"),
+            message: format!(
+                "Invalid decimal string '{s}': use dot separator, no spaces or suffixes"
+            ),
         });
         return None;
     }
@@ -276,6 +304,11 @@ mod tests {
         let report = validate_value(&doc);
         assert!(!report.ok);
         assert_eq!(report.detected_format, "compact_v3");
-        assert!(report.errors.iter().any(|e| e.code == "invalid_decimal_format"));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.code == "invalid_decimal_format")
+        );
     }
 }

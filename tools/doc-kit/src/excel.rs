@@ -221,10 +221,7 @@ fn format_cell(cell: &Data) -> String {
 }
 
 fn normalize_ws(input: &str) -> String {
-    input
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn sanitize_tsv(input: &str) -> String {

@@ -76,7 +76,8 @@ fn main() -> Result<()> {
             max_rows,
             format,
         } => {
-            let out = excel::dump_workbook(&file, sheet.as_deref(), include_hidden, max_rows, format)?;
+            let out =
+                excel::dump_workbook(&file, sheet.as_deref(), include_hidden, max_rows, format)?;
             print!("{out}");
         }
         Commands::PdfExtract {

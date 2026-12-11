@@ -139,9 +139,7 @@ while not stopping:
         .json()
         .await
         .unwrap();
-    let blue_pid = initial["services"]["relay"]["active_pid"]
-        .as_u64()
-        .unwrap();
+    let blue_pid = initial["services"]["relay"]["active_pid"].as_u64().unwrap();
 
     wait_until(Duration::from_secs(6), || async {
         let Ok(resp) = client.get(format!("{base_url}/healthz")).send().await else {
@@ -510,10 +508,12 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
         )
         .route(
             "/webhook",
-            post(|State(st): State<MockTargetState>, Json(body): Json<Value>| async move {
-                st.webhooks.lock().await.push(body);
-                StatusCode::OK
-            }),
+            post(
+                |State(st): State<MockTargetState>, Json(body): Json<Value>| async move {
+                    st.webhooks.lock().await.push(body);
+                    StatusCode::OK
+                },
+            ),
         )
         .with_state(mock_state);
 
@@ -648,7 +648,10 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
             .iter()
             .filter(|e| e["status"] == "firing" && e["key"] == "check:app_up")
             .count();
-        assert_eq!(firing_count, 1, "expected cooldown deduplication: {events:?}");
+        assert_eq!(
+            firing_count, 1,
+            "expected cooldown deduplication: {events:?}"
+        );
     }
 
     // Recover /up -> readiness 200 and resolved webhook emitted
@@ -757,7 +760,9 @@ async fn external_heartbeat_routes_gate_readiness_and_validate_sidecar_toml() {
             "daemon": route,
             "pid": 1000 + idx,
         });
-        sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+        sender
+            .send_to(payload.to_string().as_bytes(), &sock_path)
+            .unwrap();
     }
 
     wait_until(Duration::from_secs(3), || async {
@@ -778,7 +783,9 @@ async fn external_heartbeat_routes_gate_readiness_and_validate_sidecar_toml() {
                 "daemon": route,
                 "pid": 1000 + idx,
             });
-            sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+            sender
+                .send_to(payload.to_string().as_bytes(), &sock_path)
+                .unwrap();
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -816,7 +823,9 @@ async fn external_heartbeat_routes_gate_readiness_and_validate_sidecar_toml() {
             "daemon": route,
             "pid": 1000 + idx,
         });
-        sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+        sender
+            .send_to(payload.to_string().as_bytes(), &sock_path)
+            .unwrap();
     }
 
     wait_until(Duration::from_secs(3), || async {

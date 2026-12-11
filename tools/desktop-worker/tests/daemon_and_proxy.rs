@@ -641,21 +641,27 @@ fn install_yandex_policy_публикует_только_crx_и_не_трога�
 
     assert_eq!(std::fs::read(&policy_path).unwrap(), preserved);
     let published = ext_dir.join("agelto-extension-1.2.6.crx");
-    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
+    assert_eq!(
+        std::fs::read(&published).unwrap(),
+        std::fs::read(&crx).unwrap()
+    );
     let mode = std::fs::metadata(&published).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o644);
     let descriptor_path = ext_dir.join("dppclpdomednagohpngppiegpldkpofa.json");
-    let descriptor: Value = serde_json::from_slice(&std::fs::read(&descriptor_path).unwrap()).unwrap();
+    let descriptor: Value =
+        serde_json::from_slice(&std::fs::read(&descriptor_path).unwrap()).unwrap();
     assert_eq!(descriptor["external_version"], "1.2.6");
     assert_eq!(
         descriptor["external_crx"].as_str().unwrap(),
         published.canonicalize().unwrap().to_str().unwrap()
     );
-    assert!(
-        std::fs::read_dir(&ext_dir)
+    assert!(std::fs::read_dir(&ext_dir).unwrap().all(|entry| {
+        !entry
             .unwrap()
-            .all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with('.'))
-    );
+            .file_name()
+            .to_string_lossy()
+            .starts_with('.')
+    }));
 
     let again = Command::new("bash")
         .arg(&script)
@@ -666,8 +672,15 @@ fn install_yandex_policy_публикует_только_crx_и_не_трога�
         .arg(&ext_dir)
         .output()
         .unwrap();
-    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
-    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        std::fs::read(&published).unwrap(),
+        std::fs::read(&crx).unwrap()
+    );
 
     let conflict = Command::new("bash")
         .arg(&script)
@@ -679,10 +692,11 @@ fn install_yandex_policy_публикует_только_crx_и_не_трога�
         .output()
         .unwrap();
     assert!(!conflict.status.success());
-    assert!(
-        String::from_utf8_lossy(&conflict.stderr).contains("Не удалось опубликовать")
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("Не удалось опубликовать"));
+    assert_eq!(
+        std::fs::read(&published).unwrap(),
+        std::fs::read(&crx).unwrap()
     );
-    assert_eq!(std::fs::read(&published).unwrap(), std::fs::read(&crx).unwrap());
 
     let missing = Command::new("bash")
         .arg(&script)
@@ -1301,7 +1315,10 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let done_reply = read_native_msg(host_out);
     assert_eq!(done_reply["data"]["ok"], true);
 
-    let staging_part = dir.path().join("downloads").join(format!("{task1_id}.part"));
+    let staging_part = dir
+        .path()
+        .join("downloads")
+        .join(format!("{task1_id}.part"));
     let up_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         assert!(

@@ -35,8 +35,12 @@ pub fn bind_datagram_socket(socket_path: &Path) -> anyhow::Result<UnixDatagram> 
             .with_context(|| format!("failed to remove stale socket {}", socket_path.display()))?;
     }
 
-    let sock = UnixDatagram::bind(socket_path)
-        .with_context(|| format!("failed to bind Unix datagram socket {}", socket_path.display()))?;
+    let sock = UnixDatagram::bind(socket_path).with_context(|| {
+        format!(
+            "failed to bind Unix datagram socket {}",
+            socket_path.display()
+        )
+    })?;
     fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("failed to chmod socket {}", socket_path.display()))?;
     Ok(sock)

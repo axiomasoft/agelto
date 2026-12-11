@@ -532,13 +532,8 @@ mod tests {
         );
         assert_eq!(h_other.as_str(), "shared=always");
 
-        let h_none = jar.build_cookie_header(
-            "assets.cdn.example.ru",
-            "/",
-            true,
-            None,
-            1_700_000_000,
-        );
+        let h_none =
+            jar.build_cookie_header("assets.cdn.example.ru", "/", true, None, 1_700_000_000);
         assert_eq!(h_none.as_str(), "shared=always");
     }
 
@@ -577,7 +572,8 @@ mod tests {
         });
 
         // HTTP excludes Secure cookie; now=2000 excludes expired=1000; /epz matches /epz/list
-        let http_hdr = jar.build_cookie_header("epz.zakupki.gov.ru", "/epz/list", false, None, 2000);
+        let http_hdr =
+            jar.build_cookie_header("epz.zakupki.gov.ru", "/epz/list", false, None, 2000);
         assert_eq!(http_hdr.as_str(), "epz_only=scoped");
 
         // HTTPS includes both https_only and epz_only
