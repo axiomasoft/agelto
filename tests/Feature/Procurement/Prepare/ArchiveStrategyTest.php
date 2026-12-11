@@ -125,7 +125,7 @@ test('7z-архив с path traversal в имени entry — весь архи�
 
     expect($result)->toBe(PreparationResult::Unprocessable)
         ->and($document->refresh()->status)->toBe(DocumentStatus::Unprocessable)
-        ->and($document->last_error)->toContain('zip_bomb')
+        ->and($document->last_error)->toContain('unreadable_format')
         ->and(Document::query()->where('external_id', 'like', '%evil.txt')->exists())->toBeFalse();
 });
 

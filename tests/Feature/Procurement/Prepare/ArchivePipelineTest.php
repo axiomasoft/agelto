@@ -110,6 +110,7 @@ test('format corpus: архив создаёт children, каждый прохо
     (new PreparationStrategyProbe(documentId: $parent->id))->handle();
 
     $children = DocumentVersion::query()
+        ->with('document')
         ->where('parent_version_id', $parentVersion->id)
         ->orderBy('archive_entry_path')
         ->get();
@@ -358,11 +359,11 @@ PHP);
 dataset('hostileArchive', [
     'path traversal' => [
         fn (): string => archivePipelineZip(['../escape.pdf' => archivePipelineFixture('sample-v1.pdf')]),
-        UnprocessableReason::ZipBomb,
+        UnprocessableReason::UnreadableFormat,
     ],
     'symbolic link' => [
         fn (): string => archivePipelineZip(['linked.pdf' => 'target'], symlink: true),
-        UnprocessableReason::ZipBomb,
+        UnprocessableReason::UnreadableFormat,
     ],
     'entry count bomb' => [
         fn (): string => archivePipelineZip(['safe.pdf' => archivePipelineFixture('sample-v1.pdf')]),

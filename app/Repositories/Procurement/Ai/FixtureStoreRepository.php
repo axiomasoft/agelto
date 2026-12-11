@@ -99,7 +99,7 @@ final readonly class FixtureStoreRepository
      */
     public function inCodeOrder(array $onlyCodes = []): Collection
     {
-        $fixtures = $this->all()->sortBy(fn (Fixture $fixture): string => $fixture->code)->values();
+        $fixtures = Fixture::query()->with('document')->get()->sortBy(fn (Fixture $fixture): string => $fixture->code)->values();
 
         if ($onlyCodes !== []) {
             $fixtures = $fixtures->filter(fn (Fixture $fixture): bool => in_array($fixture->code, $onlyCodes, strict: true))->values();

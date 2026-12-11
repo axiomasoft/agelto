@@ -37,7 +37,7 @@ final readonly class WorkingCopyProvisioner
         $documentsDisk = $this->locationResolver->currentDocumentsDisk();
 
         $externalId = "fixture:{$fixture->code}";
-        $existingDocument = $fixture->document;
+        $existingDocument = $fixture->loadMissing('document')->document;
         $isNewDocument = $existingDocument === null;
 
         if ($dryRun) {

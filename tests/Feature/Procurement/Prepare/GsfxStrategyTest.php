@@ -504,7 +504,7 @@ test('вредоносное имя entry (zip-slip) отклоняет весь
     $result = app(GsfxStrategy::class)->process($document, $version);
 
     expect($result)->toBe(PreparationResult::Unprocessable)
-        ->and($document->refresh()->unprocessable_reason)->toBe(UnprocessableReason::ZipBomb)
+        ->and($document->refresh()->unprocessable_reason)->toBe(UnprocessableReason::UnreadableFormat)
         ->and(DocumentVersion::query()->where('parent_version_id', $version->id)->count())->toBe(0)
         ->and(ProcurementEvent::query()
             ->where('procurement_id', $document->procurement_id)

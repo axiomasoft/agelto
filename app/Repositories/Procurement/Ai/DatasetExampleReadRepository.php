@@ -181,7 +181,8 @@ final readonly class DatasetExampleReadRepository
 
         $this->applySplitFilter($query, $split, $holdoutCodes);
 
-        return $query->orderBy('document_version_id')->orderByDesc('version')->orderByDesc('id')->cursor();
+        // `lazy()`, не `cursor()`: `cursor()` игнорирует `with()`, и каждая связь догружалась бы по запросу на строку.
+        return $query->orderBy('document_version_id')->orderByDesc('version')->orderByDesc('id')->lazy();
     }
 
     /**
@@ -228,7 +229,8 @@ final readonly class DatasetExampleReadRepository
 
         $this->applySplitFilter($query, $split, $holdoutCodes);
 
-        return $query->orderBy('document_version_id')->orderBy('version')->cursor();
+        // `lazy()`, не `cursor()`: `cursor()` игнорирует `with()`; `id` в сортировке делает порядок страниц детерминированным.
+        return $query->orderBy('document_version_id')->orderBy('version')->orderBy('id')->lazy();
     }
 
     /**

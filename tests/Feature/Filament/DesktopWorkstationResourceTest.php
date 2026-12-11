@@ -135,7 +135,7 @@ test('Eloquent модели DesktopWorkstation и DesktopProfileBinding корр
         ],
     );
 
-    $workstation = DesktopWorkstation::query()->with('bindings')->findOrFail($created['workstation_id']);
+    $workstation = DesktopWorkstation::query()->with('bindings.workstation')->findOrFail($created['workstation_id']);
 
     expect($workstation->id)->toBe($created['workstation_id'])
         ->and($workstation->enabled)->toBeTrue()
