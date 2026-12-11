@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Exceptions\Procurement\Ai;
 
-use App\Services\Llm\Execution\SendClaimResult;
+use ControLlm\Application\Execution\SendClaimResult;
 use Proxyma\Domain\Admission\DemandWait;
 
 /** Forces rollback of both halves before the owner waits or returns denial. */

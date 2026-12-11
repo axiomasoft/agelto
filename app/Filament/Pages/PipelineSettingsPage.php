@@ -7,7 +7,7 @@ namespace App\Filament\Pages;
 use App\Actions\Admin\SavePipelineSettingsAction;
 use App\Enums\Telemetry\LogChannel;
 use App\Filament\Support\AdminNavigationGroup;
-use App\Models\Llm\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
 use App\Settings\EstimateParsingSettings;
 use AzGuard\Filament\Concerns\AuthorizesPage;
 use BackedEnum;

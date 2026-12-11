@@ -19,7 +19,7 @@ use App\Enums\Procurement\Network\AdapterValidationOwnerKind;
 use App\Enums\Procurement\Network\DemandPurpose;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use Illuminate\Support\Facades\DB;
 

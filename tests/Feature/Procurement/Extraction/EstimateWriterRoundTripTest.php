@@ -28,7 +28,7 @@ use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Estimate\Resource;
 use App\Models\Procurement\Estimate\Total;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;

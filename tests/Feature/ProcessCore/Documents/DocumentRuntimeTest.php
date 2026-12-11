@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\TransferBudget;

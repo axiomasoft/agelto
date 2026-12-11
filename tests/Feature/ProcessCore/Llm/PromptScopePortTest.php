@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\DocumentScope;
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Contracts\Prompts\DocumentScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Services\Llm\Contracts\PromptScopeRegistry;
-use App\Services\Llm\PromptCanonReader;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Application\Prompts\PromptCanonReader;
 
 pest()->group('analysis-execution');
 

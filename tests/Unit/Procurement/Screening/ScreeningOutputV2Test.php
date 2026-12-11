@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\StructuredDisposition;
+use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisTrack;
 use App\Enums\Procurement\Ai\EstimateCardinality;
@@ -14,11 +14,11 @@ use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\TaxRegime;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
-use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
 
 test('ScreeningOutputV2 гидрирует, нормализует, конвертируется в ScreeningResult и совместим с strict JSON-схемой и OpenAI strict', function (string $docType, string $cardinality, ?string $subtype, ?string $formVariant, ?string $taxRegime, ?string $recommendedTrack): void {

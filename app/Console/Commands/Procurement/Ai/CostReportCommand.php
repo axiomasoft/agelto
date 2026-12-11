@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
-use App\Dto\Llm\Reporting\UsageRow;
-use App\Services\Llm\LlmSpendReporter;
-use App\Services\Llm\ReportMoney;
-use App\Services\Llm\Settings\SafeLlmSettings;
+use ControLlm\Domain\Dto\Reporting\UsageRow;
+use ControLlm\Application\Billing\LlmSpendReporter;
+use ControLlm\Application\Billing\ReportMoney;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;

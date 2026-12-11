@@ -21,10 +21,11 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Proxyma\TargetLink;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Services\Llm\AgentHub\AgentHubConnection;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Database\SchemaTables;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
@@ -154,8 +155,8 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             && $lease->kind === E\OutboundOperationKind::Standalone
             && (
                 (DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.standalone')->exists()
-                    && DB::table('llm_provider_calls as c')
-                        ->join('llm_provider_requests as q', 'q.logical_request_id', '=', 'c.logical_request_id')
+                    && DB::table(SchemaTables::table('provider_calls').' as c')
+                        ->join(SchemaTables::table('provider_requests').' as q', 'q.logical_request_id', '=', 'c.logical_request_id')
                         ->where('c.physical_call_id', $plan->physicalRequestId->value)
                         ->whereNotNull('c.send_claimed_at')
                         ->where('c.receipt_state', 'pending')

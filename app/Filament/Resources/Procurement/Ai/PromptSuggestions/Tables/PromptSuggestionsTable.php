@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\PromptSuggestions\Tables;
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;

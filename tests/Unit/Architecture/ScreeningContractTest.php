@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Enums\Llm\StructuredDisposition;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Document\DocumentFormat;
 use App\Enums\Procurement\Document\PreparationResult;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
 use Tests\Support\Documents\DocumentFormatContract;
 

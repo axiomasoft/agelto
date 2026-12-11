@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
-use App\Enums\Llm\AsyncOperationStatus;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;

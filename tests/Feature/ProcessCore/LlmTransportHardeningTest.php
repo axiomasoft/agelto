@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\ProviderTransportFailure;
-use App\Exceptions\Llm\OperationDenied;
-use App\Exceptions\Llm\ReceiptUnavailable;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\AgentHub\AgentHubJobClient;
-use App\Services\Llm\Execution\ProviderTransportOutcome;
-use App\Services\Llm\Execution\ReceiptStore;
+use ControLlm\Domain\Enums\ProviderTransportFailure;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\ReceiptUnavailable;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\AgentHub\AgentHubJobClient;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ReceiptStore;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use GuzzleHttp\Psr7\Response as PsrResponse;

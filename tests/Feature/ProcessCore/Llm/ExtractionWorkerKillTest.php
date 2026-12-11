@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -16,7 +16,7 @@ use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -118,8 +118,8 @@ test('SIGKILL of the real extraction runner resumes the same work with zero addi
             .'[$connectionArgs,$delivery,$localRoot,$boundary]=unserialize(base64_decode('.var_export($payload, true).'));'
             .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection(...$connectionArgs);'
             .'config(["filesystems.disks.local.root"=>$localRoot]); \Illuminate\Support\Facades\Storage::forgetDisk("local");'
-            .'app(\App\Services\Llm\Execution\ReceiptPolicies::class)->register("fixture-provider",new \Tests\Support\ProcessCore\FinancialFixtures);'
-            .'app(\App\Services\Llm\Execution\ProviderCodecs::class)->register("fixture-provider",new \App\Services\Llm\Providers\GeminiWireCodec);'
+            .'app(\ControLlm\Application\Execution\ReceiptPolicies::class)->register("fixture-provider",new \Tests\Support\ProcessCore\FinancialFixtures);'
+            .'app(\ControLlm\Application\Execution\ProviderCodecs::class)->register("fixture-provider",new \ControLlm\Application\Providers\GeminiWireCodec);'
             .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection);'
             .'\Illuminate\Support\Facades\DB::listen(static function($event) use ($boundary): void {'
             .'$raw=$boundary==="raw" && str_contains($event->sql,"UPDATE llm_provider_calls SET receipt_state=") && str_contains($event->sql,"verified");'

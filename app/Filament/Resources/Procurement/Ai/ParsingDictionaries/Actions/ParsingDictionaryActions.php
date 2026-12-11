@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions;
 use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Llm\ParsingDictionary;
-use App\Services\Llm\Schema\PromptContextGenerator;
+use App\Services\Procurement\ControLlm\Prompts\PromptContextGenerator;
 use Filament\Actions\Action;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Schema;

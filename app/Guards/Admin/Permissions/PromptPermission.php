@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Permissions;
 
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use AzGuard\Permissions\RequiresGrant;
 use AzGuard\Permissions\Resource;
 

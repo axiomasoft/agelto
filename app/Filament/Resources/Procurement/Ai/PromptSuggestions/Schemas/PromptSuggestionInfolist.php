@@ -10,7 +10,7 @@ use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\PromptSuggestion;
-use App\Repositories\Llm\PromptReadRepository;
+use ControLlm\Infrastructure\Repositories\PromptReadRepository;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;

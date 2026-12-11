@@ -16,7 +16,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Process\ControlScope;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
-use App\Services\Llm\Contracts\LlmIncidentGateway;
+use ControLlm\Contracts\Events\LlmIncidentGateway;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
 

@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\OperationPurpose;
-use App\Exceptions\Llm\OperationDenied;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\RequestLedger;
-use App\Services\Llm\Execution\StructuredCallExecutor;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Execution\StructuredCallExecutor;
 use Tests\Support\ProcessCore\FinancialFixtures;
 
 pest()->group('structured-extraction-contract', 'analysis-execution');

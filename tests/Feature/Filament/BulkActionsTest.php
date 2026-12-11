@@ -7,7 +7,7 @@ use App\Actions\Procurement\Document\BulkLaunchDocumentAnalysisAction;
 use App\Actions\Procurement\Document\BulkReprepareDocumentsAction;
 use App\Actions\Procurement\Estimate\BulkMarkEstimatesReviewedAction;
 use App\Actions\Procurement\Estimate\BulkReanalyzeEstimatesAction;
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;

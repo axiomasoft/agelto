@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Reporting\UsageQuery;
-use App\Dto\Llm\Reporting\UsageReport;
-use App\Dto\Llm\Reporting\UsageRow;
-use App\Dto\Llm\Reporting\UsageSignature;
-use App\Services\Llm\ReportMoney;
+use ControLlm\Domain\Dto\Reporting\UsageQuery;
+use ControLlm\Domain\Dto\Reporting\UsageReport;
+use ControLlm\Domain\Dto\Reporting\UsageRow;
+use ControLlm\Domain\Dto\Reporting\UsageSignature;
+use ControLlm\Application\Billing\ReportMoney;
 use Carbon\CarbonImmutable;
 
 test('ReportMoney форматирует микроединицы валюты с округлением HALF_UP до четырёх знаков и отвергает невалидные аргументы', function (): void {

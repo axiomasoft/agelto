@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -15,25 +15,26 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ProviderSendDenial;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderSendDenial;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Services\Llm\Execution\PreparedProviderTransport;
-use App\Services\Llm\Execution\ProviderSendGate;
-use App\Services\Llm\Execution\ProviderTransportOutcome;
-use App\Services\Llm\Execution\ProviderWireRequest;
-use App\Services\Llm\Execution\SendClaimResult;
+use ControLlm\Contracts\Transport\ProviderSendGate;
+use ControLlm\ProxymaBridge\Proof\ProxymaDispatchProofVerifier;
+use ControLlm\ProxymaBridge\Transport\ProxymaPreparedTransport;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\SendClaimResult;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -52,15 +53,17 @@ use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Authorization\AuthorizationDenied;
+use Proxyma\Contracts\Execution\AttemptProofQueries;
 use Proxyma\Contracts\Execution\Completion;
 use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\AuthorityLockTier;
 use Proxyma\Domain\Admission\ReservationDeferred;
+use Proxyma\Domain\Execution\AttemptResult;
+use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 /** Per-execution owning port. Not a singleton and not activated in paid stage handlers. */
 final readonly class AnalysisProviderSendGate implements ProviderSendGate
@@ -231,7 +234,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $authorized = true;
             $capability = $claims->activate($candidate);
 
-            return new SendClaimResult(new PreparedProviderTransport($capability, $wire, $operation->physicalCallId,
+            return new SendClaimResult(new ProxymaPreparedTransport($capability, $wire, $operation->physicalCallId,
                 $capability->latestStartMonotonicNs, new RuntimePhysicalTransport(app()->makeWith(PhysicalTransport::class, ['cancelled' => function (): bool {
                     try {
                         $this->context->tick();
@@ -245,7 +248,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                     $this->context->tick();
 
                     return $this->context->canStart(new Duration($prepared->input->request->timeouts->totalTimeoutMs));
-                }), null);
+                }, app(ProxymaDispatchProofVerifier::class), TenantKey::system()), null);
         } catch (JointProviderSendRejected $denied) {
             return $denied->result instanceof SendClaimResult ? $denied->result : new SendClaimResult(null, ProviderSendDenial::RateLimit);
         } catch (ReservationDeferred $deferred) {
@@ -266,8 +269,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         } finally {
             if ($prepared !== null && ! $authorized) {
                 try {
-                    if (DB::table(PackageSchema::tables()['permits'])
-                        ->where('id', $prepared->permit->permitId->value)->whereNull('authorized_at')->where('state', 'reserved')->exists()) {
+                    if (app(AttemptProofQueries::class)->isPermitReservedUnclaimed(TenantKey::system(), $prepared->permit->permitId)) {
                         app(ReservationService::class)->cancel(TenantKey::system(), $prepared->input->operation->operationId, $prepared->permit->permitId);
                     }
                 } catch (\Throwable $cleanupFailure) {
@@ -357,12 +359,12 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             || $this->mapping->physical($physicalCallId)->workId->value->value !== $this->context->lease()->workId->value->value) {
             throw new \InvalidArgumentException('Transport outcome belongs to a different physical operation.');
         }
-        $package = PackageSchema::tables();
         // Durable correlation chooses completion authority even after owner generation is lost.
-        if (self::hasAttemptsTable($package['attempts'])
-            && DB::table($package['attempts'])->where('physical_attempt_id', $physicalCallId)->exists()) {
-            // Финансовый outcome намеренно грубее сетевого: ProxyAuth и partial head нельзя восстанавливать из него.
-            $result = $outcome->networkResult ?? throw new \LogicException('Missing original package transport result.');
+        if (app(AttemptProofQueries::class)->hasAuthorizedAttempt(TenantKey::system(), new Uuid($physicalCallId))) {
+            $attachment = $outcome->transportAttachment;
+            $result = $attachment instanceof AttemptResult
+                ? $attachment
+                : AttemptResult::failed(TransportFailure::Unknown);
             app(RuntimeCaller::class)->recordReceipt(new Uuid($physicalCallId), $this->context,
                 fn () => app(Completion::class)->record(new Uuid($physicalCallId), new Uuid($physicalCallId), $result));
 
@@ -392,21 +394,6 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                     : 'generateContent'),
             default => 'generateContent',
         };
-    }
-
-    private static function hasAttemptsTable(string $table): bool
-    {
-        /** @var array<string, bool> $memo */
-        static $memo = [];
-        $key = (DB::connection()->getName() ?? '')."\0".$table;
-        if ($memo[$key] ?? false) {
-            return true;
-        }
-        if (DB::getSchemaBuilder()->hasTable($table)) {
-            return $memo[$key] = true;
-        }
-
-        return false;
     }
 
     /** @return array<never, never> */

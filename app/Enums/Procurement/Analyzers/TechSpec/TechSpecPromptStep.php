@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Analyzers\TechSpec;
 
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\PromptStep;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
 
 enum TechSpecPromptStep: string implements PromptStep

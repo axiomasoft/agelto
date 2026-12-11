@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -11,8 +11,8 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Llm\OperationDenied;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;

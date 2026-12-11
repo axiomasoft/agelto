@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use App\Dto\Llm\AgentHub\ExecutionTargetSnapshot;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
-use App\Models\Llm\ExecutionTarget;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
-use App\Services\Llm\AgentHub\AgentHubConnection;
-use App\Services\Llm\Routing\SmartTargetResolver;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;

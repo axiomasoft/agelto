@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\AsyncOperationStatus;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
-use App\Services\Llm\AgentHub\AgentHubConnection;
-use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
 use App\Settings\LlmRoutingSettings;
 use Database\Seeders\LlmCatalogSeeder;
 use GuzzleHttp\Psr7\Response as PsrResponse;

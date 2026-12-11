@@ -6,8 +6,8 @@ namespace App\Services\Procurement\Tuning;
 
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
-use App\Repositories\Llm\LlmCallReadRepository;
-use App\Repositories\Llm\Request\ProviderRow;
+use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
+use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;

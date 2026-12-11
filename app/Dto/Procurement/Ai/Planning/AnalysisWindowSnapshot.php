@@ -8,8 +8,8 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\EstimateOrdinal;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Schema\CanonicalJson;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Schema\CanonicalJson;
 
 final readonly class AnalysisWindowSnapshot
 {

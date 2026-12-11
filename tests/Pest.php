@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Providers\GeminiWireCodec;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Providers\GeminiWireCodec;
 use Tests\Support\RefreshTestDatabase;
 use Tests\Support\RoutesToTokenDatabase;
 use Tests\TestCase;

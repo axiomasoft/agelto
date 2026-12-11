@@ -14,7 +14,7 @@ use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;

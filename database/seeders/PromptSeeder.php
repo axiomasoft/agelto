@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use App\Services\Llm\PromptCanonSynchronizer;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
 use Illuminate\Database\Seeder;
 
 /**

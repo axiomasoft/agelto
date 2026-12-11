@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Filament\Widgets\LlmSpendChartWidget;
+use ControLlm\Filament\Widgets\LlmSpendChartWidget;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
 use Carbon\CarbonImmutable;

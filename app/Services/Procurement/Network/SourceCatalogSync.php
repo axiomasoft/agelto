@@ -20,7 +20,7 @@ use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\LlmProviderFactory;
+use ControLlm\Application\Providers\LlmProviderFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;

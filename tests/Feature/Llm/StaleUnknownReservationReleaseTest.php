@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\CostMath;
-use App\Dto\Llm\Requests\FinancialAmount;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\StaleReservationRelease;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderOperationPlan;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\CostMath;
+use ControLlm\Domain\Dto\Requests\FinancialAmount;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\StaleReservationRelease;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\Support\ProcessCore\FinancialFixtures;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Analyzer;
 
-use App\Exceptions\Llm\UnsupportedConsumer;
+use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;

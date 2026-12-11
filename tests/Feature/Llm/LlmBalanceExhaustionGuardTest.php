@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-use App\Actions\Llm\ActivateLlmAccountAction;
-use App\Enums\Llm\ProviderErrorCode;
-use App\Enums\Llm\ProviderErrorKind;
+use ControLlm\Application\Actions\ActivateLlmAccountAction;
+use ControLlm\Domain\Enums\ProviderErrorCode;
+use ControLlm\Domain\Enums\ProviderErrorKind;
 use App\Enums\Procurement\Process\Governance\ControlMode;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Process\ControlScope;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
-use App\Services\Llm\Routing\SmartTargetResolver;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use Illuminate\Support\Facades\DB;
 
 it('classifies provider error codes strictly via ProviderErrorCode enum', function (): void {

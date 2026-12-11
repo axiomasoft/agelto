@@ -10,7 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 
 final readonly class AnalysisRunSnapshot
 {

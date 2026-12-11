@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Proxyma\Transport;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
-use App\Services\Llm\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ProviderWireRequest;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;

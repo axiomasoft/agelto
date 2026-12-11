@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Document;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;

@@ -15,7 +15,7 @@ use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
-use App\Services\Llm\AgentHub\AgentHubWebhookWake;
+use ControLlm\Contracts\AgentHub\AsyncOperationWake;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Illuminate\Support\Facades\DB;
 
@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\DB;
  * Wakes deferred or blocked-unknown Process Core work associated with an AgentHub async call
  * inside the webhook handler's active transaction so FeederDaemon/RecoveryReconciler act immediately.
  */
-final readonly class AgentHubProcessWake implements AgentHubWebhookWake
+final readonly class AgentHubProcessWake implements AsyncOperationWake
 {
     public function __construct(
         private TransitionRepository $transitions,

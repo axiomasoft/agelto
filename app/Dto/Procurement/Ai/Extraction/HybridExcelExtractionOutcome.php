@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use App\Enums\Llm\ComplexityTier;
+use ControLlm\Domain\Enums\ComplexityTier;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Screening\ComplexityGuard;

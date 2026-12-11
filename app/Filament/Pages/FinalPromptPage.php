@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages;
 
-use App\Dto\Llm\Reporting\StoredPayload;
-use App\Models\Llm\LlmCall;
+use ControLlm\Domain\Dto\Reporting\StoredPayload;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
 use App\Repositories\Procurement\Ai\AnalysisCallReadRepository;
-use App\Services\Llm\LlmPayloadReader;
+use ControLlm\Application\Prompts\LlmPayloadReader;
 use AzGuard\Filament\Concerns\AuthorizesPage;
 use Filament\Actions\Action;
 use Filament\Pages\Page;

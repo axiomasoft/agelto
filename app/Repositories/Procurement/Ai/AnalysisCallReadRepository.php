@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Models\Llm\LlmCall;
-use App\Repositories\Llm\LlmCallReadRepository;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
+use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 

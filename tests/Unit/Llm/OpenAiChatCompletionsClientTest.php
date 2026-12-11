@@ -2,26 +2,26 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\AuthHeaderScheme;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Execution\ProviderGenerationInput;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Providers\OpenAiChatCompletionsClient;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Enums\AuthHeaderScheme;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 
 function makeOpenAiPlan(string $model, array $options, array $thinking): ProviderOperationPlan
 {

@@ -24,7 +24,7 @@ use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;

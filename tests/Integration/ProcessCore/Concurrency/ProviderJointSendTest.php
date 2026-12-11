@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use App\Dto\Procurement\Network\Http\SafeUrl;
-use App\Enums\Llm\ProviderSendDenial;
-use App\Enums\Llm\ProviderTransportFailure;
+use ControLlm\Domain\Enums\ProviderSendDenial;
+use ControLlm\Domain\Enums\ProviderTransportFailure;
 use App\Enums\Procurement\Process\Governance\ControlMode;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderTransportOutcome;
-use App\Services\Llm\Execution\ProviderWireRequest;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Execution\StructuredCallExecutor;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\StructuredCallExecutor;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use Illuminate\Support\Facades\DB;

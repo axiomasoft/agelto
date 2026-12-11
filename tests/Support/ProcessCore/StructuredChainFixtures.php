@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -17,10 +17,10 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\GeminiWireCodec;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\GeminiWireCodec;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;

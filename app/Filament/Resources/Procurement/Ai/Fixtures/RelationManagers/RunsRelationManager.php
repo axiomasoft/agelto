@@ -14,7 +14,7 @@ use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Ai\Fixture;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
-use App\Services\Llm\ReportMoney;
+use ControLlm\Application\Billing\ReportMoney;
 use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;

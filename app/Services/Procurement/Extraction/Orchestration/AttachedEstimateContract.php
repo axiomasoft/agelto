@@ -4,18 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Verification\VerificationContext;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
-use App\Enums\Llm\PromptStep;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Models\Llm\Prompt;
-use App\Repositories\Llm\PromptReadRepository;
-use App\Services\Llm\Contracts\PromptScopeRegistry;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use ControLlm\Infrastructure\Repositories\PromptReadRepository;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;

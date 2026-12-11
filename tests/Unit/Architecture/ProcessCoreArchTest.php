@@ -49,7 +49,7 @@ test('negative source fixtures обнаруживают imports FQCN strings bra
         [$path, $header.'use '.$dependency.';', 'forbidden process dependency: '.$path.' -> '.$dependency],
         [$path, $header.'new \\'.$dependency.';', 'forbidden process dependency: '.$path.' -> '.$dependency],
         [$path, $header."\$class = '".str_replace('\\', '\\\\', $dependency)."';", 'forbidden process dependency: '.$path.' -> '.$dependency],
-        [$path, $header.'use App\Services\Llm\Providers\GeminiGenerateContentClient;', 'forbidden process dependency: '.$path.' -> App\Services\Llm\Providers\GeminiGenerateContentClient'],
+        [$path, $header.'use ControLlm\Application\Providers\GeminiGenerateContentClient;', 'forbidden process dependency: '.$path.' -> ControLlm\Application\Providers\GeminiGenerateContentClient'],
         [$path, $header.'use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;', 'forbidden process dependency: '.$path.' -> App\Services\Procurement\Extraction\Orchestration\ExtractionHandler'],
         [$path, $header.'use App\Enums\Procurement\Process\{StageCode};', 'group use is not supported: '.$path],
         [$path, $header.'match ($work->stage) { default => 1 };', 'stage handler branching: '.$path],

@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\ProviderOperationIds;
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Models\Llm\LlmCall;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\LlmCallReadRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Execution\ReceiptPolicy;
-use App\Services\Llm\Execution\RequestLedger;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Contracts\Execution\ReceiptPolicy;
+use ControLlm\Application\Execution\RequestLedger;
 use Illuminate\Support\Facades\DB;
 
 /** Reporting fixtures only: real canonical request/call/reservation/receipt rows, zero HTTP. */

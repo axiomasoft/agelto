@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
@@ -14,10 +14,10 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\StructuredDisposition;
-use App\Exceptions\Llm\OperationDenied;
-use App\Services\Llm\Execution\ProviderOperationPlan;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;

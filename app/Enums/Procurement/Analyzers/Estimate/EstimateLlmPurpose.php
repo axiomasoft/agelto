@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Analyzers\Estimate;
 
-use App\Enums\Llm\LlmPurpose;
+use ControLlm\Contracts\Prompts\LlmPurpose;
 
 /**
  * Собственные назначения вызова анализатора сметы — принадлежат

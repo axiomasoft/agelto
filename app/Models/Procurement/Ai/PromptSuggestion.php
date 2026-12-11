@@ -7,7 +7,7 @@ namespace App\Models\Procurement\Ai;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
-use App\Models\Llm\LlmCall;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
 use App\Models\User;
 use Database\Factories\Procurement\Ai\PromptSuggestionFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;

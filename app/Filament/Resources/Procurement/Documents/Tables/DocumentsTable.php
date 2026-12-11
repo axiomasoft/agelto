@@ -9,7 +9,7 @@ use App\Actions\Procurement\Document\BulkReprepareDocumentsAction;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;

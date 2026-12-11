@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use App\Dto\Llm\Prompt\ComposedPrompt;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Llm\PromptStep;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Contracts\Prompts\PromptStep;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
-use App\Exceptions\Llm\OperationDenied;
-use App\Models\Llm\LlmRoutingPolicy;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use App\Models\Llm\ParsingDictionary;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
@@ -28,9 +28,9 @@ use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\DecimalNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
@@ -935,7 +935,7 @@ final readonly class GoldenEvalGateService
             expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
             isBackgroundRun: true,
             isScanned: $workloadRouting['is_scanned'],
-            documentVersionId: $workloadRouting['document_version_id'],
+            spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
         );
 
         if ($routingPolicyId !== null) {
@@ -959,7 +959,7 @@ final readonly class GoldenEvalGateService
                     expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
                     isBackgroundRun: true,
                     isScanned: $workloadRouting['is_scanned'],
-                    documentVersionId: $workloadRouting['document_version_id'],
+                    spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
                 );
                 $resolved = $this->targetResolver->resolveForCandidatePolicy($fallbackRequest, $policy);
             }
@@ -981,7 +981,7 @@ final readonly class GoldenEvalGateService
                 expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
                 isBackgroundRun: true,
                 isScanned: $workloadRouting['is_scanned'],
-                documentVersionId: $workloadRouting['document_version_id'],
+                spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
             );
             $resolved = $this->targetResolver->resolve($fallbackRequest);
         }

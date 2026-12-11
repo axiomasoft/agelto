@@ -15,7 +15,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Estimate\EstimateType;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;

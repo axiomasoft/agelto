@@ -15,7 +15,6 @@ use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Integrations\Sprintbox\SprintboxClient;
 use App\Models\User;
-use App\Notifications\TelegramLlmAlertNotifier;
 use App\Pulse\Cards\LlmSpendCard;
 use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
@@ -23,27 +22,10 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
-use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingDriftSignalRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Services\Health\ApplicationReadiness;
-use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
-use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
-use App\Services\Llm\AgentHub\AgentHubWebhookWake;
-use App\Services\Llm\Contracts\LlmAlertNotifier;
-use App\Services\Llm\Contracts\LlmIncidentGateway;
-use App\Services\Llm\Contracts\OpenAiCostsTransport;
-use App\Services\Llm\Contracts\PromptScopeRegistry;
-use App\Services\Llm\Contracts\ReusableCorrectionProvider;
-use App\Services\Llm\Contracts\UsageSource;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Providers\AgentHubReceiptPolicy;
-use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\TrackingUsageSource;
 use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Platforms\Eis\EisSourceClock;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -62,11 +44,8 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\SmartAnalysisTargetSelector;
-use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
-use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
-use App\Services\Procurement\Extraction\Provider\ProcessLlmIncidentGateway;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
@@ -136,14 +115,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
         $this->app->singleton(SprintboxClient::class, static fn (): SprintboxClient => SprintboxClient::fromConfig());
-        $this->app->bind(AgentHubWebhookTransport::class, AgentHubNetwork::class);
-        $this->app->bind(OpenAiCostsTransport::class, OpenAiCostsOutbound::class);
-        $this->app->bind(AgentHubWebhookWake::class, AgentHubProcessWake::class);
-        $this->app->bind(LlmAlertNotifier::class, TelegramLlmAlertNotifier::class);
-        $this->app->bind(LlmIncidentGateway::class, ProcessLlmIncidentGateway::class);
-        $this->app->bind(SmartTargetResolver::class);
         $this->app->bind(AnalysisTargetSelector::class, SmartAnalysisTargetSelector::class);
         $this->app->bind(PrepareReuseService::class, static fn (): PrepareReuseService => new PrepareReuseService);
         $this->app->bind(ProcurementSiblingDeduplicator::class, static fn (Application $app): ProcurementSiblingDeduplicator => new ProcurementSiblingDeduplicator(
@@ -163,21 +135,6 @@ class AppServiceProvider extends ServiceProvider
             runs: $app->make(RunStoreRepository::class),
             plans: $app->make(AnalysisPlanRepository::class),
         ));
-        $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
-            $policies = new ReceiptPolicies;
-            $agentHubPolicy = new AgentHubReceiptPolicy;
-            $policies->register('gemini', new GeminiAssetReceiptPolicy);
-            $policies->register('openai', new OpenAiReceiptPolicy);
-            $policies->register('agenthub', $agentHubPolicy);
-            $policies->register('agy', $agentHubPolicy);
-            $policies->register('grok', $agentHubPolicy);
-            $policies->register('codex', $agentHubPolicy);
-            $policies->register('claude', $agentHubPolicy);
-            $policies->register('openai_compatible', new OpenAiReceiptPolicy);
-
-            return $policies;
-        });
-        $this->app->singleton(ProviderCodecs::class, ProviderCodecs::default(...));
         $this->app->singleton(AnalysisProviderConnections::class, static function (): AnalysisProviderConnections {
             $connections = new AnalysisProviderConnections;
             app(AnalysisConfiguration::class)->provision($connections);
@@ -275,13 +232,8 @@ class AppServiceProvider extends ServiceProvider
                 $daemon->register(app(NetworkReconcileCategory::class));
                 $daemon->register(app(NetworkProbeReconcileCategory::class));
             });
-        // Источник расхода LLM читает внутренний tracking из llm_provider_calls.
-        $this->app->bind(UsageSource::class, TrackingUsageSource::class);
-
         // Registry собирается из ai.analyzers и проверяет инварианты один раз при первом resolve.
         $this->app->singleton(DocumentAnalyzerRegistry::class);
-        $this->app->bind(PromptScopeRegistry::class, fn () => $this->app->make(DocumentAnalyzerRegistry::class));
-        $this->app->bind(ReusableCorrectionProvider::class, ReusableCorrectionReadRepository::class);
         $this->app->bind(EvalPredictionGateway::class, LiveEvalPredictionGateway::class);
 
     }

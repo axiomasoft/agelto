@@ -2,20 +2,20 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\OperationPurpose;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderGenerationInput;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Execution\StructuredCallExecutor;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;

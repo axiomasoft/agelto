@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Llm\CorePromptStep;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Crawler\CrawlerMode;
 use App\Enums\Procurement\Crawler\ListingSortField;
 use App\Enums\Procurement\Crawler\SourceMethod;

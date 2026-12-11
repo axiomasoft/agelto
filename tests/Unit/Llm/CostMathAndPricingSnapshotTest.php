@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\CostMath;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Enums\Llm\OperationPurpose;
-use App\Models\Llm\LlmModel;
+use ControLlm\Domain\Dto\Requests\CostMath;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
 
 function makeTerraPricingSnapshot(
     int $inputMaxTokens = 200_000,

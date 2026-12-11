@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use App\Dto\Llm\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -13,7 +13,7 @@ use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ConsumesProviderOperation;
-use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 

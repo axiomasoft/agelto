@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
+use ControLlm\Filament\Resources\Prompts\PromptResource;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;

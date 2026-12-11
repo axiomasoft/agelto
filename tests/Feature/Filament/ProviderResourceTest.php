@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use App\Filament\Resources\Procurement\Ai\Providers\Pages\ListProviders;
+use ControLlm\Filament\Resources\Providers\Pages\ListProviders;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\User;
 use Livewire\Livewire;
 

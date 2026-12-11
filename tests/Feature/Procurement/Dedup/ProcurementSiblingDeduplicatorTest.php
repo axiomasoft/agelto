@@ -30,7 +30,7 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;

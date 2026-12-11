@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Bench;
 
 use App\Dto\Procurement\Bench\BenchCellResult;
-use App\Exceptions\Llm\UnsupportedConsumer;
+use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Document\DocumentRepresentation;
 

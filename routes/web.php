@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
-use App\Http\Controllers\Llm\AgentHubWebhookController;
+use ControLlm\Laravel\Http\Controllers\AgentHubWebhookController;
 use App\Http\Controllers\Procurement\DesktopControlProxyController;
 use App\Http\Controllers\Procurement\DesktopDownloadController;
 use App\Http\Controllers\Procurement\DesktopWorkstationSyncController;

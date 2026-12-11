@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\Correction;
-use App\Services\Llm\Contracts\ReusableCorrectionProvider;
+use ControLlm\Contracts\Prompts\ReusableCorrectionProvider;
 
 /**
  * Читает переиспользуемые поправки оператора (`prc_ai_corrections.is_reusable = true`)

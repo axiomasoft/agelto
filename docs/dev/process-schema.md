@@ -209,6 +209,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php` | alter | Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов. |
 | `2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php` | alter | Хранить сессию S3 Multipart и квитанцию зафиксированной desktop-загрузки. |
 | `2026_12_10_100001_create_prc_desktop_centrifugo_outbox.php` | create | Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров. |
+| `2026_12_11_235900_adopt_controllm_schema.php` | alter | Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes). |
 
 ### Legacy tables
 
@@ -1311,6 +1312,8 @@ Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 | reservation_id | uuid | no | reservation_id uuid NOT NULL → llm_budget_reservations(id) ON DELETE NO ACTION |
 | outcome | text | yes | outcome text |
 | charge_evidence | text | yes | charge_evidence text |
+| failure_code | text | yes | failure_code text |
+| timeout_phase | text | yes | timeout_phase text |
 
 Constraints:
 - `CONSTRAINT llm_provider_calls_check CHECK (((usage IS NULL) = (usage_schema_version IS NULL)))`
@@ -2454,7 +2457,7 @@ Retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
-| document_type | text / text | NO | text NOT NULL |
+| scope_key | text / text | NO | text NOT NULL |
 | key | text / text | NO | text NOT NULL |
 | step | text / text | NO | text NOT NULL |
 | content | text / text | NO | text NOT NULL |
@@ -2472,28 +2475,6 @@ Constraints:
 Indexes:
 - `llm_prompts_document_type_key_version_unique`: `CREATE UNIQUE INDEX llm_prompts_document_type_key_version_unique ON public.llm_prompts USING btree (document_type, key, version)`
 - `llm_prompts_pkey`: `CREATE UNIQUE INDEX llm_prompts_pkey ON public.llm_prompts USING btree (id)`
-
-#### llm_provider_call_states
-
-Retention: runtime.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
-| document_version_id | bigint / int8 | YES | bigint |
-| gemini_interaction | jsonb / jsonb | YES | jsonb |
-| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-
-Constraints:
-- `llm_provider_call_states_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
-- `llm_provider_call_states_pkey`: `PRIMARY KEY (physical_call_id)`
-
-Indexes:
-- `llm_provider_call_states_doc_ver_idx`: `CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
-- `llm_provider_call_states_expires_at_idx`: `CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
-- `llm_provider_call_states_pkey`: `CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)`
 
 #### llm_provider_calls
 
@@ -2534,6 +2515,8 @@ Retention: financial.
 | reservation_id | uuid / uuid | NO | uuid NOT NULL |
 | outcome | text / text | YES | text |
 | charge_evidence | text / text | YES | text |
+| failure_code | text / text | YES | text |
+| timeout_phase | text / text | YES | text |
 
 Constraints:
 - `llm_provider_calls_check`: `CHECK (((usage IS NULL) = (usage_schema_version IS NULL)))`
@@ -2656,7 +2639,7 @@ Retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
-| document_type | text / text | NO | text NOT NULL |
+| scope_key | text / text | NO | text NOT NULL |
 | purpose | text / text | NO | text NOT NULL |
 | complexity_tier | text / text | NO | text DEFAULT 'any'::text NOT NULL |
 | priority | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
@@ -2668,12 +2651,12 @@ Retention: business.
 | effort | text / text | YES | text |
 | max_output_tokens | integer / int4 | YES | integer |
 | max_cost_usd_micros | bigint / int8 | YES | bigint |
-| min_pages | integer / int4 | YES | integer |
-| max_pages | integer / int4 | YES | integer |
-| requires_raw_pdf_vision | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| criteria | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| criteria_schema_version | smallint / int2 | NO | smallint DEFAULT 1 NOT NULL |
+| revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 
 Constraints:
 - `llm_routing_policies_check`: `CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages)))`
@@ -7248,4 +7231,27 @@ Indexes:
 - `users_email_unique`: `CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)`
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
 
+#### llm_call_scopes
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| provider_state | jsonb / jsonb | YES | jsonb |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| spend_scope_key | text / text | YES | text |
+
+Constraints:
+- `llm_provider_call_states_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
+- `llm_provider_call_states_pkey`: `PRIMARY KEY (physical_call_id)`
+
+Indexes:
+- `llm_provider_call_states_doc_ver_idx`: `CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
+- `llm_provider_call_states_expires_at_idx`: `CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `llm_provider_call_states_pkey`: `CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)`
+
 <!-- schema-inventory:end -->
+

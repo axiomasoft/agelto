@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
@@ -28,10 +28,10 @@ use App\Pulse\Cards\ProcessPlatformHealthCard;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\GeminiWireCodec;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\GeminiWireCodec;
 use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;

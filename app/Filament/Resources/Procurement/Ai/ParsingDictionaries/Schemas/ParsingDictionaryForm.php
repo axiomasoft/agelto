@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Schemas;
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Llm\ParsingDictionary;

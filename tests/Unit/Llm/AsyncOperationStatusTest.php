@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\AgentHub\AsyncOperationAck;
-use App\Enums\Llm\AsyncOperationStatus;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
+use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Support\Facades\DB;
 
 /** @return list<string> */

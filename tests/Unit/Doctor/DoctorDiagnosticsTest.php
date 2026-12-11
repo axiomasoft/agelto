@@ -9,7 +9,7 @@ use App\Doctor\Diagnostics\PrivatePackagesArePinned;
 use App\Doctor\Diagnostics\SecretContractIsReady;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Health\ReleaseStateReadiness;
-use App\Services\Llm\PromptCanonSynchronizer;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;

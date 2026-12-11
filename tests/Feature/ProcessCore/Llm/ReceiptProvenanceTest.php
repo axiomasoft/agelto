@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Execution\RequestLedger;
-use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\GeminiWireCodec;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\GeminiWireCodec;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\FinancialFixtures;

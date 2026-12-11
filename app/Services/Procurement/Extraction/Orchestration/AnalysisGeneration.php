@@ -4,19 +4,19 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Dto\Llm\Cache\FileAssetKey;
-use App\Dto\Llm\Cache\ProviderCapabilities;
-use App\Dto\Llm\Cache\ProviderFileAsset;
-use App\Dto\Llm\Requests\InlineFileAttachment;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\InlineFileAttachment;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -43,38 +43,38 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ProviderErrorKind;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderErrorKind;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmModel;
-use App\Repositories\Llm\Cache\AssetRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Cache\ProviderAssetManager;
-use App\Services\Llm\Execution\ProviderGenerationInput;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Execution\ProviderTransportOutcome;
-use App\Services\Llm\Execution\ProviderWireRequest;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Execution\SendClaimResult;
-use App\Services\Llm\Execution\StructuredCallExecutor;
-use App\Services\Llm\Providers\GeminiAssetClient;
-use App\Services\Llm\Providers\GeminiGenerateContentClient;
-use App\Services\Llm\Providers\GeminiInteractionsClient;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
-use App\Services\Llm\Settings\SafeLlmSettings;
+use ControLlm\Application\Cache\ProviderAssetManager;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Providers\GeminiAssetClient;
+use ControLlm\Application\Providers\GeminiGenerateContentClient;
+use ControLlm\Application\Providers\GeminiInteractionsClient;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
@@ -517,7 +517,7 @@ final readonly class AnalysisGeneration
             pricing: $pricing,
             consumerCorrelationId: $lease->workId->value->value,
             generation: $generation,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
         $wire = $this->compileGenerationWire(
             isGeminiInteractions: $isGeminiInteractions,
@@ -853,7 +853,7 @@ final readonly class AnalysisGeneration
             context: $llmContext,
             pricing: $pricing,
             consumerCorrelationId: $lease->workId->value->value,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
     }
 
@@ -1569,7 +1569,7 @@ final readonly class AnalysisGeneration
                 expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 0,
                 preferredMode: $stored['preferred_mode'] ?? null,
                 excludedAccountIds: $excludedIds,
-                documentVersionId: $run->documentVersionId,
+                spendScopeKey: 'doc_ver:'.$run->documentVersionId,
             );
         }
 
@@ -1649,7 +1649,7 @@ final readonly class AnalysisGeneration
             isScanned: $stored['is_scanned'] ?? false,
             expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 1,
             preferredMode: $stored['preferred_mode'] ?? null,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
 
         $resolved = $resolver->resolve($request);
@@ -1801,7 +1801,7 @@ final readonly class AnalysisGeneration
             isScanned: false,
             expectedPrefixReuses: 1,
             preferredMode: null,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         ));
 
         if ($resolved instanceof AllTargetsExhausted) {

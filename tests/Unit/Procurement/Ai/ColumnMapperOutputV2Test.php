@@ -2,22 +2,22 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\EstimateType;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
-use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Pipeline\ColumnMapperSemanticValidator;
 
 function sampleColumnMapperJson(array $sheetOverrides = []): string

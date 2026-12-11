@@ -15,8 +15,8 @@ function aiBoundaryViolations(string $source): array
 
 test('all Llm layers reject reverse Procurement dependencies including aliases and class strings', function (): void {
     $violations = [];
-    foreach (['Services', 'Repositories', 'Dto', 'Models'] as $layer) {
-        foreach (File::allFiles(app_path($layer.'/Llm')) as $file) {
+    foreach ([app_path('Repositories/Llm'), app_path('Models/Llm'), base_path('vendor/axiomasoft/controllm-core/src')] as $dir) {
+        foreach (File::allFiles($dir) as $file) {
             foreach (aiBoundaryViolations($file->getContents()) as $dependency) {
                 $violations[] = $file->getRelativePathname().': '.$dependency;
             }

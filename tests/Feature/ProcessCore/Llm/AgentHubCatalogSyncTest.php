@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\AgentHub\ExecutionTargetSnapshot;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Models\Llm\ExecutionTarget;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmAccountQuotaSnapshot;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
-use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
-use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
-use App\Services\Llm\AgentHub\AgentHubConnection;
+use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
+use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
+use ControLlm\Application\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Database\Seeders\LlmCatalogSeeder;
 use GuzzleHttp\Psr7\Response as PsrResponse;

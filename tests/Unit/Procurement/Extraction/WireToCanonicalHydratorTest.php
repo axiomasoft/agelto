@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Procurement\Extraction;
 
-use App\Enums\Llm\ProviderErrorCode;
-use App\Enums\Llm\ProviderErrorKind;
+use ControLlm\Domain\Enums\ProviderErrorCode;
+use ControLlm\Domain\Enums\ProviderErrorKind;
 use App\Enums\Procurement\Prepare\DocKitFailure;
-use App\Services\Llm\Providers\AgentHubReceiptPolicy;
+use ControLlm\Application\Providers\AgentHubReceiptPolicy;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 

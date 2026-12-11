@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-use App\Actions\Llm\RecordAccountTopUpAction;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\FailoverExecutionFailure;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Application\Actions\RecordAccountTopUpAction;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\FailoverExecutionFailure;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
@@ -30,41 +30,41 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Network\ResponseKind;
-use App\Exceptions\Llm\OperationDenied;
-use App\Models\Llm\ExecutionTarget;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmAccountQuotaSnapshot;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\LlmRoutingPolicy;
-use App\Models\Llm\Provider;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Notifications\PipelineAlert;
-use App\Repositories\Llm\Catalog\LlmAccountRepository;
-use App\Repositories\Llm\Catalog\LlmRoutingPolicyRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmRoutingPolicyRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use App\Services\Llm\Billing\AccountSpendWindowReader;
-use App\Services\Llm\Contracts\LlmAlertNotifier;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ProviderGenerationInput;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Providers\AgentHubWireCodec;
-use App\Services\Llm\Providers\OpenAiResponsesClient;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Billing\AccountSpendWindowReader;
+use ControLlm\Contracts\Events\LlmAlertNotifier;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Providers\OpenAiResponsesClient;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
@@ -1476,7 +1476,7 @@ test('Cumulative max_cost_per_document_usd отклоняет второй вы�
         $ctx,
         $pricing150,
         'dc:1',
-        documentVersionId: $documentVersionId,
+        spendScopeKey: 'doc_ver:'.$documentVersionId,
     );
     DB::transaction(static fn () => $requests->authorize($plan1, (string) Str::uuid7(), 1, $period));
 
@@ -1485,7 +1485,7 @@ test('Cumulative max_cost_per_document_usd отклоняет второй вы�
         $ctx,
         $pricing150,
         'dc:2',
-        documentVersionId: $documentVersionId,
+        spendScopeKey: 'doc_ver:'.$documentVersionId,
     );
     expect(fn () => DB::transaction(static fn () => $requests->authorize($plan2, (string) Str::uuid7(), 1, $period)))
         ->toThrow(OperationDenied::class, 'max_cost_per_document_exceeded');
@@ -2112,7 +2112,7 @@ test('AgentHubAsyncGeneration::submit вызывает SmartTargetResolver::hand
             app(AnalysisProviderConnections::class)->for($hubCtx)->pricing,
             $lease->workId->value->value,
             generation: new ProviderGenerationInput($taskSnapshot->prompt, 'usr', (new ProviderSchemaCompiler)->compile($taskSnapshot->schema), purpose: TaskPurpose::Rows),
-            documentVersionId: $window->run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$window->run->documentVersionId,
         );
         $wireReq = app(AgentHubWireCodec::class)->compileGeneration($plan, $wire->url('/')->origin->value());
 

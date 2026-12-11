@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\TaskManifest;
-use App\Dto\Llm\Requests\TaskSnapshot;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
@@ -23,14 +23,14 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -172,9 +172,9 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     Http::assertNothingSent();
 });
 
-use App\Dto\Llm\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetInputBuilder;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 

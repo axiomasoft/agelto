@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Execution;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Enums\Procurement\Network\ResponseKind;

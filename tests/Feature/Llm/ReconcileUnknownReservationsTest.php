@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinancialFixtures;
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Notifications;
 
-use App\Services\Llm\Contracts\LlmAlertNotifier;
+use ControLlm\Contracts\Events\LlmAlertNotifier;
 use Carbon\CarbonImmutable;
 
 /**

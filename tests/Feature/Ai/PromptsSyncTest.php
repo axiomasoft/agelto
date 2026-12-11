@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\CorePromptStep;
-use App\Models\Llm\Prompt;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 
 /**
  * `ai:prompts:sync` бьёт через `artisan(...)` (Implementation Rule 7): разбор канона и

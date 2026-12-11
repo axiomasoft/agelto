@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\Analyses\Pages;
 use App\Actions\Procurement\Ai\ReviewAnalysisAction;
 use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\ReviewStatus;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;

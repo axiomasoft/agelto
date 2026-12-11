@@ -7,7 +7,7 @@ use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StageFailedItem;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Llm\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Models\Procurement\Document\Document;

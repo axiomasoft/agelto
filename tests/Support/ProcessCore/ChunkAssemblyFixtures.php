@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use App\Dto\Llm\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
@@ -13,9 +13,9 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 
 final class ChunkAssemblyFixtures

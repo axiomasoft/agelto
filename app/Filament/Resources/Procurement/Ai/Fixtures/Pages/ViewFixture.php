@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Fixtures\Pages;
 
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
 use App\Guards\Admin\Permissions\AnalysisPermission;

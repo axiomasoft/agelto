@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Estimate;
 
-use App\Actions\Llm\RecordAccountTopUpAction;
+use ControLlm\Application\Actions\RecordAccountTopUpAction;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Permissions\ProviderPermission;
-use App\Models\Llm\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Str;

@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
-use App\Exceptions\Llm\UnsupportedConsumer;
+use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;

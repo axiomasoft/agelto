@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Llm\OperationPurpose;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use Illuminate\Container\Attributes\Singleton;

@@ -6,7 +6,7 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Planning\PageRange;
-use App\Services\Llm\Validation\SemanticValidator;
+use ControLlm\Application\Validation\SemanticValidator;
 use Spatie\LaravelData\Data;
 
 /** @implements SemanticValidator<PageDiscoveryOutput> */
@@ -15,8 +15,11 @@ final readonly class DiscoverySemanticValidator implements SemanticValidator
     /** @param array<int,int> $accepted */
     public function __construct(private PageRange $range, private array $accepted = []) {}
 
-    public function errors(Data $data): array
+    public function errors(object $data): array
     {
+        if (! $data instanceof PageDiscoveryOutput) {
+            return ['invalid_payload_type'];
+        }
         if ($data->ambiguous_pages !== []) {
             return ['ambiguous_estimate_boundary'];
         }

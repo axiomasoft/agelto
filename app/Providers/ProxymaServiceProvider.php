@@ -143,8 +143,8 @@ final class ProxymaServiceProvider extends ServiceProvider
             $privateTargets = [];
             $allowedPorts = [80, 443];
 
-            if ($app->environment(['local', 'development']) && (bool) $app->make(ConfigRepository::class)->get('llm.agenthub.enabled', false)) {
-                $connections = $app->make(ConfigRepository::class)->get('llm.agenthub.connections', []);
+            if ($app->environment(['local', 'development']) && (bool) $app->make(ConfigRepository::class)->get('controllm.agenthub.enabled', false)) {
+                $connections = $app->make(ConfigRepository::class)->get('controllm.agenthub.connections', $app->make(ConfigRepository::class)->get('llm.agenthub.connections', []));
                 if (is_array($connections)) {
                     $db = $app->make(DatabaseManager::class)->connection();
                     foreach ($connections as $connection) {

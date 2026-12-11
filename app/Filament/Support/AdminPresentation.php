@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use App\Enums\Llm\ComplexityTier;
+use ControLlm\Domain\Enums\ComplexityTier;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;

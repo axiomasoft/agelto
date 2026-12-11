@@ -56,8 +56,8 @@ test('SIGKILL настоящего extraction runner различает authoriz
             \Tests\Support\ProcessCore\ProxymaProviderFixtures::configure();
             config(['filesystems.disks.local.root'=>$localRoot]);
             \Illuminate\Support\Facades\Storage::forgetDisk('local');
-            app(\App\Services\Llm\Execution\ReceiptPolicies::class)->register('fixture-provider',new \App\Services\Llm\Providers\GeminiAssetReceiptPolicy);
-            app(\App\Services\Llm\Execution\ProviderCodecs::class)->register('fixture-provider',new \App\Services\Llm\Providers\GeminiWireCodec);
+            app(\ControLlm\Application\Execution\ReceiptPolicies::class)->register('fixture-provider',new \ControLlm\Application\Providers\GeminiAssetReceiptPolicy);
+            app(\ControLlm\Application\Execution\ProviderCodecs::class)->register('fixture-provider',new \ControLlm\Application\Providers\GeminiWireCodec);
             app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection);
             \Illuminate\Support\Facades\DB::listen(static function($event) use ($boundary,$root,$delivery): void {
                 $authorization = $boundary === 'authorization-before-send-claim'

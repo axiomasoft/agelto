@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 
 /** Сентинел междокументного назначения не должен конфликтовать с типами документов. */

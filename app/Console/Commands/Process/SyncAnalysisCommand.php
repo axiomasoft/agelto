@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
-use App\Dto\Llm\Requests\FinancialAmount;
+use ControLlm\Domain\Dto\Requests\FinancialAmount;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Llm\OperationDenied;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Services\Llm\AgentHub\AgentHubConnection;
-use App\Services\Llm\LlmProviderFactory;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Application\Providers\LlmProviderFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;

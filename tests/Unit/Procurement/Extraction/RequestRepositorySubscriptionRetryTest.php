@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderOperationIds;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Exceptions\Llm\OperationDenied;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ProviderOperationPlan;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;

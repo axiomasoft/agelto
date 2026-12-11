@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Factories\Llm;
 
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**

@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Llm\DocumentTypeScope;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Correction;

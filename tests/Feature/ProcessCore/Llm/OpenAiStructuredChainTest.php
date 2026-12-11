@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -18,15 +18,15 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use App\Enums\Llm\OperationPurpose;
+use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Providers\OpenAiChatCompletionsClient;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;

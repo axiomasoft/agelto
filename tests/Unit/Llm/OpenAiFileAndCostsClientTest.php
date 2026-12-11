@@ -2,24 +2,24 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Cache\FileAssetKey;
-use App\Dto\Llm\Cache\ProviderCapabilities;
-use App\Dto\Llm\Cache\ProviderFileAsset;
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Enums\Llm\AuthHeaderScheme;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Exceptions\Llm\OperationDenied;
-use App\Services\Llm\Billing\OpenAiCostsClient;
-use App\Services\Llm\Contracts\OpenAiCostsTransport;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Providers\OpenAiFileClient;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\AuthHeaderScheme;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Application\Billing\OpenAiCostsClient;
+use ControLlm\Contracts\Billing\OpenAiCostsTransport;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Providers\OpenAiFileClient;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use Carbon\CarbonImmutable;
 
 function makeOpenAiFilePlan(OperationPurpose $purpose, string $inputHash): ProviderOperationPlan

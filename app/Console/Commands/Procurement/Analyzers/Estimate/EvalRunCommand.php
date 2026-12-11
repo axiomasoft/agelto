@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /**
  * Compact (~80 token) carry-over context passed between parallel extraction chunks

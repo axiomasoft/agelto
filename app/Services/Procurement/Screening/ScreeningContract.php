@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 
 /**
  * @phpstan-type AnyScreeningOutput ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult

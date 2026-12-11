@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Health;
 
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\LlmRoutingPolicy;
-use App\Models\Llm\Prompt;
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\User;
-use App\Services\Llm\PromptCanonSynchronizer;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
 
 final readonly class ReleaseStateReadiness
 {

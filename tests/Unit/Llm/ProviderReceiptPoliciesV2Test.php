@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Cache\FileAssetKey;
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\ProviderErrorClassification;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ProviderErrorKind;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\ProviderErrorClassification;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderErrorKind;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use Illuminate\Support\Facades\Log;
 
 test('OpenAiReceiptPolicy классифицирует 429 JSON error.code (balance/quota/spend_limit -> fail-fast BilledError $0; transient -> NonbillableRetry + Retry-After)', function (

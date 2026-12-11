@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\RowRange;
-use App\Enums\Llm\StructuredDisposition as Decision;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Enums\StructuredDisposition as Decision;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ProcessCore\AiFixtures;

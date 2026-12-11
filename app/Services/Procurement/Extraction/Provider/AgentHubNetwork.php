@@ -28,14 +28,18 @@ use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Network\TrafficClass;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Application\Providers\LlmProviderFactory;
+use ControLlm\Configuration\AgentHubOptions;
+use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
+use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
+use ControLlm\Contracts\Security\SecretRedactor;
+use ControLlm\Contracts\Settings\RoutingSettingsProvider;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Transport\ProviderEndpointPolicy;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
-use App\Services\Llm\AgentHub\AgentHubConnection;
-use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
-use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
@@ -58,6 +62,15 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         private SourceCatalogRepository $targets,
     ) {}
 
+    public function fetchCatalog(string $connectionId): array
+    {
+        $connection = $this->resolveConnection($connectionId);
+        $response = $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
+        $decoded = $response->json();
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
     public function catalog(AgentHubConnection $connection): Response
     {
         return $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
@@ -68,11 +81,28 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks');
     }
 
-    public function registerWebhook(AgentHubConnection $connection, string $url): Response
+    /** @return array{status: int, body: string} */
+    public function registerWebhook(string $connectionId, string $webhookUrl, string $secret): array
     {
-        $body = json_encode(['url' => $url], JSON_THROW_ON_ERROR);
+        $connection = $this->resolveConnection($connectionId);
+        $body = json_encode(['url' => $webhookUrl, 'secret' => $secret], JSON_THROW_ON_ERROR);
+        $response = $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks', $body, 'application/json');
 
-        return $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks', $body, 'application/json');
+        return [
+            'status' => $response->status(),
+            'body' => $response->body(),
+        ];
+    }
+
+    private function resolveConnection(string $connectionId): AgentHubConnection
+    {
+        return AgentHubConnection::fromOptions(
+            options: app(AgentHubOptions::class),
+            routingSettings: app(RoutingSettingsProvider::class),
+            endpointPolicy: app()->bound(ProviderEndpointPolicy::class) ? app(ProviderEndpointPolicy::class) : null,
+            redactor: app()->bound(SecretRedactor::class) ? app(SecretRedactor::class) : null,
+            connectionId: $connectionId,
+        );
     }
 
     /** @return \Closure(string, string, ?string=, ?string=): Response */

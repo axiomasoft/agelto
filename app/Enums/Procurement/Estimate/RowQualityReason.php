@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Estimate;
 
-use App\Attributes\Ai\ExcludeFromProviderSchema;
+use ControLlm\Attributes\ExcludeFromProviderSchema;
 
 /**
  * Причина недостоверности полей строки. Модель вправе вернуть только Unreadable.

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Permissions;
 
-use App\Models\Llm\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use AzGuard\Permissions\RequiresGrant;
 use AzGuard\Permissions\Resource;
 

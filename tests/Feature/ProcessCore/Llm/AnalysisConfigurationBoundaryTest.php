@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Enums\Llm\OperationPurpose;
-use App\Models\Llm\ExecutionTarget;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\Provider;
-use App\Services\Llm\Execution\ProviderCodecs;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Application\Execution\ProviderCodecs;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;

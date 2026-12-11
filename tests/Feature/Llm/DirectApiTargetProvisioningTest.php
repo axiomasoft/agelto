@@ -2,18 +2,18 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Filament\Support\AnalysisTargetFields;
-use App\Models\Llm\ExecutionTarget;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
-use App\Services\Llm\Routing\SmartTargetResolver;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\LlmEstimateSeeder;

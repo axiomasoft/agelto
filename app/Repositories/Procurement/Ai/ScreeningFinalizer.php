@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -27,10 +27,10 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -38,12 +38,12 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
@@ -256,7 +256,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                             pageCount: max(1, $metrics->pageCount),
                             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
                             expectedPrefixReuses: max(2, count($windows)),
-                            documentVersionId: $run->documentVersionId,
+                            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
                         );
                     } else {
                         $targetRequest = ($this->complexityGuard ?? new ComplexityGuard)->buildExtractionTargetRequest(
@@ -377,7 +377,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $docType = $screening->document_type->value;
         $hasActivePolicy = DB::table('llm_routing_policies')
             ->where('purpose', TaskPurpose::ColumnMapper->value)
-            ->whereIn('document_type', [$docType, 'any'])
+            ->whereIn('scope_key', [$docType, 'any'])
             ->where('is_active', true)
             ->exists();
         if (! $hasActivePolicy) {
@@ -399,7 +399,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             pageCount: 1,
             isScanned: false,
             expectedPrefixReuses: 1,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         ));
         if ($resolved instanceof ResolvedExecutionTarget) {
             $this->mapping->storeColumnMapperContext($run->id, SmartTargetResolver::toPinnedContext($resolved));

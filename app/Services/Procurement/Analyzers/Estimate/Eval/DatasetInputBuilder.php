@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use App\Dto\Llm\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
-use App\Services\Llm\PromptComposer;
+use ControLlm\Application\Prompts\PromptComposer;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Storage\FileLocationResolver;
 use Illuminate\Support\Facades\Storage;

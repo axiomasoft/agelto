@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\ComplexityGuardResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
@@ -178,7 +178,7 @@ final readonly class ComplexityGuard
             pageCount: max(1, $metrics->pageCount),
             expectedPrefixReuses: max(1, $expectedPrefixReuses),
             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
-            documentVersionId: $documentVersionId,
+            spendScopeKey: $documentVersionId !== null ? 'doc_ver:'.$documentVersionId : null,
         );
     }
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use App\Dto\Llm\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;

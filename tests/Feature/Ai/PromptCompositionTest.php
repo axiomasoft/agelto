@@ -5,11 +5,11 @@ declare(strict_types=1);
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
-use App\Enums\Llm\CorePromptStep;
+use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
 use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 

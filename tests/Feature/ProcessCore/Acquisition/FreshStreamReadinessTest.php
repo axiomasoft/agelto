@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
 use App\Dto\Procurement\Acquisition\Detail\DetailResult;
@@ -30,7 +30,7 @@ use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Crawler\RefreshRepository;

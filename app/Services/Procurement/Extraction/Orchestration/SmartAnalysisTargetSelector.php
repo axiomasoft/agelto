@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Execution\RepresentationRoutingMetrics;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Routing\SmartTargetResolver;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
@@ -92,7 +92,7 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             pageCount: $pageCount,
             expectedPrefixReuses: 1,
             isScanned: $isScanned,
-            documentVersionId: $documentVersionId,
+            spendScopeKey: $documentVersionId !== null ? 'doc_ver:'.$documentVersionId : null,
         );
 
         if ($documentVersionId !== null) {

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
 use App\Dto\Procurement\Process\Execution\HandlerFaultEvidence;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -11,10 +11,10 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Llm\AsyncOperationStatus;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;

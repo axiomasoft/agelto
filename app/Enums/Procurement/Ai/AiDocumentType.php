@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Ai;
 
-use App\Enums\Llm\DocumentScope;
+use ControLlm\Contracts\Prompts\DocumentScope;
 
 /**
  * Тип документа, определённый LLM-скринингом (шаг screening, docs/dev/document-pipeline.md).

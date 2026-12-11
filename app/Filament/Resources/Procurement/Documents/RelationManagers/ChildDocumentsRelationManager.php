@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Documents\RelationManagers;
 
-use App\Enums\Llm\ComplexityTier;
+use ControLlm\Domain\Enums\ComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;

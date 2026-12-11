@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Pipeline;
 
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
@@ -13,8 +13,8 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
 use Spatie\LaravelData\Data;
 
 final class WindowExtractionTask

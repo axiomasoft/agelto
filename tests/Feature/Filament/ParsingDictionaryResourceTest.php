@@ -16,7 +16,7 @@ use App\Models\Llm\ParsingDictionaryEntry;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\User;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Services\Llm\Schema\PromptContextGenerator;
+use App\Services\Procurement\ControLlm\Prompts\PromptContextGenerator;
 use Database\Seeders\ParsingDictionarySeeder;
 use Filament\Infolists\Components\TextEntry;
 use Illuminate\Console\Command;

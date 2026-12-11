@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Exceptions\Llm\OperationDenied;
-use App\Exceptions\Llm\ReceiptUnavailable;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ReceiptPolicies;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Providers\OpenAiReceiptPolicy;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\ReceiptUnavailable;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Application\Schema\CanonicalJson;
 use Aws\CommandInterface;
 use Aws\MockHandler;
 use Aws\Result;

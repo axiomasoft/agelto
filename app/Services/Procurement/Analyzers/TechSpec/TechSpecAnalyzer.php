@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\TechSpec;
 
-use App\Enums\Llm\LlmPurpose;
-use App\Enums\Llm\PromptStep;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecLlmPurpose;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
-use App\Exceptions\Llm\UnsupportedConsumer;
+use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;

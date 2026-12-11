@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use App\Attributes\Ai\Description;
+use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
-use App\Services\Llm\Schema\SchemaConstraints;
+use ControLlm\Application\Schema\SchemaConstraints;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use Spatie\LaravelData\Data;
 

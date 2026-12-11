@@ -3,17 +3,17 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\DocumentTypeScope;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\Correction;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Repositories\Llm\PromptReadRepository;
-use App\Services\Llm\PromptComposer;
+use ControLlm\Infrastructure\Repositories\PromptReadRepository;
+use ControLlm\Application\Prompts\PromptComposer;
 
 afterEach(function (): void {
     app(ParsingDictionaryRepository::class)->invalidateAll();

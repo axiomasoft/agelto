@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Core;
 
-use App\Enums\Llm\LlmPurpose;
-use App\Enums\Llm\PromptStep;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
-use App\Exceptions\Llm\UnsupportedConsumer;
+use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;

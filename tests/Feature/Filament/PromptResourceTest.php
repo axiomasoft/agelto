@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use App\Filament\Resources\Procurement\Ai\Prompts\Pages\ListPrompts;
-use App\Filament\Resources\Procurement\Ai\Prompts\Pages\ViewPrompt;
+use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
+use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
 use Livewire\Livewire;
 

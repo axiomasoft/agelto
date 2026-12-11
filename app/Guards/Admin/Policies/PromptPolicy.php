@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Guards\Admin\Policies;
 
 use App\Guards\Admin\Permissions\PromptPermission;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
 use AzGuard\Policies\Decides;
 use AzGuard\Policies\PolicyFor;

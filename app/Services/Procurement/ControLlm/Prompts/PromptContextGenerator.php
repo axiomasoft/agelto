@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Prompts;
 
-use App\Enums\Llm\DocumentTypeScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Models\Llm\ParsingDictionary;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use ControLlm\Contracts\Prompts\DocumentScope;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use App\Enums\Llm\ComplexityTier;
+use ControLlm\Domain\Enums\ComplexityTier;
 use App\Services\Procurement\Screening\ComplexityGuard;
 
 /**

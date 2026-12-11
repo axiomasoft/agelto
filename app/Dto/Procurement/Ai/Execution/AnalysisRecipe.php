@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Execution;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 
 final readonly class AnalysisRecipe

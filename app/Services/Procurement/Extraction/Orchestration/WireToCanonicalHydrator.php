@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /**
  * Deterministically hydrates Compact Wire Format (Short-Key Sparse JSON v3, -61% output tokens)

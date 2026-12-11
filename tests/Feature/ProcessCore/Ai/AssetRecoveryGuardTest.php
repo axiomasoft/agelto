@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Cache\FileAssetKey;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Exceptions\Llm\OperationDenied;
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Cache\ProviderAssetManager;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Cache\ProviderAssetManager;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinancialFixtures;

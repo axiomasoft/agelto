@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use App\Attributes\Ai\Description;
-use App\Services\Llm\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
+use ControLlm\Application\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
 /** Page coverage is independent of the number of estimate rows on each original page. */

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
-use App\Services\Llm\LlmSpendReporter;
+use ControLlm\Application\Billing\LlmSpendReporter;
 use Carbon\CarbonImmutable;
 use Database\Seeders\LlmCatalogSeeder;
 use Tests\Support\ProcessCore\ProviderReportFixtures;

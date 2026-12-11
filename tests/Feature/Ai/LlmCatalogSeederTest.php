@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\LlmRoutingPolicy;
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Services\Health\ReleaseStateReadiness;
 use Database\Seeders\BaseSeeder;
 use Database\Seeders\LlmCatalogSeeder;

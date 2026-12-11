@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Permissions;
 
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use AzGuard\Permissions\RequiresGrant;
 use AzGuard\Permissions\Resource;
 

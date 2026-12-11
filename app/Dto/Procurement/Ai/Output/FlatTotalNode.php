@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use App\Attributes\Ai\Description;
+use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Estimate\TotalKind;
-use App\Services\Llm\Schema\SchemaConstraints;
+use ControLlm\Application\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
 /** Flat forest, arbitrary semantic depth within the explicit node limit. */

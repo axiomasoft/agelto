@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Ai\Verification;
 
 use App\Dto\Procurement\Ai\Planning\PageRange;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /**
  * Точная цель точечного ремонта (`04 §5.2`, `04 §6`):

@@ -4,21 +4,21 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Tuning;
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Tuning\PromptSuggestionResponse;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\PromptStep;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Ai\PromptSuggestion;
@@ -26,11 +26,11 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Validation\SemanticValidator;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Validation\SemanticValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
 use App\Services\Procurement\Analyzers\Estimate\Eval\StandaloneLlmCallRunner;
 use Illuminate\Support\Str;
@@ -76,7 +76,7 @@ final readonly class PromptCritic
         $version = max(1, ...(array_values($criticPrompt->promptVersionSet) ?: [1]));
         $semanticValidator = new class implements SemanticValidator
         {
-            public function errors(Data $data): array
+            public function errors(object $data): array
             {
                 if (! $data instanceof PromptSuggestionResponse) {
                     return [];

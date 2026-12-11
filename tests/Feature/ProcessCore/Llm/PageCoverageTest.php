@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
@@ -11,10 +11,10 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;

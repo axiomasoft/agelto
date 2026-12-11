@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use App\Filament\Pages\PromptCompositionPage;
+use ControLlm\Filament\Pages\PromptCompositionPage;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
 use Livewire\Livewire;
 

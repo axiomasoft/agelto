@@ -37,6 +37,8 @@ final class ProcessSourceRules
             foreach ($parsed['dependencies'] as $dependency) {
                 if (str_contains($dependency, '\\Platforms\\')
                     || str_starts_with($dependency, 'App\\Services\\Llm\\Providers\\')
+                    || str_starts_with($dependency, 'ControLlm\\Application\\Providers\\')
+                    || str_starts_with($dependency, 'ControLlm\\Contracts\\Providers\\')
                     || str_starts_with($dependency, 'App\\Services\\Procurement\\Analyzers\\')
                     || str_starts_with($dependency, 'App\\Services\\Procurement\\Extraction\\')
                     || str_starts_with($dependency, 'App\\Services\\Procurement\\Screening\\')) {

@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Contracts;
 
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\DocumentScope;
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Llm\LlmPurpose;
-use App\Enums\Llm\PromptStep;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Contracts\Prompts\DocumentScope;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Services\Llm\Contracts\PromptScopeRegistry;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 
@@ -120,6 +120,12 @@ final readonly class DocumentAnalyzerRegistry implements PromptScopeRegistry
     {
         return AiDocumentType::tryFrom($value) ?? ($value === DocumentTypeScope::Any->value ? DocumentTypeScope::Any
             : throw new \RuntimeException('Unknown document_type in prompt canon.'));
+    }
+
+    /** @return list<DocumentScope> */
+    public function scopes(): array
+    {
+        return [DocumentTypeScope::Any, ...AiDocumentType::cases()];
     }
 
     public function promptStepFor(DocumentScope $documentType, string $value): PromptStep

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Ai\GoldSource;
 use App\Enums\Procurement\Document\RepresentationKind;
-use App\Models\Llm\LlmCall;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;

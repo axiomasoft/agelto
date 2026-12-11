@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use Carbon\CarbonInterface;
+use ControLlm\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -184,9 +185,9 @@ final readonly class PipelineRunStateRepository
 
     public function getCallInteraction(string $physicalCallId): ?string
     {
-        $payload = DB::table('llm_provider_call_states')
+        $payload = DB::table(SchemaTables::table('call_scopes'))
             ->where('physical_call_id', $physicalCallId)
-            ->value('gemini_interaction');
+            ->value('provider_state');
 
         return is_string($payload) && $payload !== '' ? $payload : null;
     }
@@ -199,14 +200,15 @@ final readonly class PipelineRunStateRepository
     ): void {
         $now = $at ?? now();
         $expiresAt = $ttlDays !== null ? $now->copy()->addDays($ttlDays) : null;
+        $table = SchemaTables::table('call_scopes');
 
         DB::statement(
-            'INSERT INTO llm_provider_call_states (physical_call_id, gemini_interaction, expires_at, created_at, updated_at)
+            "INSERT INTO {$table} (physical_call_id, provider_state, expires_at, created_at, updated_at)
              VALUES (?, ?::jsonb, ?, ?, ?)
              ON CONFLICT (physical_call_id) DO UPDATE SET
-                 gemini_interaction = EXCLUDED.gemini_interaction,
+                 provider_state = EXCLUDED.provider_state,
                  expires_at = EXCLUDED.expires_at,
-                 updated_at = EXCLUDED.updated_at',
+                 updated_at = EXCLUDED.updated_at",
             [$physicalCallId, $payloadJson, $expiresAt, $now, $now],
         );
     }
@@ -220,13 +222,22 @@ final readonly class PipelineRunStateRepository
             'prc_analysis_run_states',
             'prc_document_version_runtime_states',
             'prc_work_runtime_states',
-            'llm_provider_call_states',
         ] as $table) {
             $deleted += DB::table($table)
                 ->whereNotNull('expires_at')
                 ->where('expires_at', '<=', $cutoff)
                 ->delete();
         }
+
+        // Обнуляем только provider_state, не удаляя строки со spend_scope_key (физ. удаление — только в CallScopeRepository).
+        $deleted += DB::table(SchemaTables::table('call_scopes'))
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', $cutoff)
+            ->whereNotNull('provider_state')
+            ->update([
+                'provider_state' => null,
+                'updated_at' => $cutoff,
+            ]);
 
         return $deleted;
     }

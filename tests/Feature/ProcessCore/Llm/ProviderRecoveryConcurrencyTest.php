@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Repositories\Llm\Request\RequestRepository;
-use App\Services\Llm\Execution\ReceiptStore;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Application\Execution\ReceiptStore;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
-use App\Enums\Llm\AsyncOperationStatus;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use App\Attributes\Ai\Description;
+use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
-use App\Services\Llm\Schema\SchemaConstraints;
+use ControLlm\Application\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
 /** Canonical v2 response carrying optional estimate_number and passport metadata. */

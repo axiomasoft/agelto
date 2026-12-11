@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Database\Factories\Llm;
 
-use App\Enums\Llm\CorePromptStep;
-use App\Enums\Llm\DocumentTypeScope;
-use App\Models\Llm\Prompt;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**

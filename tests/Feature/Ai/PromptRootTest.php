@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Services\Llm\PromptCanonReader;
+use ControLlm\Application\Prompts\PromptCanonReader;
 
 /**
  * Фальсифицируемость соответствия «корень ↔ document_type» (Implementation Rule 6 ):

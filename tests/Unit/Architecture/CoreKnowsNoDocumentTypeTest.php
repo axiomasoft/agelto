@@ -21,8 +21,8 @@ function coreNamespacesOfContract(): array
 {
     return [
         'App\Services\Procurement\Screening', 'App\Services\Procurement\Extraction',
-        'App\Services\Llm', 'App\Services\Procurement\Contracts',
-        'App\Enums\Llm', 'App\Repositories\Llm', 'App\Models\Llm', 'App\Jobs\Procurement',
+        'App\Services\Procurement\Contracts',
+        'App\Repositories\Llm', 'App\Models\Llm', 'App\Jobs\Procurement',
         'App\Services\Procurement\Fixture', 'App\Support\Files',
     ];
 }
@@ -58,13 +58,13 @@ function coreClassesOfContract(): array
 test('периметр ядра собран правилом вычитания §6.2, не перечнем руками', function (): void {
     $classes = coreClassesOfContract();
 
-    // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
-    // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
-    expect($classes)->toHaveCount(202)
+    // Счётчик — канарейка периметра ядра (после выноса ControLlm остаётся host-периметр).
+    expect($classes)->toHaveCount(92)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
-        ->and(array_column($classes, 'class'))->toContain('App\Models\Llm\LlmModel', 'App\Models\Llm\LlmRoutingPolicy', 'App\Repositories\Llm\Catalog\LlmAccountRepository')
-        ->and(array_column($classes, 'class'))->not->toContain('App\Services\Llm\Providers\UnsupportedProvider', 'App\Services\Llm\Providers\OpenAiCompatibleProvider', 'App\Services\Llm\Providers\CatalogOnlyProvider')
+        ->and(class_exists(\ControLlm\Infrastructure\Eloquent\LlmModel::class))->toBeTrue()
+        ->and(class_exists(\ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy::class))->toBeTrue()
+        ->and(class_exists(\ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository::class))->toBeTrue()
         ->and(array_column($classes, 'class'))->not->toContain('App\Jobs\Procurement\Analyzers\Estimate\EstimateExtractionJob');
 });
 
@@ -78,17 +78,17 @@ test('ядро не импортирует поверхность типа до�
     }
 });
 
-test('новый Llm execution port не импортирует Procurement и Gemini codec не отправляет HTTP', function (): void {
-    foreach (File::allFiles(app_path('Services/Llm/Execution')) as $file) {
+test('ControLlm execution port не импортирует Procurement и Gemini codec не отправляет HTTP', function (): void {
+    foreach (File::allFiles(base_path('vendor/axiomasoft/controllm-core/src/Application/Execution')) as $file) {
         $source = $file->getContents();
         expect($source)->not->toContain('App\\Services\\Procurement', 'App\\Repositories\\Procurement', 'App\\Dto\\Procurement');
     }
-    $codec = file_get_contents(app_path('Services/Llm/Providers/GeminiGenerateContentClient.php'));
+    $codec = file_get_contents(base_path('vendor/axiomasoft/controllm-core/src/Application/Providers/GeminiGenerateContentClient.php'));
     expect($codec)->not->toContain('Facades\\Http', 'PendingRequest', 'Prism\\', 'ProxyResolver', '->send(', '->retry(');
 });
 
 test('provider layers не знают тип документа а analyzer pipeline не зависит от площадки', function (): void {
-    foreach (['Services/Llm', 'Repositories/Llm', 'Models/Llm', 'Dto/Llm'] as $root) {
+    foreach (['Repositories/Llm', 'Models/Llm'] as $root) {
         foreach (File::allFiles(app_path($root)) as $file) {
             $dependencies = PlatformSourceRules::inspect($file->getContents())['dependencies'];
             expect(array_values(array_filter($dependencies, fn (string $d): bool => str_contains($d, '\\Procurement\\'))))->toBe([]);

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Models\Llm\Provider;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use Illuminate\Support\Facades\DB;

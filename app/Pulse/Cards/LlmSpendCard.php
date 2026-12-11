@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Pulse\Cards;
 
-use App\Dto\Llm\Reporting\UsageQuery;
-use App\Dto\Llm\Reporting\UsageRow;
-use App\Services\Llm\Contracts\UsageSource;
-use App\Services\Llm\Settings\SafeLlmSettings;
+use ControLlm\Domain\Dto\Reporting\UsageQuery;
+use ControLlm\Domain\Dto\Reporting\UsageRow;
+use ControLlm\Contracts\Billing\UsageSource;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Settings\BudgetAndLimitsSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;

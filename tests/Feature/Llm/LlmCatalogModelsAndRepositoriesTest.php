@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-use App\Models\Llm\ExecutionTarget;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmAccountQuotaSnapshot;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
-use App\Repositories\Llm\Catalog\LlmAccountRepository;
-use App\Repositories\Llm\Catalog\LlmRoutingPolicyRepository;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmRoutingPolicyRepository;
 use App\Services\Health\ReleaseStateReadiness;
-use App\Services\Llm\LlmProviderFactory;
+use ControLlm\Application\Providers\LlmProviderFactory;
 use App\Services\Procurement\Process\Diagnostics\PipelineDiagnosticsInspector;
 use Carbon\CarbonImmutable;
 use Database\Seeders\LlmCatalogSeeder;

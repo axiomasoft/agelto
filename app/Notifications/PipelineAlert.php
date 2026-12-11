@@ -7,7 +7,7 @@ namespace App\Notifications;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Telemetry\LogChannel;
-use App\Services\Llm\Settings\SafeLlmSettings;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use App\Support\SecretRedactor;
 use Illuminate\Support\Facades\Cache;

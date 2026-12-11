@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Filament;
 
-use App\Enums\Llm\CorePromptStep;
+use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Database\Factories\Llm;
 
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Models\Llm\LlmCall;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**

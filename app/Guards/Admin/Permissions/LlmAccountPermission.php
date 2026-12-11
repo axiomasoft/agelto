@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Permissions;
 
-use App\Models\Llm\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use AzGuard\Permissions\RequiresGrant;
 use AzGuard\Permissions\Resource;
 

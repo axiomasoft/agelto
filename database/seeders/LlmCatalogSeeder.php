@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\LlmRoutingPolicy;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -592,9 +592,15 @@ final class LlmCatalogSeeder extends Seeder
             }
 
             foreach (self::ROUTING_POLICIES as $policy) {
+                $criteria = array_filter([
+                    'min_pages' => $policy['min_pages'],
+                    'max_pages' => $policy['max_pages'],
+                    'requires_raw_pdf_vision' => false,
+                ], static fn (mixed $value): bool => $value !== null);
+
                 LlmRoutingPolicy::query()->firstOrCreate(
                     [
-                        'document_type' => $policy['document_type'],
+                        'scope_key' => $policy['document_type'],
                         'purpose' => $policy['purpose'],
                         'complexity_tier' => $policy['complexity_tier'],
                         'model_id' => $modelIdsByKey[$policy['model_key']],
@@ -608,9 +614,8 @@ final class LlmCatalogSeeder extends Seeder
                         'effort' => $policy['effort'],
                         'max_output_tokens' => $policy['max_output_tokens'],
                         'max_cost_usd_micros' => $policy['max_cost_usd_micros'],
-                        'min_pages' => $policy['min_pages'],
-                        'max_pages' => $policy['max_pages'],
-                        'requires_raw_pdf_vision' => false,
+                        'criteria' => $criteria,
+                        'criteria_schema_version' => 1,
                         'is_active' => true,
                     ],
                 );

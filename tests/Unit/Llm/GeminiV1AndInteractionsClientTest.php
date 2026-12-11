@@ -2,36 +2,36 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Cache\CachePrefix;
-use App\Dto\Llm\Cache\ContextCacheAsset;
-use App\Dto\Llm\Cache\ContextCacheKey;
-use App\Dto\Llm\Cache\FileAssetKey;
-use App\Dto\Llm\Cache\ProviderCapabilities;
-use App\Dto\Llm\Cache\ProviderFileAsset;
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\ProviderUsage;
-use App\Dto\Llm\Requests\ReceiptAssessment;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Dto\Llm\Schema\CanonicalSchema;
+use ControLlm\Domain\Dto\Cache\CachePrefix;
+use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
+use ControLlm\Domain\Dto\Cache\ContextCacheKey;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\AuthHeaderScheme;
-use App\Enums\Llm\OperationPurpose;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Llm\TaskPurpose;
-use App\Exceptions\Llm\OperationDenied;
-use App\Services\Llm\Execution\ProviderCodecs;
-use App\Services\Llm\Execution\ProviderGenerationInput;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\Providers\GeminiAssetClient;
-use App\Services\Llm\Providers\GeminiGenerateContentClient;
-use App\Services\Llm\Providers\GeminiInteractionsClient;
-use App\Services\Llm\Schema\JsonSchemaGenerator;
-use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Enums\AuthHeaderScheme;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Providers\GeminiAssetClient;
+use ControLlm\Application\Providers\GeminiGenerateContentClient;
+use ControLlm\Application\Providers\GeminiInteractionsClient;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 
 /**
  * @param  array<string, bool|int|string|null>  $options

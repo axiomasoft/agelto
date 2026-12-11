@@ -569,7 +569,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100029_create_llm_prompts_table.php",
-            "sha256": "5bbf747b272cf1a355e072149e44606a9b431787d07147d11c737fcf439d7c67",
+            "sha256": "f9e23ae105fdc134bb780a77163c0366168014401d26e2afb367918a2f0fea19",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1."
@@ -965,6 +965,13 @@
             "action": "create",
             "owner_item": "Desktop Centrifugo notifications",
             "reason": "Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров."
+        },
+        {
+            "path": "database/migrations/2026_12_11_235900_adopt_controllm_schema.php",
+            "sha256": "8a430f2a9b33c7164650cd45473915917391e4a0100747573b842cb724542d9d",
+            "action": "alter",
+            "owner_item": "ControLlm schema adoption",
+            "reason": "Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes)."
         }
     ],
     "baseline": {
@@ -5212,7 +5219,7 @@
             "llm_prompts": {
                 "owner": "Llm",
                 "retention": "business",
-                "definition": "CREATE TABLE public.llm_prompts (\n    id bigint NOT NULL,\n    document_type text NOT NULL,\n    key text NOT NULL,\n    step text NOT NULL,\n    content text NOT NULL,\n    version integer NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    is_active boolean DEFAULT true NOT NULL,\n    is_protected boolean DEFAULT false NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.llm_prompts (\n    id bigint NOT NULL,\n    scope_key text NOT NULL,\n    key text NOT NULL,\n    step text NOT NULL,\n    content text NOT NULL,\n    version integer NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    is_active boolean DEFAULT true NOT NULL,\n    is_protected boolean DEFAULT false NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
                 "columns": [
                     {
                         "column_default": "nextval('llm_prompts_id_seq'::regclass)",
@@ -5226,7 +5233,7 @@
                     },
                     {
                         "column_default": null,
-                        "column_name": "document_type",
+                        "column_name": "scope_key",
                         "data_type": "text",
                         "is_nullable": "NO",
                         "ordinal_position": 2,
@@ -5356,113 +5363,10 @@
                     }
                 ]
             },
-            "llm_provider_call_states": {
-                "owner": "LLM provider call runtime state",
-                "retention": "runtime",
-                "definition": "CREATE TABLE public.llm_provider_call_states (\n    physical_call_id uuid NOT NULL,\n    document_version_id bigint,\n    gemini_interaction jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
-                "columns": [
-                    {
-                        "column_default": null,
-                        "column_name": "physical_call_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 1,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "document_version_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
-                        "ordinal_position": 2,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "gemini_interaction",
-                        "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 3,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "expires_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 4,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "CURRENT_TIMESTAMP",
-                        "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "CURRENT_TIMESTAMP",
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 6,
-                        "table_name": "llm_provider_call_states",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    }
-                ],
-                "constraints": [
-                    {
-                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
-                        "name": "llm_provider_call_states_physical_call_id_foreign",
-                        "schema": "public",
-                        "table_name": "llm_provider_call_states",
-                        "type": "f"
-                    },
-                    {
-                        "definition": "PRIMARY KEY (physical_call_id)",
-                        "name": "llm_provider_call_states_pkey",
-                        "schema": "public",
-                        "table_name": "llm_provider_call_states",
-                        "type": "p"
-                    }
-                ],
-                "indexes": [
-                    {
-                        "indexdef": "CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
-                        "indexname": "llm_provider_call_states_doc_ver_idx",
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
-                        "indexname": "llm_provider_call_states_expires_at_idx",
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
-                    },
-                    {
-                        "indexdef": "CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)",
-                        "indexname": "llm_provider_call_states_pkey",
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
-                    }
-                ]
-            },
             "llm_provider_calls": {
                 "owner": "P3.9",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_provider_calls (\n    physical_call_id uuid NOT NULL,\n    logical_request_id uuid NOT NULL,\n    ordinal bigint NOT NULL,\n    provider_id bigint NOT NULL,\n    account_id text NOT NULL,\n    api_surface text NOT NULL,\n    model text NOT NULL,\n    resolved_model_version text,\n    request_epoch bigint NOT NULL,\n    owner_attempt_id uuid NOT NULL,\n    owner_work_generation bigint NOT NULL,\n    send_authorization_token uuid NOT NULL,\n    send_claimed_at timestamp with time zone,\n    sent_at timestamp with time zone,\n    response_at timestamp with time zone,\n    wire_fingerprint bytea,\n    http_status smallint,\n    finish_reason text,\n    usage_status text NOT NULL,\n    usage jsonb,\n    usage_schema_version smallint,\n    cost_estimate numeric(24,8) NOT NULL,\n    cost_actual numeric(24,8),\n    receipt_id uuid,\n    receipt_state text NOT NULL,\n    receipt_upload_key text NOT NULL,\n    receipt_disk text,\n    receipt_key text,\n    receipt_hash bytea,\n    receipt_schema_version smallint,\n    reservation_id uuid NOT NULL,\n    outcome text,\n    charge_evidence text,\n    CONSTRAINT llm_provider_calls_check CHECK (((usage IS NULL) = (usage_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check1 CHECK (((receipt_key IS NULL) = (receipt_hash IS NULL))),\n    CONSTRAINT llm_provider_calls_check2 CHECK (((receipt_key IS NULL) = (receipt_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check3 CHECK (((receipt_state = 'verified'::text) = (receipt_key IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check4 CHECK (((receipt_state <> ALL (ARRAY['verified'::text, 'unknown'::text])) OR (send_claimed_at IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check5 CHECK (((receipt_state <> 'not_sent'::text) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric)))),\n    CONSTRAINT llm_provider_calls_check6 CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key))),\n    CONSTRAINT llm_provider_calls_cost_actual_check CHECK ((cost_actual >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_cost_estimate_check CHECK ((cost_estimate >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),\n    CONSTRAINT llm_provider_calls_ordinal_check CHECK ((ordinal >= 1)),\n    CONSTRAINT llm_provider_calls_owner_work_generation_check CHECK ((owner_work_generation >= 1)),\n    CONSTRAINT llm_provider_calls_receipt_hash_check CHECK ((octet_length(receipt_hash) = 32)),\n    CONSTRAINT llm_provider_calls_receipt_schema_version_check CHECK ((receipt_schema_version = 1)),\n    CONSTRAINT llm_provider_calls_request_epoch_check CHECK ((request_epoch >= 1)),\n    CONSTRAINT llm_provider_calls_usage_schema_version_check CHECK ((usage_schema_version > 0)),\n    CONSTRAINT llm_provider_calls_wire_fingerprint_check CHECK ((octet_length(wire_fingerprint) = 32))\n);",
+                "definition": "CREATE TABLE public.llm_provider_calls (\n    physical_call_id uuid NOT NULL,\n    logical_request_id uuid NOT NULL,\n    ordinal bigint NOT NULL,\n    provider_id bigint NOT NULL,\n    account_id text NOT NULL,\n    api_surface text NOT NULL,\n    model text NOT NULL,\n    resolved_model_version text,\n    request_epoch bigint NOT NULL,\n    owner_attempt_id uuid NOT NULL,\n    owner_work_generation bigint NOT NULL,\n    send_authorization_token uuid NOT NULL,\n    send_claimed_at timestamp with time zone,\n    sent_at timestamp with time zone,\n    response_at timestamp with time zone,\n    wire_fingerprint bytea,\n    http_status smallint,\n    finish_reason text,\n    usage_status text NOT NULL,\n    usage jsonb,\n    usage_schema_version smallint,\n    cost_estimate numeric(24,8) NOT NULL,\n    cost_actual numeric(24,8),\n    receipt_id uuid,\n    receipt_state text NOT NULL,\n    receipt_upload_key text NOT NULL,\n    receipt_disk text,\n    receipt_key text,\n    receipt_hash bytea,\n    receipt_schema_version smallint,\n    reservation_id uuid NOT NULL,\n    outcome text,\n    charge_evidence text,\n    failure_code text,\n    timeout_phase text,\n    CONSTRAINT llm_provider_calls_check CHECK (((usage IS NULL) = (usage_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check1 CHECK (((receipt_key IS NULL) = (receipt_hash IS NULL))),\n    CONSTRAINT llm_provider_calls_check2 CHECK (((receipt_key IS NULL) = (receipt_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check3 CHECK (((receipt_state = 'verified'::text) = (receipt_key IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check4 CHECK (((receipt_state <> ALL (ARRAY['verified'::text, 'unknown'::text])) OR (send_claimed_at IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check5 CHECK (((receipt_state <> 'not_sent'::text) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric)))),\n    CONSTRAINT llm_provider_calls_check6 CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key))),\n    CONSTRAINT llm_provider_calls_cost_actual_check CHECK ((cost_actual >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_cost_estimate_check CHECK ((cost_estimate >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),\n    CONSTRAINT llm_provider_calls_ordinal_check CHECK ((ordinal >= 1)),\n    CONSTRAINT llm_provider_calls_owner_work_generation_check CHECK ((owner_work_generation >= 1)),\n    CONSTRAINT llm_provider_calls_receipt_hash_check CHECK ((octet_length(receipt_hash) = 32)),\n    CONSTRAINT llm_provider_calls_receipt_schema_version_check CHECK ((receipt_schema_version = 1)),\n    CONSTRAINT llm_provider_calls_request_epoch_check CHECK ((request_epoch >= 1)),\n    CONSTRAINT llm_provider_calls_usage_schema_version_check CHECK ((usage_schema_version > 0)),\n    CONSTRAINT llm_provider_calls_wire_fingerprint_check CHECK ((octet_length(wire_fingerprint) = 32))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -5790,6 +5694,26 @@
                         "data_type": "text",
                         "is_nullable": "YES",
                         "ordinal_position": 33,
+                        "table_name": "llm_provider_calls",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_code",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 34,
+                        "table_name": "llm_provider_calls",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "timeout_phase",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 35,
                         "table_name": "llm_provider_calls",
                         "table_schema": "public",
                         "udt_name": "text"
@@ -6511,7 +6435,7 @@
             "llm_routing_policies": {
                 "owner": "Llm",
                 "retention": "business",
-                "definition": "CREATE TABLE public.llm_routing_policies (\n    id bigint NOT NULL,\n    document_type text NOT NULL,\n    purpose text NOT NULL,\n    complexity_tier text DEFAULT 'any'::text NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    model_id bigint NOT NULL,\n    preferred_execution_via text,\n    pinned_account_id uuid,\n    input_mode text NOT NULL,\n    service_tier text DEFAULT 'standard'::text NOT NULL,\n    effort text,\n    max_output_tokens integer,\n    max_cost_usd_micros bigint,\n    min_pages integer,\n    max_pages integer,\n    requires_raw_pdf_vision boolean DEFAULT false NOT NULL,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_routing_policies_check CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages))),\n    CONSTRAINT llm_routing_policies_complexity_tier_check CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32))),\n    CONSTRAINT llm_routing_policies_document_type_check CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64))),\n    CONSTRAINT llm_routing_policies_input_mode_check CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64))),\n    CONSTRAINT llm_routing_policies_max_cost_usd_micros_check CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0))),\n    CONSTRAINT llm_routing_policies_max_output_tokens_check CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0))),\n    CONSTRAINT llm_routing_policies_max_pages_check CHECK (((max_pages IS NULL) OR (max_pages >= 1))),\n    CONSTRAINT llm_routing_policies_min_pages_check CHECK (((min_pages IS NULL) OR (min_pages >= 1))),\n    CONSTRAINT llm_routing_policies_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64)))\n);",
+                "definition": "CREATE TABLE public.llm_routing_policies (\n    id bigint NOT NULL,\n    scope_key text NOT NULL,\n    purpose text NOT NULL,\n    complexity_tier text DEFAULT 'any'::text NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    model_id bigint NOT NULL,\n    preferred_execution_via text,\n    pinned_account_id uuid,\n    input_mode text NOT NULL,\n    service_tier text DEFAULT 'standard'::text NOT NULL,\n    effort text,\n    max_output_tokens integer,\n    max_cost_usd_micros bigint,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    criteria jsonb DEFAULT '{}'::jsonb NOT NULL,\n    criteria_schema_version smallint DEFAULT 1 NOT NULL,\n    revision bigint DEFAULT 1 NOT NULL,\n    CONSTRAINT llm_routing_policies_check CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages))),\n    CONSTRAINT llm_routing_policies_complexity_tier_check CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32))),\n    CONSTRAINT llm_routing_policies_document_type_check CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64))),\n    CONSTRAINT llm_routing_policies_input_mode_check CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64))),\n    CONSTRAINT llm_routing_policies_max_cost_usd_micros_check CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0))),\n    CONSTRAINT llm_routing_policies_max_output_tokens_check CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0))),\n    CONSTRAINT llm_routing_policies_max_pages_check CHECK (((max_pages IS NULL) OR (max_pages >= 1))),\n    CONSTRAINT llm_routing_policies_min_pages_check CHECK (((min_pages IS NULL) OR (min_pages >= 1))),\n    CONSTRAINT llm_routing_policies_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('llm_routing_policies_id_seq'::regclass)",
@@ -6525,7 +6449,7 @@
                     },
                     {
                         "column_default": null,
-                        "column_name": "document_type",
+                        "column_name": "scope_key",
                         "data_type": "text",
                         "is_nullable": "NO",
                         "ordinal_position": 2,
@@ -6644,41 +6568,11 @@
                         "udt_name": "int8"
                     },
                     {
-                        "column_default": null,
-                        "column_name": "min_pages",
-                        "data_type": "integer",
-                        "is_nullable": "YES",
-                        "ordinal_position": 14,
-                        "table_name": "llm_routing_policies",
-                        "table_schema": "public",
-                        "udt_name": "int4"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "max_pages",
-                        "data_type": "integer",
-                        "is_nullable": "YES",
-                        "ordinal_position": 15,
-                        "table_name": "llm_routing_policies",
-                        "table_schema": "public",
-                        "udt_name": "int4"
-                    },
-                    {
-                        "column_default": "false",
-                        "column_name": "requires_raw_pdf_vision",
-                        "data_type": "boolean",
-                        "is_nullable": "NO",
-                        "ordinal_position": 16,
-                        "table_name": "llm_routing_policies",
-                        "table_schema": "public",
-                        "udt_name": "bool"
-                    },
-                    {
                         "column_default": "true",
                         "column_name": "is_active",
                         "data_type": "boolean",
                         "is_nullable": "NO",
-                        "ordinal_position": 17,
+                        "ordinal_position": 14,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "bool"
@@ -6688,7 +6582,7 @@
                         "column_name": "created_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 18,
+                        "ordinal_position": 15,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -6698,10 +6592,40 @@
                         "column_name": "updated_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 19,
+                        "ordinal_position": 16,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "'{}'::jsonb",
+                        "column_name": "criteria",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 17,
+                        "table_name": "llm_routing_policies",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": "1",
+                        "column_name": "criteria_schema_version",
+                        "data_type": "smallint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 18,
+                        "table_name": "llm_routing_policies",
+                        "table_schema": "public",
+                        "udt_name": "int2"
+                    },
+                    {
+                        "column_default": "1",
+                        "column_name": "revision",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 19,
+                        "table_name": "llm_routing_policies",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     }
                 ],
                 "constraints": [
@@ -34340,6 +34264,109 @@
                         "tablename": "users"
                     }
                 ]
+            },
+            "llm_call_scopes": {
+                "owner": "LLM provider call runtime state",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,,\n    spend_scope_key text\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "physical_call_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "provider_state",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 2,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "expires_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
+                        "ordinal_position": 3,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "CURRENT_TIMESTAMP",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "CURRENT_TIMESTAMP",
+                        "column_name": "updated_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "spend_scope_key",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 6,
+                        "table_name": "llm_call_scopes",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
+                        "name": "llm_provider_call_states_physical_call_id_foreign",
+                        "schema": "public",
+                        "table_name": "llm_provider_call_states",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (physical_call_id)",
+                        "name": "llm_provider_call_states_pkey",
+                        "schema": "public",
+                        "table_name": "llm_provider_call_states",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
+                        "indexname": "llm_provider_call_states_doc_ver_idx",
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
+                        "indexname": "llm_provider_call_states_expires_at_idx",
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)",
+                        "indexname": "llm_provider_call_states_pkey",
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
+                    }
+                ]
             }
         },
         "enums": {}
@@ -38095,6 +38122,16 @@
                     "type": "text",
                     "nullable": true,
                     "definition": "charge_evidence text"
+                },
+                "failure_code": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "failure_code text"
+                },
+                "timeout_phase": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "timeout_phase text"
                 }
             },
             "constraints": [

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
-use App\Dto\Llm\Reporting\ReconciliationReport;
-use App\Dto\Llm\Reporting\ReconciliationRow;
+use ControLlm\Domain\Dto\Reporting\ReconciliationReport;
+use ControLlm\Domain\Dto\Reporting\ReconciliationRow;
 use App\Exceptions\Procurement\OperationFailed;
-use App\Services\Llm\BillingReconciler;
+use ControLlm\Application\Billing\BillingReconciler;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Console\Attributes\Description;

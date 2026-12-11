@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use App\Dto\Llm\Prompt\ComposedPrompt;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;

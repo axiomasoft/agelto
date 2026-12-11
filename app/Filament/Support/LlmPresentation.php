@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Llm\LlmPurpose;
-use App\Enums\Llm\PromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
 
 final class LlmPresentation

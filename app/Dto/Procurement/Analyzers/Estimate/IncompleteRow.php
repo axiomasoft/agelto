@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use App\Attributes\Ai\Description;
+use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Estimate\IncompleteReason;
 use Spatie\LaravelData\Data;
 

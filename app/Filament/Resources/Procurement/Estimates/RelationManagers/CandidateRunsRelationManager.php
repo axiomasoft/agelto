@@ -16,7 +16,7 @@ use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
-use App\Services\Llm\ReportMoney;
+use ControLlm\Application\Billing\ReportMoney;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;

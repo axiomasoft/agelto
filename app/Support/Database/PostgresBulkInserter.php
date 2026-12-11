@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support\Database;
 
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use stdClass;

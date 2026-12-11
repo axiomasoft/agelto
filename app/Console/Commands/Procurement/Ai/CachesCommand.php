@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
-use App\Repositories\Llm\Cache\AssetReadRepository;
-use App\Repositories\Llm\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Cache\AssetReadRepository;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;

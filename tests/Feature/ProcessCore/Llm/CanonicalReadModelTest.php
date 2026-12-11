@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Enums\Procurement\Process\Core\WorkState;
-use App\Models\Llm\LlmCall;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\AnalysisRun;
-use App\Repositories\Llm\LlmCallReadRepository;
+use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
 use App\Repositories\Procurement\Ai\AnalysisCallReadRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
-use App\Services\Llm\LlmPayloadReader;
+use ControLlm\Application\Prompts\LlmPayloadReader;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;

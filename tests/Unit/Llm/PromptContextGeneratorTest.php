@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\CorePromptStep;
+use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Services\Llm\Schema\PromptContextGenerator;
+use App\Services\Procurement\ControLlm\Prompts\PromptContextGenerator;
 use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 

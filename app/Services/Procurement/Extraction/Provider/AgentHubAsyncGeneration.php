@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use App\Dto\Llm\AgentHub\AsyncOperationAck;
-use App\Dto\Llm\Requests\AuthorizedProviderOperation;
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\ProviderCall;
-use App\Dto\Llm\Requests\VerifiedReceipt;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -19,34 +19,34 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Llm\AsyncOperationStatus;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Telemetry\LogChannel;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Models\Llm\LlmAccount;
-use App\Repositories\Llm\Async\AsyncOperationRepository;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\ProviderRow;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Services\Llm\AgentHub\AgentHubConnection;
-use App\Services\Llm\AgentHub\AgentHubJobClient;
-use App\Services\Llm\Execution\ProviderWireRequest;
-use App\Services\Llm\Execution\ReceiptStore;
-use App\Services\Llm\Execution\SendClaimResult;
-use App\Services\Llm\Providers\AgentHubReceiptPolicy;
-use App\Services\Llm\Providers\AgentHubWireCodec;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Settings\SafeLlmSettings;
+use ControLlm\Application\AgentHub\AgentHubConnection;
+use ControLlm\Application\AgentHub\AgentHubJobClient;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Application\Providers\AgentHubReceiptPolicy;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Illuminate\Container\Container;
 use Illuminate\Http\Client\Response;
@@ -606,7 +606,7 @@ final readonly class AgentHubAsyncGeneration
                 expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 0,
                 preferredMode: $preferredMode,
                 excludedAccountIds: $excludedIds,
-                documentVersionId: $run->documentVersionId,
+                spendScopeKey: 'doc_ver:'.$run->documentVersionId,
             );
         }
 

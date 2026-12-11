@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\LlmRoutingPolicy;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use App\Support\Config\LlmAccountManifest;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +51,7 @@ final class LlmEstimateSeeder extends Seeder
             /** @var array<string, list<string>> $modelsByPurpose */
             $modelsByPurpose = config()->array('llm.estimate_models');
             $policies = LlmRoutingPolicy::query()->with('model')
-                ->whereIn('document_type', ['any', 'estimate'])
+                ->whereIn('scope_key', ['any', 'estimate'])
                 ->whereIn('purpose', array_keys($modelsByPurpose))
                 ->get();
             foreach ($policies as $policy) {

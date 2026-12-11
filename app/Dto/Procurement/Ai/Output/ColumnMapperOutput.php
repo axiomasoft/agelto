@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use App\Attributes\Ai\Description;
-use App\Services\Llm\Contracts\StructurallyValidatable;
+use ControLlm\Attributes\Description;
+use ControLlm\Contracts\Validation\StructurallyValidatable;
 use Spatie\LaravelData\Data;
 
 /**

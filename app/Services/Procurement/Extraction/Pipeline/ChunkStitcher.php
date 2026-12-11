@@ -21,7 +21,7 @@ use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /** Deterministic merge: read-only overlap context and split boundary reconciliation by (source_position_number, source_anchor). */
 final class ChunkStitcher

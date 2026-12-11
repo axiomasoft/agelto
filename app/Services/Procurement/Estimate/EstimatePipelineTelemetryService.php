@@ -6,7 +6,7 @@ namespace App\Services\Procurement\Estimate;
 
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
-use App\Models\Llm\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Services\Procurement\Process\Diagnostics\DesktopQueueInspector;
 use App\Settings\PipelineConcurrencySettings;

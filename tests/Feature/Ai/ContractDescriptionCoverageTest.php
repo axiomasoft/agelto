@@ -7,8 +7,8 @@ use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
-use App\Services\Llm\Schema\ContractAttributeReader;
-use App\Services\Llm\Schema\DataTypeGraph;
+use ControLlm\Application\Schema\ContractAttributeReader;
+use ControLlm\Application\Schema\DataTypeGraph;
 
 /**
  * Причины, по которым свойствам не нужен #[Description].

@@ -2,24 +2,24 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
-use App\Enums\Llm\OperationPurpose;
-use App\Models\Llm\LlmAccount;
-use App\Models\Llm\Provider;
-use App\Repositories\Llm\Request\FinancialReservationRepository;
-use App\Repositories\Llm\Request\RequestRepository;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Services\Llm\Billing\OpenAiCostsClient;
-use App\Services\Llm\Billing\ProviderBillingSyncService;
-use App\Services\Llm\Contracts\OpenAiCostsTransport;
-use App\Services\Llm\Execution\ProviderOperationPlan;
+use ControLlm\Application\Billing\OpenAiCostsClient;
+use ControLlm\Application\Billing\ProviderBillingSyncService;
+use ControLlm\Contracts\Billing\OpenAiCostsTransport;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;

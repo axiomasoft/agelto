@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Settings;
 
-use App\Services\Llm\Settings\SafeLlmSettings;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use ControLlm\Contracts\Settings\RoutingSettingsProvider;
 
 /**

@@ -2,22 +2,22 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Requests\PricingSnapshot;
-use App\Dto\Llm\Requests\ProviderOperationIds;
-use App\Dto\Llm\Requests\RequestIdentity;
-use App\Dto\Llm\Schema\CanonicalSchema;
-use App\Enums\Llm\OperationPurpose;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
-use App\Models\Llm\Prompt;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Services\Llm\Execution\ProviderOperationPlan;
-use App\Services\Llm\PromptComposer;
-use App\Services\Llm\Providers\AgentHubWireCodec;
-use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Database\Seeders\ParsingDictionarySeeder;

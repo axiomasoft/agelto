@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use App\Dto\Llm\Prompt\ComposedPrompt;
-use App\Dto\Llm\Requests\PromptSnapshot;
-use App\Dto\Llm\Requests\StructuredTask;
-use App\Dto\Llm\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
-use App\Enums\Llm\StructuredDisposition;
-use App\Enums\Llm\TaskPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
-use App\Exceptions\Llm\OperationDenied;
+use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Routing\SmartTargetResolver;
-use App\Services\Llm\Validation\SemanticValidator;
-use App\Services\Llm\Validation\StructuredTaskValidator;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Validation\SemanticValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
@@ -76,7 +76,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         $schema = AttachedEstimateContract::schema();
         $noopValidator = new class implements SemanticValidator
         {
-            public function errors(Data $data): array
+            public function errors(object $data): array
             {
                 return [];
             }

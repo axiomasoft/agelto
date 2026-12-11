@@ -14,7 +14,7 @@ use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\User;
-use App\Services\Llm\LlmPayloadReader;
+use ControLlm\Application\Prompts\LlmPayloadReader;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
