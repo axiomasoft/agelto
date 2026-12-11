@@ -27,7 +27,11 @@ final class AnalysisResultSection
             ->compact()
             ->collapsible()
             ->columnSpanFull()
-            ->schema(static function (Analysis $record) use ($canListAnalyses): array {
+            ->schema(static function (?Analysis $record) use ($canListAnalyses): array {
+                // Schema discovery (e.g. contract checks) evaluates the section without a record.
+                if ($record === null) {
+                    return [];
+                }
                 if ($record->result === null) {
                     return [TextEntry::make('result_missing')->hiddenLabel()->state('Результат отсутствует')];
                 }

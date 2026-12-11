@@ -29,7 +29,7 @@ final class EstimatesRelationManager extends RelationManager
             ->modifyQueryUsing(fn (Builder $query) => $query->whereIn('prc_estimates.id', EstimateResource::ownerVisibilityQuery()->select('prc_estimates.id')))
             ->columns([
                 TextColumn::make('title')->label('Смета'),
-                TextColumn::make('source_sheet_name')->label('Лист'),
+                TextColumn::make('source_sheet_name')->label('Лист')->visibleFrom('md'),
                 TextColumn::make('total_amount')->label('Сумма')->money(fn (Estimate $record) => $record->currency),
             ])
             ->recordActions([
