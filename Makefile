@@ -10,10 +10,6 @@ $(CORE_TARGETS):
 help:
 	@$(MAKE) -f docker/Makefile help
 
-# Makefile itself is never remade: the catch-all rule below would otherwise forward it to docker/Makefile and
-# print "Nothing to be done for 'Makefile'" before every target, which corrupts machine-readable (JSON) output.
-Makefile: ;
-
 %: FORCE
 	@$(MAKE) -f docker/Makefile $@
 
