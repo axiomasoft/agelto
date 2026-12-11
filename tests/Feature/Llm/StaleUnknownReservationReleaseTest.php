@@ -8,11 +8,13 @@ use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\StaleReservationRelease;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
@@ -73,7 +75,12 @@ test('сброс зависших unknown-резервов идёт по кан�
     $dry = $requests->releaseStaleUnknownReservations(24, 'test', 'dry run', dryRun: true);
     expect($dry['matched'])->toBe(1)->and($dry['released'])->toBe(0)->and($dry['call_ids'])->toBe([$stale->physicalCallId]);
 
+    Log::spy();
     $result = $requests->releaseStaleUnknownReservations(24, 'test', 'reconcile against provider costs', accountId: 'fixture-account');
+    Log::shouldHaveReceived('info')->once()->with('llm.reservation.stale_unknown_release', Mockery::on(
+        static fn (array $context): bool => $context['outcome'] === StaleReservationRelease::Released->value
+            && $context['physical_call_id'] === $stale->physicalCallId && $context['reservation_id'] === $stale->reservationId,
+    ));
 
     expect($result['released'])->toBe(1)
         ->and(DB::table('llm_budget_reservations')->where('id', $stale->reservationId)->value('state'))->toBe('settled')

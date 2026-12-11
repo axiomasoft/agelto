@@ -17,6 +17,7 @@ use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\StaleReservationRelease;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
@@ -31,6 +32,7 @@ use App\Services\Llm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /** Generic persistence only: no knowledge of work, stages or analysis tables. */
@@ -702,26 +704,39 @@ final readonly class RequestRepository
         $released = 0;
         $releasedAmount = '0.00000000';
         foreach ($callIds as $callId) {
-            $bound = DB::transaction(function () use ($callId, $actor, $reason): ?string {
-                $call = $this->lock($this->get($callId));
-                // The selection above ran without locks; a receipt may have settled the call since then.
-                if (! in_array($call->requestState, ['unknown', 'abandoned_unknown'], true)) {
-                    return null;
-                }
-                $bound = $this->finance->releaseUnknownLocked($call);
-                if ($bound === null) {
-                    return null;
-                }
-                DB::update("UPDATE llm_provider_requests SET state='abandoned_unknown' WHERE logical_request_id=? AND state='unknown'",
-                    [$call->authorization->logicalRequestId]);
-                DB::insert('INSERT INTO llm_financial_actions(id,account_id,currency,physical_call_id,action,actor,reason,details,details_schema_version)
+            [$outcome, $call, $bound] = DB::transaction(
+                /** @return array{StaleReservationRelease, ProviderCall, numeric-string|null} */
+                function () use ($callId, $actor, $reason): array {
+                    $call = $this->lock($this->get($callId));
+                    // The selection above ran without locks; a receipt may have settled the call since then.
+                    if (! in_array($call->requestState, ['unknown', 'abandoned_unknown'], true)) {
+                        return [StaleReservationRelease::RequestResolved, $call, null];
+                    }
+                    $bound = $this->finance->releaseUnknownLocked($call);
+                    if ($bound === null) {
+                        return [StaleReservationRelease::ReservationClosed, $call, null];
+                    }
+                    DB::update("UPDATE llm_provider_requests SET state='abandoned_unknown' WHERE logical_request_id=? AND state='unknown'",
+                        [$call->authorization->logicalRequestId]);
+                    DB::insert('INSERT INTO llm_financial_actions(id,account_id,currency,physical_call_id,action,actor,reason,details,details_schema_version)
                     VALUES (?,?,?,?,?,?,?,?::jsonb,1)', [(string) Str::uuid(), $call->context->account, $call->currency, $callId,
-                    'release_stale_unknown_reserve', $actor, $reason,
-                    CanonicalJson::encode(['reservation_id' => $call->authorization->reservationId, 'period_id' => $call->periodId, 'released_upper_bound' => $bound])]);
+                        'release_stale_unknown_reserve', $actor, $reason,
+                        CanonicalJson::encode(['reservation_id' => $call->authorization->reservationId, 'period_id' => $call->periodId, 'released_upper_bound' => $bound])]);
 
-                return $bound;
-            });
-            if ($bound !== null) {
+                    return [StaleReservationRelease::Released, $call, $bound];
+                });
+            Log::info('llm.reservation.stale_unknown_release', [
+                'outcome' => $outcome->value,
+                'physical_call_id' => $callId,
+                'logical_request_id' => $call->authorization->logicalRequestId,
+                'reservation_id' => $call->authorization->reservationId,
+                'period_id' => $call->periodId,
+                'budget_account' => $call->context->account,
+                'released_upper_bound' => $bound,
+                'currency' => $call->currency,
+                'actor' => $actor,
+            ]);
+            if ($outcome === StaleReservationRelease::Released && $bound !== null) {
                 $released++;
                 $releasedAmount = bcadd($releasedAmount, $bound, 8);
             }
