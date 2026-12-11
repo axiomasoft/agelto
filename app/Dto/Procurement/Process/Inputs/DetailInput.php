@@ -9,7 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\ProcessValue;
 use App\Enums\Procurement\Process\Core\StageCode;
 
-final readonly class DetailInput implements WorkInput
+final readonly class DetailInput implements HeadPinnedInput
 {
     public function __construct(
         public int $procurementId,
@@ -27,5 +27,22 @@ final readonly class DetailInput implements WorkInput
     public function stage(): StageCode
     {
         return StageCode::Detail;
+    }
+
+    public function pinnedHeadGeneration(): int
+    {
+        return $this->expectedHeadGeneration;
+    }
+
+    public function repinnedTo(int $headGeneration): static
+    {
+        return new self(
+            $this->procurementId,
+            $this->intentId,
+            $headGeneration,
+            $this->semanticPolicyHash,
+            $this->accessPolicyHash,
+            $this->adapterVersion,
+        );
     }
 }
