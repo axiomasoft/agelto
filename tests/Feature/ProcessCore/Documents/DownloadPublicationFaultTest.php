@@ -15,9 +15,10 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\ProcurementEvent;
 use App\Repositories\Procurement\Document\ArtifactRepository;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToWriteFile;
@@ -82,14 +83,15 @@ test('download storage false write или exception не публикует ве
 
 test('D1: бинарный путь desktop upload → DownloadFinalizer → prepare сохраняет A→A, A→B→A, consumed и защиту от stale head', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $tasks = app(DesktopDownloadTaskRepository::class);
+    $tasks = app(AgeltoBrowseHubTasks::class);
+    $tasksTable = SchemaTables::table('tasks');
     $artifacts = app(ArtifactRepository::class);
     $versions = app(DocumentVersionRepository::class);
     $domainId = new ProcessUuid(
         (string) DB::table('prc_storage_domains')->where('domain_key', config()->string('documents.download.durable_domain'))->value('id')
     );
 
-    $deliverDesktopBytes = function (string $bytes, ?DocumentHead $overrideHead = null) use ($f, $tasks, $artifacts, $versions, $domainId): array {
+    $deliverDesktopBytes = function (string $bytes, ?DocumentHead $overrideHead = null) use ($f, $tasks, $tasksTable, $artifacts, $versions, $domainId): array {
         $head = $overrideHead ?? $versions->head($f->document->id);
         [$input, $work, $ctx] = $f->running($head);
         $verified = DocumentStorageFixtures::upload($bytes, $domainId);
@@ -99,7 +101,7 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
 
             return $ref;
         });
-        $task = $tasks->enqueueForWork(
+        $task = $tasks->enqueueDocumentForWork(
             workId: $work->value,
             documentId: $f->document->id,
             sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=D1-'.md5($bytes),
@@ -108,13 +110,16 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
             routeProfileKey: 'eis.audit',
             maxBytes: 65536,
         );
-        DB::table('prc_desktop_download_tasks')->where('id', $task->id)->update([
+        DB::table($tasksTable)->where('id', $task->id)->update([
             'status' => 'uploaded',
+            'artifact_ref' => $blob->id->value,
+            'artifact_filename' => 'estimate.pdf',
+            'artifact_mime' => 'application/pdf',
+            'artifact_size_bytes' => $blob->sizeBytes,
+            'artifact_sha256' => DB::raw("decode('".$blob->hash->hex."', 'hex')"),
+        ]);
+        DB::table('prc_browsehub_task_links')->where('task_id', $task->id)->update([
             'uploaded_blob_id' => $blob->id->value,
-            'uploaded_filename' => 'estimate.pdf',
-            'uploaded_mime' => 'application/pdf',
-            'uploaded_size_bytes' => $blob->sizeBytes,
-            'uploaded_sha256' => DB::raw("decode('".$blob->hash->hex."', 'hex')"),
         ]);
         $lease = $ctx->lease();
         $artifact = new VerifiedArtifact(
@@ -153,14 +158,14 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
 
     // A: первичная загрузка через desktop -> версия 1, задача consumed, ровно 1 prepare work.
     $r1 = $deliverDesktopBytes($bytesA);
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $r1['task_id'])->value('status'))->toBe('consumed')
+    expect(DB::table($tasksTable)->where('id', $r1['task_id'])->value('status'))->toBe('consumed')
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->count())->toBe(1)
         ->and(DB::table('prc_process_work')->where('stage', 'prepare')->count())->toBe(1);
 
     // A -> A: та же версия, без дублирования версий и prepare-работ.
     $r2 = $deliverDesktopBytes($bytesA);
     expect($r2['version_id'])->toBe($r1['version_id'])
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $r2['task_id'])->value('status'))->toBe('consumed')
+        ->and(DB::table($tasksTable)->where('id', $r2['task_id'])->value('status'))->toBe('consumed')
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->count())->toBe(1)
         ->and(DB::table('prc_process_work')->where('stage', 'prepare')->count())->toBe(1);
 
@@ -184,7 +189,7 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
 
         return $ref;
     });
-    $staleTask = $tasks->enqueueForWork(
+    $staleTask = $tasks->enqueueDocumentForWork(
         workId: $staleWork->value,
         documentId: $f->document->id,
         sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=D1-stale',
@@ -193,13 +198,16 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
         routeProfileKey: 'eis.audit',
         maxBytes: 65536,
     );
-    DB::table('prc_desktop_download_tasks')->where('id', $staleTask->id)->update([
+    DB::table($tasksTable)->where('id', $staleTask->id)->update([
         'status' => 'uploaded',
+        'artifact_ref' => $staleBlob->id->value,
+        'artifact_filename' => 'stale.pdf',
+        'artifact_mime' => 'application/pdf',
+        'artifact_size_bytes' => $staleBlob->sizeBytes,
+        'artifact_sha256' => DB::raw("decode('".$staleBlob->hash->hex."', 'hex')"),
+    ]);
+    DB::table('prc_browsehub_task_links')->where('task_id', $staleTask->id)->update([
         'uploaded_blob_id' => $staleBlob->id->value,
-        'uploaded_filename' => 'stale.pdf',
-        'uploaded_mime' => 'application/pdf',
-        'uploaded_size_bytes' => $staleBlob->sizeBytes,
-        'uploaded_sha256' => DB::raw("decode('".$staleBlob->hash->hex."', 'hex')"),
     ]);
     $staleLease = $staleCtx->lease();
     $staleArtifact = new VerifiedArtifact(

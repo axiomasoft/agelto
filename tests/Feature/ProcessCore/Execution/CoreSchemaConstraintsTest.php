@@ -2,9 +2,10 @@
 
 declare(strict_types=1);
 
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
+use BrowseHub\Database\SchemaTables;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -214,7 +215,7 @@ test('llm каталог (providers, models, accounts, quota_snapshots, targets,
     );
 });
 
-test('prc_desktop_download_tasks проверяет структурные инварианты аренды и загрузки', function (): void {
+test('bh_tasks проверяет структурные инварианты аренды и загрузки', function (): void {
     $subject = LedgerFixtures::crawlBlock();
     $procurement = Procurement::factory()->create();
     $document = Document::factory()->create([
@@ -227,33 +228,38 @@ test('prc_desktop_download_tasks проверяет структурные ин�
         'document_id' => $document->id,
     ]);
 
+    $tasksTable = SchemaTables::table('tasks');
     $taskId = (string) Str::uuid7();
-    DB::table('prc_desktop_download_tasks')->insert([
+    DB::table($tasksTable)->insert([
         'id' => $taskId,
-        'work_id' => $workId->value,
-        'document_id' => $document->id,
-        'source_url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
-        'route_profile_key' => 'eis_download',
+        'consumer_key' => 'agelto:document',
+        'consumer_ref' => $workId->value,
+        'idempotency_key' => $workId->value,
+        'operation_kind' => 'fetch_binary',
+        'target_url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
+        'route_pool_key' => 'eis_download',
         'status' => 'pending',
     ]);
 
-    // Дублирующая активная задача для того же work_id запрещена.
-    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_desktop_download_tasks')->insert([
+    // Дублирующая активная задача для того же consumer_key/idempotency_key запрещена.
+    expect(LedgerFixtures::sqlState(fn () => DB::table($tasksTable)->insert([
         'id' => (string) Str::uuid7(),
-        'work_id' => $workId->value,
-        'document_id' => $document->id,
-        'source_url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
-        'route_profile_key' => 'eis_download',
+        'consumer_key' => 'agelto:document',
+        'consumer_ref' => $workId->value,
+        'idempotency_key' => $workId->value,
+        'operation_kind' => 'fetch_binary',
+        'target_url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
+        'route_pool_key' => 'eis_download',
         'status' => 'pending',
     ])))->toBe('23505');
 
     // status='leased' без workstation/profile/lease_until отвергается CHECK.
-    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_desktop_download_tasks')->where('id', $taskId)->update([
+    expect(LedgerFixtures::sqlState(fn () => DB::table($tasksTable)->where('id', $taskId)->update([
         'status' => 'leased',
     ])))->toBe('23514');
 
-    // status='uploaded' без blob_id/sha256/size_bytes отвергается CHECK.
-    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_desktop_download_tasks')->where('id', $taskId)->update([
+    // status='uploaded' без artifact_ref/sha256/size_bytes отвергается CHECK.
+    expect(LedgerFixtures::sqlState(fn () => DB::table($tasksTable)->where('id', $taskId)->update([
         'status' => 'uploaded',
     ])))->toBe('23514');
 });

@@ -15,25 +15,25 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Document\MultipartSessionReplacement;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use App\Models\Procurement\Document\DesktopDownloadTask;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
-use App\Services\Procurement\Document\DesktopMultipartStorage;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Configuration\BrowseHubOptions;
+use BrowseHub\Configuration\MultipartOptions;
+use BrowseHub\Contracts\Storage\MultipartArtifactStorage;
+use BrowseHub\Database\SchemaTables;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
@@ -62,10 +62,11 @@ use Tests\Support\TestEnvironmentGuard;
 beforeEach(function (): void {
     PermitFixtures::clean();
     ProxymaFixtures::clean();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
     $this->wire = new WireFixture;
@@ -73,10 +74,11 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     $this->wire->stop();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ProxymaFixtures::clean();
     PermitFixtures::clean();
 });
@@ -84,7 +86,7 @@ afterEach(function (): void {
 /**
  * Создаёт активную рабочую станцию с привязанным и подтверждённым proxy-профилем в указанном пуле Proxyma.
  *
- * @return array{workstation_id: string, name: string, route_profile_key: ?string, token: string, profile_name: string, route_id: string}
+ * @return array{workstation_id: string, name: string, route_pool_key: ?string, token: string, profile_name: string, route_id: string}
  */
 function provisionAppliedWorkstation(
     string $wsName,
@@ -158,10 +160,15 @@ function provisionAppliedWorkstation(
         ));
     }
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
     $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value);
-    $sync->recordAck($ws['workstation_id'], $profileName, $binding['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => $profileName,
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     return [
         ...$ws,
@@ -197,7 +204,7 @@ function seedPendingDesktopTask(
     int $maxBytes = 268435456,
     string $sourceUrl = 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=123',
 ): string {
-    $task = app(DesktopDownloadTaskRepository::class)->enqueueForWork(
+    $task = app(AgeltoBrowseHubTasks::class)->enqueueDocumentForWork(
         workId: $work->value,
         documentId: $fixtures->document->id,
         sourceUrl: $sourceUrl,
@@ -215,7 +222,9 @@ test('RPC получает реальную аренду и сохраняет �
     $station = provisionAppliedWorkstation('ws-rpc-download', 'pxm-rpc');
     [, $work] = $fixtures->running();
     $task = seedPendingDesktopTask($fixtures, $work);
+    config()->set('browsehub.centrifugo.proxy_token', 'test-control-proxy');
     config()->set('services.desktop_centrifugo.proxy_token', 'test-control-proxy');
+    app()->forgetInstance(BrowseHubOptions::class);
 
     $request = [
         'user' => $station['workstation_id'],
@@ -245,12 +254,14 @@ test('постановка и повтор задачи будят только 
     $station = provisionAppliedWorkstation('ws-push-ready', 'pxm-push');
     $other = provisionAppliedWorkstation('ws-push-other', 'pxm-other', 'other-pool', 'other-pool');
     [, $work] = $fixtures->running();
-    config()->set('services.desktop_centrifugo.push_enabled', true);
+    config()->set('browsehub.centrifugo.push_enabled', true);
+    app()->forgetInstance(BrowseHubOptions::class);
 
     $channel = 'desktop:#'.$station['workstation_id'];
     $otherChannel = 'desktop:#'.$other['workstation_id'];
-    $ready = DB::table('prc_desktop_centrifugo_outbox')->whereRaw("payload->>'channel' = ?", [$channel]);
-    $outside = DB::table('prc_desktop_centrifugo_outbox')->whereRaw("payload->>'channel' = ?", [$otherChannel]);
+    $outboxTable = SchemaTables::table('control_outbox');
+    $ready = DB::table($outboxTable)->where('method', 'broadcast')->whereRaw("payload->'channels' @> ?::jsonb", [json_encode([$channel], JSON_THROW_ON_ERROR)]);
+    $outside = DB::table($outboxTable)->where('method', 'broadcast')->whereRaw("payload->'channels' @> ?::jsonb", [json_encode([$otherChannel], JSON_THROW_ON_ERROR)]);
     try {
         $task = seedPendingDesktopTask($fixtures, $work);
         expect(seedPendingDesktopTask($fixtures, $work))->toBe($task)
@@ -280,7 +291,9 @@ test('загрузка двух подписанных частей в изол�
     $config['driver'] = 's3';
     $config['root'] = 'rig-checks/desktop-multipart/'.Str::uuid();
     config()->set('filesystems.disks.s3', $config);
+    config()->set('browsehub.s3_multipart.upload_endpoint', 'http://object-storage:9000');
     config()->set('services.desktop_s3.upload_endpoint', 'http://object-storage:9000');
+    app()->forgetInstance(BrowseHubOptions::class);
     config()->set('documents.disk', 's3');
     $disk = Storage::build($config);
     Storage::set('s3', $disk);
@@ -296,7 +309,7 @@ test('загрузка двух подписанных частей в изол�
         'profile_name' => $station['profile_name'], 'route_profile_key' => 'eis-download',
     ], $headers)->assertOk()->assertJsonPath('task.id', $task)->assertJsonPath('task.max_bytes', 268435456);
 
-    $first = "%PDF-1.4\n".str_repeat('X', DesktopMultipartStorage::PART_BYTES - 9);
+    $first = "%PDF-1.4\n".str_repeat('X', app(MultipartOptions::class)->partSizeBytes - 9);
     $second = "\n%%EOF\n";
     $body = [
         'profile_name' => $station['profile_name'],
@@ -308,16 +321,12 @@ test('загрузка двух подписанных частей в изол�
         'filename' => 'fixture.pdf',
     ];
     $path = "/api/desktop/v1/downloads/{$task}/multipart";
+    $tasksTable = SchemaTables::table('tasks');
     try {
         $expired = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
-        DB::update("UPDATE prc_desktop_download_tasks SET multipart_upload = jsonb_set(multipart_upload, '{expires_at}', to_jsonb(1)) WHERE id = ?", [$task]);
-        Log::spy();
+        DB::update("UPDATE {$tasksTable} SET multipart_upload = jsonb_set(multipart_upload, '{expires_at}', to_jsonb(1)) WHERE id = ?", [$task]);
         $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
         expect($session['session_id'])->not->toBe($expired['session_id']);
-        Log::shouldHaveReceived('info')->once()->with('desktop.multipart.session_replaced', Mockery::on(
-            static fn (array $context): bool => $context['reason'] === MultipartSessionReplacement::Expired->value
-                && $context['previous_session_id'] === $expired['session_id'],
-        ));
         $this->postJson($path.'/complete', ['session_id' => $expired['session_id'], 'profile_name' => $station['profile_name'], 'lease_attempt' => 1], $headers)
             ->assertNotFound()->assertJsonPath('code', 'multipart_not_found');
         $this->postJson($path.'/start', $body, $headers)->assertOk()->assertJsonPath('session_id', $session['session_id']);
@@ -350,12 +359,12 @@ test('загрузка двух подписанных частей в изол�
         expect($disk->size($key))->toBe($body['size_bytes'])
             ->and($disk->allFiles('desktop-multipart'))->toBe([]);
     } finally {
-        $raw = DB::table('prc_desktop_download_tasks')->where('id', $task)->value('multipart_upload');
+        $raw = DB::table($tasksTable)->where('id', $task)->value('multipart_upload');
         if (is_string($raw)) {
             $stored = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            app(DesktopMultipartStorage::class)->abort('s3', $stored['key'], $stored['upload_id']);
+            app(MultipartArtifactStorage::class)->abort($stored['key'], $stored['upload_id']);
         }
-        $disk->deleteDirectory('desktop-multipart');
+        $disk->deleteDirectory('staging');
         $disk->deleteDirectory('documents/uploads');
     }
 });
@@ -402,11 +411,11 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     expect($claimResp->headers->get('Cache-Control'))->toContain('no-store')
         ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
 
-    $card = app(DesktopDownloadTaskRepository::class)->enqueueListingCsvForWork(
+    $card = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
         workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0123456789012345678',
         refererUrl: null, expectedFilename: 'card.html', routeProfileKey: 'eis-download', maxBytes: 1048576,
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
@@ -414,7 +423,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     ])->assertNoContent();
 
     // 2. Heartbeat продлевает lease и обновляет bytes_transferred.
-    $initialLeaseUntil = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('lease_until');
+    $tasksTable = SchemaTables::table('tasks');
+    $initialLeaseUntil = DB::table($tasksTable)->where('id', $taskId)->value('lease_until');
     $hbResp = $this->withToken($ws['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws['profile_name'],
         'lease_attempt' => $leaseAttempt,
@@ -423,7 +433,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     ]);
     $hbResp->assertOk()->assertJsonPath('task_id', $taskId);
     expect($hbResp->headers->get('Cache-Control'))->toContain('no-store');
-    $taskRowAfterHb = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
+    $taskRowAfterHb = DB::table($tasksTable)->where('id', $taskId)->first();
     expect($taskRowAfterHb->bytes_transferred)->toBe(524288)
         ->and($taskRowAfterHb->last_heartbeat_at)->not->toBeNull()
         ->and((string) $taskRowAfterHb->lease_until)->not->toBe((string) $initialLeaseUntil);
@@ -469,8 +479,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     expect(Storage::disk('s3')->get($blobObjectKey))->toBe($binaryPayload)
         ->and(DB::table('prc_storage_reservations')->count())->toBe(1)
         ->and(DB::table('prc_document_blobs')->count())->toBe(1)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('uploaded')
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('uploaded_filename'))->toBe('Локальная_Смета.pdf')
+        ->and(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('uploaded')
+        ->and(DB::table($tasksTable)->where('id', $taskId)->value('artifact_filename'))->toBe('Локальная_Смета.pdf')
         ->and(DB::table('prc_process_work')->where('id', $work->value->value)->value('state'))->toBe('ready')
         ->and(DB::table('prc_process_work')->where('id', $work->value->value)->value('due_at'))->toBeNull()
         ->and(DB::table('prc_process_outbox')->where('kind', 'feeder_wake')->exists())->toBeTrue();
@@ -514,7 +524,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->and(stat(Storage::disk('s3')->path($blobObjectKey))['ino'])->toBe($blobFileInode)
         ->and(DB::table('prc_storage_reservations')->count())->toBe(1)
         ->and(DB::table('prc_document_blobs')->count())->toBe(1)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('consumed')
+        ->and(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('consumed')
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->value('blob_id'))->toBe($blobId);
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'], 'route_profile_key' => 'eis-download',
@@ -655,7 +665,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
     ])->assertStatus(403);
 
     // Просрочиваем аренду станции 1 в БД -> 409 на heartbeat, upload и fail.
-    DB::update("UPDATE prc_desktop_download_tasks SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
+    DB::update('UPDATE '.SchemaTables::table('tasks')." SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
 
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws1['profile_name'],
@@ -718,13 +728,13 @@ test('отклоняет пропущенный профиль/attempt (422), ч
     ])->assertStatus(409);
 
     // Снова просрочиваем аренду -> станция 2 перехватывает; attempts становится 3.
-    DB::update("UPDATE prc_desktop_download_tasks SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
+    DB::update('UPDATE '.SchemaTables::table('tasks')." SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
     $this->withToken($ws2['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws2['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk()->assertJsonPath('task.id', $taskId)->assertJsonPath('task.lease_attempt', 3);
 
-    $reclaimed = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
+    $reclaimed = DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->first();
     expect($reclaimed->attempts)->toBe(3)
         ->and($reclaimed->assigned_workstation_id)->toBe($ws2['workstation_id'])
         ->and($reclaimed->assigned_profile_name)->toBe($ws2['profile_name']);
@@ -793,7 +803,7 @@ test('отклоняет превышение max_bytes (413), пустое те
             'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: '',
-    )->assertStatus(422)->assertJsonPath('code', 'empty_payload');
+    )->assertStatus(422)->assertJsonPath('code', 'upstream_empty_body');
 
     // 4. Несовпадение SHA-256 -> 422.
     $validBytes = "%PDF-1.4\nok\n%%EOF\n";
@@ -825,7 +835,7 @@ test('отклоняет превышение max_bytes (413), пустое те
             'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $anubisHtml,
-    )->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
+    )->assertStatus(422)->assertJsonPath('code', 'challenge_or_html_payload');
 
     expect(Storage::disk('s3')->allFiles())->toBe([])
         ->and(DB::table('prc_document_blobs')->count())->toBe(0);
@@ -904,7 +914,7 @@ test('fail с retryable=true переводит обратно в pending до 3
 });
 
 test('next отклоняет профиль не в статусе applied/proxy с кодом 409', function (): void {
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-unready-1');
     $sync->bindProfile($ws['workstation_id'], 'pxm-pend1', null);
 
@@ -978,7 +988,7 @@ test('станция пула A не может забрать задачу пу
     ])->assertStatus(409);
 
     // Задача pool-b осталась pending и забирается станцией из pool-b.
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('pending');
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->value('status'))->toBe('pending');
     $wsPoolB = provisionAppliedWorkstation('ws-pool-b', 'pxm-pb1', wsRouteProfileKey: 'pool-b', memberPoolKey: 'pool-b');
     $this->withToken($wsPoolB['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $wsPoolB['profile_name'],
@@ -1179,12 +1189,14 @@ test('несовпадение хеша/размера в DownloadHandler пер
     $finalizedRetry = app(WorkFinalizer::class)->finish($ctx2->lease(), $outcome);
     expect($finalizedRetry->state)->toBe(WorkState::Deferred);
 
-    $taskRow = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
+    $tasksTable = SchemaTables::table('tasks');
+    $taskRow = DB::table($tasksTable)->where('id', $taskId)->first();
     expect($taskRow->status)->toBe('failed')
-        ->and($taskRow->uploaded_blob_id)->toBeNull()
-        ->and($taskRow->uploaded_sha256)->toBeNull()
-        ->and($taskRow->uploaded_size_bytes)->toBeNull()
-        ->and($taskRow->error_code)->toBe('expected_digest_or_size_mismatch');
+        ->and($taskRow->artifact_ref)->toBeNull()
+        ->and($taskRow->artifact_sha256)->toBeNull()
+        ->and($taskRow->artifact_size_bytes)->toBeNull()
+        ->and($taskRow->error_code)->toBe('expected_digest_or_size_mismatch')
+        ->and(DB::table('prc_browsehub_task_links')->where('task_id', $taskId)->value('uploaded_blob_id'))->toBeNull();
 
     // Отклонённый блоб становится GC-кандидатом и полностью удаляется из S3 и prc_document_blobs.
     DB::update("UPDATE prc_document_blobs SET verified_at = clock_timestamp() - interval '1 hour' WHERE id = ?", [$rejectedBlobId]);
@@ -1200,10 +1212,11 @@ test('несовпадение хеша/размера в DownloadHandler пер
         ->and(Storage::disk('s3')->allFiles())->toBe([]);
 
     // Автоматически создана свежая retry-задача; следующий запуск до upload видит её (pending) и НЕ зацикливается в blocked на старой failed-задаче!
-    $retryTaskRow = DB::table('prc_desktop_download_tasks')
-        ->where('work_id', $work->value->value)
-        ->where('status', 'pending')
-        ->sole();
+    $retryTaskRow = DB::table($tasksTable.' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $work->value->value)
+        ->where('t.status', 'pending')
+        ->sole(['t.id']);
     $retryTaskId = (string) $retryTaskRow->id;
     expect($retryTaskId)->not->toBe($taskId);
 
@@ -1259,7 +1272,7 @@ test('несовпадение хеша/размера в DownloadHandler пер
     expect($successOutcome)->toBeInstanceOf(StageSucceeded::class);
     $completed = app(WorkFinalizer::class)->finish($ctx4->lease(), $successOutcome);
     expect($completed->state)->toBe(WorkState::Succeeded)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $retryTaskId)->value('status'))->toBe('consumed')
+        ->and(DB::table($tasksTable)->where('id', $retryTaskId)->value('status'))->toBe('consumed')
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->value('blob_id'))->toBe($validBlobId);
 });
 
@@ -1335,8 +1348,12 @@ test('исчерпание бюджета отклонённых загрузо�
         }
     }
 
-    expect(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->count())->toBe(3)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->where('status', 'failed')->count())->toBe(3);
+    expect(DB::table('prc_browsehub_task_links')->where('work_id', $work->value->value)->count())->toBe(3)
+        ->and(DB::table(SchemaTables::table('tasks').' as t')
+            ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+            ->where('l.work_id', $work->value->value)
+            ->where('t.status', 'failed')
+            ->count())->toBe(3);
 });
 
 test('GC после удаления версии документа безопасно удаляет S3-объект и prc_document_blobs без ошибки FK 23503 от consumed задачи', function (): void {
@@ -1397,7 +1414,8 @@ test('GC после удаления версии документа безоп�
     $outcome = $handler->execute($input, $ctx2);
     app(WorkFinalizer::class)->finish($ctx2->lease(), $outcome);
 
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('consumed');
+    $tasksTable = SchemaTables::table('tasks');
+    expect(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('consumed');
 
     // Удаляем версию документа, чтобы блоб потерял единственную предметную ссылку.
     $versionIds = DB::table('prc_document_versions')
@@ -1432,16 +1450,16 @@ test('GC после удаления версии документа безоп�
         ->and(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue()
         ->and(Storage::disk('s3')->allFiles())->toBe([])
         ->and(DB::table('prc_document_blobs')->where('id', $blobId)->exists())->toBeFalse()
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->exists())->toBeFalse();
+        ->and(DB::table('prc_browsehub_task_links')->where('task_id', $taskId)->value('uploaded_blob_id'))->toBeNull();
 });
 
-test('enqueueForWork и escalateToBrowser идемпотентны при повторной/конкурентной постановке без unique-constraint ошибок', function (): void {
+test('enqueueDocumentForWork и escalateToBrowser идемпотентны при повторной/конкурентной постановке без unique-constraint ошибок', function (): void {
     $f = new DownloadFixtures($this->wire);
     [$input, $work, $context] = $f->running();
-    $repo = app(DesktopDownloadTaskRepository::class);
+    $repo = app(AgeltoBrowseHubTasks::class);
 
     // 1. DownloadHandler::escalateToBrowser() (даже если конкурирующий вызов вставил задачу
-    // во время outbound-запроса) использует конфликт-безопасный enqueueForWork без unique-constraint ошибок.
+    // во время outbound-запроса) использует конфликт-безопасный enqueueDocumentForWork без unique-constraint ошибок.
     $html = '<html><body><script id="anubis_challenge" src="/.within.website/x/cmd/anubis/static/main.js"></script></body></html>';
     $key = 'outbound/staged/'.LedgerFixtures::uuid()->value;
     Storage::disk('local')->put($key, $html);
@@ -1449,7 +1467,7 @@ test('enqueueForWork и escalateToBrowser идемпотентны при пов
     $preexistingId = null;
     $outbound = Mockery::mock(PlatformOutbound::class);
     $outbound->shouldReceive('execute')->once()->andReturnUsing(function () use ($repo, $work, $f, $key, $html, &$preexistingId) {
-        $preexistingId = $repo->enqueueForWork(
+        $preexistingId = $repo->enqueueDocumentForWork(
             workId: $work->value,
             documentId: $f->document->id,
             sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=2',
@@ -1476,11 +1494,11 @@ test('enqueueForWork и escalateToBrowser идемпотентны при пов
     $outcome = $handler->execute($input, $context);
     expect($outcome)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->count())->toBe(1)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->value('id'))->toBe($preexistingId);
+        ->and(DB::table('prc_browsehub_task_links')->where('work_id', $work->value->value)->count())->toBe(1)
+        ->and(DB::table('prc_browsehub_task_links')->where('work_id', $work->value->value)->value('task_id'))->toBe($preexistingId);
 
-    // 2. Повторный прямой вызов enqueueForWork возвращает ту же активную задачу без unique-constraint ошибки.
-    $second = $repo->enqueueForWork(
+    // 2. Повторный прямой вызов enqueueDocumentForWork возвращает ту же активную задачу без unique-constraint ошибки.
+    $second = $repo->enqueueDocumentForWork(
         workId: $work->value,
         documentId: $f->document->id,
         sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
@@ -1491,7 +1509,7 @@ test('enqueueForWork и escalateToBrowser идемпотентны при пов
     );
 
     expect($second->id)->toBe($preexistingId)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->count())->toBe(1);
+        ->and(DB::table('prc_browsehub_task_links')->where('work_id', $work->value->value)->count())->toBe(1);
 });
 
 test('запоздалый ACK от предыдущего маршрута пула A после rebinding на пул B не разрешает claim задачи из пула B', function (): void {
@@ -1520,10 +1538,15 @@ test('запоздалый ACK от предыдущего маршрута пу
     $commands->upsertRoute(new UpsertRouteCommand($routeB, TenantKey::system(), 'rebind-route-b', RouteKind::Proxy, $epB, true, new EgressIdentity('egress-rb'), null, false, $makeActor()));
     $commands->upsertProfile(new UpsertRouteProfileCommand(Uuid::random(), TenantKey::system(), 'pool-b', [$routeB], 'uniform_random', $makeActor()));
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-rebind-1', null);
     $bindingA = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeA->value);
-    $sync->recordAck($ws['workstation_id'], 'pxm-reb1', $bindingA['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => 'pxm-reb1',
+        'desired_generation' => $bindingA['desired_generation'],
+        'applied_generation' => $bindingA['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     // Перепривязываем профиль к route B (pool-b); desired_generation становится b2:...
     $bindingB = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeB->value);
@@ -1541,7 +1564,7 @@ test('запоздалый ACK от предыдущего маршрута пу
         'profile_name' => 'pxm-reb1',
         'route_profile_key' => 'pool-b',
     ])->assertStatus(409);
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('pending');
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->value('status'))->toBe('pending');
 
     // После реального применения поколения route B (b2:...) claim из пула B проходит (200).
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
@@ -1628,20 +1651,25 @@ test('verifyBlobReference отличает повреждённые S3-объе�
     $outcome = $handler->execute($input, $ctx2);
 
     expect($outcome)->toBeInstanceOf(StageDeferred::class);
-    $taskRow = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
+    $tasksTable = SchemaTables::table('tasks');
+    $taskRow = DB::table($tasksTable)->where('id', $taskId)->first();
+    $linkBlobId = DB::table('prc_browsehub_task_links')->where('task_id', $taskId)->value('uploaded_blob_id');
 
     if ($corruption === 'transient_missing') {
         expect($outcome->reason)->toBe(DeferralReason::StorageUnavailable)
             ->and($taskRow->status)->toBe('uploaded')
-            ->and($taskRow->uploaded_blob_id)->toBe($blobId);
+            ->and($taskRow->artifact_ref)->toBe($blobId)
+            ->and($linkBlobId)->toBe($blobId);
     } else {
         expect($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
             ->and($taskRow->status)->toBe('failed')
             ->and($taskRow->error_code)->toBe('stored_blob_integrity_mismatch')
-            ->and($taskRow->uploaded_blob_id)->toBeNull()
-            ->and(DB::table('prc_desktop_download_tasks')
-                ->where('work_id', $work->value->value)
-                ->where('status', 'pending')
+            ->and($taskRow->artifact_ref)->toBeNull()
+            ->and($linkBlobId)->toBeNull()
+            ->and(DB::table($tasksTable.' as t')
+                ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+                ->where('l.work_id', $work->value->value)
+                ->where('t.status', 'pending')
                 ->exists())->toBeTrue();
     }
 })->with([
@@ -1759,7 +1787,7 @@ test('upload принимает нейтральные X-Transfer-Mode (session_
         ->assertJsonPath('task_id', $taskId)
         ->assertJsonPath('sha256', $sha256);
 
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('transport_tier'))->toBe($transferMode)
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->value('transport_tier'))->toBe($transferMode)
         ->and($s3PutCalls)->toBe(1);
 })->with([
     'session_broker' => 'session_broker',

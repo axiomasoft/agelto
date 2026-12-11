@@ -90,6 +90,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -181,14 +182,17 @@ test('Varnish 0-byte 200 OK ретраится 1s 2s 4s через checkpoint и
     app(WorkFinalizer::class)->finish($ctx3->lease(), $outcome3);
     expect($ctx3->lease()->checkpoint?->stageProgress?->varnishEmptyRetries)->toBe(3);
 
-    // Retry 4 -> escalates to prc_desktop_download_tasks
+    // Retry 4 -> escalates to BrowseHub tasks
     $lease4 = FinalizeFixtures::rerun($work);
     $ctx4 = new ExecutionContext($lease4, app(WorkStoreRepository::class), app(ProcessClock::class),
         Duration::seconds(300), Duration::seconds(420), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
     $outcome4 = $f->handler()->execute($input, $ctx4);
     expect($outcome4)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome4->reason)->toBe(DeferralReason::WaitingRemoteJob);
-    $task = DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->sole();
+    $task = DB::table(SchemaTables::table('tasks').' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $work->value->value)
+        ->sole(['t.status', 'l.document_id']);
     expect($task->status)->toBe('pending')
         ->and($task->document_id)->toBe($f->document->id);
 });
@@ -229,7 +233,10 @@ test('Anubis PoW HTML или Set-Cookie techaro.lol-anubis-* немедленн�
 
     expect($outcome)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob);
-    $task = DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->sole();
+    $task = DB::table(SchemaTables::table('tasks').' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $work->value->value)
+        ->sole(['t.status']);
     expect($task->status)->toBe('pending');
 })->with(['html' => false, 'set-cookie' => true]);
 
@@ -607,7 +614,10 @@ test('обычные 403 и 429 (включая RateLimit TransportDeferred) и�
         Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
     $o3 = $handler->execute($input, $ctx3);
     expect($o3)->toBeInstanceOf(StageDeferred::class)->and($o3->reason)->toBe(DeferralReason::WaitingRemoteJob);
-    expect(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->value('status'))->toBe('pending');
+    expect(DB::table(SchemaTables::table('tasks').' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $work->value->value)
+        ->value('t.status'))->toBe('pending');
 })->with(['403' => 'http_403', '429' => 'http_429', 'rate_limit_deferred' => 'rate_limit_deferred']);
 
 test('крупный 403 (> 65 KiB) с Anubis HTML в префиксе немедленно эскалируется без refresh', function (): void {
@@ -1118,7 +1128,10 @@ test('TargetCooldown с binary 403 partialResponse (при finalResponse = null)
         Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
     $o3 = $handler->execute($input, $ctx3);
     expect($o3)->toBeInstanceOf(StageDeferred::class)->and($o3->reason)->toBe(DeferralReason::WaitingRemoteJob);
-    expect(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->value('status'))->toBe('pending');
+    expect(DB::table(SchemaTables::table('tasks').' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $work->value->value)
+        ->value('t.status'))->toBe('pending');
 });
 
 test('ExecutorPlatformOutbound с production 300s EIS профилем и маршрутом требующим health probe не откладывает до первой отправки', function (): void {

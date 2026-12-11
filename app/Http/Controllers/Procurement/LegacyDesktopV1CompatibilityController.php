@@ -355,8 +355,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function rpc(Request $request): JsonResponse
     {
-        $this->recordLegacyRequest('centrifugo.rpc');
-
         if (! $this->isTrustedProxy($request)) {
             return response()->json([], 403, self::NO_STORE);
         }
@@ -370,6 +368,8 @@ final readonly class LegacyDesktopV1CompatibilityController
 
             return $this->controlProxyController->rpc($request);
         }
+
+        $this->recordLegacyRequest('centrifugo.rpc');
 
         $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
         if (! $workstation instanceof Workstation || ! $workstation->enabled || $request->input('user') !== $workstation->id) {

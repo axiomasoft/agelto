@@ -5,8 +5,6 @@ declare(strict_types=1);
 use App\Actions\Procurement\Estimate\RecordLlmAccountTopUpAction;
 use App\Actions\Procurement\Estimate\RetryPipelineFailuresAction;
 use App\Actions\Procurement\Estimate\TogglePipelineAutomationAction;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
@@ -17,7 +15,6 @@ use App\Dto\Procurement\Process\Outcomes\StageFailedItem;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
@@ -29,16 +26,11 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
-use ControLlm\Errors\OperationDenied;
 use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Laravel\Jobs\SyncAgentHubCatalogJob;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
@@ -46,10 +38,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRevalidator;
 use App\Services\Procurement\Document\PreparePolicy;
@@ -63,6 +52,18 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\PipelineConcurrencySettings;
+use BrowseHub\Database\SchemaTables;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\Laravel\Jobs\SyncAgentHubCatalogJob;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -144,10 +145,10 @@ test('EstimatePipelineControlPage отображает живую телемет
     ]);
 
     $wsId = (string) Str::uuid7();
-    DB::table('prc_desktop_workstations')->insert([
+    DB::table(SchemaTables::table('workstations'))->insert([
         'id' => $wsId,
         'name' => 'win-worker-01',
-        'route_profile_key' => 'eis-desktop',
+        'route_pool_key' => 'eis-desktop',
         'token_hash' => hash('sha256', 'ws-token-1'),
         'enabled' => true,
         'last_seen_at' => now(),
@@ -601,38 +602,66 @@ test('EstimatePipelineControlPage рендерит wire:poll.15s, 8-значну
     $blob1 = DB::table('prc_document_blobs')->where('id', $ver->blob_id)->selectRaw("id, size_bytes, encode(content_hash, 'hex') AS content_hex")->sole();
     $blob2 = DB::table('prc_document_blobs')->where('id', $ver2->blob_id)->selectRaw("id, size_bytes, encode(content_hash, 'hex') AS content_hex")->sole();
 
-    DB::table('prc_desktop_download_tasks')->insert([
+    $taskConsumedId = (string) Str::uuid7();
+    $taskUploadedId = (string) Str::uuid7();
+    DB::table(SchemaTables::table('tasks'))->insert([
         [
-            'id' => (string) Str::uuid7(),
-            'work_id' => $dlWorkConsumed->value->value,
-            'document_id' => $doc->id,
-            'source_url' => 'https://example.test/1.pdf',
-            'route_profile_key' => 'eis-desktop',
+            'id' => $taskConsumedId,
+            'consumer_key' => 'agelto:document',
+            'consumer_ref' => $dlWorkConsumed->value->value,
+            'idempotency_key' => $dlWorkConsumed->value->value,
+            'operation_kind' => 'fetch_binary',
+            'target_url' => 'https://example.test/1.pdf',
+            'route_pool_key' => 'eis-desktop',
             'max_bytes' => 1048576,
             'status' => 'consumed',
             'attempts' => 1,
-            'uploaded_blob_id' => $blob1->id,
-            'uploaded_filename' => '1.pdf',
-            'uploaded_mime' => 'application/pdf',
-            'uploaded_size_bytes' => $blob1->size_bytes,
-            'uploaded_sha256' => DB::raw("decode('{$blob1->content_hex}', 'hex')"),
+            'artifact_ref' => $blob1->id,
+            'artifact_filename' => '1.pdf',
+            'artifact_mime' => 'application/pdf',
+            'artifact_size_bytes' => $blob1->size_bytes,
+            'artifact_sha256' => DB::raw("decode('{$blob1->content_hex}', 'hex')"),
             'created_at' => now(),
             'updated_at' => now(),
         ],
         [
-            'id' => (string) Str::uuid7(),
-            'work_id' => $dlWorkUploaded->value->value,
-            'document_id' => $doc->id,
-            'source_url' => 'https://example.test/2.pdf',
-            'route_profile_key' => 'eis-desktop',
+            'id' => $taskUploadedId,
+            'consumer_key' => 'agelto:document',
+            'consumer_ref' => $dlWorkUploaded->value->value,
+            'idempotency_key' => $dlWorkUploaded->value->value,
+            'operation_kind' => 'fetch_binary',
+            'target_url' => 'https://example.test/2.pdf',
+            'route_pool_key' => 'eis-desktop',
             'max_bytes' => 1048576,
             'status' => 'uploaded',
             'attempts' => 1,
+            'artifact_ref' => $blob2->id,
+            'artifact_filename' => '2.pdf',
+            'artifact_mime' => 'application/pdf',
+            'artifact_size_bytes' => $blob2->size_bytes,
+            'artifact_sha256' => DB::raw("decode('{$blob2->content_hex}', 'hex')"),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ],
+    ]);
+    DB::table('prc_browsehub_task_links')->insert([
+        [
+            'task_id' => $taskConsumedId,
+            'work_id' => $dlWorkConsumed->value->value,
+            'document_id' => $doc->id,
+            'task_kind' => 'document',
+            'uploaded_blob_id' => $blob1->id,
+            'is_active' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ],
+        [
+            'task_id' => $taskUploadedId,
+            'work_id' => $dlWorkUploaded->value->value,
+            'document_id' => $doc->id,
+            'task_kind' => 'document',
             'uploaded_blob_id' => $blob2->id,
-            'uploaded_filename' => '2.pdf',
-            'uploaded_mime' => 'application/pdf',
-            'uploaded_size_bytes' => $blob2->size_bytes,
-            'uploaded_sha256' => DB::raw("decode('{$blob2->content_hex}', 'hex')"),
+            'is_active' => true,
             'created_at' => now(),
             'updated_at' => now(),
         ],

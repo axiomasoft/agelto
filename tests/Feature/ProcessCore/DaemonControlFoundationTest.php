@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
-use ControLlm\Domain\Enums\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
@@ -17,6 +16,8 @@ use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
+use BrowseHub\Database\SchemaTables;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -216,16 +217,29 @@ test('O1: process:diagnostics --json идемпотентен в режиме ч
         'state' => 'cancelled',
         'reason_code' => 'operator_cancel',
     ]);
-    DB::table('prc_desktop_download_tasks')->insert([
-        'id' => (string) Str::uuid(),
-        'work_id' => $termWork->value->value,
-        'task_kind' => 'detail_part',
-        'platform_code' => 'eis',
-        'source_url' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=1',
-        'route_profile_key' => 'eis.audit',
+    $termTaskId = (string) Str::uuid();
+    DB::table(SchemaTables::table('tasks'))->insert([
+        'id' => $termTaskId,
+        'consumer_key' => 'agelto:detail_part',
+        'consumer_ref' => $termWork->value->value,
+        'idempotency_key' => $termWork->value->value,
+        'operation_kind' => 'fetch_text',
+        'namespace' => 'eis',
+        'target_url' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=1',
+        'route_pool_key' => 'eis.audit',
+        'allow_html' => true,
         'max_bytes' => 1048576,
         'status' => 'pending',
         'attempts' => 0,
+        'created_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
+        'updated_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
+    ]);
+    DB::table('prc_browsehub_task_links')->insert([
+        'task_id' => $termTaskId,
+        'work_id' => $termWork->value->value,
+        'document_id' => null,
+        'task_kind' => 'detail_part',
+        'is_active' => true,
         'created_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
         'updated_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
     ]);
@@ -392,12 +406,12 @@ test('Desktop API отклоняет JSON с глубиной > 16 уровне�
         $nested = ['n' => $nested];
     }
 
-    $response = $this->postJson('/api/desktop/v1/captures', ['payload' => $nested]);
+    $response = $this->postJson('/api/desktop/v1/ack', ['payload' => $nested]);
     $response->assertStatus(422)
         ->assertJson(['error' => 'Invalid or excessively nested JSON payload.']);
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 
     // Valid shallow JSON passes depth guard and hits auth (401 without token).
-    $this->postJson('/api/desktop/v1/captures', ['payload' => ['ok' => true]])
+    $this->postJson('/api/desktop/v1/ack', ['profile_name' => 'p-1', 'status' => 'applied'])
         ->assertStatus(401);
 });

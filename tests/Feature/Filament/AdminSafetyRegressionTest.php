@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Contracts\Procurement\Platform\ResolvesExternalCardUrl;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
@@ -17,7 +14,6 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\FixtureClass;
@@ -32,8 +28,6 @@ use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Pages\CreateFixture;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Pages\ViewFixture;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\Pages\ViewPromptSuggestion;
-use ControLlm\Filament\Resources\Providers\Pages\CreateProvider;
-use ControLlm\Filament\Resources\Providers\Pages\EditProvider;
 use App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
 use App\Filament\Resources\Procurement\Platform\Registries\Pages\EditRegistry;
@@ -51,12 +45,6 @@ use App\Guards\Admin\Permissions\ProviderPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
-use ControLlm\Infrastructure\Eloquent\LlmCall;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\Procurement\Estimate\Estimate;
@@ -67,14 +55,10 @@ use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\Procurement\Process\WorkItem;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
 use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Procurement\Estimate\EstimatePipelineTelemetryService;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
@@ -95,6 +79,23 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningHandler;
+use BrowseHub\Database\SchemaTables;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Filament\Resources\Providers\Pages\CreateProvider;
+use ControLlm\Filament\Resources\Providers\Pages\EditProvider;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
+use ControLlm\Infrastructure\Eloquent\LlmCall;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Database\Seeders\Platforms\Eis\EisPlatformSeeder;
 use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Forms\Components\Select;
@@ -1218,7 +1219,7 @@ test('telemetry separates currencies in reuse savings, paginates accounts/workst
     }
 
     for ($w = 1; $w <= 18; $w++) {
-        DB::table('prc_desktop_workstations')->insert([
+        DB::table(SchemaTables::table('workstations'))->insert([
             'id' => (string) Str::uuid7(),
             'name' => sprintf('ws-%02d', $w),
             'token_hash' => hash('sha256', 'ws-r2-'.$w),

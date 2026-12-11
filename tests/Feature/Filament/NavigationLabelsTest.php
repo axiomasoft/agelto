@@ -5,24 +5,16 @@ declare(strict_types=1);
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\PipelineSettingsPage;
-use ControLlm\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Organization\Organizations\OrganizationResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
-use ControLlm\Filament\Resources\ExecutionTargets\ExecutionTargetResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
-use ControLlm\Filament\Resources\LlmAccounts\LlmAccountResource;
-use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
-use ControLlm\Filament\Resources\LlmRoutingPolicies\LlmRoutingPolicyResource;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
-use ControLlm\Filament\Resources\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
-use ControLlm\Filament\Resources\Providers\ProviderResource;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\PlatformCheckResource;
-use App\Filament\Resources\Procurement\Network\DesktopWorkstations\DesktopWorkstationResource;
 use App\Filament\Resources\Procurement\OperationLogs\OperationLogResource;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Filament\Resources\Procurement\Platform\Platforms\PlatformResource;
@@ -33,6 +25,14 @@ use App\Filament\Resources\Procurement\Process\Incidents\IncidentResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Process\Work\WorkItemResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
+use BrowseHub\Filament\Resources\Workstations\WorkstationResource;
+use ControLlm\Filament\Pages\PromptCompositionPage;
+use ControLlm\Filament\Resources\ExecutionTargets\ExecutionTargetResource;
+use ControLlm\Filament\Resources\LlmAccounts\LlmAccountResource;
+use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\LlmRoutingPolicyResource;
+use ControLlm\Filament\Resources\Prompts\PromptResource;
+use ControLlm\Filament\Resources\Providers\ProviderResource;
 use Filament\Facades\Filament;
 use Filament\Navigation\NavigationGroup;
 use Proxyma\Filament\Resources\Pages\Endpoints;
@@ -42,7 +42,9 @@ use Proxyma\Filament\Resources\Pages\Routes;
 test('назначает всем обнаруженным ресурсам осмысленные русские navigation labels', function () {
     $panel = Filament::getPanel('admin');
     $resources = collect($panel->getResources())
-        ->filter(static fn (string $resource): bool => str_starts_with($resource, 'App\\Filament\\Resources\\'))
+        ->filter(static fn (string $resource): bool => str_starts_with($resource, 'App\\Filament\\Resources\\')
+            || str_starts_with($resource, 'ControLlm\\Filament\\Resources\\')
+            || str_starts_with($resource, 'BrowseHub\\Filament\\Resources\\'))
         ->values();
 
     $expected = [
@@ -72,7 +74,7 @@ test('назначает всем обнаруженным ресурсам ос
         IncidentResource::class => ['Сбор и обработка', 'Сбои', 40],
         ProcessRunResource::class => ['Сбор и обработка', 'Запуски', 20],
         WorkItemResource::class => ['Сбор и обработка', 'Очередь задач', 30],
-        DesktopWorkstationResource::class => ['Прокси', 'Браузерные узлы', 50],
+        WorkstationResource::class => ['Прокси', 'Браузерные узлы', 50],
     ];
 
     expect($resources->all())->toHaveCount(count($expected));

@@ -27,15 +27,14 @@ use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
-use App\Models\Procurement\Document\DesktopDownloadTask;
 use App\Models\Procurement\Platform\Registry;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\EisDetailSource;
 use App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionRuntime;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -43,7 +42,8 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -73,10 +73,11 @@ use Tests\Support\ProcessCore\ProxymaFixtures;
 beforeEach(function (): void {
     PermitFixtures::clean();
     ProxymaFixtures::clean();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
     Storage::fake('local');
@@ -93,10 +94,11 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     $this->wire->stop();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ProxymaFixtures::clean();
     PermitFixtures::clean();
 });
@@ -160,10 +162,15 @@ function provisionDesktopListingWorkstation(WireFixture $wire, string $wsPool = 
         }
     }
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-eis-listing', $wsPool);
     $binding = $sync->bindProfile($ws['workstation_id'], 'eis-1', $routeId->value, 'eis');
-    $sync->recordAck($ws['workstation_id'], 'eis-1', $binding['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => 'eis-1',
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     return [
         'workstation_id' => $ws['workstation_id'],
@@ -252,14 +259,18 @@ test('полный браузерный путь листинга ЕИС: enqueu
     expect($outcome1)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome1->reason)->toBe(DeferralReason::WaitingRemoteJob);
 
-    $tasks = DB::table('prc_desktop_download_tasks')->where('work_id', $run['work']->value->value)->get();
+    $tasksTable = SchemaTables::table('tasks');
+    $tasks = DB::table($tasksTable.' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $run['work']->value->value)
+        ->get(['t.id', 'l.task_kind', 'l.document_id', 't.namespace', 't.route_pool_key', 't.status', 't.target_url']);
     expect($tasks)->toHaveCount(1)
-        ->and($tasks[0]->task_kind)->toBe(DesktopDownloadTask::KIND_LISTING_CSV)
+        ->and($tasks[0]->task_kind)->toBe(AgeltoBrowseHubTasks::KIND_LISTING_CSV)
         ->and($tasks[0]->document_id)->toBeNull()
-        ->and($tasks[0]->platform_code)->toBe('eis')
-        ->and($tasks[0]->route_profile_key)->toBe('eis-listing')
+        ->and($tasks[0]->namespace)->toBe('eis')
+        ->and($tasks[0]->route_pool_key)->toBe('eis-listing')
         ->and($tasks[0]->status)->toBe('pending')
-        ->and($tasks[0]->source_url)->toContain('zakupki.gov.ru/epz/order/orderCsvSettings/download.html');
+        ->and($tasks[0]->target_url)->toContain('zakupki.gov.ru/epz/order/orderCsvSettings/download.html');
     $taskId = (string) $tasks[0]->id;
 
     app(WorkFinalizer::class)->finish($lease1, $outcome1);
@@ -270,7 +281,7 @@ test('полный браузерный путь листинга ЕИС: enqueu
     $outcome1b = $handler->execute($run['input'], app(ExecutionContextFactory::class)->open($lease1b));
     expect($outcome1b)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome1b->reason)->toBe(DeferralReason::WaitingRemoteJob)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $run['work']->value->value)->count())->toBe(1);
+        ->and(DB::table('prc_browsehub_task_links')->where('work_id', $run['work']->value->value)->count())->toBe(1);
     app(WorkFinalizer::class)->finish($lease1b, $outcome1b);
 
     // 3. desktop-worker со станцией eis.audit забирает задачу eis-listing (маршрут входит в оба пула).
@@ -281,11 +292,11 @@ test('полный браузерный путь листинга ЕИС: enqueu
     ]);
     $claimResp->assertOk()
         ->assertJsonPath('task.id', $taskId)
-        ->assertJsonPath('task.task_kind', DesktopDownloadTask::KIND_LISTING_CSV)
+        ->assertJsonPath('task.task_kind', AgeltoBrowseHubTasks::KIND_LISTING_CSV)
         ->assertJsonPath('task.document_id', null)
         ->assertJsonPath('task.lease_attempt', 1);
 
-    // 4. Невалидный HTML/Anubis отклоняется контроллером с 422 anubis_or_html_payload.
+    // 4. Невалидный HTML/Anubis отклоняется контроллером с 422 challenge_or_html_payload.
     $anubisHtml = '<!DOCTYPE html><html><body><div id="anubis_challenge">Proof of work</div></body></html>';
     $this->call(
         method: 'POST',
@@ -300,7 +311,7 @@ test('полный браузерный путь листинга ЕИС: enqueu
             'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
         ],
         content: $anubisHtml,
-    )->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
+    )->assertStatus(422)->assertJsonPath('code', 'challenge_or_html_payload');
 
     // 5. Загрузка реального Windows-1251 CSV листинга: 200 OK + автоматический wake deferred work -> ready.
     $csvBytes = makeWindows1251EisCsv('15.01.2025', 1000000000000000042);
@@ -324,7 +335,7 @@ test('полный браузерный путь листинга ЕИС: enqueu
 
     // Work должен проснуться (deferred -> ready).
     expect(DB::table('prc_process_work')->where('id', $run['work']->value->value)->value('state'))->toBe('ready')
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('uploaded');
+        ->and(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('uploaded');
 
     // 6. Повторный запуск AcquisitionHandler читает загруженный CSV, валидирует provenance и закрывает pass 1.
     $lease2 = FinalizeFixtures::running($run['work']);
@@ -337,7 +348,7 @@ test('полный браузерный путь листинга ЕИС: enqueu
     // Закупка записана, detail intent создан, задача desktop помечена consumed, адаптер стал healthy.
     expect(DB::table('prc_procurements')->where('source_identity_value', '1000000000000000042')->exists())->toBeTrue()
         ->and(DB::table('prc_operation_intents')->where('stage', 'detail')->count())->toBe(1)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('consumed')
+        ->and(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('consumed')
         ->and(DB::table('prc_adapter_health')->where('capability', 'listing')->value('state'))->toBe('healthy');
 
     // Pass 2 создан как преемник; прогоняем pass 2 тем же CSV -> блок закрывается с outcome = 'complete'.
@@ -388,7 +399,7 @@ test('полный браузерный путь листинга ЕИС: enqueu
 
     $proof = json_decode((string) DB::table('prc_crawl_blocks')->where('id', (string) $pass2Row->crawl_block_id)->value('terminal_proof'), true, flags: JSON_THROW_ON_ERROR);
     expect($proof['outcome'])->toBe('complete')
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId2)->value('status'))->toBe('consumed');
+        ->and(DB::table($tasksTable)->where('id', $taskId2)->value('status'))->toBe('consumed');
 });
 
 test('нет подходящего профиля браузера -> StageDeferred(NoRoute) без создания задачи-сироты', function (): void {
@@ -401,7 +412,7 @@ test('нет подходящего профиля браузера -> StageDefe
 
     expect($outcome)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome->reason)->toBe(DeferralReason::NoRoute)
-        ->and(DB::table('prc_desktop_download_tasks')->count())->toBe(0);
+        ->and(DB::table(SchemaTables::table('tasks'))->count())->toBe(0);
 });
 
 test('исчерпание ошибок браузера (anubis_blocked / browser_timeout) приводит к StageBlocked без бесконечного цикла', function (): void {
@@ -452,30 +463,36 @@ test('исчерпание ошибок браузера (anubis_blocked / brows
     $outcome3 = $handler->execute($run['input'], app(ExecutionContextFactory::class)->open($lease3));
     expect($outcome3)->toBeInstanceOf(StageBlocked::class)
         ->and($outcome3->reason)->toBe(BlockedReason::PolicyReview)
-        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $run['work']->value->value)->count())->toBe(2);
+        ->and(DB::table('prc_browsehub_task_links')->where('work_id', $run['work']->value->value)->count())->toBe(2);
 });
 
 test('direct-профиль браузера (без прокси) забирает только задачи с allow_direct=true и изолирован от proxy-only задач', function (): void {
     ProxymaCallerFixtures::install($this->wire);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-direct-1', 'direct');
     $binding = $sync->bindProfile(
         workstationId: $ws['workstation_id'],
         profileName: 'direct-1',
-        routeId: null,
-        platformCode: 'eis',
+        routeRef: null,
+        namespace: 'eis',
         metadata: ['allow_direct' => true],
     );
     expect($binding['desired_generation'])->toBe('b1:direct');
     $cfg = $sync->desiredConfigForWorkstation($ws['workstation_id']);
     expect($cfg['profiles'][0]['mode'])->toBe('direct');
-    $sync->recordAck($ws['workstation_id'], 'direct-1', $binding['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => 'direct-1',
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     $runProxyOnly = setupDesktopListingRun(ProxymaCallerFixtures::DEFAULT_PROFILE_ID, '2025-01-15');
     // Ставим proxy-only задачу в pool `direct`, но с allow_direct=false: direct-профиль НЕ должен её взять?
     // Нет — `route_profile_key = 'direct'` разрешён, а вот задача в `'eis-listing'` с `allow_direct=false` изолирована!
-    $repo = app(DesktopDownloadTaskRepository::class);
-    $proxyOnlyTask = $repo->enqueueListingCsvForWork(
+    $repo = app(AgeltoBrowseHubTasks::class);
+    $tasksTable = SchemaTables::table('tasks');
+    $proxyOnlyTask = $repo->enqueueTextTaskForWork(
         workId: $runProxyOnly['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?from=1&to=500',
@@ -490,14 +507,14 @@ test('direct-профиль браузера (без прокси) забира�
         'profile_name' => 'direct-1',
         'route_profile_key' => 'direct',
     ])->assertNoContent();
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $proxyOnlyTask->id)->value('status'))->toBe('pending');
+    expect(DB::table($tasksTable)->where('id', $proxyOnlyTask->id)->value('status'))->toBe('pending');
 
     // А задача с allow_direct=true и route_profile_key='direct' успешно забирается direct-профилем.
     config()->set('platforms.eis.listing_desktop.route_profile', 'direct');
     config()->set('platforms.eis.listing_desktop.allow_direct', true);
     $existingRegistry = Registry::query()->where('code', 'fz44')->firstOrFail();
     $runDirect = ListingFixtures::run(from: '2025-01-16', registry: $existingRegistry, kind: AcquisitionKind::Archive);
-    $directTask = $repo->enqueueListingCsvForWork(
+    $directTask = $repo->enqueueTextTaskForWork(
         workId: $runDirect['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?from=1&to=500&day=16',
@@ -529,9 +546,10 @@ test('EisPolicy валидирует конфиг listing_transport, detail_tran
 test('desktop upload для task_kind=detail_part принимает валидный HTML карточки и отклоняет Anubis challenge', function (): void {
     $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
     $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-17');
-    $repo = app(DesktopDownloadTaskRepository::class);
+    $repo = app(AgeltoBrowseHubTasks::class);
+    $tasksTable = SchemaTables::table('tasks');
 
-    $task = $repo->enqueueListingCsvForWork(
+    $task = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000001',
@@ -539,8 +557,8 @@ test('desktop upload для task_kind=detail_part принимает валид�
         expectedFilename: 'eis-0338200009125000001-common-info.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        contextPayload: ['task_kind' => DesktopDownloadTask::KIND_DETAIL_PART],
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        contextPayload: ['task_kind' => AgeltoBrowseHubTasks::KIND_DETAIL_PART],
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
 
     $claimed = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
@@ -565,7 +583,7 @@ test('desktop upload для task_kind=detail_part принимает валид�
             'HTTP_X_HTTP_CONTENT_TYPE' => 'text/html; charset=utf-8',
         ],
         content: $anubisHtml,
-    )->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
+    )->assertStatus(422)->assertJsonPath('code', 'challenge_blocked');
 
     $validCardHtml = '<!doctype html><html><body><a class="cardMainInfo__purchaseLink">№ 0338200009125000001</a></body></html>';
     $this->call(
@@ -584,13 +602,13 @@ test('desktop upload для task_kind=detail_part принимает валид�
         content: $validCardHtml,
     )->assertOk();
 
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $task->id)->value('status'))->toBe('uploaded');
+    expect(DB::table($tasksTable)->where('id', $task->id)->value('status'))->toBe('uploaded');
 
     // После потребления слот work_id освобождается для следующей вкладки карточки.
     $repo->markTaskConsumed($task->id);
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $task->id)->value('status'))->toBe('consumed');
+    expect(DB::table($tasksTable)->where('id', $task->id)->value('status'))->toBe('consumed');
 
-    $nextTabTask = $repo->enqueueListingCsvForWork(
+    $nextTabTask = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=0338200009125000001',
@@ -598,8 +616,8 @@ test('desktop upload для task_kind=detail_part принимает валид�
         expectedFilename: 'eis-0338200009125000001-documents.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        contextPayload: ['task_kind' => DesktopDownloadTask::KIND_DETAIL_PART],
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        contextPayload: ['task_kind' => AgeltoBrowseHubTasks::KIND_DETAIL_PART],
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
     expect($nextTabTask->id)->not->toBe($task->id);
 });
@@ -607,9 +625,10 @@ test('desktop upload для task_kind=detail_part принимает валид�
 test('claimNext уважает паузы acquisition/acquisition:stage:* для listing_csv и detail_part', function (): void {
     $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
     $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-18');
-    $repo = app(DesktopDownloadTaskRepository::class);
+    $repo = app(AgeltoBrowseHubTasks::class);
+    $tasksTable = SchemaTables::table('tasks');
 
-    $listingTask = $repo->enqueueListingCsvForWork(
+    $listingTask = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?from=1&to=500&day=18',
@@ -617,11 +636,11 @@ test('claimNext уважает паузы acquisition/acquisition:stage:* для
         expectedFilename: 'listing.csv',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        taskKind: DesktopDownloadTask::KIND_LISTING_CSV,
+        taskKind: AgeltoBrowseHubTasks::KIND_LISTING_CSV,
     );
 
     $detailWork = DB::transaction(fn () => ExecutionFixtures::detailWork());
-    $detailTask = $repo->enqueueListingCsvForWork(
+    $detailTask = $repo->enqueueTextTaskForWork(
         workId: $detailWork->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000009',
@@ -629,7 +648,7 @@ test('claimNext уважает паузы acquisition/acquisition:stage:* для
         expectedFilename: 'detail.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
 
     ExecutionFixtures::setMode('acquisition:stage:listing', ControlMode::Paused);
@@ -640,7 +659,7 @@ test('claimNext уважает паузы acquisition/acquisition:stage:* для
     expect($claimedDetail->json('task.id'))->toBe($detailTask->id);
 
     // Вернём detail_part в pending и поставим на паузу acquisition:stage:detail — заберёт listing_csv после снятия listing паузы.
-    DB::table('prc_desktop_download_tasks')->where('id', $detailTask->id)->update([
+    DB::table($tasksTable)->where('id', $detailTask->id)->update([
         'status' => 'pending',
         'assigned_workstation_id' => null,
         'assigned_profile_name' => null,
@@ -660,7 +679,7 @@ test('claimNext уважает паузы acquisition/acquisition:stage:* для
     expect($claimedListing->json('task.id'))->toBe($listingTask->id);
 
     // При паузе корня acquisition обе задачи заблокированы от выдачи.
-    DB::table('prc_desktop_download_tasks')->whereIn('id', [$listingTask->id, $detailTask->id])->update([
+    DB::table($tasksTable)->whereIn('id', [$listingTask->id, $detailTask->id])->update([
         'status' => 'pending',
         'assigned_workstation_id' => null,
         'assigned_profile_name' => null,
@@ -677,14 +696,15 @@ test('claimNext уважает паузы acquisition/acquisition:stage:* для
 test('detail_part не помечается consumed до успешного разбора и изоляция reject учитывает taskKind/sourceUrlFilter', function (): void {
     $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
     $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-19');
-    $repo = app(DesktopDownloadTaskRepository::class);
+    $repo = app(AgeltoBrowseHubTasks::class);
+    $tasksTable = SchemaTables::table('tasks');
     $transport = app(DesktopBrowserListingTransport::class);
 
     $urlCommon = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=00042';
     $urlDocs = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=00042';
 
     // Записываем failed задачу другого URL — она не должна засчитываться при rejectUploadedAndDecide для $urlCommon.
-    $otherTask = $repo->enqueueListingCsvForWork(
+    $otherTask = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: $urlDocs,
@@ -692,12 +712,13 @@ test('detail_part не помечается consumed до успешного р�
         expectedFilename: 'docs.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
-    DB::table('prc_desktop_download_tasks')->where('id', $otherTask->id)->update(['status' => 'failed', 'error_code' => 'browser_timeout']);
+    DB::table($tasksTable)->where('id', $otherTask->id)->update(['status' => 'failed', 'error_code' => 'browser_timeout']);
+    DB::table('prc_browsehub_task_links')->where('task_id', $otherTask->id)->update(['is_active' => false]);
 
     // Кейс 1: сломанная целостность uploaded_blob вызывает rejectUploadedAndDecide с taskKind/sourceUrlFilter (failedCount=1 < maxAttempts=2 -> Deferred, а не Blocked).
-    $badBlobTask = $repo->enqueueListingCsvForWork(
+    $badBlobTask = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: $urlCommon,
@@ -705,15 +726,18 @@ test('detail_part не помечается consumed до успешного р�
         expectedFilename: 'common.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
     $ref = AiFixtures::output('<html><body>stub</body></html>');
     $blobId = DB::table('prc_document_blobs')->where('object_key', $ref->key)->value('id');
-    DB::table('prc_desktop_download_tasks')->where('id', $badBlobTask->id)->update([
+    DB::table($tasksTable)->where('id', $badBlobTask->id)->update([
         'status' => 'uploaded',
+        'artifact_ref' => $blobId,
+        'artifact_size_bytes' => 999999, // mismatch!
+        'artifact_sha256' => DB::raw("decode('".str_repeat('0', 64)."', 'hex')"),
+    ]);
+    DB::table('prc_browsehub_task_links')->where('task_id', $badBlobTask->id)->update([
         'uploaded_blob_id' => $blobId,
-        'uploaded_size_bytes' => 999999, // mismatch!
-        'uploaded_sha256' => DB::raw("decode('".str_repeat('0', 64)."', 'hex')"),
     ]);
 
     config()->set('platforms.eis.detail_transport', 'desktop_browser');
@@ -755,7 +779,7 @@ test('detail_part не помечается consumed до успешного р�
     // Кейс 2: валидный HTML не помечается consumed внутри fetch(), а становится consumed после успешного EisDetailSource::fetchPart().
     $commonHtml = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/contract-common.html'));
     assert(is_string($commonHtml));
-    $goodTask = $repo->enqueueListingCsvForWork(
+    $goodTask = $repo->enqueueTextTaskForWork(
         workId: $run['work']->value,
         platformCode: 'eis',
         sourceUrl: $urlCommon,
@@ -763,16 +787,19 @@ test('detail_part не помечается consumed до успешного р�
         expectedFilename: 'common.html',
         routeProfileKey: 'eis.audit',
         maxBytes: 8388608,
-        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+        taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
     );
     $goodRef = AiFixtures::output($commonHtml);
     $goodBlobId = DB::table('prc_document_blobs')->where('object_key', $goodRef->key)->value('id');
-    DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->update([
+    DB::table($tasksTable)->where('id', $goodTask->id)->update([
         'status' => 'uploaded',
+        'artifact_ref' => $goodBlobId,
+        'artifact_mime' => 'text/html; charset=utf-8',
+        'artifact_size_bytes' => strlen($commonHtml),
+        'artifact_sha256' => DB::raw("decode('".$goodRef->sha256->hex."', 'hex')"),
+    ]);
+    DB::table('prc_browsehub_task_links')->where('task_id', $goodTask->id)->update([
         'uploaded_blob_id' => $goodBlobId,
-        'uploaded_mime' => 'text/html; charset=utf-8',
-        'uploaded_size_bytes' => strlen($commonHtml),
-        'uploaded_sha256' => DB::raw("decode('".$goodRef->sha256->hex."', 'hex')"),
     ]);
 
     // Прямой вызов transport->fetch() оставляет задачу в статусе uploaded до разбора.
@@ -786,16 +813,16 @@ test('detail_part не помечается consumed до успешного р�
         allowHtml: true,
     );
     expect($transportOutcome)->toBeInstanceOf(TransportSucceeded::class)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
+        ->and(DB::table($tasksTable)->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
 
     // Вызов EisDetailSource::fetchPart() возвращает DetailFetched с desktopTaskId, сохраняя задачу uploaded
     // до транзакционного подтверждения checkpoint/финализации владельца (T1).
     $parsedOutcome = $source->fetchPart($request, 'common-info', $ctx);
     expect($parsedOutcome)->toBeInstanceOf(DetailFetched::class)
         ->and($parsedOutcome->desktopTaskId?->value)->toBe($goodTask->id)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
+        ->and(DB::table($tasksTable)->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
 
     // Потребление через transport->consume переводит задачу в consumed.
     $transport->consume($parsedOutcome->desktopTaskId);
-    expect(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('consumed');
+    expect(DB::table($tasksTable)->where('id', $goodTask->id)->value('status'))->toBe('consumed');
 });

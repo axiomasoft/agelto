@@ -55,7 +55,6 @@ use App\Repositories\Procurement\Crawler\ListingFinalizer;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -64,13 +63,17 @@ use App\Services\Platforms\Eis\EisDetailSource;
 use App\Services\Platforms\Eis\EisListingSource;
 use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Detail\CommonInfoProcessor;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\OperationKind;
+use BrowseHub\Infrastructure\Repositories\TaskRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -99,10 +102,11 @@ use Tests\Support\ProcessCore\ProxymaFixtures;
 beforeEach(function (): void {
     PermitFixtures::clean();
     ProxymaFixtures::clean();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
     Storage::fake('local');
@@ -114,10 +118,11 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     $this->wire->stop();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ProxymaFixtures::clean();
     PermitFixtures::clean();
 });
@@ -172,10 +177,15 @@ function provisionDesktopWorkstationForRecovery(WireFixture $wire): array
         'uniform_random',
         $makeActor(),
     ));
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-rec-1', 'eis.audit');
     $binding = $sync->bindProfile($ws['workstation_id'], 'eis-1', $routeId->value, 'eis');
-    $sync->recordAck($ws['workstation_id'], 'eis-1', $binding['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => 'eis-1',
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     return [
         'workstation_id' => $ws['workstation_id'],
@@ -405,7 +415,9 @@ XML;
 test('S3 + T1 + T2 + T3: desktop RSS MIME, исчерпание expired lease, отказ upload для терминальной работы и защита GC', function (): void {
     $ws = provisionDesktopWorkstationForRecovery($this->wire);
     $run = ListingFixtures::run(from: '2025-01-15', kind: AcquisitionKind::Fresh);
-    $repo = app(DesktopDownloadTaskRepository::class);
+    $tasks = app(AgeltoBrowseHubTasks::class);
+    $taskRepo = app(TaskRepository::class);
+    $tasksTable = SchemaTables::table('tasks');
     $transport = app(DesktopBrowserListingTransport::class);
 
     // 1. S3: desktop_browser + rss сохраняет XML/RSS MIME и проходит EisListingSource::fetch().
@@ -436,17 +448,23 @@ XML;
     $first = $listingSource->fetch(new ListingRequest('fz44', $filter, $cursor->envelope(), [], AcquisitionKind::Fresh), $ctx);
     expect($first)->toBeInstanceOf(FetchDeferred::class);
 
-    $rssTask = DB::table('prc_desktop_download_tasks')->where('work_id', $run['work']->value->value)->sole();
+    $rssTask = DB::table($tasksTable.' as t')
+        ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+        ->where('l.work_id', $run['work']->value->value)
+        ->sole(['t.id', 't.expected_filename']);
     expect($rssTask->expected_filename)->toEndWith('.xml');
 
     $ref = AiFixtures::output($rssXml);
     $blobId = DB::table('prc_document_blobs')->where('object_key', $ref->key)->value('id');
-    DB::table('prc_desktop_download_tasks')->where('id', $rssTask->id)->update([
+    DB::table($tasksTable)->where('id', $rssTask->id)->update([
         'status' => 'uploaded',
+        'artifact_ref' => $blobId,
+        'artifact_mime' => 'application/rss+xml',
+        'artifact_size_bytes' => strlen($rssXml),
+        'artifact_sha256' => DB::raw("decode('".$ref->sha256->hex."', 'hex')"),
+    ]);
+    DB::table('prc_browsehub_task_links')->where('task_id', $rssTask->id)->update([
         'uploaded_blob_id' => $blobId,
-        'uploaded_mime' => 'application/rss+xml',
-        'uploaded_size_bytes' => strlen($rssXml),
-        'uploaded_sha256' => DB::raw("decode('".$ref->sha256->hex."', 'hex')"),
     ]);
 
     $second = $listingSource->fetch(new ListingRequest('fz44', $filter, $cursor->envelope(), [], AcquisitionKind::Fresh), $ctx);
@@ -455,7 +473,7 @@ XML;
         ->and($second->page->summaries->items)->toHaveCount(1);
 
     // T3 GC safety: помечаем задачу consumed при нетерминальном work -> blob защищён от GC.
-    $repo->markTaskConsumed($rssTask->id);
+    $tasks->markTaskConsumed($rssTask->id);
     $blobRow = LedgerRow::one("SELECT *, encode(content_hash, 'hex') AS hash FROM prc_document_blobs WHERE id = ?", [$blobId]);
     DB::table('prc_document_blobs')->where('id', $blobId)->update(['verified_at' => DB::raw("clock_timestamp() - interval '2 hours'")]);
     $blobRef = ArtifactRepository::reference($blobRow);
@@ -476,7 +494,7 @@ XML;
         'reason_code' => DeferralReason::WaitingRemoteJob->value,
         'due_at' => DB::raw("clock_timestamp() + interval '5 minutes'"),
     ]);
-    $expTask = $repo->enqueueListingCsvForWork(
+    $expTask = $tasks->enqueueTextTaskForWork(
         workId: $run2['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?test=expire',
@@ -486,18 +504,18 @@ XML;
         maxBytes: 1024 * 1024,
         contextPayload: ['max_attempts' => 2],
     );
-    $c1 = $repo->claimNext($ws['workstation_id'], $ws['profile_name'], 'eis.audit', 60);
-    expect($c1['id'] ?? null)->toBe($expTask->id)->and($c1['attempts'] ?? null)->toBe(1);
-    DB::table('prc_desktop_download_tasks')->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
+    $c1 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
+    expect($c1?->id)->toBe($expTask->id)->and($c1?->attempts)->toBe(1);
+    DB::table($tasksTable)->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
 
-    $c2 = $repo->claimNext($ws['workstation_id'], $ws['profile_name'], 'eis.audit', 60);
-    expect($c2['id'] ?? null)->toBe($expTask->id)->and($c2['attempts'] ?? null)->toBe(2);
-    DB::table('prc_desktop_download_tasks')->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
+    $c2 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
+    expect($c2?->id)->toBe($expTask->id)->and($c2?->attempts)->toBe(2);
+    DB::table($tasksTable)->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
 
     // Третий claim не выдаёт задачу, а финализирует её как lease_attempts_exhausted и будит work!
-    $c3 = $repo->claimNext($ws['workstation_id'], $ws['profile_name'], 'eis.audit', 60);
+    $c3 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
     expect($c3)->toBeNull();
-    $expRow = DB::table('prc_desktop_download_tasks')->where('id', $expTask->id)->sole();
+    $expRow = DB::table($tasksTable)->where('id', $expTask->id)->sole();
     expect($expRow->status)->toBe('failed')
         ->and($expRow->error_code)->toBe('lease_attempts_exhausted')
         ->and(DB::table('prc_process_work')->where('id', $run2['work']->value->value)->value('state'))->toBe('ready');
@@ -508,7 +526,7 @@ XML;
 
     // 3. T3: терминальный work (cancelled) не допускает claim, отклоняет upload и зачищается reconcileTerminalDesktopTasks().
     $run3 = ListingFixtures::run(from: '2025-01-17', registry: Registry::query()->where('code', 'fz44')->firstOrFail());
-    $termTask = $repo->enqueueListingCsvForWork(
+    $termTask = $tasks->enqueueTextTaskForWork(
         workId: $run3['work']->value,
         platformCode: 'eis',
         sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?test=terminal',
@@ -517,8 +535,8 @@ XML;
         routeProfileKey: 'eis-listing',
         maxBytes: 1024 * 1024,
     );
-    $claimedTerm = $repo->claimNext($ws['workstation_id'], $ws['profile_name'], 'eis.audit', 60);
-    expect($claimedTerm['id'] ?? null)->toBe($termTask->id);
+    $claimedTerm = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
+    expect($claimedTerm?->id)->toBe($termTask->id);
 
     // Работа отменена после claim.
     DB::table('prc_process_work')->where('id', $run3['work']->value->value)->update([
@@ -527,10 +545,10 @@ XML;
         'owner_token' => null,
         'lease_until' => null,
     ]);
-    expect($repo->checkUploadOwnership($termTask->id, $ws['workstation_id'], $ws['profile_name'], 1)['outcome'])->toBe('conflict');
+    expect($taskRepo->checkUploadOwnership($termTask->id, $ws['workstation_id'], $ws['profile_name'], 1)['outcome'])->toBe('lease_superseded');
 
     $cleaned = app(RecoveryReconciler::class)->reconcileTerminalDesktopTasks();
     expect($cleaned)->toBe(1)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $termTask->id)->value('status'))->toBe('failed')
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $termTask->id)->value('error_code'))->toBe('owner_terminal');
+        ->and(DB::table($tasksTable)->where('id', $termTask->id)->value('status'))->toBe('failed')
+        ->and(DB::table($tasksTable)->where('id', $termTask->id)->value('error_code'))->toBe('owner_terminal');
 });

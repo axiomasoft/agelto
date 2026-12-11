@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\User;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Proxyma\Application\Catalog\RotateCredentials;
@@ -25,15 +26,15 @@ use Tests\Support\ProcessCore\ProxymaFixtures as P;
 
 beforeEach(function (): void {
     P::clean();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
 });
 
 afterEach(function (): void {
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     P::clean();
 });
 
@@ -54,7 +55,7 @@ test('динамическая синхронизация профиля мар�
 
     $commands = app(CatalogCommands::class);
     $rotate = app(RotateCredentials::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $ep1 = Uuid::random();
@@ -118,10 +119,11 @@ test('динамическая синхронизация профиля мар�
         'profile' => $profileName1,
         'applied_generation' => $gen1,
         'status' => 'applied',
-    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'applied']);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 1]);
 
     $report = $sync->statusReport($ws['workstation_id']);
-    expect($report[0]['in_sync'])->toBeTrue();
+    expect($report[0]['in_sync'])->toBeTrue()
+        ->and($report[0]['apply_status'])->toBe('applied');
 
     // 3. Администратор динамически добавляет второй прокси в профиль eis-detail-test.
     $commands->upsertEndpoint(new UpsertEndpointCommand(
@@ -181,44 +183,13 @@ test('динамическая синхронизация профиля мар�
     expect($byRoute[$route2->value]['block_reason'])->toBe('route_disabled');
 });
 
-test('приём карточки идемпотентен, отклоняет конфликт и не пускает неавторизованную станцию', function (): void {
-    $sync = app(DesktopWorkstationSyncService::class);
-    $ws = $sync->registerWorkstation('ws-capture-1');
-
-    $this->getJson('/api/desktop/v1/config')->assertUnauthorized();
-
-    $workUuid = (string) Str::uuid();
-    $body = [
-        'work_uuid' => $workUuid,
-        'work_revision' => 2,
-        'profile_name' => 'eis-1',
-        'schema_name' => 'eis.common_info_fields.v1',
-        'reg_number' => '0338200009125000001',
-        'event_kind' => 'finished',
-        'payload' => ['fields' => [['label' => 'ИКЗ', 'value' => '252410001365041010100100020011811244']]],
-    ];
-
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $body)
-        ->assertOk()
-        ->assertJson(['accepted' => true, 'duplicate' => false]);
-
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $body)
-        ->assertOk()
-        ->assertJson(['accepted' => true, 'duplicate' => true]);
-
-    $conflicting = $body;
-    $conflicting['payload'] = ['fields' => [['label' => 'ИКЗ', 'value' => '999999999999999999999999999999999999']]];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $conflicting)
-        ->assertStatus(409);
-});
-
 test('один прокси-маршрут нельзя привязать одновременно к двум профилям и поддерживаются platform_code и metadata', function (): void {
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
 
     $commands = app(CatalogCommands::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $ep = Uuid::random();
@@ -251,19 +222,25 @@ test('один прокси-маршрут нельзя привязать од�
     expect(fn () => $sync->bindProfile($ws['workstation_id'], 'eis-2', $route->value, 'eis'))
         ->toThrow(DomainException::class, 'One proxy route can only run in one browser profile');
 
+    $this->getJson('/api/desktop/v1/config')->assertUnauthorized();
     $cfg = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk()->json('profiles');
-    expect($cfg)->toHaveCount(1);
-    expect($cfg[0]['platform_code'])->toBe('eis');
-    expect($cfg[0]['metadata'])->toBe(['slot' => 'primary', 'region' => 'ru']);
+    expect($cfg)->toHaveCount(1)
+        ->and($cfg[0]['platform_code'])->toBe('eis');
+
+    $storedMeta = json_decode((string) DB::table(SchemaTables::table('profile_bindings'))
+        ->where('workstation_id', $ws['workstation_id'])
+        ->where('profile_name', 'eis-1')
+        ->value('metadata'), true, flags: JSON_THROW_ON_ERROR);
+    expect($storedMeta)->toBe(['slot' => 'primary', 'region' => 'ru']);
 });
 
-test('устаревший ACK отбрасывается, browser_disconnected сохраняется, socks5 блокируется, отключённая станция получает 401', function (): void {
+test('устаревший ACK отбрасывается, browser_disconnected сохраняется, socks5 поддерживается, отключённая станция получает 403', function (): void {
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
 
     $commands = app(CatalogCommands::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $epSocks = Uuid::random();
@@ -305,26 +282,27 @@ test('устаревший ACK отбрасывается, browser_disconnected 
         'applied_generation' => 'b3:r1:e1:c1',
         'status' => 'browser_disconnected',
         'error' => 'Браузер закрыт',
-    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'browser_disconnected']);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 1]);
 
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile' => 'eis-1',
         'applied_generation' => 'b1:r1:e1:c1',
         'status' => 'applied',
-    ])->assertOk()->assertJson(['stale' => true, 'applied_generation' => 'b3:r1:e1:c1']);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 0]);
 
     $report = $sync->statusReport($ws['workstation_id']);
-    expect($report[0]['in_sync'])->toBeFalse();
-    expect($report[0]['apply_status'])->toBe('browser_disconnected');
+    expect($report[0]['in_sync'])->toBeFalse()
+        ->and($report[0]['apply_status'])->toBe('browser_disconnected')
+        ->and($report[0]['applied_generation'])->toBe('b3:r1:e1:c1');
 
-    // 3. Отключённая рабочая станция немедленно получает 401 на всех эндпоинтах.
-    DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->update(['enabled' => false]);
-    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
+    // 3. Отключённая рабочая станция немедленно получает 403 на всех эндпоинтах.
+    DB::table(SchemaTables::table('workstations'))->where('id', $ws['workstation_id'])->update(['enabled' => false]);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertForbidden();
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile' => 'eis-1',
         'applied_generation' => 'b4:r1:e1:c1',
         'status' => 'applied',
-    ])->assertUnauthorized();
+    ])->assertForbidden();
 });
 
 test('нездоровый маршрут в pxm_route_health блокирует профиль, устаревший r/e/c ACK отбрасывается, API stateless и CLI валидирует ввод', function (): void {
@@ -333,7 +311,7 @@ test('нездоровый маршрут в pxm_route_health блокирует
     $this->actingAs($user);
 
     $commands = app(CatalogCommands::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $ep = Uuid::random();
@@ -373,13 +351,13 @@ test('нездоровый маршрут в pxm_route_health блокирует
         'profile' => 'eis-1',
         'applied_generation' => 'b1:r2:e2:c2',
         'status' => 'applied',
-    ])->assertOk()->assertJson(['stale' => false]);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 1]);
 
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile' => 'eis-1',
         'applied_generation' => 'b1:r1:e1:c1',
         'status' => 'applied',
-    ])->assertOk()->assertJson(['stale' => true, 'applied_generation' => 'b1:r2:e2:c2']);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 0]);
 
     // 2. Переводим маршрут в open в pxm_route_health -> config отдаёт blocked (route_unhealthy) и statusReport отражает рассинхрон.
     $tables = PackageSchema::tables();
@@ -401,29 +379,15 @@ test('нездоровый маршрут в pxm_route_health блокирует
     expect($report[0]['desired_generation'])->toEndWith(':unhealthy')
         ->and($report[0]['in_sync'])->toBeFalse();
 
-    // 3. Другая станция не может перезаписать или выдать дубль за чужую карточку (409).
-    $ws2 = $sync->registerWorkstation('ws-health-2');
-    $capture = [
-        'work_uuid' => (string) Str::uuid(),
-        'work_revision' => 2,
-        'profile_name' => 'eis-1',
-        'schema_name' => 'eis.common_info_fields.v1',
-        'reg_number' => '0338200009125000001',
-        'event_kind' => 'finished',
-        'payload' => ['fields' => [['label' => 'ИКЗ', 'value' => '252410001365041010100100020011811244']]],
-    ];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $capture)->assertOk();
-    $this->withToken($ws2['token'])->postJson('/api/desktop/v1/captures', $capture)->assertStatus(409);
-
-    // 4. CLI desktop:workstation корректно валидирует UUID, metadata и неизвестную станцию без неперехваченных исключений.
-    $this->artisan('desktop:workstation', [
+    // 3. CLI browsehub:workstation корректно валидирует UUID, metadata и неизвестную станцию без неперехваченных исключений.
+    $this->artisan('browsehub:workstation', [
         'action' => 'bind',
         '--workstation' => 'not-a-uuid',
         '--profile' => 'eis-1',
         '--route' => $route->value,
     ])->assertExitCode(2);
 
-    $this->artisan('desktop:workstation', [
+    $this->artisan('browsehub:workstation', [
         'action' => 'bind',
         '--workstation' => $ws['workstation_id'],
         '--profile' => 'eis-1',
@@ -431,24 +395,23 @@ test('нездоровый маршрут в pxm_route_health блокирует
         '--metadata' => '[1,2,3]',
     ])->assertExitCode(2);
 
-    $this->artisan('desktop:workstation', [
-        'action' => 'status',
+    $this->artisan('browsehub:workstation', [
+        'action' => 'disable',
         '--workstation' => (string) Str::uuid(),
     ])->assertExitCode(1);
 });
 
-test('ack отзыва сходится, >1 MiB и чужой route_id отклоняются, канонический JSON сравнивается строго, disable/enable/rotate работают', function (): void {
+test('ack отзыва сходится, disable/enable/rotate работают', function (): void {
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
 
     $commands = app(CatalogCommands::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $ep = Uuid::random();
     $route1 = Uuid::random();
-    $route2 = Uuid::random();
     $commands->upsertEndpoint(new UpsertEndpointCommand(
         $ep,
         $tenant,
@@ -470,24 +433,12 @@ test('ack отзыва сходится, >1 MiB и чужой route_id откл�
         false,
         desktopMutationActor($user),
     ));
-    $commands->upsertRoute(new UpsertRouteCommand(
-        $route2,
-        $tenant,
-        'eis-rev-route-2',
-        RouteKind::Proxy,
-        $ep,
-        true,
-        new EgressIdentity('egress-rev-2'),
-        null,
-        false,
-        desktopMutationActor($user),
-    ));
 
     $ws = $sync->registerWorkstation('ws-hardening-1');
     $sync->bindProfile($ws['workstation_id'], 'eis-1', $route1->value);
 
     // 1. Revocation ACK convergence (b1:r1:disabled after b1:r2:e3:c1 must not be treated as stale when desired is b1:r1:disabled).
-    DB::table('prc_desktop_profile_bindings')
+    DB::table(SchemaTables::table('profile_bindings'))
         ->where('workstation_id', $ws['workstation_id'])
         ->where('profile_name', 'eis-1')
         ->update([
@@ -501,7 +452,7 @@ test('ack отзыва сходится, >1 MiB и чужой route_id откл�
         'profile' => 'eis-1',
         'applied_generation' => 'b1:r9:e9:c9',
         'status' => 'applied',
-    ])->assertOk()->assertJson(['stale' => true]);
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 0]);
 
     // Revocation ACK matching desired_generation converges cleanly with no-store header.
     $ackResp = $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
@@ -509,53 +460,15 @@ test('ack отзыва сходится, >1 MiB и чужой route_id откл�
         'applied_generation' => 'b1:r1:disabled',
         'status' => 'blocked',
         'error' => 'route_disabled',
-    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'blocked']);
-    expect($ackResp->headers->get('Cache-Control'))->toContain('no-store');
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 1]);
+    expect($ackResp->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($sync->statusReport($ws['workstation_id'])[0]['apply_status'])->toBe('blocked');
 
-    // 2. Capture size cap (> 1 MiB -> 422), route_id ownership mismatch (-> 409), strict canonical JSON equality.
-    $huge = [
-        'work_uuid' => (string) Str::uuid(),
-        'work_revision' => 2,
-        'profile_name' => 'eis-1',
-        'route_id' => $route1->value,
-        'schema_name' => 'eis.common_info_fields.v1',
-        'reg_number' => '0338200009125000002',
-        'event_kind' => 'finished',
-        'payload' => ['blob' => str_repeat('x', 1_100_000)],
-    ];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $huge)->assertStatus(422);
+    // 2. disable / enable / rotate-token lifecycle via CLI & service.
+    $this->artisan('browsehub:workstation', ['action' => 'disable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertForbidden();
 
-    $wrongRoute = $huge;
-    $wrongRoute['route_id'] = $route2->value;
-    $wrongRoute['payload'] = ['fields' => [['label' => 'ИКЗ', 'value' => '1']]];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $wrongRoute)->assertStatus(409);
-
-    $workUuid = (string) Str::uuid();
-    $first = [
-        'work_uuid' => $workUuid,
-        'work_revision' => 2,
-        'profile_name' => 'eis-1',
-        'route_id' => $route1->value,
-        'schema_name' => 'eis.common_info_fields.v1',
-        'reg_number' => '0338200009125000003',
-        'event_kind' => 'finished',
-        'payload' => ['a' => 1, 'b' => 2],
-    ];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $first)->assertOk()->assertJson(['duplicate' => false]);
-
-    $reordered = $first;
-    $reordered['payload'] = ['b' => 2, 'a' => 1];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $reordered)->assertOk()->assertJson(['duplicate' => true]);
-
-    $strictDiff = $first;
-    $strictDiff['payload'] = ['a' => '1', 'b' => 2];
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $strictDiff)->assertStatus(409);
-
-    // 3. disable / enable / rotate-token lifecycle via CLI & service.
-    $this->artisan('desktop:workstation', ['action' => 'disable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
-    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
-
-    $this->artisan('desktop:workstation', ['action' => 'enable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
+    $this->artisan('browsehub:workstation', ['action' => 'enable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
     $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
 
     $rotated = $sync->rotateWorkstationToken($ws['workstation_id']);
@@ -570,7 +483,7 @@ test('DW-4 и DW-5: имена профилей используют sha256 бе
 
     $commands = app(CatalogCommands::class);
     $rotate = app(RotateCredentials::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     // Two distinct UUIDv7 routes sharing the EXACT same 12-hex millisecond timestamp prefix!
@@ -627,7 +540,7 @@ test('DW-4 и DW-5: имена профилей используют sha256 бе
     ));
 
     $ws = $sync->registerWorkstation('ws-dw45-offline', 'eis-dw45-profile');
-    expect(DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
+    expect(DB::table(SchemaTables::table('workstations'))->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
 
     // Upserting the route profile dispatches RouteProfileUpserted -> SyncBrowserProfileOnCatalogMutation::handleRouteProfileUpserted
     // which must call reconcileBindingsForWorkstation() WITHOUT touching last_seen_at!
@@ -641,13 +554,13 @@ test('DW-4 и DW-5: имена профилей используют sha256 бе
     ));
 
     // DW-5: offline workstation must still have NULL last_seen_at after catalog mutation!
-    expect(DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
+    expect(DB::table(SchemaTables::table('workstations'))->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
 
     // DW-4: both same-millisecond UUIDv7 routes must get distinct sha256-derived profile names!
     /** @var array<string, string> $profileByRoute */
-    $profileByRoute = DB::table('prc_desktop_profile_bindings')
+    $profileByRoute = DB::table(SchemaTables::table('profile_bindings'))
         ->where('workstation_id', $ws['workstation_id'])
-        ->pluck('profile_name', 'route_id')
+        ->pluck('profile_name', 'route_ref')
         ->all();
 
     expect($profileByRoute)->toHaveCount(2)
@@ -662,7 +575,7 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
     $this->actingAs($user);
 
     $commands = app(CatalogCommands::class);
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $tenant = TenantKey::system();
 
     $ep = Uuid::random();
@@ -722,12 +635,24 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
     $b2 = $sync->bindProfile($ws['workstation_id'], 'drv-2', $route2->value, 'eis', [
         'driver_kind' => 'chromium_cdp',
     ]);
-    $sync->recordAck($ws['workstation_id'], 'drv-1', $b1['desired_generation'], 'applied');
-    $sync->recordAck($ws['workstation_id'], 'drv-2', $b2['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [
+        [
+            'profile_name' => 'drv-1',
+            'desired_generation' => $b1['desired_generation'],
+            'applied_generation' => $b1['desired_generation'],
+            'apply_status' => 'applied',
+        ],
+        [
+            'profile_name' => 'drv-2',
+            'desired_generation' => $b2['desired_generation'],
+            'applied_generation' => $b2['desired_generation'],
+            'apply_status' => 'applied',
+        ],
+    ]);
 
     $desired1 = $sync->desiredConfigForWorkstation($ws['workstation_id']);
-    $desiredByName1 = collect($desired1['profiles'])->keyBy('profile');
-    expect($desiredByName1['drv-1']['driver_kind'])->toBe(DesktopWorkstationSyncService::DEFAULT_DRIVER_KIND)
+    $desiredByName1 = collect($desired1['profiles'])->keyBy('profile_name');
+    expect($desiredByName1['drv-1']['driver_kind'])->toBe(WorkstationSyncService::DEFAULT_DRIVER_KIND)
         ->and($desiredByName1['drv-2']['driver_kind'])->toBe('chromium_cdp');
 
     $status1 = collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name');
@@ -742,11 +667,11 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
         'updated_profiles' => ['drv-1'],
     ]);
 
-    $row1 = DB::table('prc_desktop_profile_bindings')
+    $row1 = DB::table(SchemaTables::table('profile_bindings'))
         ->where('workstation_id', $ws['workstation_id'])
         ->where('profile_name', 'drv-1')
         ->first();
-    $row2 = DB::table('prc_desktop_profile_bindings')
+    $row2 = DB::table(SchemaTables::table('profile_bindings'))
         ->where('workstation_id', $ws['workstation_id'])
         ->where('profile_name', 'drv-2')
         ->first();
@@ -787,7 +712,7 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
     ));
     $wsAuto = $sync->registerWorkstation('ws-driver-auto', 'driver-auto-pool');
     $autoCfg1 = $sync->desiredConfigForWorkstation($wsAuto['workstation_id']);
-    $autoProfileName = (string) $autoCfg1['profiles'][0]['profile'];
+    $autoProfileName = (string) $autoCfg1['profiles'][0]['profile_name'];
     expect($autoCfg1['profiles'][0]['driver_kind'])->toBe('yandex_mv3');
 
     $sync->setProfileDriverKind($wsAuto['workstation_id'], 'chromium_cdp', $autoProfileName);
@@ -800,13 +725,13 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
         desktopMutationActor($user, $profile->revision),
     ));
     $autoCfg2 = $sync->desiredConfigForWorkstation($wsAuto['workstation_id']);
-    $removedEntry = collect($autoCfg2['profiles'])->firstWhere('profile', $autoProfileName);
+    $removedEntry = collect($autoCfg2['profiles'])->firstWhere('profile_name', $autoProfileName);
     expect($removedEntry)->not->toBeNull()
         ->and($removedEntry['block_reason'])->toBe('removed_from_profile')
         ->and($removedEntry['driver_kind'])->toBe('chromium_cdp');
 
-    // 6. CLI desktop:workstation bind --driver=... и set-driver.
-    $this->artisan('desktop:workstation', [
+    // 6. CLI browsehub:workstation bind --driver=... и set-driver.
+    $this->artisan('browsehub:workstation', [
         'action' => 'bind',
         '--workstation' => $ws['workstation_id'],
         '--profile' => 'drv-1',
@@ -816,7 +741,7 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
     expect(collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name')['drv-1']['driver_kind'])
         ->toBe('chromium_cdp');
 
-    $this->artisan('desktop:workstation', [
+    $this->artisan('browsehub:workstation', [
         'action' => 'set-driver',
         '--workstation' => $ws['workstation_id'],
         '--driver' => 'yandex_mv3',
@@ -825,13 +750,13 @@ test('driver_kind поддерживается в bindProfile, desiredConfigForW
     expect(collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name')['drv-1']['driver_kind'])
         ->toBe('yandex_mv3');
 
-    $this->artisan('desktop:workstation', [
+    $this->artisan('browsehub:workstation', [
         'action' => 'set-driver',
         '--workstation' => $ws['workstation_id'],
         '--driver' => 'invalid_driver',
     ])->assertExitCode(2);
 
-    $this->artisan('desktop:workstation', [
+    $this->artisan('browsehub:workstation', [
         'action' => 'set-driver',
         '--workstation' => $ws['workstation_id'],
     ])->assertExitCode(2);

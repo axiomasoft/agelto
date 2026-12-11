@@ -42,8 +42,8 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Platform\Platform;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Parsing\Healing\ParsingRuleAutoHealer;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -56,7 +56,8 @@ use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -337,8 +338,9 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
         expect($alphaOutcome)->toBeInstanceOf(StageDeferred::class)
             ->and($alphaOutcome->reason)->toBe(DeferralReason::WaitingRemoteJob);
 
-        // 2. DesktopDownloadController: binary payload with OVERLAPPING_CHALLENGE_TOKEN is accepted for beta and rejected for alpha.
-        DB::table('prc_desktop_download_tasks')->delete();
+        // 2. BrowseHub TaskController: binary payload with OVERLAPPING_CHALLENGE_TOKEN is accepted for beta and rejected for alpha.
+        DB::table('prc_browsehub_task_links')->delete();
+        DB::table(SchemaTables::table('tasks'))->delete();
         $actor = static fn (): CatalogMutationActor => new CatalogMutationActor(new ActorRef('worker', 'fixture-caller'), 'challenge scoping test', 0, Uuid::random()->value);
         $catalog = app(CatalogCommands::class);
         $endpointId = Uuid::random();
@@ -346,22 +348,27 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
         $routeId = Uuid::random();
         $catalog->upsertRoute(new UpsertRouteCommand($routeId, TenantKey::system(), 'ws-route', RouteKind::Proxy, $endpointId, true, EgressIdentity::explicit('ws-egress'), null, false, $actor()));
         $catalog->upsertProfile(new UpsertRouteProfileCommand(Uuid::random(), TenantKey::system(), 'eis-download', [$routeId], 'uniform_random', $actor()));
-        $sync = app(DesktopWorkstationSyncService::class);
+        $sync = app(WorkstationSyncService::class);
         $ws = $sync->registerWorkstation('ws-scoping', 'eis-download');
         $binding = $sync->bindProfile($ws['workstation_id'], 'prof-1', $routeId->value);
-        $sync->recordAck($ws['workstation_id'], 'prof-1', $binding['desired_generation'], 'applied');
+        $sync->recordAckBatch($ws['workstation_id'], [[
+            'profile_name' => 'prof-1',
+            'desired_generation' => $binding['desired_generation'],
+            'applied_generation' => $binding['desired_generation'],
+            'apply_status' => 'applied',
+        ]]);
         $token = $ws['token'];
 
         $pdfPayload = "%PDF-1.4\nOVERLAPPING_CHALLENGE_TOKEN";
         $sha = hash('sha256', $pdfPayload);
-        $tasks = app(DesktopDownloadTaskRepository::class);
+        $tasks = app(AgeltoBrowseHubTasks::class);
         $finalizer = app(WorkFinalizer::class);
         $retryAt = new RetryAt(app(ProcessClock::class)->dbNow()->value->modify('+60 seconds'));
 
         [, $betaDesktopWork, $betaDesktopContext, $betaDoc] = $seedWork($betaPlatform, 'beta-desktop');
         [, $alphaDesktopWork, $alphaDesktopContext, $alphaDoc] = $seedWork($alphaPlatform, 'alpha-desktop');
 
-        $tasks->enqueueForWork($betaDesktopWork->value, $betaDoc->id, 'https://beta.test/file.pdf', null, 'beta.pdf', 'eis-download', 65536);
+        $tasks->enqueueDocumentForWork($betaDesktopWork->value, $betaDoc->id, 'https://beta.test/file.pdf', null, 'beta.pdf', 'eis-download', 65536);
         $finalizer->finish($betaDesktopContext->lease(), new StageDeferred(DeferralReason::WaitingRemoteJob, $retryAt));
         $claimBeta = test()->withToken($token)->postJson('/api/desktop/v1/downloads/next', [
             'profile_name' => 'prof-1',
@@ -387,7 +394,7 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
         );
         $betaUpload->assertOk();
 
-        $tasks->enqueueForWork($alphaDesktopWork->value, $alphaDoc->id, 'https://alpha.test/file.pdf', null, 'alpha.pdf', 'eis-download', 65536);
+        $tasks->enqueueDocumentForWork($alphaDesktopWork->value, $alphaDoc->id, 'https://alpha.test/file.pdf', null, 'alpha.pdf', 'eis-download', 65536);
         $finalizer->finish($alphaDesktopContext->lease(), new StageDeferred(DeferralReason::WaitingRemoteJob, $retryAt));
         $claimAlpha = test()->withToken($token)->postJson('/api/desktop/v1/downloads/next', [
             'profile_name' => 'prof-1',
@@ -411,7 +418,7 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
             ],
             content: $pdfPayload,
         );
-        $alphaUpload->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
+        $alphaUpload->assertStatus(422)->assertJsonPath('code', 'challenge_blocked');
 
         // 3. ParsingRuleAutoHealer: OVERLAPPING_TRANSIENT_TOKEN rejects alpha's sample but allows beta's sample.
         $manager = app(ParsingRuleManager::class);

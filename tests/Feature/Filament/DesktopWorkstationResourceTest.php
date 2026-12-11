@@ -2,15 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Filament\Resources\Procurement\Network\DesktopWorkstations\DesktopWorkstationResource;
-use App\Filament\Resources\Procurement\Network\DesktopWorkstations\Pages\ListDesktopWorkstations;
-use App\Filament\Resources\Procurement\Network\DesktopWorkstations\Pages\ViewDesktopWorkstation;
-use App\Filament\Resources\Procurement\Network\DesktopWorkstations\RelationManagers\ProfileBindingsRelationManager;
 use App\Guards\Admin\Permissions\ProxyPermission;
-use App\Models\Procurement\Network\DesktopProfileBinding;
-use App\Models\Procurement\Network\DesktopWorkstation;
 use App\Models\User;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\DriverKind;
+use BrowseHub\Filament\Resources\Workstations\Pages\ListWorkstations;
+use BrowseHub\Filament\Resources\Workstations\Pages\ViewWorkstation;
+use BrowseHub\Filament\Resources\Workstations\RelationManagers\ProfileBindingsRelationManager;
+use BrowseHub\Filament\Resources\Workstations\WorkstationResource;
+use BrowseHub\Infrastructure\Eloquent\ProfileBinding;
+use BrowseHub\Infrastructure\Eloquent\Workstation;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -33,15 +35,15 @@ use function Pest\Laravel\actingAs;
 
 beforeEach(function (): void {
     ProxymaFixtures::clean();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
 });
 
 afterEach(function (): void {
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ProxymaFixtures::clean();
 });
 
@@ -114,12 +116,12 @@ test('Eloquent модели DesktopWorkstation и DesktopProfileBinding корр
     actingAs($operator);
     $route = seedProxymaRoute($operator, 'ui-model-route', '10.20.0.1', 8080);
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $created = $sync->registerWorkstation('ws-model-check', 'pool-alpha');
     $sync->bindProfile(
         workstationId: $created['workstation_id'],
         profileName: 'prof-1',
-        routeId: $route['route_id'],
+        routeRef: $route['route_id'],
         metadata: [
             'driver_kind' => 'chromium_cdp',
             'desired_running' => true,
@@ -129,17 +131,17 @@ test('Eloquent модели DesktopWorkstation и DesktopProfileBinding корр
     $sync->bindProfile(
         workstationId: $created['workstation_id'],
         profileName: 'prof-direct',
-        routeId: null,
+        routeRef: null,
         metadata: [
             'allow_direct' => true,
         ],
     );
 
-    $workstation = DesktopWorkstation::query()->with('bindings.workstation')->findOrFail($created['workstation_id']);
+    $workstation = Workstation::query()->with('bindings.workstation')->findOrFail($created['workstation_id']);
 
     expect($workstation->id)->toBe($created['workstation_id'])
         ->and($workstation->enabled)->toBeTrue()
-        ->and($workstation->route_profile_key)->toBe('pool-alpha')
+        ->and($workstation->route_pool_key)->toBe('pool-alpha')
         ->and($workstation->toArray())->not->toHaveKey('token_hash')
         ->and($workstation->toJson())->not->toContain($workstation->token_hash)
         ->and($workstation->bindings)->toHaveCount(2);
@@ -147,43 +149,43 @@ test('Eloquent модели DesktopWorkstation и DesktopProfileBinding корр
     $proxyBinding = $workstation->bindings->firstWhere('profile_name', 'prof-1');
     $directBinding = $workstation->bindings->firstWhere('profile_name', 'prof-direct');
 
-    expect($proxyBinding)->toBeInstanceOf(DesktopProfileBinding::class)
+    expect($proxyBinding)->toBeInstanceOf(ProfileBinding::class)
         ->and($proxyBinding->workstation->id)->toBe($workstation->id)
         ->and($proxyBinding->binding_revision)->toBe(1)
         ->and($proxyBinding->auto_managed)->toBeFalse()
-        ->and($proxyBinding->driverKind())->toBe('chromium_cdp')
+        ->and($proxyBinding->driverKind())->toBe(DriverKind::ChromiumCdp)
         ->and($proxyBinding->desiredRunning())->toBeTrue()
         ->and($proxyBinding->allowDirect())->toBeFalse()
-        ->and($directBinding)->toBeInstanceOf(DesktopProfileBinding::class)
-        ->and($directBinding->driverKind())->toBe('yandex_mv3')
+        ->and($directBinding)->toBeInstanceOf(ProfileBinding::class)
+        ->and($directBinding->driverKind())->toBe(DriverKind::YandexMv3)
         ->and($directBinding->desiredRunning())->toBeNull()
         ->and($directBinding->allowDirect())->toBeTrue();
 });
 
-test('доступ к ListDesktopWorkstations, ViewDesktopWorkstation и ProfileBindingsRelationManager запрещён (403) без ProxyPermission', function (): void {
-    $sync = app(DesktopWorkstationSyncService::class);
+test('доступ к ListWorkstations, ViewWorkstation и ProfileBindingsRelationManager запрещён (403) без ProxyPermission', function (): void {
+    $sync = app(WorkstationSyncService::class);
     $created = $sync->registerWorkstation('ws-auth-guard');
-    $workstation = DesktopWorkstation::query()->findOrFail($created['workstation_id']);
+    $workstation = Workstation::query()->findOrFail($created['workstation_id']);
 
     $guest = User::factory()->create();
     actingAs($guest);
     Filament::setCurrentPanel(Filament::getPanel('admin'));
 
-    Livewire::test(ListDesktopWorkstations::class)->assertForbidden();
-    Livewire::test(ViewDesktopWorkstation::class, ['record' => $workstation->id])->assertNotFound();
+    Livewire::test(ListWorkstations::class)->assertForbidden();
+    Livewire::test(ViewWorkstation::class, ['record' => $workstation->id])->assertNotFound();
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])->assertForbidden();
 
-    expect(DesktopWorkstationResource::canViewAny())->toBeFalse()
-        ->and(DesktopWorkstationResource::canView($workstation))->toBeFalse()
-        ->and(DesktopWorkstationResource::canCreate())->toBeFalse()
-        ->and(DesktopWorkstationResource::canEdit($workstation))->toBeFalse()
-        ->and(DesktopWorkstationResource::canDelete($workstation))->toBeFalse()
-        ->and(DesktopWorkstationResource::getPages())->toHaveKeys(['index', 'view'])
-        ->and(Route::has('filament.admin.resources.procurement.network.desktop-workstations.create'))->toBeFalse()
-        ->and(Route::has('filament.admin.resources.procurement.network.desktop-workstations.edit'))->toBeFalse();
+    expect(WorkstationResource::canViewAny())->toBeFalse()
+        ->and(WorkstationResource::canView($workstation))->toBeFalse()
+        ->and(WorkstationResource::canCreate())->toBeFalse()
+        ->and(WorkstationResource::canEdit($workstation))->toBeFalse()
+        ->and(WorkstationResource::canDelete($workstation))->toBeFalse()
+        ->and(WorkstationResource::getPages())->toHaveKeys(['index', 'view'])
+        ->and(Route::has('filament.admin.resources.workstations.create'))->toBeFalse()
+        ->and(Route::has('filament.admin.resources.workstations.edit'))->toBeFalse();
 });
 
 test('пользователь с ProxyPermission открывает список, регистрирует узел через header action и управляет им', function (): void {
@@ -200,23 +202,23 @@ test('пользователь с ProxyPermission открывает списо�
         desktopUiActor($operator),
     ));
 
-    Livewire::test(ListDesktopWorkstations::class)
+    Livewire::test(ListWorkstations::class)
         ->assertSuccessful()
         ->callAction('registerWorkstation', data: [
             'name' => 'office-linux-01',
-            'route_profile_key' => 'stage-detail-ui',
+            'route_pool_key' => 'stage-detail-ui',
         ])
         ->assertHasNoActionErrors()
         ->assertNotified();
 
-    $workstation = DesktopWorkstation::query()->where('name', 'office-linux-01')->sole();
-    expect($workstation->route_profile_key)->toBe('stage-detail-ui')
+    $workstation = Workstation::query()->where('name', 'office-linux-01')->sole();
+    expect($workstation->route_pool_key)->toBe('stage-detail-ui')
         ->and($workstation->enabled)->toBeTrue();
 
     // Проверка отображения в таблице, отключения/включения и ротации токена.
     $initialHash = $workstation->token_hash;
 
-    Livewire::test(ListDesktopWorkstations::class)
+    Livewire::test(ListWorkstations::class)
         ->assertSuccessful()
         ->assertCanSeeTableRecords([$workstation])
         ->assertSee('office-linux-01')
@@ -226,7 +228,7 @@ test('пользователь с ProxyPermission открывает списо�
 
     expect($workstation->fresh()->enabled)->toBeFalse();
 
-    Livewire::test(ListDesktopWorkstations::class)
+    Livewire::test(ListWorkstations::class)
         ->callTableAction('enable', $workstation)
         ->assertHasNoTableActionErrors()
         ->callTableAction('rotateToken', $workstation)
@@ -238,9 +240,9 @@ test('пользователь с ProxyPermission открывает списо�
         ->and($workstation->token_hash)->not->toBe($initialHash);
 
     // Просмотр карточки узла и header actions.
-    app(DesktopWorkstationSyncService::class)->bindProfile($workstation->id, 'p-one', $route['route_id']);
+    app(WorkstationSyncService::class)->bindProfile($workstation->id, 'p-one', $route['route_id']);
 
-    Livewire::test(ViewDesktopWorkstation::class, ['record' => $workstation->id])
+    Livewire::test(ViewWorkstation::class, ['record' => $workstation->id])
         ->assertSuccessful()
         ->assertSee($workstation->id)
         ->assertSee('office-linux-01')
@@ -250,20 +252,20 @@ test('пользователь с ProxyPermission открывает списо�
         ->callAction('setAllProfilesDriver', data: ['driver_kind' => 'chromium_cdp'])
         ->assertHasNoActionErrors();
 
-    $binding = DesktopProfileBinding::query()
+    $binding = ProfileBinding::query()
         ->where('workstation_id', $workstation->id)
         ->where('profile_name', 'p-one')
         ->sole();
 
     expect($binding->desiredRunning())->toBeTrue()
-        ->and($binding->driverKind())->toBe('chromium_cdp');
+        ->and($binding->driverKind())->toBe(DriverKind::ChromiumCdp);
 
-    Livewire::test(ViewDesktopWorkstation::class, ['record' => $workstation->id])
+    Livewire::test(ViewWorkstation::class, ['record' => $workstation->id])
         ->callAction('stopAllProfiles')
         ->assertHasNoActionErrors();
     expect($binding->fresh()->desiredRunning())->toBeFalse();
 
-    Livewire::test(ViewDesktopWorkstation::class, ['record' => $workstation->id])
+    Livewire::test(ViewWorkstation::class, ['record' => $workstation->id])
         ->callAction('releaseAllProfiles')
         ->assertHasNoActionErrors();
     expect($binding->fresh()->desiredRunning())->toBeNull();
@@ -276,18 +278,18 @@ test('ProfileBindingsRelationManager отображает привязки, ме
     $route1 = seedProxymaRoute($operator, 'proxy-msk-01', '10.30.0.1', 8081);
     $route2 = seedProxymaRoute($operator, 'proxy-spb-02', '10.30.0.2', 8082);
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $created = $sync->registerWorkstation('ws-bindings-ui');
-    $workstation = DesktopWorkstation::query()->findOrFail($created['workstation_id']);
+    $workstation = Workstation::query()->findOrFail($created['workstation_id']);
 
     $sync->bindProfile(
         workstationId: $workstation->id,
         profileName: 'profile-a',
-        routeId: $route1['route_id'],
+        routeRef: $route1['route_id'],
         metadata: ['driver_kind' => 'yandex_mv3'],
     );
 
-    $bindingA = DesktopProfileBinding::query()
+    $bindingA = ProfileBinding::query()
         ->where('workstation_id', $workstation->id)
         ->where('profile_name', 'profile-a')
         ->sole();
@@ -295,7 +297,7 @@ test('ProfileBindingsRelationManager отображает привязки, ме
     // 1. Рендеринг и переключение driver_kind: yandex_mv3 -> chromium_cdp.
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])
         ->assertSuccessful()
         ->assertCanSeeTableRecords([$bindingA])
@@ -309,36 +311,36 @@ test('ProfileBindingsRelationManager отображает привязки, ме
         ->assertSee('Chromium CDP (виртуальный)');
 
     $bindingA->refresh();
-    expect($bindingA->driverKind())->toBe('chromium_cdp')
+    expect($bindingA->driverKind())->toBe(DriverKind::ChromiumCdp)
         ->and($bindingA->binding_revision)->toBe(2)
         ->and($bindingA->apply_status)->toBe('pending_sync');
 
     // 2. Привязка нового профиля к свободному маршруту Proxyma через header action.
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])
         ->callTableAction('bindProfile', data: [
             'profile_name' => 'profile-cdp-2',
             'driver_kind' => 'chromium_cdp',
             'allow_direct' => false,
-            'route_id' => $route2['route_id'],
+            'route_ref' => $route2['route_id'],
         ])
         ->assertHasNoTableActionErrors();
 
-    $bindingB = DesktopProfileBinding::query()
+    $bindingB = ProfileBinding::query()
         ->where('workstation_id', $workstation->id)
         ->where('profile_name', 'profile-cdp-2')
         ->sole();
 
-    expect($bindingB->route_id)->toBe($route2['route_id'])
-        ->and($bindingB->driverKind())->toBe('chromium_cdp')
+    expect($bindingB->route_ref)->toBe($route2['route_id'])
+        ->and($bindingB->driverKind())->toBe(DriverKind::ChromiumCdp)
         ->and($bindingB->apply_status)->toBe('pending_sync');
 
     // 3. Управление запуском (Старт / Стоп / Снять управление) и отвязка прокси.
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])
         ->assertSee('proxy-spb-02 (http://10.30.0.2:8082)')
         ->callTableAction('startProfile', $bindingB)
@@ -347,7 +349,7 @@ test('ProfileBindingsRelationManager отображает привязки, ме
 
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])
         ->callTableAction('stopProfile', $bindingB)
         ->assertHasNoTableActionErrors();
@@ -355,7 +357,7 @@ test('ProfileBindingsRelationManager отображает привязки, ме
 
     Livewire::test(ProfileBindingsRelationManager::class, [
         'ownerRecord' => $workstation,
-        'pageClass' => ViewDesktopWorkstation::class,
+        'pageClass' => ViewWorkstation::class,
     ])
         ->callTableAction('releaseProfile', $bindingB)
         ->assertHasNoTableActionErrors()
@@ -364,6 +366,6 @@ test('ProfileBindingsRelationManager отображает привязки, ме
 
     $bindingB->refresh();
     expect($bindingB->desiredRunning())->toBeNull()
-        ->and($bindingB->route_id)->toBeNull()
+        ->and($bindingB->route_ref)->toBeNull()
         ->and($bindingB->apply_status)->toBe('unbound');
 });

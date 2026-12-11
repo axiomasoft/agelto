@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Tests\Feature\BrowseHub;
 
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Services\Procurement\Document\DesktopMultipartStorage;
-use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use App\Http\Controllers\Procurement\LegacyDesktopV1CompatibilityController;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Configuration\BrowseHubOptions;
+use BrowseHub\Configuration\MultipartOptions;
+use BrowseHub\Database\SchemaTables;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -25,7 +29,6 @@ use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -36,10 +39,11 @@ use Tests\Support\ProcessCore\ProxymaFixtures;
 beforeEach(function (): void {
     PermitFixtures::clean();
     ProxymaFixtures::clean();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
     $this->wire = new WireFixture;
@@ -47,16 +51,17 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     $this->wire->stop();
-    DB::table('prc_desktop_download_tasks')->delete();
-    DB::table('prc_desktop_captures')->delete();
-    DB::table('prc_desktop_profile_bindings')->delete();
-    DB::table('prc_desktop_workstations')->delete();
+    DB::table('prc_browsehub_task_links')->delete();
+    DB::table(SchemaTables::table('tasks'))->delete();
+    DB::table(SchemaTables::table('control_outbox'))->delete();
+    DB::table(SchemaTables::table('profile_bindings'))->delete();
+    DB::table(SchemaTables::table('workstations'))->delete();
     ProxymaFixtures::clean();
     PermitFixtures::clean();
 });
 
 /**
- * @return array{workstation_id: string, name: string, route_profile_key: ?string, token: string, profile_name: string, route_id: string}
+ * @return array{workstation_id: string, name: string, route_pool_key: ?string, token: string, profile_name: string, route_id: string}
  */
 function provisionLegacyWorkstation(
     string $wsName,
@@ -130,10 +135,15 @@ function provisionLegacyWorkstation(
         ));
     }
 
-    $sync = app(DesktopWorkstationSyncService::class);
+    $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
     $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value);
-    $sync->recordAck($ws['workstation_id'], $profileName, $binding['desired_generation'], 'applied');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => $profileName,
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
 
     return [
         ...$ws,
@@ -166,7 +176,7 @@ function seedLegacyPendingDesktopTask(
     int $maxBytes = 268435456,
     string $sourceUrl = 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=123',
 ): string {
-    $task = app(DesktopDownloadTaskRepository::class)->enqueueForWork(
+    $task = app(AgeltoBrowseHubTasks::class)->enqueueDocumentForWork(
         workId: $work->value,
         documentId: $fixtures->document->id,
         sourceUrl: $sourceUrl,
@@ -195,7 +205,7 @@ test('legacy v1 config и ack сохраняют HTTP-контракт', functio
 
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile_name' => $ws['profile_name'],
-        'applied_generation' => (int) $profiles[0]['desired_generation'],
+        'applied_generation' => $profiles[0]['desired_generation'],
         'status' => 'applied',
     ])->assertOk();
 });
@@ -205,13 +215,24 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
     $station = provisionLegacyWorkstation('ws-legacy-rpc', 'pxm-legacy-rpc');
     [, $work] = $fixtures->running();
     $task = seedLegacyPendingDesktopTask($fixtures, $work);
+    config()->set('browsehub.centrifugo.proxy_token', 'test-control-proxy');
     config()->set('services.desktop_centrifugo.proxy_token', 'test-control-proxy');
+    app()->forgetInstance(BrowseHubOptions::class);
 
     $headers = [
         'X-Desktop-Control-Proxy' => 'test-control-proxy',
         'Authorization' => 'Bearer '.$station['token'],
     ];
     $path = '/api/desktop/v1/centrifugo/rpc';
+
+    $beforeBrowseHub = LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc');
+    $this->postJson($path, [
+        'user' => $station['workstation_id'],
+        'method' => 'browsehub:config',
+    ], $headers)->assertOk()
+        ->assertJsonPath('result.data.status', 200)
+        ->assertJsonPath('result.data.body.workstation.id', $station['workstation_id']);
+    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe($beforeBrowseHub);
 
     $this->postJson($path, [
         'user' => $station['workstation_id'],
@@ -220,6 +241,7 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
         ->assertJsonPath('result.data.status', 200)
         ->assertJsonPath('result.data.body.workstation_id', $station['workstation_id'])
         ->assertJsonPath('result.data.body.profiles.0.profile_name', 'pxm-legacy-rpc');
+    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe($beforeBrowseHub + 1);
 
     $nextReq = [
         'user' => $station['workstation_id'],
@@ -348,7 +370,7 @@ test('legacy v1 multipart start и complete сохраняют валидаци�
         'route_profile_key' => 'eis-download',
     ], $headers)->assertOk();
 
-    $first = "%PDF-1.4\n".str_repeat('X', DesktopMultipartStorage::PART_BYTES - 9);
+    $first = "%PDF-1.4\n".str_repeat('X', app(MultipartOptions::class)->partSizeBytes - 9);
     $second = "\n%%EOF\n";
     $body = [
         'profile_name' => $station['profile_name'],

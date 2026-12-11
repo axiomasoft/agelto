@@ -29,7 +29,7 @@ final class PlatformSourceRules
                 $depth++;
             }
 
-            if ($token[0] === T_NAMESPACE || ($token[0] === T_USE && $depth === 0)) {
+            if ($depth === 0 && ($token[0] === T_NAMESPACE || $token[0] === T_USE)) {
                 $statement = '';
 
                 while (++$index < $count && $tokens[$index] !== ';') {
@@ -189,9 +189,9 @@ final class PlatformSourceRules
                 'App\Models\Procurement\Platform\Registry',
             ],
             'database/seeders/Platforms/Eis/EisCrawlerProxySeeder.php' => [
-                'App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService',
+                'BrowseHub\Application\Sync\WorkstationSyncService',
+                'BrowseHub\Database\SchemaTables',
                 'Illuminate\Support\Facades\DB',
-                'App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService',
             ],
             'database/seeders/Platforms/Eis/EisAuditSeeder.php' => [
                 'App\Models\Procurement\Crawler\Crawler',
