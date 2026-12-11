@@ -50,9 +50,11 @@ final readonly class TechSpecAnalyzer implements DocumentAnalyzer
 
     public function summarize(Analysis $analysis): AnalysisSummary
     {
-        $result = is_array($analysis->result) ? $analysis->result : [];
-        $requirementsCount = is_array($result['key_requirements'] ?? null) ? count($result['key_requirements']) : 0;
-        $risksCount = is_array($result['risks'] ?? null) ? count($result['risks']) : 0;
+        // `result` is cast to a Collection, so an is_array() check would always report zero items.
+        $requirements = $analysis->result?->get('key_requirements');
+        $risks = $analysis->result?->get('risks');
+        $requirementsCount = is_array($requirements) ? count($requirements) : 0;
+        $risksCount = is_array($risks) ? count($risks) : 0;
 
         return new AnalysisSummary(
             title: "ТЗ: {$requirementsCount} треб., {$risksCount} рисков",
