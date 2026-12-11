@@ -21,6 +21,7 @@ use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -97,9 +98,11 @@ final readonly class LaunchCandidateAnalysisAction
                 representationHash: $basis->representationHash, recipe: $recipe, generation: 1, expectedDocumentHeadGeneration: $document->int('head_generation'),
                 expectedAnalysisGeneration: $version->int('analysis_generation'), requestedReason: $reason, source: $basis->source,
                 runRole: AnalysisRunRole::Candidate, inputMode: $command->inputMode, basisRunId: $basis->id);
-            $basisPlans = $attached ? [] : $this->plans->plans($planningBasis);
-            if (! $attached && $basisPlans === []) {
-                throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.');
+            try {
+                $basisPlans = $attached ? [] : $this->plans->plans($planningBasis);
+            } catch (PublicationBlocked $blocked) {
+                // A basis without sealed estimates is an operator input error here, not a publication failure.
+                throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.', previous: $blocked);
             }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
             $plans = $attached ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
