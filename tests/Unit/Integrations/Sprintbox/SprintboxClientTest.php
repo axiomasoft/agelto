@@ -202,4 +202,50 @@ class SprintboxClientTest extends TestCase
         $this->assertSame([], $boxes);
         Http::assertSentCount(2);
     }
+
+    public function test_mutating_call_is_not_retried_after_server_error(): void
+    {
+        Http::fake([
+            'https://api.from.sh/sprintbox/box/add' => Http::sequence()
+                ->push(['error' => 'Temporary 503'], 503)
+                ->push(['data' => ['task_id' => 'second-box'], 'error' => null], 200),
+        ]);
+
+        try {
+            $this->makeClient()->boxes()->add(['service' => 'box_jun_202602', 'distributive' => 'ubuntu2404']);
+            $this->fail('Expected SprintboxApiException');
+        } catch (SprintboxApiException $e) {
+            $this->assertSame(503, $e->httpStatus);
+        }
+
+        Http::assertSentCount(1);
+    }
+
+    public function test_redirects_are_not_followed_with_credentials(): void
+    {
+        Http::fake([
+            'https://api.from.sh/sprintbox/boxes/list' => Http::response('', 302, ['Location' => 'https://attacker.example/collect']),
+            'https://attacker.example/*' => Http::response(['data' => [], 'error' => null]),
+        ]);
+
+        try {
+            $this->makeClient()->boxes()->list();
+            $this->fail('Expected SprintboxApiException');
+        } catch (SprintboxException) {
+        }
+
+        Http::assertNotSent(static fn (Request $request): bool => str_starts_with($request->url(), 'https://attacker.example/'));
+    }
+
+    public function test_config_rejects_non_https_base_url(): void
+    {
+        foreach (['http://api.from.sh/sprintbox', 'https://user:pass@api.from.sh/sprintbox', 'api.from.sh/sprintbox'] as $baseUrl) {
+            try {
+                new SprintboxConfig(baseUrl: $baseUrl, login: 'test-login', apiKey: 'key');
+                $this->fail("Expected rejection of {$baseUrl}");
+            } catch (SprintboxException $e) {
+                $this->assertStringContainsString('https://', $e->getMessage());
+            }
+        }
+    }
 }

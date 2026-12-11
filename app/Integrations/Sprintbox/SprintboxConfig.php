@@ -21,6 +21,13 @@ readonly class SprintboxConfig
             throw new SprintboxException('Sprintbox base URL is not configured.');
         }
 
+        // AUTH-KEY уходит в каждом запросе, поэтому допускается только https без userinfo, query и fragment.
+        $url = parse_url($this->baseUrl);
+        if (! is_array($url) || ($url['scheme'] ?? null) !== 'https' || ($url['host'] ?? '') === ''
+            || isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])) {
+            throw new SprintboxException('Sprintbox base URL must be an absolute https:// URL.');
+        }
+
         if ($this->login === '' || $this->apiKey === '') {
             throw new SprintboxException('Sprintbox API credentials (login/api_key) are not configured.');
         }
