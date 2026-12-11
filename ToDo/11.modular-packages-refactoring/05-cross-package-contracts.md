@@ -2,6 +2,8 @@
 
 Этот документ фиксирует **единственный источник правды** по всем границам между пакетами экосистемы (`proxyma`, `agenthub`, `controllm`, `browsehub`, `agelto`). Любое изменение wire-схемы, PHP SPI-контракта, Rust-протокола, Packman-слота или префикса БД сначала фиксируется здесь и только затем реализуется по обе стороны границы.
 
+> **Ревизия: Design Freeze v2 (финальное сквозное ревью, 2026-12-11).** Сведены diff-предложения ревьюеров `01` (Приложение A), `02` и `03`. При расхождении деталей реализации нормативны разделы пакетных планов: `01` §4.3–4.5, `02` §4.3–5.5, `03` §4.4, §5, §7; этот документ — нормативен для **имён, сигнатур, wire-форматов, кодов ошибок и порядка миграций** (сводные реестры — §7). JSON-примеры §2.1/§2.2 копируются в `agenthub/config/schemas/examples/` (CI `agenthub` не читает файлы `agelto`).
+
 ---
 
 ## 1. Единый реестр идентификаторов экосистемы
@@ -16,9 +18,9 @@
 | **`agelto`** (`/home/vostrikov/projects/agelto/agelto`) | `agelto/agelto` + `tools/estimates-kit` | `App\` | `agelto.proxyma`<br>`agelto.controllm`<br>`agelto.browsehub` | *(хост)* | `prc_`, `ref_`, `org_` |
 
 ### Обязательные правила Packman (проверено по `packman` `3b43269` и `proxyma` `9daa56a`)
-1. `ServiceProvider` пакета обязан быть `<= 80` строк (`provider_max_lines: 80`), использовать `Packman\Foundation\RegistersPackageRegistrars`, не делать I/O в `register()` и **не** вызывать `$this->loadMigrationsFrom()` автоматически.
+1. `ServiceProvider` пакета обязан быть `<= 80` строк (`provider_max_lines: 80`), использовать `Packman\Foundation\RegistersPackageRegistrars`, не делать I/O в `register()` и **не** вызывать `$this->loadMigrationsFrom()` автоматически. Пакетные миграции подключает **хост** явно (`App\Providers\ControLlmServiceProvider::boot()` -> `$this->loadMigrationsFrom(ControLlmSchemaSets::migrationsPath())`, аналогично `BrowseHubServiceProvider`), **без** `vendor:publish` (publish перештамповывает даты и ломает порядок §7.2).
 2. `TablePrefix` проверяется регуляркой `/\A[a-z][a-z0-9]{1,6}_\z/` (`pxm_`, `llm_`, `bh_` — все валидны).
-3. Межпакетные связи в БД строятся **без SQL Foreign Key на чужие таблицы** (`PackmanMigration::ref()` или непрозрачный `uuid` + внешняя таблица-связка на стороне хоста).
+3. Межпакетные связи в БД строятся **без SQL Foreign Key из пакета на чужие таблицы** (`PackmanMigration::ref()` или непрозрачный `uuid` + внешняя таблица-связка на стороне хоста; канон — `prc_proxyma_target_links`). FK **хост -> пакет** допустим только на ключи из §7.3 и только если `ON DELETE`-политика совместима с retention пакета (иммутабельный ledger -> `RESTRICT`; удаляемые пакетом строки -> `CASCADE`/`SET NULL` или opaque uuid без FK).
 4. **Строгие 16 гейтов `vendor/bin/packman gate`:**
    - `AttributesArchitectureGate`: КАЖДЫЙ тип под `src/` обязан иметь `#[Api(since: '1.0')]`, `#[Spi(kind: ..., since: '1.0')]` или `#[Internal]`. Любые Eloquent-модели/DTO, фигурирующие в публичных `#[Api]`/`#[Spi]` сигнатурах, обязаны быть помечены `#[Api]`, а не `#[Internal]`.
    - `OwnershipGate`: проверяет `#[Internal]` **даже для внешних пакетов из `vendor/`** (`disallow_internal_cross_imports: true`). Поэтому мосты `*-proxyma-bridge` **не имеют права** импортировать `#[Internal] Proxyma\Infrastructure\Database\PackageSchema` — всё взаимодействие идёт строго через публичные контракты `proxyma-core v1.1.0`. Внутри своих монорепо прописывается `internal_ownership_groups` в `packman.json`, а для хоста `agelto` выставляется публичный `#[Api] SchemaTables::table(string $noun): string` отдельно от `#[Internal] PackageSchema`.
@@ -28,13 +30,15 @@
    - `PackageDocsGate`: КАЖДЫЙ sub-пакет (`core`, `filament`, `proxyma-bridge`) обязан иметь непустые `README.md`, `CHANGELOG.md`, `resources/contracts/php-api.json`, `composer.json#type="library"` и `composer.json#description`.
    - `PluginManifest`: `requires` обязан строго соответствовать `vendor.name` (`['axiomasoft.controllm', 'axiomasoft.proxyma']`, `['axiomasoft.browsehub', 'axiomasoft.proxyma']`).
 5. **Уточнение `packman-panels` vs `proxyma`:** в `axiomasoft/packman-panels` определены `Panel`, `PanelBuilder`, `PanelSlot`, `PanelFormData`, `SubjectNode`, `SubjectChain`, `PanelPolicyResolver`, `PanelFormProjector`, `SubjectChainResolver`, `Contracts\Registry\PanelProvider`. Типы `PanelDefinition`, `SubjectRef`, `DefinitionRegistry`, `PolicyResolutionCache` живут внутри `Proxyma\*`, поэтому в `controllm-core` и `browsehub-core` используются реальные типы `Packman\Panels\*`.
-6. Хост-приложение (`agelto`) отключает auto-discovery (`extra.laravel.dont-discover`) для всех пакетов `axiomasoft/{proxyma,controllm,browsehub}-*` и явно контролирует порядок регистрации в `App\Providers\{Proxyma,ControLlm,BrowseHub}ServiceProvider`.
+6. Хост-приложение (`agelto`) отключает auto-discovery (`extra.laravel.dont-discover`) для всех пакетов `axiomasoft/{proxyma,controllm,browsehub}-*` и явно контролирует порядок регистрации в `App\Providers\{Proxyma,ControLlm,BrowseHub}ServiceProvider` (в `bootstrap/providers.php` строго `Proxyma -> ControLlm -> BrowseHub`; `ProxymaServiceProvider` читает только массив `config('controllm.agenthub.*')` и **не** импортирует классы `ControLlm\*` — циклической зависимости провайдеров нет).
+7. FK хост->пакет допустим; PK/UNIQUE `{$p}provider_requests(logical_request_id)`, `{$p}provider_calls(physical_call_id)` и `(physical_call_id, logical_request_id)` — публичный схемный контракт `controllm` 1.x (§7.3). Таблицы пакета в `packman.json`/гейтах перечисляются **явным списком**; glob по префиксу запрещён (`llm_*` совпал бы с `llm_parsing_dictionaries*` хоста).
 
 ---
 
 ## 2. Контракт A: `controllm-core` <-> `agenthub` (HTTP API v1.1)
 
-Обратно совместимое расширение `v1` (`POST /v1/jobs`, `POST /v1/files`, `GET /v1/catalog`, `GET /v1/jobs/{id}/{result,receipt}`, `POST /v1/webhooks`). Все новые поля опциональны.
+Обратно совместимое расширение `v1` (`POST /v1/jobs`, `POST /v1/files`, `GET /v1/catalog`, `GET /v1/jobs/{id}/{result,receipt}`, `POST /v1/webhooks`). Все новые поля опциональны. Клиент шлёт v1.1-поля **только** если `GET /v1/catalog` -> `api_version >= "1.1"` (+ `capability_packs[{id,version,enabled}]`, `validators[]`, `server_features[]`).
+Deprecated (до v1.2): preset `structured-document-auditor` -> alias `structured-document-extractor` (заголовок `X-AgentHub-Deprecated-Preset`); skill `document-audit-rules` -> alias `workspace-document-tools`.
 
 ### 2.1. `POST /v1/jobs` (`agenthub_job_request.v1.schema.json` -> `v1.1`)
 ```json
@@ -83,22 +87,29 @@
 }
 ```
 **Инварианты безопасности v1.1:**
-1. `capability_packs`: клиент может запрашивать **только** подмножество паков, разрешённых серверным пресетом и включённых в `agenthub.toml`. Произвольные пути/бинарники из API **запрещены**.
-2. `extra_skills`: максимум 4 скилла на задачу, каждый `<= 64 KiB`, `name` `/\A[a-z0-9][a-z0-9_-]{0,63}\z/`, обязательная проверка `sha256(content_md) == sha256`. Стейджатся read-only в `/workspace/.skills/<name>/SKILL.md`, а имена `.skills` и `validator_config.json` добавляются в deny-list `workspace.rs:inventory()` (подмена из user uploads запрещена на любой глубине).
+1. `capability_packs`: поле отсутствует -> паки пресета; `[]` -> без паков; иначе подмножество (пресет ∩ включённые в `agenthub.toml`) — иначе 422 `capability_pack_not_allowed` / `capability_pack_unavailable`. Произвольные пути/бинарники из API **запрещены**. Ось ingest (нормализаторы) — на весь сервер (`enabled_packs`), ось sandbox (монтирование) — на задачу.
+2. `extra_skills`: **выключены по умолчанию** (`[jobs] extra_skills_enabled`, иначе 422 `extra_skills_disabled`); ≤ 4 на задачу, каждый ≤ 64 KiB, суммарно ≤ 256 KiB, `name` `/\A[a-z0-9][a-z0-9_-]{0,63}\z/`, не совпадает с серверными скиллами (422 `extra_skill_name_conflict`), `sha256(content_md) == sha256`; frontmatter — только `name`/`description` (`allowed-tools` и пр. -> 422 `extra_skill_invalid`). Стейджатся тем же механизмом, что preset-скиллы, + RO-копия `/workspace/.skills/<name>/SKILL.md`; `.skills` и `validator_config.json` — в deny-list `workspace.rs:inventory()` (case-insensitive, любая глубина). `agelto` поставляет `estimate-audit-rules` через `tenant-skills` (не через `extra_skills`).
 3. `validator_config`: непрозрачный JSON `<= 32 KiB`, стейджится read-only в `/workspace/validator_config.json`.
-4. **Кэш warm-сессий (`PresetCompiler`):** `capability_packs`, `extra_skills[].(name, sha256)`, `validators`, `validator_config`, `repair_prompt_template` **обязаны** входить в расчёт `tool_policy_hash`, `session_compatibility_hash` и `effective_preset_hash`.
+4. **Кэш warm-сессий (`PresetCompiler`):** `capability_packs` (+ `pack.version`), `extra_skills[].(name, sha256)`, `validators`, канонический `validator_config` (перестановка ключей хеш не меняет), `repair_prompt_template` **обязаны** входить в расчёт `tool_policy_hash`, `session_compatibility_hash` и `effective_preset_hash`.
+5. Ключ идемпотентности `POST /v1/jobs` включает `capability_packs`, `extra_skills[].(name,sha256)`, канонический `validator_config`, `repair_prompt_template`.
+6. `previous_job_id`: отсутствующие v1.1-поля наследуются от предыдущей задачи, присутствующие — перекрывают.
+7. `repair_prompt_template`: ровно два плейсхолдера (см. `01` §4.5); диагностики вставляются в untrusted-ограждении; stderr валидатора в промпт **не** попадает.
 
 ### 2.2. `/workspace/manifest.json` (`manifest.v1.schema.json` -> `v1.1`, нейтральная схема)
 - `detected_format`: плоский unit-enum `["xlsx", "xlsb", "xls", "ods", "docx", "xml", "pdf", "csv", "txt", "md", "json", "opaque_container"]` *(в `agenthub-ingest` на 1 релиз сохраняется `#[serde(alias = "xml_gge")]`; `DetectedFormat::OpaqueContainer` — строго unit variant, без вложенного объекта!)*.
-- `container_profile_id`: `string | null` — соседнее поле на `ManifestFile` (заполняется при `detected_format == "opaque_container"`, например `"agelto_gsfx"`).
+- `container_profile_id`: `string | null` — соседнее поле на `ManifestFile` (заполняется при `detected_format == "opaque_container"`, например `"agelto_gsfx"`; в БД — `uploaded_files.container_profile_id`, миграция `0009`).
+- `raw_path` для `opaque_container` — `/workspace/raw/<file_id>.bin` (ZIP); исходное имя — `original_filename`.
+- `docx`/`ods` в v1.1 — всегда `pass_through=true` (нормализатора нет, `docx_normalizer` вне скоупа v1.1); без пака `document-analysis` — также `xlsx/xlsb/xls/xml`.
+- **Миграции БД `agenthub`:** `0009` — только expand (колонки, CHECK, `lock_timeout`, backfill `validators`); старый бинарник PR-0B обязан стартовать на схеме после `0009`. `0010` (DROP legacy-колонок, перезапись `xml_gge`) — только в v1.2 вместе с удалением alias-ов.
 - `normalized_artifacts[].kind` enum: `["workbook_summary", "formula_audit", "sheet_table", "xml_tree", "pdf_page_ref", "pdf_tables_html", "text_extract", "reference_bundle", "custom"]`.
 - Удаляются доменные значения `"xml_gge"`, `"estimate_section"`, `"gge_tree"`, `"source_index"` (`ArtifactKind::SourceIndex`).
 
 ### 2.3. Контракт внешнего валидатора (`external_command` в `bwrap --unshare-net`)
-- Конфигурируется **исключительно** на сервере в `agenthub.toml` (`[validators.<id>]` внутри `capability_pack`), `binary_rel_path` канонизируется внутри `pack_dir`.
-- Исполняется внутри `BwrapProfile::Validator` (`--unshare-all --new-session --unshare-net --cap-drop ALL --clearenv --seccomp <fd> --ro-bind <pack_dir> /opt/packs/<pack_id> --ro-bind <snapshot_dir> /workspace`).
+- Конфигурируется **исключительно** на сервере: top-level `[validators.<id>]` в `agenthub.toml` с обязательным `pack_id` (в `agelto`: `[validators.agelto_estimate_v3]`, `pack_id = "agelto-estimates-kit"`); `binary_rel_path` канонизируется внутри `mount_dir` пака. Пак монтируется только RO и обязан быть недоступен на запись (preflight).
+- Исполняется внутри `BwrapProfile::Validator` (`--unshare-all --new-session --unshare-net --die-with-parent --cap-drop ALL --clearenv --seccomp <fd>` + системные RO `/usr,/lib,/lib64` + `--ro-bind <pack_dir> /opt/packs/<pack_id> --ro-bind <snapshot_dir> /workspace --tmpfs /tmp`), cgroup `memory.max`.
 - **stdin:** сырой JSON-ответ модели (UTF-8, до `max_result_artifact_bytes`).
-- **args:** конфигурируемые аргументы + `["--workspace", "/workspace", "--config", "/workspace/validator_config.json", "--schema", "/workspace/schema.json"]`.
+- **args:** конфигурируемые + `["--workspace","/workspace"]` + `["--config","/workspace/validator_config.json"]` (только если `validator_config` задан) + `["--schema","/workspace/schema.json"]` (только если схема задана).
+- **Лимиты:** stdout ≤ 1 MiB, ≤ 200 диагностик (поля ≤ 2 KiB; сверх — обрезка + `truncated`), stderr — только в лог сервера, не в промпт.
 - **stdout:** строго JSON-массив `Vec<ValidationDiagnostic>`:
   ```json
   [
@@ -112,7 +123,7 @@
     }
   ]
   ```
-- **exit code:** `0` — валидно (`[]`), `2` — ошибки валидации (запускает repair-turn), любой иной код / timeout — `DomainError::ValidatorExecutionFailed`.
+- **exit code:** `0` ⇔ `[]`, `2` ⇔ непустой массив (repair-turn); любое рассогласование, иной код, timeout, OOM — `DomainError::ValidatorExecutionFailed` (receipt `error.code = "validator_execution_failed"`). Внешние валидаторы запускаются **только** после успешного `json_schema`.
 
 ---
 
