@@ -149,3 +149,18 @@ test('неизвестное действие и ошибка API заверша
     expect(Artisan::call('sprintbox:boxes', ['action' => 'list']))->toBe(1);
     expect(Artisan::output())->toContain('E_AUTH', '***')->not->toContain('cmd-secret-key');
 });
+
+test('sprintbox:boxes show и list --json не печатают пароли VNC и другие секреты', function (): void {
+    $box = ['name' => 'box-1', 'description' => 'spb', 'vnc_password' => 'vnc-secret-123', 'access' => ['root_password' => 'root-secret-456']];
+    Http::fake([
+        SPRINTBOX_API.'/box/show' => sprintboxOk($box),
+        SPRINTBOX_API.'/boxes/list' => sprintboxOk(['box-1' => $box]),
+    ]);
+
+    foreach ([['action' => 'show', 'target' => 'box-1'], ['action' => 'list', '--json' => true]] as $arguments) {
+        expect(Artisan::call('sprintbox:boxes', $arguments))->toBe(0);
+        expect(Artisan::output())->toContain('"name": "box-1"', '"vnc_password": "***"')
+            ->not->toContain('vnc-secret-123')
+            ->not->toContain('root-secret-456');
+    }
+});

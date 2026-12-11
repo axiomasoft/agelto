@@ -53,6 +53,30 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Значения попадают построчно в 3proxy.cfg, systemd-unit и ufw: перевод строки или пробел в --user/--password
+# дописал бы в конфиг произвольную директиву (например, "allow *"), поэтому всё проверяется до установки.
+fail_arg() { echo "Недопустимое значение $1: $2" >&2; exit 2; }
+valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 <= 65535 )); }
+[[ "$PREFIX" =~ ^[a-z0-9][a-z0-9-]{0,47}$ ]] || fail_arg --prefix "$PREFIX"
+[[ "$PROXY_USER" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || fail_arg --user "$PROXY_USER"
+[[ -z "$PROXY_PASS" || "$PROXY_PASS" =~ ^[A-Za-z0-9_.~-]{12,128}$ ]] || fail_arg --password "(скрыто; 12-128 символов [A-Za-z0-9_.~-])"
+valid_port "$SOCKS_PORT" || fail_arg --socks-port "$SOCKS_PORT"
+valid_port "$HTTP_PORT" || fail_arg --http-port "$HTTP_PORT"
+[[ "$SOCKS_PORT" != "0" || "$HTTP_PORT" != "0" ]] || fail_arg "--socks-port/--http-port" "оба равны 0"
+[[ "$MAXCONN" =~ ^[0-9]{1,5}$ ]] && (( 10#$MAXCONN >= 1 )) || fail_arg --maxconn "$MAXCONN"
+IPV4_RE='^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$'
+if [[ -n "$EXPLICIT_IPS" ]]; then
+    IFS=',' read -r -a _ips_check <<< "$EXPLICIT_IPS"
+    for _ip in "${_ips_check[@]}"; do [[ "$_ip" =~ $IPV4_RE ]] || fail_arg --ips "$_ip"; done
+fi
+if [[ -n "$ALLOW_FROM" && "$ALLOW_FROM" != "auto" ]]; then
+    IFS=',' read -r -a _allow_check <<< "$ALLOW_FROM"
+    for _ip in "${_allow_check[@]}"; do
+        _ip="${_ip//[[:space:]]/}"
+        [[ "${_ip%/*}" =~ $IPV4_RE && ( "$_ip" != */* || "${_ip#*/}" =~ ^([0-9]|[12][0-9]|3[0-2])$ ) ]] || fail_arg --allow-from "$_ip"
+    done
+fi
+
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Запустите скрипт от root." >&2
     exit 1
@@ -154,7 +178,10 @@ else
             apt-get install -y -qq build-essential curl ca-certificates
             BUILD_DIR="$(mktemp -d)"
             trap 'rm -rf "$BUILD_DIR"' EXIT
-            curl -fsSL https://github.com/3proxy/3proxy/archive/refs/tags/0.9.5.tar.gz | tar -xz -C "$BUILD_DIR"
+            # Архив тега GitHub не подписан, поэтому исходники сверяются с зафиксированным SHA-256 до сборки под root.
+            curl -fsSL -o "$BUILD_DIR/3proxy.tar.gz" https://github.com/3proxy/3proxy/archive/refs/tags/0.9.5.tar.gz
+            echo "6f6da51d9bba93231e12acd707bb6cf86a1ab9491dc6dd0c79750cb3641541a3  $BUILD_DIR/3proxy.tar.gz" | sha256sum -c --quiet -
+            tar -xzf "$BUILD_DIR/3proxy.tar.gz" -C "$BUILD_DIR"
             make -C "$BUILD_DIR/3proxy-0.9.5" -f Makefile.Linux >/dev/null
             install -m 0755 "$BUILD_DIR/3proxy-0.9.5/bin/3proxy" /usr/local/bin/3proxy
             THREEPROXY_BIN="/usr/local/bin/3proxy"

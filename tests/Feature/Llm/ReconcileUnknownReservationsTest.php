@@ -29,7 +29,7 @@ test('сухой прогон показывает подходящие резе
     $result = app(RequestRepository::class)->releaseStaleUnknownReservations(24, 'tester', 'dry', dryRun: true);
 
     expect($result['matched'])->toBe(1)->and($result['released'])->toBe(0)->and($result['call_ids'])->toBe([$callId])
-        ->and(bccomp($result['released_amount_usd'], '0', 8))->toBe(1)
+        ->and(bccomp($result['released_amount'], '0', 8))->toBe(1)
         ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved')
         ->and(DB::table('llm_financial_actions')->where('action', 'release_stale_unknown_reserve')->count())->toBe(0);
 });
@@ -42,7 +42,7 @@ test('устаревший неизвестный резерв освобожд�
     $result = app(RequestRepository::class)->releaseStaleUnknownReservations(24, 'cli:test', 'сверено с биллингом', accountId: ' fixture-account ');
 
     expect($result['matched'])->toBe(1)->and($result['released'])->toBe(1)->and($result['call_ids'])->toBe([$callId])
-        ->and($result['released_amount_usd'])->toBe(bcadd('0', (string) $upper, 8));
+        ->and($result['released_amount'])->toBe(bcadd('0', (string) $upper, 8));
     $reservation = DB::table('llm_budget_reservations')->sole();
     expect($reservation->state)->toBe('settled')->and(bccomp((string) $reservation->settled_amount, '0', 8))->toBe(0)
         ->and(bccomp((string) DB::table('llm_budget_periods')->sole()->reserved, (string) $before->reserved, 8))->toBe(-1)

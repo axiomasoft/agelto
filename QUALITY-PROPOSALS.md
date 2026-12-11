@@ -1,16 +1,16 @@
 # Предложения по качеству
 
 Крупные изменения и решения на уровне политики, которые не вошли в компактные ветки. Номера закреплены за потоками:
-1–10 — CI, quality gates и тестовая инфраструктура.
+- 1–11 — CI, quality gates и тестовая инфраструктура;
+- 20–29 — безопасность, миграции, транзакции и биллинг.
 
 ## CI и quality gates
 
 ### 1. Опубликовать в Proxyma типизированное истечение окна отправки (`DispatchWindowExpired`, `MAX_TICKET_TTL_MS`)
 Корень падения `ProviderJointSendTest` («latest-start истёкший после commit») был в Proxyma: поздний отказ отправки
 (`dispatch_outcome=not_dispatched`) не освобождал lease, `inflight` висел до реконсилера после `expires_at`.
-Исправлено в `axiomasoft/proxyma` (коммиты `181c7c0`, `357d879` в ветке `fix/release-lease-on-not-dispatched`), пин в
-`docker/private-vendors.lock.json` и `runtime-inputs.json` поднят на него. Пока ветка не влита в `main` Proxyma,
-пин указывает на коммит этой ветки; влить нужно fast-forward/merge-коммитом, а не squash, иначе SHA исчезнет из истории.
+Исправлено в `axiomasoft/proxyma` (коммиты `181c7c0`, `357d879` из ветки `fix/release-lease-on-not-dispatched`, влитой в `main` merge-коммитом без squash), пин в
+`docker/private-vendors.lock.json` и `runtime-inputs.json` поднят на `357d879`.
 Оставшееся из исходного замечания: типизированный `DispatchWindowExpired` и константа `QueueLimits::MAX_TICKET_TTL_MS`
 в Proxyma так и не появились — код `agelto` их не использует, отдельное предложение к Proxyma.
 
@@ -62,4 +62,54 @@ Pest TIA при записи графа подменяет `file://` польз�
 `llm_provider_calls.created_at`, `prc_procurements.external_id`, `prc_analysis_runs.screening_json/created_at`) — исправлены.
 Предложение: считать покрытие по подпроцессам (`IsolatedPhpRunner`, `ZipArchiveAdapter`), иначе крупные модули выглядят
 непокрытыми, хотя тесты на них есть; а также гейт «новый файл без единого теста» в preflight.
-Reviewer: проверьте выбор порядка «самый новый запуск» по `generation` в `ai:benchmark:report` (в таблице нет timestamp).
+
+## Безопасность, миграции, транзакции и биллинг
+
+### 20. Поздний чек после `release_stale_unknown_reserve`
+`llm:reservations:reconcile` закрывает зависший резерв с `settled_amount = 0`. Если чек провайдера всё же придёт позже,
+`settleLocked()` увидит закрытый резерв без `conservative_settlement` и выбросит `settlement_conflict`: реальный расход
+не попадёт в леджер. Нужно решить: либо разрешить позднюю сверку для этого действия (отдельный audit-тип и проверка в
+триггере `llm_reservation_immutable`), либо освобождать резерв только после сверки с Costs API провайдера.
+
+### 21. Асимметрия учёта `llm_accounts.ledger_reserved_micros`
+Резерв увеличивает счётчик только у найденного catalog-аккаунта, а settle/release без `catalogAccountId` уменьшают его
+у всех аккаунтов с тем же `budget_account_id` (с `GREATEST(0, …)`). Предлагается хранить `catalog_account_id` в
+`llm_provider_calls` и двигать счётчик строго у того аккаунта, который его увеличил.
+
+### 22. Outbox Centrifugo без очистки и с общей ролью БД
+При `DESKTOP_CENTRIFUGO_PUSH=true` и выключенном consumer `prc_desktop_centrifugo_outbox` растёт без ограничений.
+Нужны метрика/алерт на возраст старейшей строки и отдельная роль для DSN consumer с правами только `SELECT, DELETE`
+на эту таблицу.
+
+### 23. Сессионные advisory-локи загрузки
+`pg_try_advisory_lock` в `DesktopDownloadController` держится на уровне соединения. С pgbouncer в transaction mode
+или при переподключении лок может уйти на чужую сессию. Предлагается заменить его на lease-колонку в
+`prc_desktop_download_tasks` (условный `UPDATE … RETURNING`), не зависящую от соединения.
+
+### 24. Брошенные multipart-загрузки в S3
+Если задача переарендована, а новая станция не вызвала `multipart/start`, незавершённая загрузка прошлой попытки
+остаётся в бакете. Нужны lifecycle-правило `AbortIncompleteMultipartUpload` (например, 1 день) и периодическая
+очистка префикса `desktop-multipart/`.
+
+### 25. Sprintbox: типизированные ошибки и подтверждение разрушающих действий
+`SprintboxException` несёт только текст и код HTTP. Предлагается enum причин (сеть, авторизация, лимит, ошибка API,
+неоднозначный исход мутации) по единой схеме ошибок проекта. `sprintbox:boxes delete` выполняется без `--force`.
+
+### 26. Секреты и цепочка поставки в `setup-ru-vds-proxy.sh`
+`--password` виден в `ps` и истории shell — принимать пароль из файла или stdin. Режим Docker использует
+`3proxy/3proxy:latest` без digest и `curl https://get.docker.com | sh` — закрепить образ по digest, Docker ставить из
+apt-репозитория с проверкой ключа.
+
+### 27. AgentHub webhook и выбор секрета по `connection`
+Неизвестный `?connection=` молча использует секрет `default`, а подпись не включает идентификатор соединения.
+Предлагается принимать только объявленные соединения и подписывать `connection_id` вместе с телом.
+
+### 28. Единая таксономия ошибок desktop API
+Коды ответов desktop API (`multipart_conflict`, `upload_in_progress`, `invalid_lease_attempt` и др.) — строки,
+разбросанные по контроллеру. Предлагается enum `DesktopApiError` с HTTP-статусом и текстом, общий для PHP и
+`desktop-worker` (генерация констант для Rust), чтобы каждая ошибка однозначно связывалась с источником.
+
+### 29. Откат миграции `detail_part` удаляет данные
+`down()` миграции `2026_12_09_100002` выполняет `DELETE … WHERE task_kind = 'detail_part'`. Откат на проде молча
+удалит задачи и их связи с работой. Предлагается в `down()` отказывать при наличии таких строк и требовать явной
+ручной очистки.

@@ -59,7 +59,7 @@ class SprintboxBoxesCommand extends Command
 
         if ((bool) $this->option('json')) {
             $this->line((string) json_encode(
-                array_map(static fn (BoxDto $box): array => $box->raw, $boxes),
+                array_map(static fn (BoxDto $box): array => self::redacted($box->raw), $boxes),
                 JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT,
             ));
 
@@ -91,7 +91,7 @@ class SprintboxBoxesCommand extends Command
         }
 
         $box = $client->boxes()->show($boxName);
-        $this->line((string) json_encode($box->raw, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        $this->line((string) json_encode(self::redacted($box->raw), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
 
         return self::SUCCESS;
     }
@@ -191,5 +191,24 @@ class SprintboxBoxesCommand extends Command
         $this->error($message);
 
         return self::FAILURE;
+    }
+
+    /**
+     * Вывод команды попадает в логи планировщика и CI, поэтому пароли (например, `vnc_password`) не печатаются.
+     *
+     * @param  array<array-key, mixed>  $raw
+     * @return array<array-key, mixed>
+     */
+    private static function redacted(array $raw): array
+    {
+        foreach ($raw as $key => $value) {
+            if (is_string($key) && preg_match('/pass(word)?|secret|token|private_?key/i', $key) === 1) {
+                $raw[$key] = '***';
+            } elseif (is_array($value)) {
+                $raw[$key] = self::redacted($value);
+            }
+        }
+
+        return $raw;
     }
 }

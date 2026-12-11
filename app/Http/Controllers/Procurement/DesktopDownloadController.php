@@ -8,6 +8,7 @@ use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Document\MultipartSessionReplacement;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
@@ -29,6 +30,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
@@ -376,13 +378,25 @@ final readonly class DesktopDownloadController
                 'content_type' => $data['content_type'] ?? '',
             ];
             $session = $this->readMultipartSession($task);
-            if ($session !== null && $session['attempt'] === $attempt) {
+            // Истёкшая сессия той же аренды заменяется новой: подписи частей уже недействительны, а аренда
+            // продлевается heartbeat'ом, поэтому вечный 409 до конца аренды провалил бы задачу без причины.
+            if ($session !== null && $session['attempt'] === $attempt && $session['expires_at'] > time()) {
                 $storedIntent = array_replace($intent, array_intersect_key($session, $intent));
-                if ($session['expires_at'] <= time() || $storedIntent !== $intent) {
-                    return $this->jsonError('Multipart session expired or its parameters changed.', 409, 'multipart_conflict');
+                if ($storedIntent !== $intent) {
+                    return $this->jsonError('Multipart session parameters changed.', 409, 'multipart_conflict');
                 }
             } else {
                 if ($session !== null) {
+                    Log::info('desktop.multipart.session_replaced', [
+                        'task_id' => $task,
+                        'workstation_id' => $station['id'],
+                        'lease_attempt' => $attempt,
+                        'previous_session_id' => $session['session_id'],
+                        'previous_lease_attempt' => $session['attempt'],
+                        'reason' => ($session['attempt'] === $attempt
+                            ? MultipartSessionReplacement::Expired
+                            : MultipartSessionReplacement::LeaseAttemptChanged)->value,
+                    ]);
                     try {
                         $staging->abort($session['disk'], $session['key'], $session['upload_id']);
                         $staging->delete($session['disk'], $session['key']);

@@ -207,6 +207,40 @@ final class FinancialReservationRepository
         );
     }
 
+    /**
+     * Снимает удержание `unknown`-вызова без списания: резерв закрывается нулём, period.reserved и
+     * llm_accounts.ledger_reserved_micros уменьшаются атомарными дельтами (как при обычном settle), а не пересчётом снимка.
+     *
+     * @return numeric-string|null Освобождённая верхняя граница или null, если резерв уже не в состоянии `reserved`.
+     */
+    public function releaseUnknownLocked(ProviderCall $call): ?string
+    {
+        self::requireTransaction();
+        $row = ProviderRow::one('SELECT state,operation_id,period_id,upper_bound FROM llm_budget_reservations WHERE id=? FOR UPDATE', [$call->authorization->reservationId])
+            ?? throw new \LogicException('Missing reservation.');
+        if ($row->string('operation_id') !== $call->authorization->physicalCallId
+            || $row->string('period_id') !== $call->periodId
+            || bccomp($row->decimal('upper_bound'), $call->upperBound, 8) !== 0) {
+            throw new OperationDenied('reservation_identity_mismatch');
+        }
+        if ($row->string('state') !== 'reserved') {
+            return null;
+        }
+
+        $bound = FinancialAmount::normalize($call->upperBound);
+        DB::update('UPDATE llm_budget_periods SET reserved=GREATEST(0, reserved-?) WHERE id=?', [$bound, $call->periodId]);
+        DB::update("UPDATE llm_budget_reservations SET state='settled',settled_amount=0 WHERE id=?", [$call->authorization->reservationId]);
+        $this->applyCatalogAccountSettlement(
+            budgetAccountId: $call->context->account,
+            catalogAccountId: $call->catalogAccountId ?? $call->context->catalogAccountId,
+            releaseReservedMicros: CostMath::usdStringToMicros($bound),
+            subSpentMicros: 0,
+            addSpentMicros: 0,
+        );
+
+        return $bound;
+    }
+
     private function applyCatalogAccountSettlement(
         string $budgetAccountId,
         ?string $catalogAccountId,

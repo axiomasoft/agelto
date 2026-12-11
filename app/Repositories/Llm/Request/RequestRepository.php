@@ -17,6 +17,7 @@ use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\StaleReservationRelease;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
@@ -31,6 +32,7 @@ use App\Services\Llm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /** Generic persistence only: no knowledge of work, stages or analysis tables. */
@@ -656,10 +658,10 @@ final readonly class RequestRepository
     /**
      * Releases stale `reserved` budget holds left behind by `unknown` / `abandoned_unknown` calls
      * (e.g. Direct API timeouts where real spend is tracked via provider Costs API).
-     * Records an immutable audit entry in `llm_financial_actions` and synchronizes
-     * `llm_budget_periods.reserved` + `llm_accounts.ledger_reserved_micros`.
+     * Each call is released in its own transaction under the canonical lock order of {@see lock()}
+     * and re-validated under those locks; balances move by atomic deltas, never by snapshot overwrite.
      *
-     * @return array{matched: int, released: int, released_amount_usd: string, call_ids: list<string>}
+     * @return array{matched: int, released: int, released_amount: string, call_ids: list<string>}
      */
     public function releaseStaleUnknownReservations(
         int $olderThanHours,
@@ -681,123 +683,65 @@ final readonly class RequestRepository
             ->join('llm_budget_periods as p', 'p.id', '=', 'b.period_id')
             ->where('b.state', 'reserved')
             ->whereIn('r.state', ['unknown', 'abandoned_unknown'])
-            ->whereRaw("coalesce(c.sent_at, c.send_claimed_at) < clock_timestamp() - (? || ' hours')::interval", [(string) $olderThanHours])
-            ->select([
-                'b.id as reservation_id',
-                'b.period_id',
-                'b.upper_bound',
-                'p.account_id',
-                'p.currency',
-                'c.physical_call_id',
-                'c.logical_request_id',
-            ]);
+            ->whereRaw('coalesce(c.sent_at, c.send_claimed_at) < clock_timestamp() - make_interval(hours => ?)', [$olderThanHours])
+            ->select(['c.physical_call_id', 'b.upper_bound']);
 
         if ($accountId !== null && trim($accountId) !== '') {
             $query->where('p.account_id', trim($accountId));
         }
 
-        $rows = $query->orderBy('b.id')->get();
-        $totalAmount = '0.00000000';
         $callIds = [];
-        foreach ($rows as $row) {
-            $boundStr = is_scalar($row->upper_bound ?? null) ? (string) $row->upper_bound : '0';
-            $callIdStr = is_scalar($row->physical_call_id ?? null) ? (string) $row->physical_call_id : '';
-            $totalAmount = bcadd($totalAmount, FinancialAmount::normalize($boundStr), 8);
-            $callIds[] = $callIdStr;
+        $matchedAmount = '0.00000000';
+        foreach ($query->orderBy('b.id')->get() as $row) {
+            $callIds[] = is_string($row->physical_call_id ?? null) ? $row->physical_call_id : throw new \LogicException('Malformed call id.');
+            $matchedAmount = bcadd($matchedAmount, FinancialAmount::normalize(is_scalar($row->upper_bound ?? null) ? (string) $row->upper_bound : '0'), 8);
         }
 
-        if ($dryRun || $rows->isEmpty()) {
-            return [
-                'matched' => $rows->count(),
-                'released' => 0,
-                'released_amount_usd' => $totalAmount,
-                'call_ids' => $callIds,
-            ];
+        if ($dryRun || $callIds === []) {
+            return ['matched' => count($callIds), 'released' => 0, 'released_amount' => $matchedAmount, 'call_ids' => $callIds];
         }
 
         $released = 0;
         $releasedAmount = '0.00000000';
-        $touchedAccounts = [];
+        foreach ($callIds as $callId) {
+            [$outcome, $call, $bound] = DB::transaction(
+                /** @return array{StaleReservationRelease, ProviderCall, numeric-string|null} */
+                function () use ($callId, $actor, $reason): array {
+                    $call = $this->lock($this->get($callId));
+                    // The selection above ran without locks; a receipt may have settled the call since then.
+                    if (! in_array($call->requestState, ['unknown', 'abandoned_unknown'], true)) {
+                        return [StaleReservationRelease::RequestResolved, $call, null];
+                    }
+                    $bound = $this->finance->releaseUnknownLocked($call);
+                    if ($bound === null) {
+                        return [StaleReservationRelease::ReservationClosed, $call, null];
+                    }
+                    DB::update("UPDATE llm_provider_requests SET state='abandoned_unknown' WHERE logical_request_id=? AND state='unknown'",
+                        [$call->authorization->logicalRequestId]);
+                    DB::insert('INSERT INTO llm_financial_actions(id,account_id,currency,physical_call_id,action,actor,reason,details,details_schema_version)
+                    VALUES (?,?,?,?,?,?,?,?::jsonb,1)', [(string) Str::uuid(), $call->context->account, $call->currency, $callId,
+                        'release_stale_unknown_reserve', $actor, $reason,
+                        CanonicalJson::encode(['reservation_id' => $call->authorization->reservationId, 'period_id' => $call->periodId, 'released_upper_bound' => $bound])]);
 
-        DB::transaction(function () use ($rows, $actor, $reason, &$released, &$releasedAmount, &$touchedAccounts): void {
-            foreach ($rows as $row) {
-                $reservationId = is_scalar($row->reservation_id ?? null) ? (string) $row->reservation_id : '';
-                $locked = DB::selectOne(
-                    'SELECT id, state, upper_bound, period_id FROM llm_budget_reservations WHERE id = ? FOR UPDATE',
-                    [$reservationId],
-                );
-                if (! is_object($locked) || ! is_scalar($locked->state ?? null) || (string) $locked->state !== 'reserved') {
-                    continue;
-                }
-
-                $rawBound = is_scalar($locked->upper_bound ?? null) ? (string) $locked->upper_bound : '0';
-                $lockedPeriodId = is_scalar($locked->period_id ?? null) ? (string) $locked->period_id : '';
-                $rowAccountId = is_scalar($row->account_id ?? null) ? (string) $row->account_id : '';
-                $rowCurrency = is_scalar($row->currency ?? null) ? (string) $row->currency : 'USD';
-                $rowCallId = is_scalar($row->physical_call_id ?? null) ? (string) $row->physical_call_id : '';
-                $rowLogicalId = is_scalar($row->logical_request_id ?? null) ? (string) $row->logical_request_id : '';
-                $rowPeriodId = is_scalar($row->period_id ?? null) ? (string) $row->period_id : $lockedPeriodId;
-
-                $bound = FinancialAmount::normalize($rawBound);
-                DB::update(
-                    "UPDATE llm_budget_reservations SET state = 'settled', settled_amount = 0 WHERE id = ?",
-                    [$reservationId],
-                );
-                DB::update(
-                    'UPDATE llm_budget_periods SET reserved = GREATEST(0, reserved - ?) WHERE id = ?',
-                    [$bound, $lockedPeriodId],
-                );
-                DB::update(
-                    "UPDATE llm_provider_requests SET state = 'abandoned_unknown' WHERE logical_request_id = ? AND state = 'unknown'",
-                    [$rowLogicalId],
-                );
-                DB::insert(
-                    'INSERT INTO llm_financial_actions(id,account_id,currency,physical_call_id,action,actor,reason,details,details_schema_version)
-                     VALUES (?,?,?,?,?,?,?,?::jsonb,1)',
-                    [
-                        (string) Str::uuid(),
-                        $rowAccountId,
-                        $rowCurrency,
-                        $rowCallId,
-                        'release_stale_unknown_reserve',
-                        $actor,
-                        $reason,
-                        CanonicalJson::encode([
-                            'reservation_id' => $reservationId,
-                            'period_id' => $rowPeriodId,
-                            'released_upper_bound' => $bound,
-                        ]),
-                    ],
-                );
-
+                    return [StaleReservationRelease::Released, $call, $bound];
+                });
+            Log::info('llm.reservation.stale_unknown_release', [
+                'outcome' => $outcome->value,
+                'physical_call_id' => $callId,
+                'logical_request_id' => $call->authorization->logicalRequestId,
+                'reservation_id' => $call->authorization->reservationId,
+                'period_id' => $call->periodId,
+                'budget_account' => $call->context->account,
+                'released_upper_bound' => $bound,
+                'currency' => $call->currency,
+                'actor' => $actor,
+            ]);
+            if ($outcome === StaleReservationRelease::Released && $bound !== null) {
                 $released++;
                 $releasedAmount = bcadd($releasedAmount, $bound, 8);
-                $touchedAccounts[$rowAccountId] = true;
             }
+        }
 
-            foreach (array_keys($touchedAccounts) as $budgetAccountId) {
-                $rawOpen = DB::table('llm_budget_reservations as b')
-                    ->join('llm_budget_periods as p', 'p.id', '=', 'b.period_id')
-                    ->where('p.account_id', $budgetAccountId)
-                    ->where('b.state', 'reserved')
-                    ->selectRaw('COALESCE(CEIL(SUM(b.upper_bound) * 1000000), 0)::bigint AS total')
-                    ->value('total');
-                $openReservedMicros = is_numeric($rawOpen) ? (int) $rawOpen : 0;
-
-                DB::table('llm_accounts')
-                    ->where('budget_account_id', $budgetAccountId)
-                    ->update([
-                        'ledger_reserved_micros' => max(0, $openReservedMicros),
-                        'updated_at' => DB::raw('clock_timestamp()'),
-                    ]);
-            }
-        });
-
-        return [
-            'matched' => $rows->count(),
-            'released' => $released,
-            'released_amount_usd' => $releasedAmount,
-            'call_ids' => $callIds,
-        ];
+        return ['matched' => count($callIds), 'released' => $released, 'released_amount' => $releasedAmount, 'call_ids' => $callIds];
     }
 }

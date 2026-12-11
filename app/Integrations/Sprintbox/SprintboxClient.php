@@ -20,6 +20,17 @@ use Throwable;
 
 class SprintboxClient
 {
+    /**
+     * Только чтения повторяются при 5xx/обрыве: повтор box/add, box/reinstall, backup/add и т. п. после
+     * неизвестного исхода может создать второй платный VDS или второй бэкап.
+     *
+     * @var list<string>
+     */
+    private const array READ_ONLY_ENDPOINTS = [
+        'boxes/list', 'box/show', 'backups/list', 'backup/show', 'backup/scheduled-show',
+        'services/list', 'distributives/list', 'status/show',
+    ];
+
     public function __construct(
         private readonly SprintboxConfig $config,
     ) {}
@@ -62,7 +73,7 @@ class SprintboxClient
         $secrets = [$this->config->apiKey, $this->config->login];
 
         try {
-            $response = $this->newRequest()->post($url, $payload);
+            $response = $this->newRequest(in_array($normalized, self::READ_ONLY_ENDPOINTS, true))->post($url, $payload);
         } catch (Throwable $e) {
             throw new SprintboxException(
                 sprintf('Sprintbox request failed on %s: %s', $normalized, $e->getMessage()),
@@ -104,31 +115,37 @@ class SprintboxClient
         }
     }
 
-    private function newRequest(): PendingRequest
+    private function newRequest(bool $retryable): PendingRequest
     {
-        return Http::asJson()
+        $request = Http::asJson()
             ->acceptJson()
             ->timeout($this->config->timeout)
+            // Guzzle не снимает AUTH-LOGIN/AUTH-KEY при редиректе на другой хост.
+            ->withoutRedirecting()
             ->withHeaders([
                 'AUTH-LOGIN' => $this->config->login,
                 'AUTH-KEY' => $this->config->apiKey,
-            ])
-            ->retry(
-                $this->config->retryTimes,
-                $this->config->retrySleepMs,
-                static function (Throwable $exception): bool {
-                    if ($exception instanceof ConnectionException) {
-                        return true;
-                    }
+            ]);
+        if (! $retryable) {
+            return $request;
+        }
 
-                    if ($exception instanceof RequestException) {
-                        return $exception->response->serverError();
-                    }
+        return $request->retry(
+            $this->config->retryTimes,
+            $this->config->retrySleepMs,
+            static function (Throwable $exception): bool {
+                if ($exception instanceof ConnectionException) {
+                    return true;
+                }
 
-                    return false;
-                },
-                throw: false,
-            );
+                if ($exception instanceof RequestException) {
+                    return $exception->response->serverError();
+                }
+
+                return false;
+            },
+            throw: false,
+        );
     }
 
     /**
