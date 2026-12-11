@@ -6,11 +6,14 @@ namespace Tests\Unit\Platforms\Eis;
 
 use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Platforms\Eis\EisPolicy;
+use App\Dto\Platforms\Eis\EisRssParseResult;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Organization\ProcurementPartyRole;
+use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
@@ -130,6 +133,7 @@ XML;
         new SourceIdentifierValue('9999999999999999999'),
     );
     self::assertNull((new EisXmlNoticeParser)->parse($xml, $wrongIdentity));
+    self::assertSame(EisXmlParseFailure::IdentityMismatch, (new EisXmlNoticeParser)->parseOrFailure($xml, $wrongIdentity));
 });
 
 test('rss listing parser extracts summaries and deduplicates', function (): void {
@@ -309,7 +313,7 @@ test('rss listing parser reports defects and keeps deterministic fingerprints', 
     // 1. Genuinely empty channel
     $empty = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Empty</title></channel></rss>';
     $emptyResult = $parser->parseDetailed($empty);
-    self::assertNotNull($emptyResult);
+    self::assertInstanceOf(EisRssParseResult::class, $emptyResult);
     self::assertSame(0, $emptyResult->rawCount);
     self::assertSame(0, $emptyResult->acceptedCount);
     self::assertFalse($emptyResult->hasDefects());
@@ -323,7 +327,7 @@ test('rss listing parser reports defects and keeps deterministic fingerprints', 
 </channel></rss>
 XML;
     $unrecResult = $parser->parseDetailed($unrecognized);
-    self::assertNotNull($unrecResult);
+    self::assertInstanceOf(EisRssParseResult::class, $unrecResult);
     self::assertSame(2, $unrecResult->rawCount);
     self::assertSame(0, $unrecResult->acceptedCount);
     self::assertSame(2, $unrecResult->rejectedCount);
@@ -342,7 +346,7 @@ XML;
 </channel></rss>
 XML;
     $noDateResult = $parser->parseDetailed($noDate);
-    self::assertNotNull($noDateResult);
+    self::assertInstanceOf(EisRssParseResult::class, $noDateResult);
     self::assertSame(1, $noDateResult->rejectedCount);
     self::assertSame(1, $noDateResult->rejectionReasons['missing_date'] ?? 0);
     self::assertTrue($noDateResult->hasDefects());
@@ -367,10 +371,47 @@ XML;
 XML;
     $r1 = $parser->parseDetailed($validWithExactDup);
     $r2 = $parser->parseDetailed($validWithExactDup);
-    self::assertNotNull($r1);
-    self::assertNotNull($r2);
+    self::assertInstanceOf(EisRssParseResult::class, $r1);
+    self::assertInstanceOf(EisRssParseResult::class, $r2);
     self::assertFalse($r1->hasDefects());
     self::assertSame(1, $r1->acceptedCount);
     self::assertSame(1, $r1->duplicateCount);
     self::assertSame($r1->summaries->items[0]->fingerprint->hex, $r2->summaries->items[0]->fingerprint->hex);
+});
+
+/**
+ * Обрыв передачи, HTML-заглушка и чужой документ не должны выглядеть как изменение схемы,
+ * иначе одна неудачная карточка помечает весь адаптер нарушенным контрактом.
+ */
+test('xml parse failures are classified by cause', function (): void {
+    $identity = new SourceIdentity(
+        new PlatformCode('eis'),
+        new SourceIdentifierType('registry:44fz'),
+        new SourceIdentifierValue('0338200009125000001'),
+    );
+    $notice = '<?xml version="1.0" encoding="UTF-8"?><export><epNotificationEF2020><commonInfo>'
+        .'<purchaseNumber>0338200009125000001</purchaseNumber><purchaseObjectInfo>Ремонт</purchaseObjectInfo>'
+        .'</commonInfo></epNotificationEF2020></export>';
+    $parser = new EisXmlNoticeParser;
+
+    $cases = [
+        'empty body' => ['', EisXmlParseFailure::NotXml, AssessmentReason::InvalidResponse],
+        'plain text error' => ['Service Unavailable', EisXmlParseFailure::NotXml, AssessmentReason::InvalidResponse],
+        'truncated transfer' => [substr($notice, 0, 120), EisXmlParseFailure::Malformed, AssessmentReason::InvalidResponse],
+        'broken encoding' => ["<?xml version=\"1.0\" encoding=\"UTF-8\"?><export>\xFF\xFE</export>", EisXmlParseFailure::Malformed, AssessmentReason::InvalidResponse],
+        'html stub' => ['<html><body><p>Ошибка</p><br></body></html>', EisXmlParseFailure::Malformed, AssessmentReason::InvalidResponse],
+        'xml without purchase number' => ['<?xml version="1.0"?><export><other/></export>', EisXmlParseFailure::UnexpectedSchema, AssessmentReason::SchemaMismatch],
+        'foreign notice' => [str_replace('0338200009125000001', '0338200009125000002', $notice), EisXmlParseFailure::IdentityMismatch, AssessmentReason::IdentityMismatch],
+    ];
+    foreach ($cases as $label => [$body, $failure, $reason]) {
+        self::assertSame($failure, $parser->parseOrFailure($body, $identity), $label);
+        self::assertSame($reason, $failure->assessmentReason(), $label);
+    }
+    self::assertIsArray($parser->parseOrFailure("\xEF\xBB\xBF\n".$notice, $identity));
+
+    $rss = new EisRssListingParser;
+    self::assertSame(EisXmlParseFailure::Malformed, $rss->parseDetailed('<?xml version="1.0"?><rss><channel><item><title>№ 1'));
+    self::assertSame(EisXmlParseFailure::NotXml, $rss->parseDetailed('Too Many Requests'));
+    self::assertSame(EisXmlParseFailure::UnexpectedSchema, $rss->parseDetailed('<?xml version="1.0"?><feed><entry/></feed>'));
+    self::assertNull($rss->parse('<?xml version="1.0"?><feed/>'));
 });

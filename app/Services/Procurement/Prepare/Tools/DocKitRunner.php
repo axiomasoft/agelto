@@ -4,15 +4,23 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Enums\Procurement\Prepare\DocKitFailure;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 /**
  * Thin PHP wrapper around the compiled Rust CLI `agelto-doc-kit` (`tools/doc-kit`).
  * Used both for deterministic document pre-inspection and for generating compact
  * `role: reference` bundles attached alongside raw PDF/Excel files in AgentHub CLI jobs.
+ *
+ * Каждый вызов возвращает результат или {@see DocKitFailure}: таймаут больше не
+ * пробрасывается исключением, а причина отказа доступна вызывающему для журнала.
  */
 final readonly class DocKitRunner
 {
+    /** Код выхода `validate-estimate`, когда отчёт сформирован, но смета невалидна. */
+    private const int VALIDATION_FAILED_EXIT = 2;
+
     public function __construct(
         private ?string $binaryPath = null,
         private float $timeoutSeconds = 30.0,
@@ -41,81 +49,89 @@ final readonly class DocKitRunner
         return $this->binary() !== null;
     }
 
-    /** @return array<string, mixed>|null */
-    public function inspect(string $filePath): ?array
+    /** @return array<string, mixed>|DocKitFailure */
+    public function inspect(string $filePath): array|DocKitFailure
     {
-        $binary = $this->binary();
-        if ($binary === null || ! is_file($filePath)) {
-            return null;
+        $process = $this->run(['inspect', $filePath], $filePath);
+        if ($process instanceof DocKitFailure) {
+            return $process;
         }
-
-        $process = new Process([$binary, 'inspect', $filePath]);
-        $process->setTimeout($this->timeoutSeconds);
-        $process->run();
-
         if (! $process->isSuccessful()) {
-            return null;
+            return DocKitFailure::ExitFailure;
         }
 
-        $decoded = json_decode($process->getOutput(), true);
-
-        return self::asStringKeyedMap($decoded);
+        return self::decodeObject($process->getOutput());
     }
 
     public function prepareReferenceBundle(
         string $filePath,
         ?string $pages = null,
         int $maxBytes = 2_097_152,
-    ): ?string {
-        $binary = $this->binary();
-        if ($binary === null || ! is_file($filePath)) {
-            return null;
-        }
-
-        $args = [$binary, 'prepare-reference', $filePath, '--max-bytes', (string) max(65_536, $maxBytes)];
+    ): string|DocKitFailure {
+        $args = ['prepare-reference', $filePath, '--max-bytes', (string) max(65_536, $maxBytes)];
         if ($pages !== null && trim($pages) !== '') {
             $args[] = '--pages';
             $args[] = trim($pages);
         }
 
-        $process = new Process($args);
-        $process->setTimeout($this->timeoutSeconds);
-        $process->run();
-
+        $process = $this->run($args, $filePath);
+        if ($process instanceof DocKitFailure) {
+            return $process;
+        }
         if (! $process->isSuccessful()) {
-            return null;
+            return DocKitFailure::ExitFailure;
         }
 
         $output = $process->getOutput();
 
-        return trim($output) !== '' ? $output : null;
+        return trim($output) !== '' ? $output : DocKitFailure::MalformedOutput;
     }
 
-    /** @return array<string, mixed>|null */
-    public function validateEstimateJson(string $jsonFilePath): ?array
+    /** @return array<string, mixed>|DocKitFailure */
+    public function validateEstimateJson(string $jsonFilePath): array|DocKitFailure
+    {
+        $process = $this->run(['validate-estimate', $jsonFilePath], $jsonFilePath);
+        if ($process instanceof DocKitFailure) {
+            return $process;
+        }
+        if (! $process->isSuccessful() && $process->getExitCode() !== self::VALIDATION_FAILED_EXIT) {
+            return DocKitFailure::ExitFailure;
+        }
+
+        return self::decodeObject($process->getOutput());
+    }
+
+    /** @param list<string> $args */
+    private function run(array $args, string $input): Process|DocKitFailure
     {
         $binary = $this->binary();
-        if ($binary === null || ! is_file($jsonFilePath)) {
-            return null;
+        if ($binary === null) {
+            return DocKitFailure::Unavailable;
+        }
+        if (! is_file($input)) {
+            return DocKitFailure::MissingInput;
         }
 
-        $process = new Process([$binary, 'validate-estimate', $jsonFilePath]);
+        $process = new Process([$binary, ...$args]);
         $process->setTimeout($this->timeoutSeconds);
-        $process->run();
+        try {
+            $process->run();
+        } catch (ProcessTimedOutException) {
+            return DocKitFailure::Timeout;
+        }
 
-        $decoded = json_decode($process->getOutput(), true);
-
-        return self::asStringKeyedMap($decoded);
+        return $process;
     }
 
-    /** @return array<string, mixed>|null */
-    private static function asStringKeyedMap(mixed $value): ?array
+    /** @return array<string, mixed>|DocKitFailure */
+    private static function decodeObject(string $output): array|DocKitFailure
     {
-        if (! is_array($value)) {
-            return null;
+        $decoded = json_decode($output, true);
+        if (! is_array($decoded) || array_is_list($decoded)) {
+            return DocKitFailure::MalformedOutput;
         }
         $out = [];
-        foreach ($value as $k => $v) {
+        foreach ($decoded as $k => $v) {
             if (is_string($k)) {
                 $out[$k] = $v;
             }

@@ -111,7 +111,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
 
                 return PreparationResult::Unprocessable;
             } catch (ArchiveValidationException $exception) {
-                PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, UnprocessableReason::ZipBomb, $exception->getMessage());
+                PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, $exception->violation->unprocessableReason(), $exception->getMessage());
 
                 return PreparationResult::Unprocessable;
             }

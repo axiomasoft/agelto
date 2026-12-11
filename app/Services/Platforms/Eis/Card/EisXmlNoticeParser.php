@@ -14,6 +14,8 @@ use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Organization\ProcurementPartyRole;
+use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Services\Platforms\Eis\EisXmlLoader;
 
 /**
  * Разбор официальной XML-печатной формы извещения 44-ФЗ ЕИС
@@ -21,6 +23,23 @@ use App\Enums\Organization\ProcurementPartyRole;
  *
  * Поддерживает как современные схемы `<epNotification*>`, так и более ранние `<fcsNotification*>`.
  * Работает строго в памяти без сетевых XXE-обращений (`LIBXML_NONET`).
+ *
+ * @phpstan-type ParsedNotice array{
+ *     regNumber: string,
+ *     title: string,
+ *     stage: string,
+ *     stageConfirmed: bool,
+ *     commonInfo: CommonInfoData,
+ *     parties: list<PartyData>,
+ *     documents: list<DocumentReference>,
+ *     complete: bool,
+ *     itemsComplete: bool,
+ *     financingComplete: bool,
+ *     partiesComplete: bool,
+ *     documentsComplete: bool,
+ *     partiesStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, duplicates: int, conflicting: int},
+ *     documentsStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, excludedByPolicy: int, duplicates: int, conflicting: int},
+ * }
  */
 final readonly class EisXmlNoticeParser
 {
@@ -28,34 +47,27 @@ final readonly class EisXmlNoticeParser
 
     /**
      * @param  list<string>  $allowedDocumentHosts
-     * @return array{
-     *     regNumber: string,
-     *     title: string,
-     *     stage: string,
-     *     stageConfirmed: bool,
-     *     commonInfo: CommonInfoData,
-     *     parties: list<PartyData>,
-     *     documents: list<DocumentReference>,
-     *     complete: bool,
-     *     itemsComplete: bool,
-     *     financingComplete: bool,
-     *     partiesComplete: bool,
-     *     documentsComplete: bool,
-     *     partiesStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, duplicates: int, conflicting: int},
-     *     documentsStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, excludedByPolicy: int, duplicates: int, conflicting: int},
-     * }|null
+     * @return ParsedNotice|null
      */
     public function parse(string $xml, SourceIdentity $identity, array $allowedDocumentHosts = ['zakupki.gov.ru', 'filestore.zakupki.gov.ru']): ?array
     {
-        $trimmed = ltrim($xml, "\xEF\xBB\xBF \t\r\n");
-        if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
-            return null;
-        }
+        $parsed = $this->parseOrFailure($xml, $identity, $allowedDocumentHosts);
 
-        $doc = new \DOMDocument;
-        $loaded = @$doc->loadXML($trimmed, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
-        if (! $loaded || ! $doc->documentElement instanceof \DOMElement) {
-            return null;
+        return is_array($parsed) ? $parsed : null;
+    }
+
+    /**
+     * Как {@see parse()}, но вместо `null` сообщает типизированную причину отказа,
+     * чтобы вызывающий код отличал сбой источника от реального изменения схемы.
+     *
+     * @param  list<string>  $allowedDocumentHosts
+     * @return ParsedNotice|EisXmlParseFailure
+     */
+    public function parseOrFailure(string $xml, SourceIdentity $identity, array $allowedDocumentHosts = ['zakupki.gov.ru', 'filestore.zakupki.gov.ru']): array|EisXmlParseFailure
+    {
+        $doc = EisXmlLoader::load($xml);
+        if ($doc instanceof EisXmlParseFailure) {
+            return $doc;
         }
 
         $xpath = new \DOMXPath($doc);
@@ -64,8 +76,11 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="commonInfo"]/*[local-name()="purchaseNumber"]',
             '//*[local-name()="purchaseNumber"]',
         ]);
-        if ($regNumber === null || preg_replace('/\D+/', '', $regNumber) !== $identity->value->value) {
-            return null;
+        if ($regNumber === null) {
+            return EisXmlParseFailure::UnexpectedSchema;
+        }
+        if (preg_replace('/\D+/', '', $regNumber) !== $identity->value->value) {
+            return EisXmlParseFailure::IdentityMismatch;
         }
 
         $title = $this->firstText($xpath, [

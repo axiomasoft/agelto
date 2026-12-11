@@ -131,6 +131,10 @@ final class PlatformSourceRules
                 'App\\Services\\Procurement\\Network\\OutboundPolicy',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileResolver',
             ],
+            'app/Enums/Platforms/Eis/EisXmlParseFailure.php' => [
+                // Typed platform parse failure enum implements the neutral pipeline failure contract.
+                'App\\Contracts\\Procurement\\Errors\\ClassifiedFailure',
+            ],
             'app/Services/Platforms/Eis/EisDefinition.php' => [
                 'App\\Filament\\Platforms\\Eis\\EisUiExtension',
             ],

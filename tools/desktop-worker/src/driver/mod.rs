@@ -138,6 +138,61 @@ pub enum DriverDownloadOutcome {
     DeferredToExtension,
 }
 
+/// Типизированный отказ скачивания, для которого известно, повторять ли задачу.
+///
+/// Остальные ошибки драйвера (сбой вкладки, таймаут навигации, обрыв CDP) остаются
+/// `anyhow` и считаются временными: их повтор на другой аренде имеет смысл.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverDownloadError {
+    /// Источник ответил HTTP-ошибкой вместо документа.
+    HttpStatus(u16),
+    /// Файл больше потолка задачи: повтор скачает те же байты.
+    TooLarge { bytes: u64, max_bytes: u64 },
+    /// Пустое тело (холодный кэш Varnish у ЕИС).
+    EmptyBody,
+}
+
+impl DriverDownloadError {
+    /// Коды совпадают со словарём сервера (`http_404`, `http_429`, `max_bytes_exceeded`, `varnish_empty`).
+    pub fn error_code(self) -> String {
+        match self {
+            Self::HttpStatus(status) => format!("http_{status}"),
+            Self::TooLarge { .. } => "max_bytes_exceeded".to_string(),
+            Self::EmptyBody => "varnish_empty".to_string(),
+        }
+    }
+
+    pub fn retryable(self) -> bool {
+        match self {
+            Self::HttpStatus(status) => matches!(status, 403 | 408 | 429) || status >= 500,
+            Self::TooLarge { .. } => false,
+            Self::EmptyBody => true,
+        }
+    }
+
+    /// Код и признак повтора для любой ошибки драйвера.
+    pub fn classify(error: &anyhow::Error) -> (String, bool) {
+        match error.downcast_ref::<Self>() {
+            Some(failure) => (failure.error_code(), failure.retryable()),
+            None => ("source_unavailable".to_string(), true),
+        }
+    }
+}
+
+impl std::fmt::Display for DriverDownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HttpStatus(status) => write!(f, "source responded with HTTP {status}"),
+            Self::TooLarge { bytes, max_bytes } => {
+                write!(f, "download size {bytes} exceeds max_bytes {max_bytes}")
+            }
+            Self::EmptyBody => write!(f, "source returned an empty body"),
+        }
+    }
+}
+
+impl std::error::Error for DriverDownloadError {}
+
 /// Card capture job passed from the core daemon to a driver.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -294,5 +349,38 @@ mod tests {
             DriverKind::ChromiumCdp
         );
         assert!("unknown_driver".parse::<DriverKind>().is_err());
+    }
+
+    #[test]
+    fn download_errors_map_to_server_codes_and_retry_policy() {
+        let cases = [
+            (DriverDownloadError::HttpStatus(404), "http_404", false),
+            (DriverDownloadError::HttpStatus(410), "http_410", false),
+            (DriverDownloadError::HttpStatus(403), "http_403", true),
+            (DriverDownloadError::HttpStatus(429), "http_429", true),
+            (DriverDownloadError::HttpStatus(502), "http_502", true),
+            (
+                DriverDownloadError::TooLarge {
+                    bytes: 9,
+                    max_bytes: 8,
+                },
+                "max_bytes_exceeded",
+                false,
+            ),
+            (DriverDownloadError::EmptyBody, "varnish_empty", true),
+        ];
+        for (failure, code, retryable) in cases {
+            let wrapped = anyhow::Error::from(failure).context("while downloading");
+            assert_eq!(
+                DriverDownloadError::classify(&wrapped),
+                (code.to_string(), retryable)
+            );
+        }
+
+        let untyped = anyhow::anyhow!("CDP event stream closed unexpectedly");
+        assert_eq!(
+            DriverDownloadError::classify(&untyped),
+            ("source_unavailable".to_string(), true)
+        );
     }
 }

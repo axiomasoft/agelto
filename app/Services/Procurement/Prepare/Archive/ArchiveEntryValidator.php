@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Enums\Procurement\Document\ArchiveViolation;
 
 final class ArchiveEntryValidator
 {
@@ -16,7 +17,7 @@ final class ArchiveEntryValidator
     public function validate(array $entries, ArchiveBudget $budget, ?int $archiveSizeBytes = null): array
     {
         if ($archiveSizeBytes !== null && $archiveSizeBytes < 0) {
-            throw new ArchiveValidationException('архив содержит запись с невозможным размером');
+            throw new ArchiveValidationException('архив содержит запись с невозможным размером', ArchiveViolation::CorruptMetadata);
         }
 
         $totalBytes = 0;
@@ -34,7 +35,7 @@ final class ArchiveEntryValidator
             $normalizedKey = mb_strtolower($nfc, 'UTF-8');
 
             if (isset($seen[$normalizedKey])) {
-                throw new ArchiveValidationException('коллидирующие пути записей архива');
+                throw new ArchiveValidationException('коллидирующие пути записей архива', ArchiveViolation::UnsafePath);
             }
             $seen[$normalizedKey] = true;
 
@@ -42,10 +43,10 @@ final class ArchiveEntryValidator
                 throw new ArchivePasswordProtectedException('архив содержит зашифрованную запись');
             }
             if (! in_array($entry->type, ['file', 'directory'], true)) {
-                throw new ArchiveValidationException('архив содержит special entry');
+                throw new ArchiveValidationException('архив содержит special entry', ArchiveViolation::SpecialEntry);
             }
             if ($entry->declaredSize < 0 || ($entry->compressedSize !== null && $entry->compressedSize < 0)) {
-                throw new ArchiveValidationException('архив содержит запись с невозможным размером');
+                throw new ArchiveValidationException('архив содержит запись с невозможным размером', ArchiveViolation::CorruptMetadata);
             }
             if (++$count > $budget->maxEntries) {
                 throw new ArchiveValidationException('превышен лимит числа записей архива');
@@ -60,7 +61,7 @@ final class ArchiveEntryValidator
             if ($entry->compressionBlock !== null) {
                 $block = $blocks[$entry->compressionBlock] ?? ['expanded' => 0, 'packed' => null];
                 if ($entry->compressedSize !== null && $block['packed'] !== null) {
-                    throw new ArchiveValidationException('повторяющийся Packed Size solid-блока 7z');
+                    throw new ArchiveValidationException('повторяющийся Packed Size solid-блока 7z', ArchiveViolation::CorruptMetadata);
                 }
                 $blocks[$entry->compressionBlock] = [
                     'expanded' => $block['expanded'] + $entry->declaredSize,
@@ -110,7 +111,7 @@ final class ArchiveEntryValidator
             return false;
         }
         if ($entry->compressedSize === 0) {
-            throw new ArchiveValidationException('невозможное соотношение размеров записи архива');
+            throw new ArchiveValidationException('невозможное соотношение размеров записи архива', ArchiveViolation::CorruptMetadata);
         }
         $compressed = $entry->compressedSize ?? $archiveSizeBytes;
         if ($compressed === null || $compressed === 0) {

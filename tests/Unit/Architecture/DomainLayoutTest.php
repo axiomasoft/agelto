@@ -20,7 +20,9 @@ function alignedDomainLayoutLayers(): array
             ],
             // подобласть `Network` — typed network authority/transport enums (structure#s01).
             // Platform — neutral adapter assessment/completeness enums (structure#s01).
-            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Estimate', 'Health', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
+            // Errors — единый контракт классифицированных отказов конвейера (FailureNode, FailureRecovery).
+            // Prepare — отказы инструментов подготовки (DocKitFailure), зеркалит Dto/Exceptions/Services\Procurement\Prepare.
+            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Errors', 'Estimate', 'Health', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
         ],
         // , Completion Notes: `OperationFailed` (базовый, кросс) + `UnknownReportFormat` (кросс).
         // `InvalidEvalDiffPayload` обслуживает корневой estimate CLI-контур, а не отдельную подобласть.

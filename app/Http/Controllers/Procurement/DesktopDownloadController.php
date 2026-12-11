@@ -8,6 +8,7 @@ use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Document\MultipartSessionReplacement;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
@@ -619,7 +620,7 @@ final readonly class DesktopDownloadController
         $canonicalTaskId = strtolower(trim($task));
         $errorCode = is_string($validated['error_code'] ?? null) ? $validated['error_code'] : '';
         $detail = is_string($validated['detail'] ?? null) ? $validated['detail'] : null;
-        $retryable = (bool) ($validated['retryable'] ?? false);
+        $retryable = DesktopTaskError::shouldRequeue($errorCode, (bool) ($validated['retryable'] ?? false));
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
         $leaseAttempt = self::nullableInt($validated['lease_attempt'] ?? null) ?? 0;
 
@@ -632,6 +633,21 @@ final readonly class DesktopDownloadController
             detail: $detail,
             retryable: $retryable,
         );
+
+        if (in_array($result['outcome'], ['requeued', 'failed'], true)) {
+            // Единственная точка, где видно, почему задача воркера ушла в повтор или стала терминальной.
+            ProcessLog::deliveryWarning('desktop_task_failed', [
+                'task_id' => $canonicalTaskId,
+                'workstation_id' => $workstation['id'],
+                'profile_name' => $profileName,
+                'lease_attempt' => $leaseAttempt,
+                'error_code' => $errorCode,
+                'recovery' => DesktopTaskError::recoveryOf($errorCode)->value,
+                'worker_retryable' => (bool) ($validated['retryable'] ?? false),
+                'outcome' => $result['outcome'],
+                'attempts' => $result['attempts'] ?? null,
+            ]);
+        }
 
         return match ($result['outcome']) {
             'not_found' => $this->jsonError('Download task not found.', 404),

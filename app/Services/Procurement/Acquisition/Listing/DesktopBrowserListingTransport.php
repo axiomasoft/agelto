@@ -14,6 +14,8 @@ use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -39,25 +41,6 @@ use League\Flysystem\FilesystemException;
  */
 final readonly class DesktopBrowserListingTransport implements DesktopListingTransport
 {
-    /** @var list<string> */
-    private const array NON_RETRYABLE_ERROR_CODES = [
-        'max_bytes_exceeded',
-        'redirect_disallowed',
-        'protect_quarantined',
-        'http_404',
-        'lease_attempts_exhausted',
-    ];
-
-    /** @var list<string> */
-    private const array RATE_LIMIT_ERROR_CODES = [
-        'anubis_blocked',
-        'anubis_or_html_payload',
-        'antibot_blocked',
-        'antibot_or_html_payload',
-        'http_403',
-        'http_429',
-    ];
-
     public function __construct(
         private DesktopDownloadTaskRepository $tasks,
         private DesktopWorkstationSyncService $workstations,
@@ -125,7 +108,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 $physicalClaims = $this->tasks->countPhysicalClaimsForReading($workId->value, $taskKind, $sourceUrlFilter, $readingKey);
 
                 if (
-                    in_array($errorCode, self::NON_RETRYABLE_ERROR_CODES, true)
+                    DesktopTaskError::recoveryOf($errorCode) === FailureRecovery::Permanent
                     || $failedCount >= $maxFailedTasks
                     || $physicalClaims >= $maxFailedTasks
                 ) {
@@ -294,7 +277,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             taskKind: $taskKind,
         );
 
-        $reason = $previousErrorCode !== null && in_array($previousErrorCode, self::RATE_LIMIT_ERROR_CODES, true)
+        $reason = $previousErrorCode !== null && DesktopTaskError::recoveryOf($previousErrorCode) === FailureRecovery::RetryAfterPause
             ? NetworkDeferralReason::RateLimit
             : NetworkDeferralReason::WaitingRemoteJob;
 

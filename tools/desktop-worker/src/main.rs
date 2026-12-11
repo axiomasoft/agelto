@@ -10,6 +10,7 @@ mod multipart_upload;
 mod profiles;
 mod proxy;
 mod session_broker;
+mod upload_failure;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
