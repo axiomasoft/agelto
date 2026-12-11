@@ -8,6 +8,7 @@ use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Document\DesktopTaskFailureClass;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
@@ -605,7 +606,7 @@ final readonly class DesktopDownloadController
         $canonicalTaskId = strtolower(trim($task));
         $errorCode = is_string($validated['error_code'] ?? null) ? $validated['error_code'] : '';
         $detail = is_string($validated['detail'] ?? null) ? $validated['detail'] : null;
-        $retryable = (bool) ($validated['retryable'] ?? false);
+        $retryable = DesktopTaskFailureClass::shouldRequeue($errorCode, (bool) ($validated['retryable'] ?? false));
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
         $leaseAttempt = self::nullableInt($validated['lease_attempt'] ?? null) ?? 0;
 
