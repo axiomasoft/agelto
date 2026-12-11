@@ -40,7 +40,7 @@ final class ReconcileUnknownReservationsCommand extends Command
             $dryRun ? 'DRY-RUN' : 'RECONCILED',
             $result['matched'],
             $result['released'],
-            $result['released_amount_usd'],
+            $result['released_amount'],
         ));
 
         return self::SUCCESS;
