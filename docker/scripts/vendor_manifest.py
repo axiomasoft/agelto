@@ -103,8 +103,21 @@ def load(path):
     return rows
 
 
+# Variables that point Git at a different repository or object store. Every vendor checkout is addressed by
+# `git -C <checkout>` alone: an inherited GIT_DIR (for example from a Pest TIA recording home) would make the
+# SHA, origin and cleanliness checks verify the wrong repository.
+GIT_REPOSITORY_SELECTORS = frozenset({
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES",
+})
+
+
+def git_environment():
+    return {name: value for name, value in os.environ.items() if name not in GIT_REPOSITORY_SELECTORS}
+
+
 def git(root, *args, check=True):
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=git_environment())
     require(not check or result.returncode == 0, "vendor Git operation failed")
     return result
 
@@ -157,7 +170,7 @@ def package_files(checkout, row):
     """Read pinned blobs, never checkout-local secrets, symlinks or submodules."""
     argv = ["git", "-C", str(checkout), "ls-tree", "-rz", "--full-tree", row["commit"], "--",
             *[p["path"] for p in row["packages"]]]
-    result = subprocess.run(argv, capture_output=True)
+    result = subprocess.run(argv, capture_output=True, env=git_environment())
     require(result.returncode == 0, "cannot read pinned package tree")
     entries = []
     for entry in filter(None, result.stdout.split(b"\0")):
@@ -172,7 +185,8 @@ def package_files(checkout, row):
         entries.append((name.decode(), oid))
     # git archive applies export-ignore/export-subst; snapshots must match raw pinned source.
     result = subprocess.run(["git", "-C", str(checkout), "cat-file", "--batch"],
-                            input=b"".join(oid + b"\n" for _, oid in entries), capture_output=True)
+                            input=b"".join(oid + b"\n" for _, oid in entries), capture_output=True,
+                            env=git_environment())
     require(result.returncode == 0, "cannot read pinned package blobs")
     stream, files = io.BytesIO(result.stdout), {}
     for name, oid in entries:
@@ -267,7 +281,8 @@ def main():
         if not args.check:
             if not path.exists():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                result = subprocess.run(["git", "clone", "--no-checkout", f"https://github.com/{row['repository']['path']}.git", str(path)], capture_output=True)
+                result = subprocess.run(["git", "clone", "--no-checkout", f"https://github.com/{row['repository']['path']}.git", str(path)],
+                                        capture_output=True, env=git_environment())
                 require(result.returncode == 0, "vendor clone failed")
             if git(path, "cat-file", "-e", row["commit"] + "^{commit}", check=False).returncode:
                 git(path, "fetch", "--quiet", "--no-tags", "origin", row["commit"])

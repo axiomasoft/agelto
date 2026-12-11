@@ -19,7 +19,8 @@ static DIRECT_CHILD_PIDS: LazyLock<Mutex<HashSet<u32>>> =
 pub fn enable_subreaper() -> anyhow::Result<()> {
     let rc = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
     if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("prctl(PR_SET_CHILD_SUBREAPER) failed");
+        return Err(std::io::Error::last_os_error())
+            .context("prctl(PR_SET_CHILD_SUBREAPER) failed");
     }
     Ok(())
 }

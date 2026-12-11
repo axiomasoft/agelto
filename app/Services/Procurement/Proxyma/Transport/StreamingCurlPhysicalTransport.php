@@ -230,18 +230,19 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
     {
         $info = curl_multi_info_read($multi);
         $error = is_array($info) && is_int($info['result'] ?? null) ? $info['result'] : curl_errno($curl);
-        $stats = curl_getinfo($curl);
+        $transfer = curl_getinfo($curl);
+        $stats = is_array($transfer) ? $transfer : null;
         $metricValues = array_map(
-            static fn (string $key): int => max(0, (int) round(($stats[$key] ?? 0) * 1000)),
+            static fn (string $key): int => $stats === null ? 0 : max(0, (int) round($stats[$key] * 1000)),
             ['namelookup_time', 'connect_time', 'starttransfer_time', 'total_time'],
         );
-        $tlsHandshakeMs = max(0, (int) round(($stats['appconnect_time_us'] ?? 0) / 1000));
+        $tlsHandshakeMs = $stats === null ? 0 : max(0, (int) round($stats['appconnect_time_us'] / 1000));
         $metrics = new TransportMetrics($metricValues[0], $metricValues[1], $tlsHandshakeMs, $metricValues[2], $metricValues[3]);
         $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
         $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
         $verifyResult = curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);
         $failure = $uploadCorrupted ? TransportFailure::Protocol : $this->classifyFailure($state, $wire, $head, $error, $proxyStatus, $verifyResult);
-        $bytes = max($state->wireBytes(), is_array($stats) ? (int) $stats['size_download'] : 0);
+        $bytes = max($state->wireBytes(), $stats === null ? 0 : (int) $stats['size_download']);
         if ($failure !== null) {
             return AttemptResult::failed($failure, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);
         }

@@ -133,7 +133,7 @@ pub struct DriverStagedDownload {
 #[derive(Debug, Clone)]
 pub enum DriverDownloadOutcome {
     /// Driver produced a verified local staging file ready for `/downloads/{id}/upload`.
-    Staged(DriverStagedDownload),
+    Staged(Box<DriverStagedDownload>),
     /// Driver delegates execution to an attached browser extension (`download_poll` / `ingest.rs`).
     DeferredToExtension,
 }
@@ -281,9 +281,18 @@ mod tests {
     fn driver_kind_roundtrip_and_aliases() {
         assert_eq!(DriverKind::YandexMv3.as_str(), "yandex_mv3");
         assert_eq!(DriverKind::ChromiumCdp.as_str(), "chromium_cdp");
-        assert_eq!("yandex_mv3".parse::<DriverKind>().unwrap(), DriverKind::YandexMv3);
-        assert_eq!("chromium_cdp".parse::<DriverKind>().unwrap(), DriverKind::ChromiumCdp);
-        assert_eq!("cdp".parse::<DriverKind>().unwrap(), DriverKind::ChromiumCdp);
+        assert_eq!(
+            "yandex_mv3".parse::<DriverKind>().unwrap(),
+            DriverKind::YandexMv3
+        );
+        assert_eq!(
+            "chromium_cdp".parse::<DriverKind>().unwrap(),
+            DriverKind::ChromiumCdp
+        );
+        assert_eq!(
+            "cdp".parse::<DriverKind>().unwrap(),
+            DriverKind::ChromiumCdp
+        );
         assert!("unknown_driver".parse::<DriverKind>().is_err());
     }
 }

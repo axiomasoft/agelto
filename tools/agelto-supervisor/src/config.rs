@@ -277,7 +277,9 @@ impl Config {
                 bail!("duplicate service/heartbeat route '{}'", hb.name);
             }
             let display = hb.display_name().to_string();
-            if display != hb.name && (!heartbeat_names.insert(display.clone()) || service_names.contains(&display)) {
+            if display != hb.name
+                && (!heartbeat_names.insert(display.clone()) || service_names.contains(&display))
+            {
                 bail!("duplicate service/heartbeat name '{}'", display);
             }
             if hb.expiry_secs == 0 {
@@ -307,7 +309,10 @@ impl Config {
             match &chk.kind {
                 CheckKind::Http { url, .. } => {
                     if !url.starts_with("http://") && !url.starts_with("https://") {
-                        bail!("check '{}' http url must start with http:// or https://", chk.name);
+                        bail!(
+                            "check '{}' http url must start with http:// or https://",
+                            chk.name
+                        );
                     }
                 }
                 CheckKind::Command { command, .. } => {

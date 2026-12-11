@@ -103,7 +103,11 @@ async fn daemon_uses_stored_token_and_serves_sessions_over_named_pipe() {
         ])
         .output()
         .unwrap();
-    assert!(doctor.status.success(), "{}", String::from_utf8_lossy(&doctor.stderr));
+    assert!(
+        doctor.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
     let result: Value = serde_json::from_slice(&doctor.stdout).unwrap();
     assert_eq!(result["checks"]["sync_agent_running"], true);
     assert_eq!(result["drivers"]["chromium_cdp"]["binary_exists"], true);

@@ -65,7 +65,12 @@ pub async fn start_supervisor(
 
     let listener = TcpListener::bind(&cfg.supervisor.listen_addr)
         .await
-        .with_context(|| format!("failed to bind HTTP listener {}", cfg.supervisor.listen_addr))?;
+        .with_context(|| {
+            format!(
+                "failed to bind HTTP listener {}",
+                cfg.supervisor.listen_addr
+            )
+        })?;
     let addr = listener.local_addr()?;
     info!(%addr, socket = %cfg.supervisor.socket_path.display(), "agelto-supervisor listening");
 
@@ -91,8 +96,12 @@ pub async fn start_supervisor(
         rxs,
     );
 
-    let watchdog_handles =
-        spawn_watchdog_tasks(cfg.checks.clone(), state.clone(), alerts.clone(), shutdown_rx.clone());
+    let watchdog_handles = spawn_watchdog_tasks(
+        cfg.checks.clone(),
+        state.clone(),
+        alerts.clone(),
+        shutdown_rx.clone(),
+    );
     let heartbeat_handles = spawn_external_heartbeat_monitors(
         cfg.heartbeats.clone(),
         cfg.supervisor.rss_poll_ms,

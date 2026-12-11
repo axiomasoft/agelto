@@ -70,7 +70,11 @@ pub fn summarize_pdf(path: &Path) -> Result<PdfSummary> {
 
     let chars_per_page = total_chars as f64 / inspected_pages as f64;
     Ok(PdfSummary {
-        page_count: if page_count > 0 { page_count } else { inspected_pages },
+        page_count: if page_count > 0 {
+            page_count
+        } else {
+            inspected_pages
+        },
         total_text_chars: total_chars,
         chars_per_page: (chars_per_page * 10.0).round() / 10.0,
         is_likely_scan: chars_per_page < 80.0,
@@ -144,10 +148,10 @@ fn detect_pdf_page_count(path: &Path) -> Result<usize> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix("Pages:") {
-            if let Ok(count) = rest.trim().parse::<usize>() {
-                return Ok(count);
-            }
+        if let Some(rest) = line.strip_prefix("Pages:")
+            && let Ok(count) = rest.trim().parse::<usize>()
+        {
+            return Ok(count);
         }
     }
     bail!("pdfinfo Pages header not found")
@@ -157,7 +161,10 @@ fn run_pdftotext(path: &Path, range: Option<(usize, usize)>) -> Result<String> {
     let mut cmd = Command::new("pdftotext");
     cmd.arg("-layout").arg("-enc").arg("UTF-8");
     if let Some((start, end)) = range {
-        cmd.arg("-f").arg(start.to_string()).arg("-l").arg(end.to_string());
+        cmd.arg("-f")
+            .arg(start.to_string())
+            .arg("-l")
+            .arg(end.to_string());
     }
     cmd.arg(path).arg("-");
     let output = cmd

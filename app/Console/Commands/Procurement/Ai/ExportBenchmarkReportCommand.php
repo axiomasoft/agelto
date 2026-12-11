@@ -8,11 +8,13 @@ use App\Models\Procurement\Ai\AnalysisRun;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
+use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
  * Exports a structured per-document & per-model benchmark report (tokens, validation status,
  * extracted rows, grand totals, duration) for all analysis runs belonging to a benchmark `selection.json`.
  */
+#[AsCommand(name: 'ai:benchmark:report')]
 final class ExportBenchmarkReportCommand extends Command
 {
     protected $signature = 'ai:benchmark:report
@@ -49,7 +51,7 @@ final class ExportBenchmarkReportCommand extends Command
             ? collect()
             : $runs->estimateSummary(
                 AnalysisRun::query()->whereIn('prc_analysis_runs.document_version_id', $versionIds)
-            )->orderByDesc('prc_analysis_runs.created_at')->get();
+            )->orderByDesc('prc_analysis_runs.generation')->get();
 
         $byVersion = [];
         $modelAggregates = [];

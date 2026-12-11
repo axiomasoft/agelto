@@ -100,7 +100,7 @@ test('два reconcile daemon после потери Redis: потерянна�
 
     expect($ticks['one']['error'])->toBeNull()
         ->and($ticks['two']['error'])->toBeNull()
-        ->and($ticks['one']['categories'])->toBe(['document_storage_cleanup', 'outbound_expired_owners', 'outbound_probes', 'proxyma_reconcile', 'expired_running', 'admitted', 'blocked_release', 'blocked_provider', 'handler_fault_sweep', 'invariant'])
+        ->and($ticks['one']['categories'])->toBe(['document_storage_cleanup', 'outbound_expired_owners', 'outbound_probes', 'proxyma_reconcile', 'expired_running', 'admitted', 'blocked_release', 'blocked_provider', 'handler_fault_sweep', 'desktop_terminal_cleanup', 'invariant'])
         // Каждая work восстановлена ровно одним из двух daemon: SKIP LOCKED + повтор locked predicates.
         ->and($ticks['one']['processed'] + $ticks['two']['processed'])->toBe(2);
 

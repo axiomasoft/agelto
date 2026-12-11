@@ -117,9 +117,7 @@ async fn run_single_check(
                     entry.details = details;
                 }
             }
-            alerts
-                .notify_resolved(&alert_key, "check recovered")
-                .await;
+            alerts.notify_resolved(&alert_key, "check recovered").await;
         }
         Err(err) => {
             warn!(check = %chk.name, error = %err, "watchdog check failed");

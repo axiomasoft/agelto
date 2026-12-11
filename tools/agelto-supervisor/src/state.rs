@@ -162,11 +162,7 @@ impl SupervisorState {
             "# HELP agelto_supervisor_ready Whether critical supervised services and checks are ready (1=ready, 0=not ready)"
         );
         let _ = writeln!(out, "# TYPE agelto_supervisor_ready gauge");
-        let _ = writeln!(
-            out,
-            "agelto_supervisor_ready {}",
-            u8::from(self.is_ready())
-        );
+        let _ = writeln!(out, "agelto_supervisor_ready {}", u8::from(self.is_ready()));
 
         let _ = writeln!(
             out,
@@ -183,8 +179,14 @@ impl SupervisorState {
         let _ = writeln!(out, "# TYPE agelto_supervisor_service_degraded gauge");
         let _ = writeln!(out, "# TYPE agelto_supervisor_service_rss_bytes gauge");
         let _ = writeln!(out, "# TYPE agelto_supervisor_service_uptime_seconds gauge");
-        let _ = writeln!(out, "# TYPE agelto_supervisor_service_restarts_total counter");
-        let _ = writeln!(out, "# TYPE agelto_supervisor_service_rotations_total counter");
+        let _ = writeln!(
+            out,
+            "# TYPE agelto_supervisor_service_restarts_total counter"
+        );
+        let _ = writeln!(
+            out,
+            "# TYPE agelto_supervisor_service_rotations_total counter"
+        );
         let _ = writeln!(
             out,
             "# TYPE agelto_supervisor_service_rotation_failures_total counter"
@@ -198,7 +200,10 @@ impl SupervisorState {
                 ServiceHealth::Healthy | ServiceHealth::Degraded
             ));
             let degraded = u8::from(svc.health == ServiceHealth::Degraded);
-            let _ = writeln!(out, "agelto_supervisor_service_up{{service=\"{lbl}\"}} {up}");
+            let _ = writeln!(
+                out,
+                "agelto_supervisor_service_up{{service=\"{lbl}\"}} {up}"
+            );
             let _ = writeln!(
                 out,
                 "agelto_supervisor_service_degraded{{service=\"{lbl}\"}} {degraded}"

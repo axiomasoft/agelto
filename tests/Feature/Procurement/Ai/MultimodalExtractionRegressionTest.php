@@ -436,7 +436,7 @@ test('OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with 
     $wireN3 = json_decode($client->compileGeneration($planN3, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
     expect($wireN3['prompt_cache_options'])->toBe(['mode' => 'explicit', 'ttl' => '30m'])
         ->and($wireN3['input'][0]['role'])->toBe('developer')
-        ->and($wireN3['input'][0]['content'][0]['prompt_cache_breakpoint'] ?? null)->toBe(['ttl' => '30m']);
+        ->and($wireN3['input'][0]['content'][0]['prompt_cache_breakpoint'] ?? null)->toBe(['mode' => 'explicit', 'ttl' => '30m']);
 
     $guard = app(ComplexityGuard::class);
     $guardResult = $guard->evaluate($screening, $metrics);
@@ -719,7 +719,7 @@ test('LaunchCandidateAnalysisAction rejects missing basis plan before inserting 
         inputMode: AnalysisInputMode::WindowedStructured,
         targetRef: 'openai',
         actorId: null,
-    )))->toThrow(InvalidArgumentException::class, 'estimates');
+    )))->toThrow(InvalidArgumentException::class, 'непустой план окон');
 
     expect(DB::table('prc_analysis_runs')->count())->toBe($runsBefore);
 

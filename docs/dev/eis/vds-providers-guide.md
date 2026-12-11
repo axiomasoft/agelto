@@ -1,6 +1,6 @@
 ---
 audience: dev
-type: how-to
+type: howto
 status: living
 ---
 

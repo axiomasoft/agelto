@@ -28,8 +28,8 @@ pub struct InspectReport {
 }
 
 pub fn inspect_file(path: &Path) -> Result<InspectReport> {
-    let meta = std::fs::metadata(path)
-        .with_context(|| format!("failed to stat {}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
     let sha256 = sha256_file(path)?;
     let filename = path
         .file_name()
@@ -80,7 +80,14 @@ pub fn inspect_file(path: &Path) -> Result<InspectReport> {
     } else {
         None
     };
-    let recommended_track = recommend_track(&format, &sheets, &pdf_info, &estimate_cues, &non_estimate_cues, excel_template.as_deref());
+    let recommended_track = recommend_track(
+        &format,
+        &sheets,
+        &pdf_info,
+        &estimate_cues,
+        &non_estimate_cues,
+        excel_template.as_deref(),
+    );
 
     Ok(InspectReport {
         filename,
@@ -103,19 +110,26 @@ fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) 
         return "smeta_ru".to_string();
     }
     let lower = text_corpus.to_lowercase();
-    if lower.contains("гранд-смета") || lower.contains("grand-smeta") || lower.contains("гранд смета") {
+    if lower.contains("гранд-смета")
+        || lower.contains("grand-smeta")
+        || lower.contains("гранд смета")
+    {
         return "grand_smeta".to_string();
     }
     if lower.contains("smeta.ru") || lower.contains("смета.ру") {
         return "smeta_ru".to_string();
     }
-    if lower.contains("пк «рик»") || lower.contains("пк рик") || lower.contains("винрик") {
+    if lower.contains("пк «рик»") || lower.contains("пк рик") || lower.contains("винрик")
+    {
         return "rik".to_string();
     }
     if lower.contains("госстройсмета") || lower.contains("гсс") {
         return "gss".to_string();
     }
-    if lower.contains("quantitytakeoff") || lower.contains("ведомость объемов работ") || lower.contains("ведомость объёмов работ") {
+    if lower.contains("quantitytakeoff")
+        || lower.contains("ведомость объемов работ")
+        || lower.contains("ведомость объёмов работ")
+    {
         return "vor_p11".to_string();
     }
     "generic".to_string()
@@ -220,8 +234,14 @@ fn recommend_track(
     match format {
         "xml_gge" | "gsfx" | "arps" => "track_1_native".to_string(),
         "xlsx" | "xls" | "xlsb" | "ods" => {
-            if matches!(excel_template, Some("smeta_ru" | "grand_smeta" | "rik" | "gss")) {
-                return format!("track_1b_excel_template_{}", excel_template.unwrap_or("generic"));
+            if matches!(
+                excel_template,
+                Some("smeta_ru" | "grand_smeta" | "rik" | "gss")
+            ) {
+                return format!(
+                    "track_1b_excel_template_{}",
+                    excel_template.unwrap_or("generic")
+                );
             }
             if let Some(list) = sheets
                 && list.iter().any(|s| s.is_service_sheet)

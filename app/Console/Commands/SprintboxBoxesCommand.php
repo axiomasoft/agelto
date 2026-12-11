@@ -8,7 +8,9 @@ use App\Integrations\Sprintbox\Dto\BoxDto;
 use App\Integrations\Sprintbox\Exceptions\SprintboxException;
 use App\Integrations\Sprintbox\SprintboxClient;
 use Illuminate\Console\Command;
+use Symfony\Component\Console\Attribute\AsCommand;
 
+#[AsCommand(name: 'sprintbox:boxes')]
 class SprintboxBoxesCommand extends Command
 {
     protected $signature = 'sprintbox:boxes

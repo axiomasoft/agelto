@@ -103,11 +103,11 @@ class AnalysisInfolist
                     ->label('Последняя ошибка')
                     ->placeholder('-')
                     ->columnSpanFull()
-                    ->visible(fn (Analysis $record): bool => filled($record->getAttribute('last_error'))),
+                    ->visible(fn (?Analysis $record): bool => $record !== null && filled($record->getAttribute('last_error'))),
                 AnalysisResultSection::make($canListAnalyses),
                 Section::make('Сметы')
                     ->columnSpanFull()
-                    ->visible(fn (Analysis $record): bool => $record->estimates->isNotEmpty())
+                    ->visible(fn (?Analysis $record): bool => $record?->estimates->isNotEmpty() ?? false)
                     ->schema([
                         RepeatableEntry::make('estimates')
                             ->hiddenLabel()

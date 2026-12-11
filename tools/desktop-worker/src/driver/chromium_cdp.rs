@@ -590,9 +590,7 @@ impl ChromiumCdpDriver {
         let client = Arc::clone(&shard.client);
 
         create_private_dir(&req.staging_dir)?;
-        let temp_download_dir = req
-            .staging_dir
-            .join(format!(".cdp-dl-{}", unique_token()));
+        let temp_download_dir = req.staging_dir.join(format!(".cdp-dl-{}", unique_token()));
         create_private_dir(&temp_download_dir)?;
 
         let mut context_params = serde_json::Map::new();
@@ -646,17 +644,12 @@ impl ChromiumCdpDriver {
         );
 
         let staged_res = self
-            .execute_in_context(
-                &shard,
-                &browser_context_id,
-                &temp_download_dir,
-                req,
-            )
+            .execute_in_context(&shard, &browser_context_id, &temp_download_dir, req)
             .await;
 
         cleanup_guard.cleanup().await;
 
-        staged_res.map(DriverDownloadOutcome::Staged)
+        staged_res.map(|staged| DriverDownloadOutcome::Staged(Box::new(staged)))
     }
 
     async fn execute_in_context(
@@ -725,7 +718,12 @@ impl ChromiumCdpDriver {
 
         // Enable only Page and Network domains — intentionally never Runtime or Debugger.
         client
-            .send_with_timeout("Page.enable", json!({}), Some(&session_id), CDP_CONTROL_TIMEOUT)
+            .send_with_timeout(
+                "Page.enable",
+                json!({}),
+                Some(&session_id),
+                CDP_CONTROL_TIMEOUT,
+            )
             .await
             .context("Page.enable failed")?;
         client
@@ -993,8 +991,8 @@ impl ChromiumCdpDriver {
             bail!("card capture '{}' cancelled before execution", req.work);
         }
 
-        let origin = ChipsCookieJar::extract_site_origin(&req.url)
-            .unwrap_or_else(|| req.url.clone());
+        let origin =
+            ChipsCookieJar::extract_site_origin(&req.url).unwrap_or_else(|| req.url.clone());
         let sf_guard = SingleflightGuard::acquire(
             Arc::clone(&self.singleflight),
             (req.profile.clone(), origin),
@@ -1157,13 +1155,7 @@ impl ChromiumCdpDriver {
         }
 
         let nav = self
-            .wait_for_card_navigation(
-                &mut events_rx,
-                &session_id,
-                &target_id,
-                &main_frame_id,
-                req,
-            )
+            .wait_for_card_navigation(&mut events_rx, &session_id, &target_id, &main_frame_id, req)
             .await?;
 
         if let Some(code) = nav.status
@@ -1266,7 +1258,10 @@ impl ChromiumCdpDriver {
             .get("outerHTML")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("DOM.getOuterHTML missing outerHTML field"))?;
-        ensure!(!outer_html.is_empty(), "DOM.getOuterHTML returned empty HTML");
+        ensure!(
+            !outer_html.is_empty(),
+            "DOM.getOuterHTML returned empty HTML"
+        );
         Ok(outer_html.as_bytes().to_vec())
     }
 
@@ -1340,8 +1335,7 @@ impl ChromiumCdpDriver {
                     if (resource_type == "Document" && is_main_frame)
                         || (main_request_id.is_none() && is_main_frame)
                     {
-                        if let Some(req_id) =
-                            event.params.get("requestId").and_then(Value::as_str)
+                        if let Some(req_id) = event.params.get("requestId").and_then(Value::as_str)
                         {
                             main_request_id = Some(req_id.to_string());
                             main_response_received = false;
@@ -1566,8 +1560,7 @@ impl ChromiumCdpDriver {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                                 .map(ToOwned::to_owned);
-                            deadline =
-                                tokio::time::Instant::now() + self.config.download_timeout;
+                            deadline = tokio::time::Instant::now() + self.config.download_timeout;
                         }
                         continue;
                     }
@@ -1663,8 +1656,7 @@ impl ChromiumCdpDriver {
                     if (resource_type == "Document" && is_main_frame)
                         || (main_request_id.is_none() && is_main_frame)
                     {
-                        if let Some(req_id) =
-                            event.params.get("requestId").and_then(Value::as_str)
+                        if let Some(req_id) = event.params.get("requestId").and_then(Value::as_str)
                         {
                             main_request_id = Some(req_id.to_string());
                             main_response_received = false;
@@ -1724,9 +1716,7 @@ impl ChromiumCdpDriver {
                                         .map(ToOwned::to_owned)
                                 });
                             response_disposition_filename = headers
-                                .and_then(|h| {
-                                    get_header_case_insensitive(h, "content-disposition")
-                                })
+                                .and_then(|h| get_header_case_insensitive(h, "content-disposition"))
                                 .and_then(|cd| extract_filename_from_content_disposition(&cd));
                         }
                     }
@@ -1827,17 +1817,11 @@ impl BrowserDriver for ChromiumCdpDriver {
     ) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let safe_name = sanitize_name(&ctx.profile);
-            let profile_dir = ctx
-                .db_path
-                .with_extension("cdp-profiles")
-                .join(&safe_name);
+            let profile_dir = ctx.db_path.with_extension("cdp-profiles").join(&safe_name);
             create_private_dir(&profile_dir)?;
 
             {
-                let mut map = self
-                    .profiles
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut map = self.profiles.write().unwrap_or_else(|e| e.into_inner());
                 map.entry(ctx.profile.clone()).or_default();
             }
 
@@ -2199,9 +2183,7 @@ pub fn resolve_ca_pem_path(configured: Option<&Path>) -> Option<PathBuf> {
         manifest_dir.join("../../docker/php/certs/russian-trusted-ca.pem"),
         manifest_dir.join("docker/php/certs/russian-trusted-ca.pem"),
     ];
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.is_file())
+    candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
 fn create_private_dir(path: &Path) -> Result<()> {
@@ -2310,7 +2292,11 @@ fn finalize_downloaded_file(
     }
     drop(file);
 
-    ensure!(total_bytes > 0, "downloaded file '{}' is empty", src_path.display());
+    ensure!(
+        total_bytes > 0,
+        "downloaded file '{}' is empty",
+        src_path.display()
+    );
 
     let sha256 = hex::encode(hasher.finalize());
     let dest = staging_dir.join(format!(
@@ -2331,7 +2317,8 @@ fn finalize_downloaded_file(
     }
     if let Err(error) = desktop_os::set_permissions(&dest, 0o600) {
         let _ = fs::remove_file(&dest);
-        return Err(error).with_context(|| format!("failed to restrict staged file '{}'", dest.display()));
+        return Err(error)
+            .with_context(|| format!("failed to restrict staged file '{}'", dest.display()));
     }
 
     Ok((dest, sha256, total_bytes))
@@ -2537,7 +2524,9 @@ mod tests {
     #[tokio::test]
     async fn local_end_to_end_inline_and_download_with_real_chromium() {
         let Some(binary) = resolve_chromium_binary(None).filter(|p| p.is_file()) else {
-            eprintln!("skipping real Chromium CDP integration test: no local Chromium binary found");
+            eprintln!(
+                "skipping real Chromium CDP integration test: no local Chromium binary found"
+            );
             return;
         };
 
@@ -2840,7 +2829,9 @@ mod tests {
     #[tokio::test]
     async fn local_end_to_end_card_capture_with_real_chromium() {
         let Some(binary) = resolve_chromium_binary(None).filter(|p| p.is_file()) else {
-            eprintln!("skipping real Chromium CDP card capture test: no local Chromium binary found");
+            eprintln!(
+                "skipping real Chromium CDP card capture test: no local Chromium binary found"
+            );
             return;
         };
 

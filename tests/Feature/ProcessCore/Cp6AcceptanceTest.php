@@ -41,6 +41,7 @@ use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use App\Settings\AlertingAndDiagnosticsSettings;
 use App\Settings\BudgetAndLimitsSettings;
 use App\Settings\LlmRoutingSettings;
+use App\Support\Files\PipelineTemporaryFile;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
@@ -426,6 +427,9 @@ test('CP-6: закреплённые многострочный .xlsx и 10-ст
         ->and(is_file($pdfPath))->toBeTrue('Missing pinned sample-multi-page.pdf fixture')
         ->and(hash_file('sha256', $pdfPath))->toBe($expectedPdfSha);
 
+    // The pipeline temporary root is a persistent shared directory created on first use;
+    // the zero-residue contract is about its entries, so materialise the root before the baseline.
+    PipelineTemporaryFile::deleteDirectory(PipelineTemporaryFile::createDirectory('cp6-root-'));
     $beforeXlsx = cp6SnapshotTempRoots();
     $xlsxExit = Artisan::call('estimate:parse', [
         'source' => $xlsxPath,

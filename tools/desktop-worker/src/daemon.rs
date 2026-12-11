@@ -5241,7 +5241,9 @@ mod tests {
         // 2. Mock Laravel control/upload server.
         let acks: Arc<tokio::sync::Mutex<Vec<Value>>> =
             Arc::new(tokio::sync::Mutex::new(Vec::new()));
-        let uploads: Arc<tokio::sync::Mutex<Vec<(String, String, Vec<u8>)>>> =
+        /// (transfer mode, SHA-256 header, body) of every upload the mock API received.
+        type RecordedUploads = Vec<(String, String, Vec<u8>)>;
+        let uploads: Arc<tokio::sync::Mutex<RecordedUploads>> =
             Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let acks_srv = Arc::clone(&acks);
         let uploads_srv = Arc::clone(&uploads);

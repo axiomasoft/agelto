@@ -444,7 +444,7 @@ final readonly class EstimatePipelineTelemetryService
             ->orderBy('issue.run_id')
             ->get(['issue.*', 'coverage.windows_total', 'coverage.windows_complete', 'transport.timeout_phase']);
 
-        return $rows->map(static fn (object $row): array => [
+        return array_values($rows->map(static fn (object $row): array => [
             'run_id' => self::str($row->run_id),
             'work_id' => self::str($row->work_id),
             'document_id' => self::int($row->document_id),
@@ -457,7 +457,7 @@ final readonly class EstimatePipelineTelemetryService
             'windows_total' => self::int($row->windows_total),
             'publication_status' => self::str($row->publication_status),
             'updated_at' => self::str($row->updated_at),
-        ])->all();
+        ])->all());
     }
 
     private function discrepancyFlaggedCount(): int

@@ -8,12 +8,14 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
  * Selects the top-N hardest estimate documents from the database (scans/images, large PDFs,
  * multi-estimate/complex Excel files, previously flagged discrepancies) and writes a structured
  * benchmark manifest to `storage/app/benchmark/<run-id>/selection.json` for AgentHub model testing.
  */
+#[AsCommand(name: 'ai:benchmark:select-hard')]
 final class SelectHardEstimatesBenchmarkCommand extends Command
 {
     protected $signature = 'ai:benchmark:select-hard
@@ -38,7 +40,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
             "SELECT
                 d.id AS document_id,
                 d.procurement_id,
-                p.external_id AS procurement_external_id,
+                p.source_identity_value AS procurement_external_id,
                 d.title,
                 d.extension,
                 d.status AS document_status,
@@ -57,7 +59,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
                 e.rows_extracted,
                 e.total_amount::text AS total_amount,
                 e.validation_status,
-                ar.screening_json
+                ar.screening_result AS screening_json
              FROM prc_documents d
              LEFT JOIN prc_procurements p ON p.id = d.procurement_id
              JOIN prc_document_versions v ON v.id = d.current_version_id

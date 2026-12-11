@@ -374,7 +374,8 @@ docker compose --env-file "$ENV_FILE" --project-name "$COMPOSE_PROJECT_NAME" -f 
 При релизе с управляющим WebSocket для desktop-worker передайте в `COMPOSE_FILE`
 основной production Compose и `docker/compose.desktop-control.yml`. Для нескольких
 экземпляров Centrifugo добавьте `docker/compose.desktop-control-cluster.yml` следом.
-[Секреты и настройка ingress](../../../tools/desktop-worker/README.md#управляющие-rpc-через-centrifugo-v6).
+Секреты и настройка ingress описаны в разделе «Управляющие RPC через Centrifugo v6»
+файла `tools/desktop-worker/README.md` репозитория (вне сайта документации).
 
 | Изменение | Что подготовить вне production host | Команда на host | Что не делать |
 |---|---|---|---|

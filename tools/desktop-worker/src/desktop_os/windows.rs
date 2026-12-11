@@ -39,8 +39,8 @@ use windows_sys::Win32::{
 use zeroize::{Zeroize, Zeroizing};
 
 mod jobs;
-pub use jobs::{spawn_browser, stop_browser};
 pub(crate) use jobs::{BrowserJob, launch_with_cdp_pipes};
+pub use jobs::{spawn_browser, stop_browser};
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()

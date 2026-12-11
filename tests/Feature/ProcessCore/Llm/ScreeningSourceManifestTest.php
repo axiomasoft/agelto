@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -40,6 +41,7 @@ function freshScreeningSourceFixture(): array
         app(WorkStoreRepository::class)->storeWork(new StoreWorkData($work, $input, $run->expectedAnalysisGeneration, null,
             'manual', null, null, 100, LedgerFixtures::uuid(), LedgerFixtures::uuid()));
     });
+
     return [$base, $run, $input, $work, $period];
 }
 
@@ -72,7 +74,7 @@ test('явный повтор отменённого постраничного 
     $action = app(RerunAnalysisAction::class);
     $next = $action->runFromRun($run->id, $run->recipe->llm, $command);
     $id = DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('current_analysis_run_id');
-    $stored = app(AnalysisRepository::class)->getRun(new \App\Dto\Procurement\Process\Primitives\ProcessUuid($id));
+    $stored = app(AnalysisRepository::class)->getRun(new ProcessUuid($id));
     expect($stored->supersedesRunId)->toEqual($run->id)
         ->and($stored->recipe->analyzerVersion)->toBe(AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER)
         ->and($stored->recipe->coverage)->toEqual($run->recipe->coverage)

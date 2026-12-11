@@ -44,7 +44,7 @@ test('canonical history renders derived status money and unknown token evidence 
         ->assertTableColumnStateSet('cached_tokens', null, record: $run)
         ->assertTableColumnStateSet('completion_tokens', null, record: $run)
         ->assertTableColumnStateSet('total_tokens', null, record: $run)
-        ->assertTableColumnStateSet('cost_micros', 2000, record: $run)
+        ->assertTableColumnStateSet('cost_micros', '$0.0020', record: $run)
         ->assertTableColumnFormattedStateSet('cost_micros', '$0.0020', record: $run)
         ->assertTableColumnStateSet('reserved_micros', 0, record: $run)
         ->assertTableColumnStateSet('requested_reason', $run->requested_reason, record: $run)
@@ -66,7 +66,7 @@ test('canonical history renders known token breakdown and active Running work st
         ->assertTableColumnStateSet('cached_tokens', 800, record: $run)
         ->assertTableColumnStateSet('completion_tokens', 350, record: $run)
         ->assertTableColumnStateSet('total_tokens', 2450, record: $run)
-        ->assertTableColumnStateSet('cost_micros', 2000, record: $run)
+        ->assertTableColumnStateSet('cost_micros', '$0.0020', record: $run)
         ->mountTableAction('result', record: $run)
         ->assertSchemaComponentStateSet('screening_branch', 'extract/analyzer_available')
         ->assertSchemaComponentExists('summary', checkComponentUsing: function (ViewEntry $entry): bool {
@@ -121,6 +121,9 @@ test('canonical result modal delegates extraction summary to the registered anal
     ]);
     $run->unsetRelation('analyses');
     canonicalUiViewer();
+    // tech_spec has a production analyzer now; drop it to exercise the unregistered-type path.
+    config()->set('ai.analyzers', array_diff_key(config('ai.analyzers'), [AiDocumentType::TechSpec->value => true]));
+    app()->forgetInstance(DocumentAnalyzerRegistry::class);
 
     Livewire::test(RunsRelationManager::class, ['ownerRecord' => $fixture, 'pageClass' => ViewFixture::class])
         ->mountTableAction('result', record: $run)

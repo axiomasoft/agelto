@@ -6,7 +6,9 @@ namespace App\Console\Commands\Llm;
 
 use App\Repositories\Llm\Request\RequestRepository;
 use Illuminate\Console\Command;
+use Symfony\Component\Console\Attribute\AsCommand;
 
+#[AsCommand(name: 'llm:reservations:reconcile')]
 final class ReconcileUnknownReservationsCommand extends Command
 {
     protected $signature = 'llm:reservations:reconcile

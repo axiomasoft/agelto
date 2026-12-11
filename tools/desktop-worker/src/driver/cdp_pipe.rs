@@ -446,7 +446,10 @@ fn read_der_tlv(input: &[u8]) -> Result<(DerTlv<'_>, &[u8])> {
     } else {
         let num_octets = (first_len & 0x7F) as usize;
         if num_octets > std::mem::size_of::<usize>() {
-            bail!("ASN.1 DER length exceeds platform usize ({} octets)", num_octets);
+            bail!(
+                "ASN.1 DER length exceeds platform usize ({} octets)",
+                num_octets
+            );
         }
         if pos + num_octets > input.len() {
             bail!("truncated ASN.1 DER multi-byte length");
@@ -564,7 +567,9 @@ mod tests {
         assert!(args.contains(&"--no-default-browser-check".to_string()));
         assert!(args.contains(&"--disable-dev-shm-usage".to_string()));
         assert!(args.contains(&"--disable-background-networking".to_string()));
-        assert!(args.contains(&"--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup".to_string()));
+        assert!(
+            args.contains(&"--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup".to_string())
+        );
         assert!(args.contains(
             &"--ignore-certificate-errors-spki-list=ArgiDAcHKNt3HZrFnlRSHE7drSGng7smz98ZwdsPrjc=,BEeqSxjEi56NsW6RgJKG3Sfv1qULqA0whOuecLqOHco="
                 .to_string()
@@ -646,7 +651,11 @@ mod tests {
 
         let (r1, r2) = tokio::join!(
             client.send("Target.getTargets", json!({}), None),
-            client.send("Runtime.evaluate", json!({"expression": "1+1"}), Some("sess-42")),
+            client.send(
+                "Runtime.evaluate",
+                json!({"expression": "1+1"}),
+                Some("sess-42")
+            ),
         );
 
         let r1 = r1.expect("first command result");
@@ -685,7 +694,12 @@ mod tests {
             out
         }
 
-        let spki = der_tlv(0x30, &[0x30, 0x05, 0x06, 0x03, 0x2A, 0x03, 0x04, 0x03, 0x02, 0x00, 0xAA]);
+        let spki = der_tlv(
+            0x30,
+            &[
+                0x30, 0x05, 0x06, 0x03, 0x2A, 0x03, 0x04, 0x03, 0x02, 0x00, 0xAA,
+            ],
+        );
         let expected_hash = BASE64_STANDARD.encode(Sha256::digest(&spki));
 
         // Build v3 TBSCertificate (with [0] EXPLICIT version).

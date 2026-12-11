@@ -17,6 +17,7 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
+use Tests\Support\Tia\NativeFileHandles;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -26,6 +27,8 @@ abstract class TestCase extends BaseTestCase
 
     protected function setUp(): void
     {
+        NativeFileHandles::restore();
+
         parent::setUp();
 
         if (! $this->setUpHasRun) {

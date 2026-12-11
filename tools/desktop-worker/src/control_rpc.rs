@@ -301,6 +301,8 @@ mod tests {
         assert!(websocket_url("https://agelto.test/?endpoint=bad").is_err());
     }
 
+    // tungstenite fixes the handshake callback's error type (`http::Response`); it cannot be boxed here.
+    #[allow(clippy::result_large_err)]
     #[tokio::test]
     async fn reuses_connection_handles_pings_and_surfaces_lost_claim() {
         const CHANNEL: &str = "desktop:#9fd6c8c0-fdc9-4de0-88c3-774ed365fe35";

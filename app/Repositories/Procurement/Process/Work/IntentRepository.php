@@ -6,7 +6,7 @@ namespace App\Repositories\Procurement\Process\Work;
 
 use App\Dto\Procurement\Acquisition\Control\RefreshPolicy;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
-use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Inputs\HeadPinnedInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
@@ -131,24 +131,22 @@ final readonly class IntentRepository
             "UPDATE prc_operation_intents SET state = 'active', expected_head_generation = ? WHERE id = ? AND state = 'pending'",
             [$headGeneration, $nextId],
         );
-        if ($stage === 'detail') {
-            $this->repinDetailWorksLocked($nextId, $headGeneration);
-        }
+        $this->repinHeadPinnedWorksLocked($nextId, $headGeneration);
 
         return $nextId;
     }
 
     /**
-     * Перепривязывает нетерминальные detail-работы активированного intent к текущему head_generation,
+     * Перепривязывает нетерминальные работы активированного intent с HeadPinnedInput к текущему head_generation,
      * синхронизируя input_payload, input_hash, work_identity и work_key (чтобы повторный листинг
      * не плодил дублирующие работы и работа не уходила в Superseded).
      */
-    private function repinDetailWorksLocked(string $intentId, int $headGeneration): void
+    private function repinHeadPinnedWorksLocked(string $intentId, int $headGeneration): void
     {
         $works = LedgerRow::all(
             "SELECT id, input_payload::text AS input_payload, input_schema_version, work_identity::text AS work_identity
              FROM prc_process_work
-             WHERE intent_id = ? AND stage = 'detail'
+             WHERE intent_id = ?
                AND state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
              ORDER BY id FOR UPDATE",
             [$intentId],
@@ -159,17 +157,10 @@ final readonly class IntentRepository
         $codec = new ProcessPayloadCodec;
         foreach ($works as $work) {
             $input = $codec->decodeInput(new VersionedPayload($work->string('input_payload'), $work->int('input_schema_version')));
-            if (! $input instanceof DetailInput || $input->expectedHeadGeneration === $headGeneration) {
+            if (! $input instanceof HeadPinnedInput || $input->pinnedHeadGeneration() === $headGeneration) {
                 continue;
             }
-            $repinned = new DetailInput(
-                $input->procurementId,
-                $input->intentId,
-                $headGeneration,
-                $input->semanticPolicyHash,
-                $input->accessPolicyHash,
-                $input->adapterVersion,
-            );
+            $repinned = $input->repinnedTo($headGeneration);
             $encodedInput = $codec->encodeInput($repinned);
             $inputJson = $encodedInput->json ?? throw new \LogicException('Detail input payload required.');
             $inputHash = ContentHash::of($inputJson);

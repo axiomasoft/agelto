@@ -157,7 +157,7 @@ services:
       HORIZON_ROLE: core
       HORIZON_NAME: horizon
       PHP_MEMORY_LIMIT: 512M
-      PROXYMA_QUEUE_TICKET_TTL_MS: ${PROXYMA_QUEUE_TICKET_TTL_MS:-180000}
+      PROXYMA_QUEUE_TICKET_TTL_MS: ${PROXYMA_QUEUE_TICKET_TTL_MS:-60000}
     secrets:
       - app_key
       - proxyma_wire_digest_key

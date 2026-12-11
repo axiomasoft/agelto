@@ -26,7 +26,7 @@ test('оператор находит соответствие по этапу �
 });
 
 test('оператор исправляет некорректный адрес провайдера и сохраняет подключение', async ({ page }) => {
-    const providers = '/admin/procurement/ai/providers';
+    const providers = '/admin/ai/providers';
     const code = `e2e-${randomUUID()}`;
     const endpoint = 'https://provider.e2e.test';
 

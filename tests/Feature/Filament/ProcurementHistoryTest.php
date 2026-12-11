@@ -150,6 +150,8 @@ test('вкладка документов показывает файлы выб
         ->assertCanSeeTableRecords([$document])
         ->assertCanNotSeeTableRecords([$other])
         ->assertSee('Локальная смета на ремонт')
+        // The status column is toggled hidden by default to keep the tab compact.
+        ->toggleAllTableColumns()
         ->assertSee('Не скачан');
 });
 
