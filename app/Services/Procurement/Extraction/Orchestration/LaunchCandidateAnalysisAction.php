@@ -105,7 +105,7 @@ final readonly class LaunchCandidateAnalysisAction
                 throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.', previous: $blocked);
             }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
-            $plans = $attached ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
+            $plans = $basisPlans === [] ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
             $this->runs->storeRun($id, RunKind::Manual, 'candidate:'.$command->commandId, null,
                 new VersionedPayload(CanonicalJson::encode(['pipeline' => 'analysis', 'profile' => $command->targetRef]), 1),
                 $command->actorId, ProcessUuid::derived('candidate-created:'.$id->value), ProcessUuid::derived('candidate-projection:'.$id->value));
