@@ -1210,10 +1210,11 @@ class VendorDeliveryTest(unittest.TestCase):
     def save(self, value=None):
         self.manifest.write_text(json.dumps(value or {"version": 2, "repositories": self.rows}))
 
-    def sync(self, *args, succeeds=True):
+    def sync(self, *args, succeeds=True, environment=None):
         result = subprocess.run(["bash", str(self.root / "docker/scripts/vendor-sync.sh"), *args],
                                 capture_output=True, text=True,
-                                env={**os.environ, "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"})
+                                env={**os.environ, "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0",
+                                     **(environment or {})})
         self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
         self.assertNotIn("token:fixture-secret", result.stdout + result.stderr)
         return result
@@ -1226,6 +1227,18 @@ class VendorDeliveryTest(unittest.TestCase):
                    "packages": [{k: p[k] for k in ("name", "path")} for p in azguard["packages"]]})
         self.sync("--check")
         self.sync()
+
+    def test_inherited_git_repository_selectors_do_not_redirect_the_check(self):
+        # The TIA recording home exports GIT_DIR/GIT_WORK_TREE for the whole suite; the verifier must still
+        # inspect each vendor checkout itself.
+        decoy = Path(self.temp.name) / "decoy"
+        decoy.mkdir()
+        self.git(decoy, "init", "--template=")
+        selectors = {"GIT_DIR": str(decoy / ".git"), "GIT_WORK_TREE": str(decoy)}
+        self.sync("--check", environment=selectors)
+        self.rows[1]["commit"] = "a" * 40
+        self.save()
+        self.sync("--check", succeeds=False, environment=selectors)
 
     def test_all_supported_origins_and_credential_wrong_repo_rejection(self):
         for row in self.rows:
