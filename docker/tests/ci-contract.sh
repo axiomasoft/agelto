@@ -142,12 +142,20 @@ def check_gate(release_path, statuses, success):
     assert (run.returncode == 0) == success, (release_path, statuses, run.stdout, run.stderr)
 
 check_gate('true', release, True)
-for name in ('changes', 'preflight', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
+for name in ('changes', 'preflight', 'rust', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
     check_gate('true', {**release, name: 'skipped'}, False)
 check_gate('false', {**release, 'load': 'skipped'}, True)
 for status in ('failure', 'cancelled'):
     check_gate('false', {**release, 'tests': status}, False)
 assert all('timeout-minutes:' in body for body in jobs.values()), 'every job needs a timeout'
+# Every Rust tool is formatted, linted with denied warnings and tested on its own path filter.
+rust_filter = jobs['changes'].split('            rust:\n', 1)[1]
+assert "'tools/**'" in rust_filter.split('\n\n', 1)[0]
+assert re.search(r'^    needs: changes$', jobs['rust'], re.M)
+crates = re.search(r'^        crate: \[(.*)\]$', jobs['rust'], re.M).group(1).split(', ')
+assert sorted(crates) == sorted(p.parent.name for p in Path('tools').glob('*/Cargo.toml')), crates
+for step in ('cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings', 'cargo test --locked'):
+    assert step in jobs['rust'], f'rust must run {step}'
 PYCODE
 grep -Fq 'coverage_contract' docker/scripts/check-release-quality.py
 grep -Fq 'DocsIntegrityTest.php' docker/tests/process-core/rig.py

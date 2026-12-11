@@ -26,6 +26,8 @@ concurrency:
 env:
   ENV_FILE: .env.example
   IMAGE_TAG: ci-${{ github.sha }}
+  # One reviewed toolchain for every Rust tool; bump it together with clippy fixes.
+  RUST_TOOLCHAIN: 1.100.1
 
 jobs:
   # Path-aware routing: decides which expensive jobs a change actually needs. Scheduled,
@@ -43,6 +45,7 @@ jobs:
       docs: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.docs == 'true' }}
       browser: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.browser == 'true' }}
       image: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.image == 'true' }}
+      rust: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.rust == 'true' }}
       routine: ${{ steps.full.outputs.routine }}
       release: ${{ steps.full.outputs.release }}
     steps:
@@ -129,6 +132,9 @@ jobs:
               - 'resources/**'
               - 'scripts/documentation/**'
               - '.github/**'
+            rust:
+              - 'tools/**'
+              - '.github/**'
 
   # Cheap gate (no Docker rig): workflow lint, CI contract, rig unit tests, Pint and PHPStan.
   # Everything expensive waits for it, so a style or type error costs minutes, not hours.
@@ -199,6 +205,48 @@ jobs:
         with:
           path: ${{ runner.temp }}/phpstan
           key: ${{ steps.phpstan-restore.outputs.cache-primary-key }}
+
+  # The Rust host tools (desktop worker, document kit, supervisor) ship outside the PHP image,
+  # so they get their own cheap gate: rustfmt, clippy with denied warnings and every test target.
+  rust:
+    name: Rust tools (${{ matrix.crate }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [agelto-supervisor, desktop-worker, doc-kit]
+    defaults:
+      run:
+        working-directory: tools/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+      # Same trust rule as the other caches: only pushes to main write a new entry.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/${{ matrix.crate }}
+          save-if: ${{ github.event_name == 'push' }}
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: Clippy (all targets, warnings denied)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Extension and browser helper syntax, packaging scripts
+        if: matrix.crate == 'desktop-worker'
+        run: |
+          for script in extension/*.js extension/*.mjs browser/*.mjs; do
+            node --check "$script"
+          done
+          shellcheck -S warning packaging/*.sh
 
   quality:
     name: Quality and static analysis
@@ -646,7 +694,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [changes, preflight, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
+    needs: [changes, preflight, rust, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -662,7 +710,7 @@ jobs:
               print(f"{name}: {result}")
           required = {"changes"}
           if os.environ["RELEASE"] == "true":
-              required.update({"preflight", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
+              required.update({"preflight", "rust", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
           bad = {name for name, result in results.items() if result not in ("success", "skipped")}
           bad.update(name for name in required if results.get(name) != "success")
           if bad:
