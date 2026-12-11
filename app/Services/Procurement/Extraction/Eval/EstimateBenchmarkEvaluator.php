@@ -41,9 +41,7 @@ final readonly class EstimateBenchmarkEvaluator
                 if (isset($used[$ci])) {
                     continue;
                 }
-                $diff = EstimateBcMath::sub($rVal, $cVal, 2);
-                $abs = str_starts_with($diff, '-') ? substr($diff, 1) : $diff;
-                if (bccomp($abs, '0.01', 2) <= 0) {
+                if (EstimateBcMath::withinTolerance($rVal, $cVal, '0.01', 2)) {
                     $used[$ci] = true;
                     $matched++;
                     break;
@@ -58,8 +56,7 @@ final readonly class EstimateBenchmarkEvaluator
         $grandMatch = false;
         if ($refTotal !== null && $candTotal !== null) {
             $delta = EstimateBcMath::sub($candTotal, $refTotal, 2);
-            $absDelta = str_starts_with($delta, '-') ? substr($delta, 1) : $delta;
-            $grandMatch = bccomp($absDelta, '0.05', 2) <= 0;
+            $grandMatch = EstimateBcMath::withinTolerance($refTotal, $candTotal, '0.05', 2);
         } elseif ($refTotal === null && $candTotal === null) {
             $grandMatch = true;
         }

@@ -17,7 +17,7 @@ final readonly class EstimatePatchOverlayService
      *
      * @param  array<string, mixed>  $rawEstimate
      * @param  list<array{op: string, path: string, value?: mixed}>  $ops
-     * @return array<string, mixed>
+     * @return array<array-key, mixed> PHP turns numeric object keys added by a patch into int keys.
      */
     public function apply(array $rawEstimate, array $ops): array
     {
@@ -87,7 +87,7 @@ final readonly class EstimatePatchOverlayService
 
         foreach ($tokens as $token) {
             $key = $this->resolveKey($cursor, $token);
-            if (! is_array($cursor) || ! array_key_exists($key, $cursor) || ! is_array($cursor[$key])) {
+            if (! array_key_exists($key, $cursor) || ! is_array($cursor[$key])) {
                 throw new InvalidArgumentException("RFC 6902 parent path missing segment '{$token}'.");
             }
             $cursor = &$cursor[$key];
@@ -117,7 +117,7 @@ final readonly class EstimatePatchOverlayService
 
         foreach ($tokens as $token) {
             $key = $this->resolveKey($cursor, $token);
-            if (! is_array($cursor) || ! array_key_exists($key, $cursor) || ! is_array($cursor[$key])) {
+            if (! array_key_exists($key, $cursor) || ! is_array($cursor[$key])) {
                 throw new InvalidArgumentException("RFC 6902 remove parent missing segment '{$token}'.");
             }
             $cursor = &$cursor[$key];
@@ -133,9 +133,6 @@ final readonly class EstimatePatchOverlayService
         }
     }
 
-    /**
-     * @param  mixed  $container
-     */
     private function resolveKey(mixed $container, string $token): int|string
     {
         if (is_array($container) && array_is_list($container) && ctype_digit($token)) {

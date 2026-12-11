@@ -55,7 +55,7 @@ final readonly class AnalysisRunSnapshot
     /** @return non-empty-list<PageRange> */
     public function initialDiscoveryRanges(): array
     {
-        $pageCount = $this->source?->pageCount ?? throw new \InvalidArgumentException('Independent source page manifest required.');
+        $pageCount = $this->source->pageCount ?? throw new \InvalidArgumentException('Independent source page manifest required.');
         if ($this->recipe->analyzerVersion !== AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER) {
             return [new PageRange(0, $pageCount)];
         }
