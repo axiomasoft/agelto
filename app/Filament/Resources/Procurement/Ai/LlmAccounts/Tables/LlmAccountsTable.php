@@ -17,13 +17,27 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class LlmAccountsTable
 {
     public static function configure(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with(['provider', 'quotaSnapshots']))
+            ->modifyQueryUsing(static function (Builder $query): Builder {
+                $usage = DB::table('llm_provider_calls as c')
+                    ->join('llm_budget_reservations as b', 'b.id', '=', 'c.reservation_id')
+                    ->join('llm_budget_periods as p', 'p.id', '=', 'b.period_id')
+                    ->whereColumn('p.account_id', 'llm_accounts.budget_account_id')
+                    ->selectRaw("count(*) AS total_calls,
+                        coalesce(sum((c.usage->>'uncached_input')::bigint + (c.usage->>'cached_input')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown'), 0)::bigint AS total_input_tokens,
+                        coalesce(sum((c.usage->>'output')::bigint + coalesce((c.usage->>'thinking')::bigint, 0)) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown'), 0)::bigint AS total_output_tokens");
+
+                return $query
+                    ->with(['provider', 'quotaSnapshots'])
+                    ->leftJoinLateral($usage, 'account_usage')
+                    ->select('llm_accounts.*', 'account_usage.total_calls', 'account_usage.total_input_tokens', 'account_usage.total_output_tokens');
+            })
             ->defaultSort('label')
             ->columns([
                 TextColumn::make('label')
@@ -52,13 +66,13 @@ final class LlmAccountsTable
                     })
                     ->sortable(),
                 TextColumn::make('estimated_remaining')
-                    ->label('Остаток / квота')
+                    ->label('Баланс / квота')
                     ->state(static function (LlmAccount $record): string {
                         if ($record->billing_mode === 'subscription_quota') {
                             /** @var LlmAccountQuotaSnapshot|null $snapshot */
                             $snapshot = $record->quotaSnapshots->sortByDesc('synced_at')->first();
                             if ($snapshot === null) {
-                                return 'Квота: нет снимка';
+                                return '— (подписка)';
                             }
 
                             $w5 = $snapshot->window_5h_used_fraction !== null
@@ -68,13 +82,38 @@ final class LlmAccountsTable
                                 ? sprintf('%.0f%%', $snapshot->window_7d_used_fraction * 100)
                                 : $snapshot->window_7d_state;
 
-                            return "5h: {$w5} · 7d: {$w7}";
+                            return "— (подписка · 5h: {$w5}, 7d: {$w7})";
+                        }
+
+                        if ($record->provider_reported_spent_micros !== null) {
+                            $spent = '$'.bcdiv((string) $record->provider_reported_spent_micros, '1000000', 2);
+                            $remaining = $record->estimatedRemainingMicros();
+
+                            return $remaining === null
+                                ? "Факт: {$spent}"
+                                : 'Ост: $'.bcdiv((string) $remaining, '1000000', 2)." (факт {$spent})";
                         }
 
                         $remaining = $record->estimatedRemainingMicros();
 
-                        return $remaining === null ? '—' : '$'.bcdiv((string) $remaining, '1000000', 2);
+                        return $remaining === null ? '— (нет API биллинга)' : '$'.bcdiv((string) $remaining, '1000000', 2);
                     }),
+                TextColumn::make('usage_tokens')
+                    ->label('Вызовы / токены')
+                    ->state(static function (LlmAccount $record): string {
+                        $rawCalls = $record->getAttribute('total_calls');
+                        $rawIn = $record->getAttribute('total_input_tokens');
+                        $rawOut = $record->getAttribute('total_output_tokens');
+                        $calls = is_numeric($rawCalls) ? (int) $rawCalls : 0;
+                        $inTok = is_numeric($rawIn) ? (int) $rawIn : 0;
+                        $outTok = is_numeric($rawOut) ? (int) $rawOut : 0;
+                        if ($calls === 0) {
+                            return '0 вызовов';
+                        }
+
+                        return sprintf('%d · in %s / out %s', $calls, number_format($inTok, 0, '.', ' '), number_format($outTok, 0, '.', ' '));
+                    })
+                    ->visibleFrom('md'),
                 TextColumn::make('concurrency')
                     ->label('Слоты')
                     ->state(static fn (LlmAccount $record): string => "{$record->active_inflight}/{$record->max_concurrency}")

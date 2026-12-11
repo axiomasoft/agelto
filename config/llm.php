@@ -33,6 +33,8 @@ return [
     'agenthub' => [
         'enabled' => (bool) env('AGENTHUB_ENABLED', false),
         'webhook_callback_base_url' => env('AGENTHUB_WEBHOOK_CALLBACK_BASE_URL', 'http://app:8080'),
+        'doc_kit_binary' => env('AGELTO_DOC_KIT_BINARY'),
+        'attach_reference_bundle' => (bool) env('AGENTHUB_ATTACH_REFERENCE_BUNDLE', false),
         'connections' => [
             'default' => [
                 'origin' => env('AGENTHUB_BASE_URL', ''),

@@ -12,6 +12,10 @@
 - **5 доменов в `app/**`**: `Procurement` (`prc_*`), `Reference` (`ref_*`), `Organization` (`org_*`), `Llm` (`llm_*`), `Platforms/<Code>` (без source-specific веток и имён вроде `anubis` в общем коде — в общем ядре и `desktop-worker` используйте нейтральные `antibot`/`challenge`).
 - **Per-platform транспорт**: каждая площадка настраивает транспорт независимо (`desktop_browser` / `http` / `api`). Для ЕИС листинг (`listing_csv`), карточки/статусы (`detail_part`) и документы (`document`) работают через `prc_desktop_download_tasks` + RAM Session-Broker (`docs/dev/eis/_index.md`).
 - **Process Core**: 8 стадий (`listing`, `detail`, `status_refresh`, `download`, `prepare`, `screening`, `extraction`, `publication`), 4 демона (`relay`, `reconcile`, `feed`, `project`). Никаких HTTP/S3 вызовов внутри транзакций БД; дедлайны — через `clock_timestamp()`.
+- **Парсинг документов, AgentHub и честный учёт LLM:**
+  - Для CLI-агентов AgentHub (`agy`, `grok`, `codex`, `claude`) используется Rust-тулкит `tools/doc-kit` (`agelto-doc-kit`: `inspect`, `excel-dump`, `pdf-extract`, `prepare-reference`, `validate-estimate`); при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` компактный координатный дамп прикладывается вторым вложением (`role: reference`).
+  - Для подписок (`subscription_quota`) не считайте и не выводите денежные суммы — только `— (подписка)` и фактические токены/вызовы; для Direct API источником правды по расходу является биллинг API провайдера, а зависшие `unknown`-резервы освобождаются через `php artisan llm:reservations:reconcile`.
+  - При изменении канонических промптов в `resources/**/ai/prompts/` обязательно обновляйте SHA-256 пины в `tests/Fixtures/ProcessCore/runtime-inputs.json` и синхронизируйте манифест (`make core-manifest-sync`).
 - **Сеть и TLS**: весь исходящий трафик идёт через `OutboundExecutor` + Proxyma (`ProxyResolver`). `SourceTlsTrust` — единственный источник TLS-доверия (`verify => false` запрещён).
 
 ## 3. Desktop-worker и профили браузера (ОБЯЗАТЕЛЬНО)

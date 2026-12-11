@@ -134,6 +134,40 @@ final readonly class ProcurementSiblingDeduplicator
     }
 
     /**
+     * Structural-numeric fingerprint for matching renamed PDF duplicates against Excel/XML siblings
+     * (total amount rounded to 1 RUB + first 3 normalized normative codes + item count bucket).
+     *
+     * @param  list<string>  $firstCodes
+     */
+    public static function structuralEstimateFingerprint(?string $totalAmount, array $firstCodes, int $itemCount): ?string
+    {
+        if ($totalAmount === null || trim($totalAmount) === '' || $itemCount < 1) {
+            return null;
+        }
+        $cleanTotal = preg_replace('/[^\d.-]/', '', str_replace(',', '.', trim($totalAmount)));
+        if (! is_string($cleanTotal) || ! is_numeric($cleanTotal)) {
+            return null;
+        }
+        $roundedRub = (string) round((float) $cleanTotal);
+
+        $normalizedCodes = [];
+        foreach ($firstCodes as $code) {
+            $norm = mb_strtolower((string) preg_replace('/[\s._-]+/u', '', trim($code)), 'UTF-8');
+            if ($norm !== '') {
+                $normalizedCodes[] = $norm;
+            }
+            if (count($normalizedCodes) >= 3) {
+                break;
+            }
+        }
+        if ($normalizedCodes === []) {
+            return null;
+        }
+
+        return hash('sha256', implode('|', [$roundedRub, implode(',', $normalizedCodes), (string) $itemCount]));
+    }
+
+    /**
      * Restores any version-bound Barrier 1 suppressions whose matched heads changed or whose canonical
      * document was removed/invalidated.
      */

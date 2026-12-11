@@ -164,9 +164,14 @@ class AppServiceProvider extends ServiceProvider
         ));
         $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
             $policies = new ReceiptPolicies;
+            $agentHubPolicy = new AgentHubReceiptPolicy;
             $policies->register('gemini', new GeminiAssetReceiptPolicy);
             $policies->register('openai', new OpenAiReceiptPolicy);
-            $policies->register('agenthub', new AgentHubReceiptPolicy);
+            $policies->register('agenthub', $agentHubPolicy);
+            $policies->register('agy', $agentHubPolicy);
+            $policies->register('grok', $agentHubPolicy);
+            $policies->register('codex', $agentHubPolicy);
+            $policies->register('claude', $agentHubPolicy);
             $policies->register('openai_compatible', new OpenAiReceiptPolicy);
 
             return $policies;

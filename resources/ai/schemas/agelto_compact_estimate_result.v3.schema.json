@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agelto Compact Estimate Extraction Output v3 (Short-Key Sparse Wire Format)",
+  "description": "Compact wire format (-61% output tokens vs verbose v2). Omit keys with null, false, or empty array values. Hydrated deterministically by WireToCanonicalHydrator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["e"],
+  "properties": {
+    "e": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["o", "r"],
+        "properties": {
+          "o": { "type": "integer", "description": "1-based ordinal" },
+          "en": { "type": "string", "description": "estimate_number" },
+          "cur": { "type": "string", "description": "ISO 4217 currency (default RUB)" },
+          "sh": { "type": "string", "description": "default source_sheet_name" },
+          "rs": { "type": "integer", "description": "source_row_start" },
+          "re": { "type": "integer", "description": "source_row_end" },
+          "pg": { "type": "integer", "description": "default 1-based page" },
+          "ps": { "type": "integer", "description": "source_page_start" },
+          "pe": { "type": "integer", "description": "source_page_end" },
+          "ta": { "type": "string", "description": "total_amount decimal string" },
+          "rn": { "type": "string", "description": "repair_note" },
+          "ad": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["reason"],
+              "properties": {
+                "row_index": { "type": ["integer", "null"] },
+                "source_location": { "type": ["string", "null"] },
+                "reason": { "type": "string" }
+              }
+            }
+          },
+          "pp": {
+            "type": "object",
+            "description": "Sparse passport (et, fv, cm, tr, vr, ivc, by, pl, rb, fd, obj, sw, dn, dd, us, re)"
+          },
+          "r": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["i", "t", "n"],
+              "properties": {
+                "i": { "type": "integer", "description": "monotonic row_index" },
+                "t": { "type": "string", "enum": ["S", "SS", "P", "T", "SM"], "description": "S=section_header, SS=subsection_header, P=item, T=subtotal, SM=summary_row" },
+                "p": { "type": "string", "description": "source_position_number" },
+                "c": { "type": "string", "description": "code (ГЭСН/ФЕР/ТЕР/ТЦ_...)" },
+                "n": { "type": "string", "description": "name" },
+                "u": { "type": "string", "description": "unit" },
+                "q": { "type": "string", "description": "quantity" },
+                "dd": { "type": "boolean", "description": "is_deductible (omit when false)" },
+                "ub": { "type": "string", "description": "unit_price_base" },
+                "cu": { "type": "string", "description": "unit_price_curr" },
+                "ic": { "type": "string", "description": "index_code" },
+                "iv": { "type": "string", "description": "index_value" },
+                "tb": { "type": "string", "description": "total_price_base" },
+                "ct": { "type": "string", "description": "total_price_curr" },
+                "ft": { "type": "string", "description": "fot_curr" },
+                "nr": { "type": "string", "description": "nr_rate_applied" },
+                "nt": { "type": "string", "description": "nr_amount" },
+                "sr": { "type": "string", "description": "sp_rate_applied" },
+                "st": { "type": "string", "description": "sp_amount" },
+                "wt": { "type": "string", "description": "work_type_name" },
+                "vf": { "type": "string", "description": "vor_formula" },
+                "vl": { "type": "string", "description": "vor_project_link" },
+                "tc": { "type": "string", "description": "equipment transport_cost" },
+                "zc": { "type": "string", "description": "equipment zsr_cost" },
+                "sid": { "type": "string", "description": "section_id" },
+                "rn": { "type": "string", "description": "repair_note" },
+                "pg": { "type": "integer", "description": "page override" },
+                "sh": { "type": "string", "description": "sheet override" },
+                "ln": { "type": "integer", "description": "line/row number" },
+                "loc": { "type": "string", "description": "explicit source_location override" },
+                "bb": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "integer" } },
+                "cb": { "type": "object", "description": "cost_breakdown for OS/SSRSS" },
+                "ks3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": ["string", "null"] } },
+                "ql": { "type": "object", "required": ["f"], "properties": { "f": { "type": "array", "items": { "type": "string" } } } },
+                "md": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 3 } },
+                "rs": { "type": "array", "items": { "type": "array", "minItems": 3, "maxItems": 8 } }
+              }
+            }
+          },
+          "tt": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "l"],
+              "properties": {
+                "id": { "type": "string" },
+                "pid": { "type": ["string", "null"] },
+                "l": { "type": "string" },
+                "k": { "type": "string" },
+                "rt": { "type": "string" },
+                "v": { "type": "string" },
+                "ch": { "type": "integer" },
+                "pg": { "type": "integer" },
+                "ln": { "type": "integer" },
+                "loc": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

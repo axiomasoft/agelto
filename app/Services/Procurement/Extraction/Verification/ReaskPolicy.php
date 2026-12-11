@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Verification\ReaskDecision;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Ai\Verification\VerificationDiagnostic;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
+use App\Enums\Procurement\Estimate\DiscrepancyTriageClass;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\EstimateBcMath;
@@ -68,6 +69,60 @@ final readonly class ReaskPolicy
     public function __construct(
         private ?EstimateParsingSettings $settings = null,
     ) {}
+
+    /**
+     * ReaskPolicy v2: 5-class deterministic discrepancy triage prior to spending repair tokens.
+     */
+    public function triage(
+        VerificationResult $result,
+        ?string $analysisTrack = null,
+        ?float $ocrPageRatio = null,
+    ): DiscrepancyTriageClass {
+        if ($analysisTrack !== null && in_array($analysisTrack, self::DETERMINISTIC_TRACKS, true)) {
+            return DiscrepancyTriageClass::ProbableAuthorError;
+        }
+
+        $codes = array_map(static fn (VerificationDiagnostic $d): string => $d->code, $result->diagnostics);
+        foreach ($codes as $code) {
+            if (str_contains($code, 'column_swap') || str_contains($code, 'scale_thousand')) {
+                return DiscrepancyTriageClass::SystematicColSwap;
+            }
+            if (str_contains($code, 'deductible') || str_contains($code, 'returnable')) {
+                return DiscrepancyTriageClass::SignOrReturnable;
+            }
+        }
+
+        $maxAbsDelta = '0.00';
+        foreach ($result->repairTargets as $target) {
+            $parsed = EstimateBcMath::parse($target->delta);
+            if ($parsed === null) {
+                continue;
+            }
+            $abs = EstimateBcMath::abs($parsed, 8);
+            if (bccomp($abs, $maxAbsDelta, 8) > 0) {
+                $maxAbsDelta = $abs;
+            }
+        }
+
+        if ($result->repairTargets !== [] && bccomp($maxAbsDelta, '0.05', 8) <= 0) {
+            return DiscrepancyTriageClass::RoundingDrift;
+        }
+
+        // Pure digital vector/Excel source with zero OCR pages and only isolated arithmetic mismatches:
+        // classify as probable author discrepancy unless rows are missing.
+        $hasMissingRows = false;
+        foreach ($result->repairTargets as $target) {
+            if ($target->missingPositionNumbers !== []) {
+                $hasMissingRows = true;
+                break;
+            }
+        }
+        if ($ocrPageRatio !== null && $ocrPageRatio <= 0.0001 && ! $hasMissingRows && $result->repairTargets !== []) {
+            return DiscrepancyTriageClass::ProbableAuthorError;
+        }
+
+        return DiscrepancyTriageClass::LikelyExtractionError;
+    }
 
     public function decide(VerificationResult $result, ReaskBudgetContext $budget): ReaskDecision
     {

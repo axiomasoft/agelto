@@ -23,8 +23,18 @@ final class AgentHubWireCodec implements ProviderWireCodec
         return $this->compile($plan, $origin, $input->system->content, $input->user, (object) $input->schema->definition);
     }
 
-    public function compile(ProviderOperationPlan $plan, string $origin, string $system, string $user, object $schema, ?string $fileId = null): ProviderWireRequest
-    {
+    /**
+     * @param  list<array{file_id: string, role?: string}>  $extraAttachments
+     */
+    public function compile(
+        ProviderOperationPlan $plan,
+        string $origin,
+        string $system,
+        string $user,
+        object $schema,
+        ?string $fileId = null,
+        array $extraAttachments = [],
+    ): ProviderWireRequest {
         $context = $plan->context;
         $account = $context->options['remote_account_id'] ?? null;
         if (! is_string($account) || ! Str::isUuid($account) || ($context->options['failover_policy'] ?? null) !== 'none'
@@ -34,18 +44,45 @@ final class AgentHubWireCodec implements ProviderWireCodec
         if (array_key_exists('max_output_tokens', $context->options) && $context->options['max_output_tokens'] !== null) {
             throw new OperationDenied('agenthub_max_output_tokens_unsupported');
         }
-        $body = CanonicalJson::encode([
+
+        $attachments = $fileId === null ? [] : [['file_id' => $fileId, 'role' => 'document']];
+        foreach ($extraAttachments as $extra) {
+            $extraId = $extra['file_id'];
+            $extraRole = $extra['role'] ?? 'reference';
+            if (! Str::isUuid($extraId) || ! in_array($extraRole, ['document', 'reference'], true)) {
+                throw new OperationDenied('invalid_agenthub_attachment');
+            }
+            $attachments[] = ['file_id' => $extraId, 'role' => $extraRole];
+        }
+        if (count($attachments) > 32) {
+            throw new OperationDenied('agenthub_too_many_attachments');
+        }
+
+        $rawEffort = $context->thinking['effort'] ?? null;
+        $reasoningEffort = is_string($rawEffort) && $rawEffort !== 'none' ? $rawEffort : null;
+        $schemaName = is_string($context->options['attached_schema_name'] ?? null) && $context->options['attached_schema_name'] !== ''
+            ? $context->options['attached_schema_name']
+            : ($attachments === [] ? 'agelto_window_v1' : 'agelto_estimates_v1');
+        $preset = is_string($context->options['agenthub_preset'] ?? null) && trim($context->options['agenthub_preset']) !== ''
+            ? trim($context->options['agenthub_preset'])
+            : null;
+        $passThrough = ($context->options['agenthub_pass_through'] ?? false) === true;
+
+        $payload = [
             'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
-            'attachments' => $fileId === null ? [] : [['file_id' => $fileId, 'role' => 'document']],
+            'attachments' => $attachments,
             'response_format' => ['type' => 'json_schema', 'json_schema' => [
-                'name' => $fileId === null ? 'agelto_window_v1' : 'agelto_estimates_v1',
+                'name' => $schemaName,
                 'strict' => true, 'require_native_schema' => false, 'schema' => $schema,
             ]],
             'target' => ['account_id' => $account, 'model' => $context->model,
-                'reasoning_effort' => $context->thinking['effort'] ?? null, 'failover_policy' => 'none'],
+                'reasoning_effort' => $reasoningEffort, 'failover_policy' => 'none'],
             'execution_mode' => 'async', 'max_repair_turns' => 0, 'allow_paid_fallback' => false,
+            ...($preset !== null ? ['preset' => $preset] : []),
+            ...($passThrough ? ['pass_through' => true] : []),
             ...(($context->options['billing_mode'] ?? null) === 'metered_api' ? ['max_cost_usd' => bcadd($plan->pricing->upperBound, '0', 6)] : []),
-        ]);
+        ];
+        $body = CanonicalJson::encode($payload);
 
         return new ProviderWireRequest($plan, 'POST', $origin.'/v1/jobs', $origin, $body, authScheme: AuthHeaderScheme::Bearer);
     }

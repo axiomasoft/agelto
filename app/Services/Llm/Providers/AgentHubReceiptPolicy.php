@@ -5,16 +5,19 @@ declare(strict_types=1);
 namespace App\Services\Llm\Providers;
 
 use App\Dto\Llm\Requests\FinancialAmount;
+use App\Dto\Llm\Requests\ProviderErrorClassification;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ProviderErrorCode;
+use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Models\Llm\LlmModel;
-use App\Services\Llm\Execution\ReceiptPolicy;
+use App\Services\Llm\Execution\HeaderAwareReceiptPolicy;
 use Illuminate\Container\Container;
 
-final readonly class AgentHubReceiptPolicy implements ReceiptPolicy
+final readonly class AgentHubReceiptPolicy implements HeaderAwareReceiptPolicy
 {
     /** @param (\Closure(string): ?bool)|null $thinkingIncludedLookup */
     public function __construct(
@@ -139,11 +142,146 @@ final readonly class AgentHubReceiptPolicy implements ReceiptPolicy
             }
         }
         $provider = is_string($receipt['provider'] ?? null) ? strtolower($receipt['provider']) : null;
-        if ($provider === 'gemini') {
+        if (in_array($provider, ['gemini', 'agy'], true)) {
             return false;
         }
 
         return true;
+    }
+
+    /** @param array<string, string|list<string>> $headers */
+    public function assessWithHeaders(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
+    {
+        return $this->assess($purpose, $httpStatus, $body, $headers);
+    }
+
+    /** @param array<string, string|list<string>> $headers */
+    public function classifyHttpError(int $httpStatus, string $body, array $headers = [], ?int $nowTimestamp = null): ProviderErrorClassification
+    {
+        $retryAfter = ProviderErrorClassification::parseRetryAfterSeconds($headers, $nowTimestamp) ?? self::parseRetryAfterSeconds($headers);
+        $signal = self::extractErrorSignal($body);
+        $resolved = $signal !== null ? ProviderErrorCode::tryFromSignal($signal) : null;
+
+        if ($signal !== null) {
+            $hubCode = strtolower(trim($signal));
+            $mapped = match ($hubCode) {
+                'quota_budget_exceeded' => ProviderErrorCode::BillingHardLimitReached,
+                'quota_exhausted', 'rate_limit', 'too_many_requests' => ProviderErrorCode::RateLimitExceeded,
+                'auth_required', 'invalid_token', 'unauthorized' => ProviderErrorCode::AuthExpired,
+                'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable' => ProviderErrorCode::ServiceUnavailable,
+                'timeout', 'gateway_timeout', 'print_timeout' => ProviderErrorCode::Timeout,
+                'context_length_exceeded' => ProviderErrorCode::ContextLengthExceeded,
+                default => $resolved,
+            };
+
+            if ($mapped !== null) {
+                return new ProviderErrorClassification(
+                    kind: $mapped->kind(),
+                    providerCode: $hubCode,
+                    retryAfterSeconds: $retryAfter,
+                    pauseBillingGroup: $mapped->isBalanceExhausted(),
+                    shouldFailFast: $mapped->kind()->shouldDeactivateAccount(),
+                    errorCode: $mapped,
+                );
+            }
+        }
+
+        return match (true) {
+            $httpStatus === 402 => new ProviderErrorClassification(
+                kind: ProviderErrorKind::BalanceExhausted,
+                providerCode: $signal ?? ProviderErrorCode::PaymentRequired->value,
+                retryAfterSeconds: $retryAfter,
+                pauseBillingGroup: true,
+                shouldFailFast: true,
+                errorCode: ProviderErrorCode::PaymentRequired,
+            ),
+            $httpStatus === 401 || $httpStatus === 403 => new ProviderErrorClassification(
+                kind: ProviderErrorKind::AuthExpired,
+                providerCode: $signal ?? ProviderErrorCode::AuthExpired->value,
+                retryAfterSeconds: $retryAfter,
+                shouldFailFast: true,
+                errorCode: ProviderErrorCode::AuthExpired,
+            ),
+            $httpStatus === 429 => new ProviderErrorClassification(
+                kind: ProviderErrorKind::TransientRateLimit,
+                providerCode: $signal ?? ProviderErrorCode::RateLimitExceeded->value,
+                retryAfterSeconds: $retryAfter,
+                errorCode: ProviderErrorCode::RateLimitExceeded,
+            ),
+            $httpStatus === 408 || $httpStatus === 504 => new ProviderErrorClassification(
+                kind: ProviderErrorKind::Timeout,
+                providerCode: $signal ?? ProviderErrorCode::Timeout->value,
+                retryAfterSeconds: $retryAfter,
+                errorCode: ProviderErrorCode::Timeout,
+            ),
+            $httpStatus >= 500 && $httpStatus <= 599 => new ProviderErrorClassification(
+                kind: ProviderErrorKind::ServiceUnavailable,
+                providerCode: $signal ?? ProviderErrorCode::ServiceUnavailable->value,
+                retryAfterSeconds: $retryAfter,
+                errorCode: ProviderErrorCode::ServiceUnavailable,
+            ),
+            default => new ProviderErrorClassification(
+                kind: ProviderErrorKind::Unknown,
+                providerCode: $signal,
+                retryAfterSeconds: $retryAfter,
+            ),
+        };
+    }
+
+    private static function extractErrorSignal(string $body): ?string
+    {
+        $decoded = json_decode($body, true);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        // Terminal receipt envelope: { receipt: "<json>" }
+        if (is_string($decoded['receipt'] ?? null)) {
+            $inner = json_decode($decoded['receipt'], true);
+            if (is_array($inner)) {
+                $decoded = $inner;
+            }
+        }
+
+        $attempts = $decoded['attempts'] ?? null;
+        if (is_array($attempts) && $attempts !== []) {
+            $last = $attempts[array_key_last($attempts)];
+            if (is_array($last) && is_string($last['error_code'] ?? null) && trim($last['error_code']) !== '') {
+                return trim($last['error_code']);
+            }
+        }
+
+        foreach ([
+            $decoded['error_code'] ?? null,
+            is_array($decoded['error'] ?? null) ? ($decoded['error']['code'] ?? null) : null,
+            is_string($decoded['error'] ?? null) ? $decoded['error'] : null,
+            $decoded['code'] ?? null,
+        ] as $candidate) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                return trim($candidate);
+            }
+        }
+
+        return null;
+    }
+
+    /** @param array<string, string|list<string>> $headers */
+    private static function parseRetryAfterSeconds(array $headers): ?int
+    {
+        foreach ($headers as $name => $value) {
+            if (strtolower($name) !== 'retry-after') {
+                continue;
+            }
+            $raw = is_array($value) ? ($value[0] ?? null) : $value;
+            if (! is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+            if (preg_match('/^\d+$/', trim($raw)) === 1) {
+                return max(1, (int) trim($raw));
+            }
+        }
+
+        return null;
     }
 
     private function lookupThinkingIncludedInOutput(string $modelKey): ?bool

@@ -12,6 +12,7 @@ use App\Enums\Telemetry\LogChannel;
 use App\Models\Llm\LlmAccount;
 use App\Repositories\Llm\Catalog\LlmAccountRepository;
 use App\Services\Llm\Contracts\LlmAlertNotifier;
+use App\Services\Llm\Contracts\LlmIncidentGateway;
 use App\Services\Llm\Settings\SafeLlmSettings;
 use App\Support\SecretRedactor;
 use Carbon\CarbonImmutable;
@@ -30,6 +31,7 @@ final readonly class ProviderBillingSyncService
         private AccountSpendWindowReader $spendReader,
         private SafeLlmSettings $settings,
         private ?LlmAlertNotifier $alerts = null,
+        private ?LlmIncidentGateway $incidents = null,
     ) {}
 
     public function sync(int $windowDays = 7, ?string $openAiAdminKey = null, ?CarbonImmutable $now = null): BillingSyncResult
@@ -256,8 +258,30 @@ final readonly class ProviderBillingSyncService
             }
         }
 
+        $uniquePaused = array_values(array_unique($paused));
+        if ($uniquePaused !== [] && $this->incidents !== null) {
+            $hasRemaining = LlmAccount::query()
+                ->selectable()
+                ->whereHas('provider', static fn ($query) => $query->where('is_active', true))
+                ->exists();
+            if (! $hasRemaining) {
+                try {
+                    $pausedScopes = $this->incidents->pauseAnalysisScopes(
+                        'Нет активных LLM-ключей после срабатывания spend guard — анализ поставлен на паузу.'
+                    );
+                    $this->incidents->openAllRoutesExhausted([
+                        'source' => 'billing_spend_guard',
+                        'paused_account_count' => count($uniquePaused),
+                        'paused_scopes' => implode(',', $pausedScopes),
+                    ]);
+                } catch (\Throwable) {
+                    // Spend guard pause reporting must not crash billing sync.
+                }
+            }
+        }
+
         return [
-            'paused' => array_values(array_unique($paused)),
+            'paused' => $uniquePaused,
             'low_balance' => array_values(array_unique($lowBalance)),
         ];
     }

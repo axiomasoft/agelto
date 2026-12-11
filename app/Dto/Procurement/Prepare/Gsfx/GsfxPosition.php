@@ -49,6 +49,7 @@ final class GsfxPosition extends Data
      * @param  array<string, ?string>|null  $price_base_parts
      * @param  array<string, ?string>|null  $price_curr_parts
      * @param  list<string>  $warnings
+     * @param  array<string, ?string>|null  $total_parts
      */
     public function __construct(
         public string $name,
@@ -66,5 +67,7 @@ final class GsfxPosition extends Data
         public ?array $price_base_parts = null,
         public ?array $price_curr_parts = null,
         public array $warnings = [],
+        public ?string $total_curr = null,
+        public ?array $total_parts = null,
     ) {}
 }

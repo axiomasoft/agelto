@@ -294,7 +294,8 @@ final readonly class NativeEstimateTrack
         $laborMachinists = null;
         $computedCurrSum = '0.00';
 
-        $appendChapter = function (GsfxChapter $chapter, string $path, bool $isSubsection) use (
+        $chapterTotals = [];
+        $appendChapter = function (GsfxChapter $chapter, string $path, bool $isSubsection, ?int $chapterOrdinal) use (
             &$appendChapter,
             &$rows,
             &$rowIndex,
@@ -302,11 +303,22 @@ final readonly class NativeEstimateTrack
             &$laborWorkers,
             &$laborMachinists,
             &$computedCurrSum,
+            &$chapterTotals,
             $doc,
             $workTypeIndex,
         ): void {
+            $trimmedCaption = trim($chapter->caption);
+            $hasMonetarySummary = ($chapter->total !== null && trim($chapter->total) !== '')
+                || ($chapter->summary_total !== null && trim($chapter->summary_total) !== '')
+                || ($chapter->summary_caption !== null && trim($chapter->summary_caption) !== '');
+
+            // Skip completely empty unnamed `<Chapter />` placeholders (common in GSFX ССРСС).
+            if ($trimmedCaption === '' && $chapter->positions === [] && $chapter->chapters === [] && ! $hasMonetarySummary) {
+                return;
+            }
+
             $rowIndex++;
-            $caption = trim($chapter->caption) !== '' ? $chapter->caption : 'Раздел';
+            $caption = $trimmedCaption !== '' ? $trimmedCaption : 'Раздел';
             $rows[] = $this->makeHeaderRow(
                 rowIndex: $rowIndex,
                 rowType: $isSubsection ? RowType::SubsectionHeader : RowType::SectionHeader,
@@ -333,19 +345,48 @@ final readonly class NativeEstimateTrack
             }
 
             foreach ($chapter->chapters as $subIdx => $subChapter) {
-                $appendChapter($subChapter, "{$path}.{$subIdx}", true);
+                $appendChapter($subChapter, "{$path}.{$subIdx}", true, $chapterOrdinal);
+            }
+
+            if ($chapter->total !== null && trim($chapter->total) !== '') {
+                $chapterTotals[] = [
+                    'label' => $trimmedCaption !== '' ? 'Итого по главе: '.$trimmedCaption : 'Итого по главе',
+                    'kind' => TotalKind::DirectCosts->value,
+                    'value' => $this->normalizeScale($chapter->total, self::MONEY_SCALE),
+                    'chapter_number' => $chapterOrdinal,
+                    'source_location' => "gsfx:chapter:{$path}:total",
+                ];
+            }
+            if ($chapter->summary_total !== null && trim($chapter->summary_total) !== '') {
+                $summaryLabel = $chapter->summary_caption !== null && trim($chapter->summary_caption) !== ''
+                    ? trim($chapter->summary_caption)
+                    : 'Нарастающий итог по главам';
+                $chapterTotals[] = [
+                    'label' => $summaryLabel,
+                    'kind' => $this->classifyTotalKind($summaryLabel)->value,
+                    'value' => $this->normalizeScale($chapter->summary_total, self::MONEY_SCALE),
+                    'chapter_number' => $chapterOrdinal,
+                    'source_location' => "gsfx:chapter:{$path}:summary",
+                ];
             }
         };
 
         foreach ($doc->chapters as $idx => $chapter) {
-            $appendChapter($chapter, (string) $idx, false);
+            $appendChapter($chapter, (string) $idx, false, $idx + 1);
         }
 
         if ($itemCount === 0) {
             throw new NativeParseException('empty_native_items', 'GSFX document contains no estimate items.');
         }
 
-        [$totals, $taxRegime, $vatRate, $compensationAmount, $grandTotal] = $this->mapGsfxTotals($doc, $computedCurrSum);
+        [$totals, $taxRegime, $vatRate, $compensationAmount, $grandTotal] = $this->mapGsfxTotals($doc, $computedCurrSum, $chapterTotals);
+
+        $rawDocType = strtolower(trim((string) ($doc->passport->doc_type ?? '')));
+        $estimateType = match (true) {
+            str_contains($rawDocType, 'conscalc'), str_contains($rawDocType, 'summary') => EstimateType::SummaryEstimate,
+            str_contains($rawDocType, 'objcalc'), str_contains($rawDocType, 'object') => EstimateType::ObjectEstimate,
+            default => EstimateType::LocalEstimate,
+        };
 
         $passportCalcMethod = match ($doc->passport->calc_method) {
             'Res' => CalcMethod::Resource,
@@ -353,10 +394,14 @@ final readonly class NativeEstimateTrack
             null => CalcMethod::BaseIndex,
             default => CalcMethod::BaseIndex,
         };
-        $formVariant = match ($passportCalcMethod) {
-            CalcMethod::Resource => EstimateFormVariant::Resource421_10Col,
-            CalcMethod::ResourceIndex => EstimateFormVariant::Rim421_12Col,
-            CalcMethod::BaseIndex => EstimateFormVariant::Bim421_12Col,
+        $formVariant = match ($estimateType) {
+            EstimateType::SummaryEstimate => EstimateFormVariant::SummaryEstimate301,
+            EstimateType::ObjectEstimate => EstimateFormVariant::ObjectEstimate301,
+            default => match ($passportCalcMethod) {
+                CalcMethod::Resource => EstimateFormVariant::Resource421_10Col,
+                CalcMethod::ResourceIndex => EstimateFormVariant::Rim421_12Col,
+                CalcMethod::BaseIndex => EstimateFormVariant::Bim421_12Col,
+            },
         };
 
         $software = $doc->passport->program_version !== null && $doc->passport->program_version !== ''
@@ -374,7 +419,7 @@ final readonly class NativeEstimateTrack
             'source_page_end' => null,
             'total_amount' => $grandTotal,
             'passport' => $this->makePassport(
-                estimateType: EstimateType::LocalEstimate,
+                estimateType: $estimateType,
                 formVariant: $formVariant,
                 calcMethod: $passportCalcMethod,
                 taxRegime: $taxRegime,
@@ -482,7 +527,8 @@ final readonly class NativeEstimateTrack
         }
 
         $totalBase = $this->normalizeScale($position->price_base, self::MONEY_SCALE);
-        $totalCurr = $this->normalizeScale($position->price_curr, self::MONEY_SCALE);
+        $totalCurr = $this->normalizeScale($position->price_curr, self::MONEY_SCALE)
+            ?? $this->normalizeScale($position->total_curr, self::MONEY_SCALE);
         if ($totalBase === null && $totalCurr === null && $resourceCurrSum !== null) {
             $totalCurr = bcround($resourceCurrSum, self::MONEY_SCALE);
         }
@@ -543,9 +589,10 @@ final readonly class NativeEstimateTrack
     }
 
     /**
+     * @param  list<array{label: string, kind: string, value: ?string, chapter_number: ?int, source_location: string}>  $chapterTotals
      * @return array{0: list<AttachedTotal>, 1: ?TaxRegime, 2: ?string, 3: ?string, 4: ?string}
      */
-    private function mapGsfxTotals(GsfxDocument $doc, string $computedCurrSum): array
+    private function mapGsfxTotals(GsfxDocument $doc, string $computedCurrSum, array $chapterTotals = []): array
     {
         $totals = [];
         $nodeSeq = 0;
@@ -555,6 +602,24 @@ final readonly class NativeEstimateTrack
         $hasUsnSignal = false;
         $hasGrandTotal = false;
         $addZatrGrandTotal = null;
+
+        foreach ($chapterTotals as $chTotal) {
+            $nodeSeq++;
+            $totals[] = [
+                'node_id' => 'gsfx-chapter-total-'.$nodeSeq,
+                'parent_id' => null,
+                'label' => $chTotal['label'],
+                'kind' => $chTotal['kind'],
+                'rate' => null,
+                'value' => $chTotal['value'],
+                'chapter_number' => $chTotal['chapter_number'],
+                'source_location' => $chTotal['source_location'],
+            ];
+            if ($chTotal['kind'] === TotalKind::GrandTotal->value && $chTotal['value'] !== null) {
+                $hasGrandTotal = true;
+                $addZatrGrandTotal ??= $chTotal['value'];
+            }
+        }
 
         foreach ($doc->add_zatr_glavas as $glava) {
             $chapterNumber = ($glava->glava !== null && ctype_digit($glava->glava)) ? (int) $glava->glava : null;

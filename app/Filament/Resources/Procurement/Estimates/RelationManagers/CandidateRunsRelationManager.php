@@ -72,9 +72,36 @@ class CandidateRunsRelationManager extends RelationManager
             TextColumn::make('extracted')->label('Извлечено позиций'),
             TextColumn::make('total')->label('Всего позиций')->placeholder('—'),
             TextColumn::make('notes')->label('Замечания')->placeholder('—')->wrap(),
-            TextColumn::make('total_tokens')->label('Токены')->placeholder('—')->toggleable(),
+            TextColumn::make('total_tokens')
+                ->label('Токены')
+                ->numeric()
+                ->placeholder('—')
+                ->tooltip(static function (AnalysisRun $record): ?string {
+                    if ($record->total_tokens === null) {
+                        return null;
+                    }
+                    $rawThinking = $record->getAttribute('thinking_tokens');
+
+                    return sprintf(
+                        'in: %d · cached: %d · out: %d · think: %d',
+                        (int) ($record->prompt_tokens ?? 0),
+                        (int) ($record->cached_tokens ?? 0),
+                        (int) ($record->completion_tokens ?? 0),
+                        is_numeric($rawThinking) ? (int) $rawThinking : 0,
+                    );
+                })
+                ->toggleable(),
             TextColumn::make('cost_micros')->label('Стоимость')->placeholder('—')
-                ->formatStateUsing(fn (int $state, AnalysisRun $record): ?string => $record->cost_currency === null ? null : ReportMoney::format($state, $record->cost_currency)),
+                ->state(static function (AnalysisRun $record): ?string {
+                    if ((bool) $record->getAttribute('is_subscription')) {
+                        return '— (подписка)';
+                    }
+                    if ($record->cost_micros === null || $record->cost_currency === null) {
+                        return null;
+                    }
+
+                    return ReportMoney::format((int) $record->cost_micros, $record->cost_currency);
+                }),
         ])->defaultSort('started_at', 'desc')->recordActions([
             Action::make('compare')->label('Сравнить с основной')
                 ->authorize(fn (): bool => EstimateResource::canView($this->estimate()))

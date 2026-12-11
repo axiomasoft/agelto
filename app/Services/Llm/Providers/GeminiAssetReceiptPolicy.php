@@ -13,6 +13,7 @@ use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ProviderErrorCode;
 use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Telemetry\LogChannel;
@@ -45,6 +46,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
                 retryAfterSeconds: null,
                 pauseBillingGroup: true,
                 shouldFailFast: true,
+                errorCode: ProviderErrorCode::GeminiPrepayBalanceExhausted,
             );
         }
 
@@ -70,6 +72,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
                     retryAfterSeconds: null,
                     pauseBillingGroup: false,
                     shouldFailFast: true,
+                    errorCode: ProviderErrorCode::DailyQuotaExhausted,
                 );
             }
 
@@ -79,6 +82,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
                 retryAfterSeconds: $retryAfter,
                 pauseBillingGroup: false,
                 shouldFailFast: false,
+                errorCode: ProviderErrorCode::RateLimitExceeded,
             );
         }
 
@@ -89,6 +93,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
                 retryAfterSeconds: $retryAfter,
                 pauseBillingGroup: false,
                 shouldFailFast: false,
+                errorCode: ProviderErrorCode::ServiceUnavailable,
             );
         }
 
@@ -99,6 +104,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
                 retryAfterSeconds: null,
                 pauseBillingGroup: false,
                 shouldFailFast: true,
+                errorCode: ProviderErrorCode::AuthExpired,
             );
         }
 

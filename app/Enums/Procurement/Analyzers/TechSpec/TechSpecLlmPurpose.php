@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enums\Procurement\Analyzers\TechSpec;
+
+use App\Enums\Llm\LlmPurpose;
+
+enum TechSpecLlmPurpose: string implements LlmPurpose
+{
+    case ExtractTechSpecSummary = 'extract_tech_spec_summary';
+
+    public function defaultTemperature(): float
+    {
+        return 0.0;
+    }
+}

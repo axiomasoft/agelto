@@ -78,6 +78,10 @@ class RunsRelationManager extends RelationManager
                     ->label('Токены ответа')
                     ->numeric()
                     ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('thinking_tokens')
+                    ->label('Токены рассуждений')
+                    ->numeric()
+                    ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('total_tokens')
                     ->label('Всего токенов')
                     ->numeric()
@@ -88,13 +92,21 @@ class RunsRelationManager extends RelationManager
                     ->numeric()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('reserved_micros')
                     ->label('Остаётся в резерве')
-                    ->formatStateUsing(fn (?int $state, AnalysisRun $record): ?string => $state === null || $record->cost_currency === null
-                        ? null : ReportMoney::format($state, $record->cost_currency))
+                    ->formatStateUsing(fn (?int $state, AnalysisRun $record): ?string => (bool) $record->getAttribute('is_subscription')
+                        ? '— (подписка)'
+                        : ($state === null || $record->cost_currency === null ? null : ReportMoney::format($state, $record->cost_currency)))
                     ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cost_micros')
                     ->label('Стоимость проверки')
-                    ->formatStateUsing(fn (?int $state, AnalysisRun $record): ?string => $state === null || $record->cost_currency === null
-                        ? null : ReportMoney::format($state, $record->cost_currency))
+                    ->state(static function (AnalysisRun $record): ?string {
+                        if ((bool) $record->getAttribute('is_subscription')) {
+                            return '— (подписка)';
+                        }
+
+                        return $record->cost_micros === null || $record->cost_currency === null
+                            ? null
+                            : ReportMoney::format((int) $record->cost_micros, $record->cost_currency);
+                    })
                     ->placeholder('нет данных')
                     ->visibleFrom('md'),
             ])

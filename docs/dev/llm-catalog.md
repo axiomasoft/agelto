@@ -164,12 +164,38 @@ sequenceDiagram
   `unknown_outcome` — исход неизвестен, повторная отправка запрещена до восстановления.
 - **Восстановление.** Потерянный ответ о постановке находится по UUID физического вызова;
   результат принимается только при совпадении `result_sha256`. Срок — `agenthub_recovery_max_hours`.
+- **Failover и классификация ошибок.** `AgentHubReceiptPolicy` реализует `HeaderAwareReceiptPolicy`
+  и зарегистрирован для `agenthub`, `agy`, `grok`, `codex`, `claude`. При отказе терминального чека
+  `AgentHubAsyncGeneration` разбирает `attempts[].error_code` / `error_code` через строгий
+  `ProviderErrorCode`, а при переключении цели сохраняет `AttachedEstimateContract::snapshot()`.
+- **Pre-extracted `reference`-пакет (`tools/doc-kit`) и Compact Wire Format.** При
+  `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и наличии собранного Rust-бинарника
+  `tools/doc-kit/target/release/agelto-doc-kit` обработчик `AttachedDocumentExtractionHandler`
+  собирает компактный координатный дамп (`agelto_reference.txt`) и прикладывает его вторым
+  вложением (`role: "reference"`) к задаче AgentHub (поддерживается до 32 вложений).
+  Ответы в компактном формате (`agelto_compact_estimate_result.v3.schema.json`) детерминированно
+  разворачиваются в каноническую модель через `WireToCanonicalHydrator`.
 - **Первый запуск.** Подготовьте цель и бюджетный период командой
   `process:sync-analysis --agenthub=default --period-start=… --period-end=… --cap=0 --reason=…`,
   привяжите маршрут Proxyma к провайдеру `agenthub`, затем выполните `llm:agenthub:sync`.
 
 ## Биллинг и учёт
 
+- **Честные токены и отказ от фейковых цен.** Для каждого вызова фиксируются фактические токены
+  (`uncached_input`, `cached_input`, `output`, `thinking`). Для подписочных каналов
+  (`subscription_quota` — AgentHub CLI) стоимость в админке отображается как `— (подписка)` вместе
+  со счётчиками вызовов и токенов. Для `metered_api` источником правды по суммарному расходу служит
+  API провайдера (`provider_reported_spent_micros`), а локальные оценки леджера помечены как справочные.
+- **Сверка и освобождение зависших резервов.** `llm:reservations:reconcile [--account=…] [--older-than-hours=24] [--dry-run]`
+  инспектирует и освобождает просроченные `unknown`-резервы с неизменяемой записью аудита
+  `release_stale_unknown_reserve` в `llm_financial_actions` и пересчётом `ledger_reserved_micros`.
+- **Защита баланса и авто-пауза.** `OpenAiReceiptPolicy`, `GeminiAssetReceiptPolicy` и
+  `AgentHubReceiptPolicy` классифицируют ошибки исчерпания баланса/квоты через строгий `ProviderErrorCode`.
+  При деактивации последнего активного (`selectable()`) аккаунта — как при HTTP-ошибке, так и в
+  `ProviderBillingSyncService::runSpendGuard()` — стадии `documents:stage:screening` и
+  `documents:stage:extraction` автоматически ставятся на паузу (`prc_control_scopes`).
+  Действие «Активировать» в Filament (`ActivateLlmAccountAction`) возвращает аккаунт в работу и
+  опционально снимает авто-паузу со стадий анализа.
 - `llm:billing:sync [--days=7]` (раз в час) сверяет расходы OpenAI через Costs API организации
   (`OPENAI_ADMIN_KEY`), применяет защитные лимиты: расчётный остаток аккаунта (пополнения минус учтённые расходы) при
   нуле ставит аккаунт на паузу, при низком остатке шлёт алерт. Пороги — `low_balance_warn_usd`, `low_balance_critical_usd`, `billing_reconcile_drift_warn_pct`,

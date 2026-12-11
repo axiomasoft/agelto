@@ -44,6 +44,11 @@ final readonly class GsfxXmlParser
 
         $positions = [];
         $subChapters = [];
+        $chapterTotal = null;
+        $chapterTotalParts = null;
+        $summaryCaption = null;
+        $summaryTotal = null;
+        $summaryParts = null;
 
         foreach ($chapterNode->children() ?? [] as $child) {
             $name = $child->getName();
@@ -66,6 +71,17 @@ final readonly class GsfxXmlParser
 
                 continue;
             }
+            if ($name === 'Total') {
+                [$chapterTotal, $chapterTotalParts] = $this->extractSummaryMoneyNode($child, 'Total', $unmapped);
+
+                continue;
+            }
+            if ($name === 'Summary') {
+                $summaryCaption = $this->attr($child, 'Caption');
+                [$summaryTotal, $summaryParts] = $this->extractSummaryMoneyNode($child, 'Summary', $unmapped);
+
+                continue;
+            }
 
             $this->tally($unmapped, $name);
         }
@@ -75,6 +91,11 @@ final readonly class GsfxXmlParser
             sys_id: $this->attr($chapterNode, 'SysID'),
             positions: $positions,
             chapters: $subChapters,
+            total: $chapterTotal,
+            total_parts: $chapterTotalParts,
+            summary_caption: $summaryCaption,
+            summary_total: $summaryTotal,
+            summary_parts: $summaryParts,
         );
     }
 
@@ -203,7 +224,7 @@ final readonly class GsfxXmlParser
         $this->tallyUnreadAttributes(
             $positionNode,
             'Position',
-            ['Caption', 'Number', 'Code', 'Units', 'Quantity', 'IndexCode', 'Vr2001'],
+            ['Caption', 'Number', 'Code', 'Obosn', 'Units', 'Quantity', 'IndexCode', 'Vr2001'],
             $unmapped,
         );
 
@@ -213,6 +234,8 @@ final readonly class GsfxXmlParser
         $priceCurr = null;
         $priceBaseParts = null;
         $priceCurrParts = null;
+        $totalCurr = null;
+        $totalParts = null;
         $warnings = [];
         $quantity = $this->attr($positionNode, 'Quantity');
 
@@ -240,6 +263,8 @@ final readonly class GsfxXmlParser
                 [$priceBase, $priceBaseParts] = $this->priceDetails($child, $unmapped, $warnings);
             } elseif ($name === 'PriceCurr') {
                 [$priceCurr, $priceCurrParts] = $this->priceDetails($child, $unmapped, $warnings);
+            } elseif ($name === 'Total') {
+                [$totalCurr, $totalParts] = $this->extractSummaryMoneyNode($child, 'Total', $unmapped);
             } else {
                 $this->tally($unmapped, $name);
             }
@@ -252,10 +277,14 @@ final readonly class GsfxXmlParser
             }
         }
 
+        $rawCode = $this->attr($positionNode, 'Code');
+        $obosn = $this->attr($positionNode, 'Obosn');
+        $effectiveCode = ($rawCode !== null && trim($rawCode) !== '') ? $rawCode : (($obosn !== null && trim($obosn) !== '') ? $obosn : null);
+
         return new GsfxPosition(
             name: (string) $positionNode['Caption'],
             number: $this->attr($positionNode, 'Number'),
-            code: $this->attr($positionNode, 'Code'),
+            code: $effectiveCode,
             unit: $this->attr($positionNode, 'Units'),
             quantity: $quantity,
             index_code: $this->attr($positionNode, 'IndexCode'),
@@ -268,6 +297,8 @@ final readonly class GsfxXmlParser
             price_base_parts: $priceBaseParts,
             price_curr_parts: $priceCurrParts,
             warnings: array_values(array_unique($warnings)),
+            total_curr: $totalCurr,
+            total_parts: $totalParts,
         );
     }
 
@@ -416,6 +447,34 @@ final readonly class GsfxXmlParser
         }
 
         return $mtRaw;
+    }
+
+    /**
+     * Parses summary/consolidated GSFX `<Total .../>` and `<Summary .../>` nodes
+     * (used in ССРСС `DocType=sdtConsCalc` / ОС `sdtObjCalc`).
+     *
+     * @param  array<string, int>  $unmapped
+     * @return array{0: ?string, 1: ?array<string, ?string>}
+     */
+    private function extractSummaryMoneyNode(SimpleXMLElement $node, string $tag, array &$unmapped): array
+    {
+        $this->tallyUnreadAttributes(
+            $node,
+            $tag,
+            ['Total', 'Caption', 'Sroy', 'Stroy', 'Mont', 'Equip', 'Other', 'Obor', 'Proch'],
+            $unmapped,
+        );
+
+        $total = $this->nonEmptyAttr($node, 'Total');
+        $parts = [
+            'construction' => $this->nonEmptyAttr($node, 'Sroy') ?? $this->nonEmptyAttr($node, 'Stroy'),
+            'installation' => $this->nonEmptyAttr($node, 'Mont'),
+            'equipment' => $this->nonEmptyAttr($node, 'Equip') ?? $this->nonEmptyAttr($node, 'Obor'),
+            'other' => $this->nonEmptyAttr($node, 'Other') ?? $this->nonEmptyAttr($node, 'Proch'),
+        ];
+        $hasParts = array_filter($parts, static fn (?string $v): bool => $v !== null) !== [];
+
+        return [$total, $hasParts ? $parts : null];
     }
 
     private function nonEmptyAttr(SimpleXMLElement $node, string $name): ?string

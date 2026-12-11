@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agelto Technical Specification Summary Output v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "document_type", "object_name", "executive_summary", "key_requirements", "risks"],
+  "properties": {
+    "schema_version": { "const": "tech_spec_summary/1" },
+    "document_type": { "const": "tech_spec" },
+    "object_name": { "type": ["string", "null"] },
+    "executive_summary": { "type": "string" },
+    "deadlines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "value"],
+        "properties": {
+          "label": { "type": "string" },
+          "value": { "type": "string" },
+          "source_location": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "key_requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "text"],
+        "properties": {
+          "category": { "type": "string" },
+          "text": { "type": "string" },
+          "source_location": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "materials_and_equipment": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "compliance_and_warranty": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "description"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+          "description": { "type": "string" },
+          "source_location": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

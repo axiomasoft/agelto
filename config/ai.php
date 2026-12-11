@@ -3,6 +3,7 @@
 declare(strict_types=1);
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
+use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 
 $defaultToolTimeoutSeconds = (int) env('AI_TOOLS_DEFAULT_TIMEOUT_SECONDS', 180);
 
@@ -17,6 +18,7 @@ return [
     |
     */
     'model_eol_warn_days' => (int) env('AI_MODEL_EOL_WARN_DAYS', 30),
+    'tech_spec_extraction_enabled' => (bool) env('AI_TECH_SPEC_EXTRACTION_ENABLED', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -169,6 +171,7 @@ return [
     */
     'analyzers' => [
         AiDocumentType::Estimate->value => EstimateAnalyzer::class,
+        AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
     ],
 
     /*

@@ -272,7 +272,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
-            "sha256": "c155aa80d0c351156dbe9dafefb78108e7ba8313db4b8c75b79577ae1ea4e26a",
+            "sha256": "643bf5677cc1725d5945483653ebaa5845abe0c5d5e3f0d0802e57107b28308f",
             "source": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md"
         },
         {
@@ -284,7 +284,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md",
-            "sha256": "b0aff9964ee924fe5758e70ac84717a84c200b042fd314bce8f22735b35b182d",
+            "sha256": "bc755f2520da5a542881fb1234b29f46008272ea3190f25d8dc03abf76e9ea1b",
             "source": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md"
         }
     ],

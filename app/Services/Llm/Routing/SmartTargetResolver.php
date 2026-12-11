@@ -1467,7 +1467,7 @@ final readonly class SmartTargetResolver
         $pausedScopes = [];
         if ($this->incidents !== null) {
             try {
-                if (! LlmAccount::query()->where('locally_enabled', true)->where('status', 'active')->exists()) {
+                if (! $this->hasSelectableActiveAccounts($clock)) {
                     $pausedScopes = $this->incidents->pauseAnalysisScopes(
                         'Нет активных LLM-ключей для анализа — автоматическая пауза.'
                     );
@@ -1512,13 +1512,25 @@ final readonly class SmartTargetResolver
         );
     }
 
+    private function hasSelectableActiveAccounts(CarbonImmutable $clock): bool
+    {
+        return LlmAccount::query()
+            ->selectable()
+            ->where(static function ($query) use ($clock): void {
+                $query->whereNull('cooldown_until')
+                    ->orWhere('cooldown_until', '<=', $clock);
+            })
+            ->whereHas('provider', static fn ($query) => $query->where('is_active', true))
+            ->exists();
+    }
+
     private function pauseAnalysisIfNoActiveAccounts(
         LlmAccount $account,
         ProviderErrorClassification $classification,
         int $httpStatus,
         CarbonImmutable $clock,
     ): void {
-        if (LlmAccount::query()->where('locally_enabled', true)->where('status', 'active')->exists()) {
+        if ($this->hasSelectableActiveAccounts($clock)) {
             return;
         }
 

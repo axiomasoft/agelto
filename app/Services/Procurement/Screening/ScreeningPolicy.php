@@ -13,21 +13,41 @@ use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 
 /** Model confidence never declares an estimate verified; no route/model escalation on resume. */
-final class ScreeningPolicy
+final readonly class ScreeningPolicy
 {
+    public function __construct(
+        private ?DocumentAnalyzerRegistry $analyzers = null,
+    ) {}
+
     public function decide(ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result, ScreeningPolicySnapshot $policy): ScreeningDecision
     {
+        $hasAnalyzer = $this->hasExtractionAnalyzer($result->document_type);
+
         [$disposition, $reason] = match (true) {
             $policy->ignoredByRule => [ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule],
             $result->confidence < $policy->confidenceLow => [ScreeningDisposition::Ignore, ScreeningDecisionReason::LowConfidence],
             $result->confidence <= $policy->confidenceHigh => [ScreeningDisposition::Review, ScreeningDecisionReason::BorderlineConfidence],
             $result->document_type === AiDocumentType::Unknown => [ScreeningDisposition::Ignore, ScreeningDecisionReason::UnknownType],
-            $result->document_type === AiDocumentType::Estimate => [ScreeningDisposition::Extract, ScreeningDecisionReason::AnalyzerAvailable],
+            $hasAnalyzer => [ScreeningDisposition::Extract, ScreeningDecisionReason::AnalyzerAvailable],
             default => [ScreeningDisposition::Retain, ScreeningDecisionReason::KnownTypeNoAnalyzer],
         };
 
         return new ScreeningDecision($disposition, $reason, $disposition === ScreeningDisposition::Extract);
+    }
+
+    private function hasExtractionAnalyzer(AiDocumentType $type): bool
+    {
+        if ($this->analyzers !== null) {
+            return $this->analyzers->for($type)?->hasExtraction() === true;
+        }
+
+        if ($type === AiDocumentType::Estimate) {
+            return true;
+        }
+
+        return $type === AiDocumentType::TechSpec && (bool) config('ai.tech_spec_extraction_enabled', false);
     }
 }

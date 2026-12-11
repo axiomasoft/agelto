@@ -55,6 +55,7 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
+use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Screening\PdfPageSlicer;
@@ -163,7 +164,30 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     }
                     $execution->checkpoint($progress);
                 }
-                $this->submitAttachedOperation($run, $execution, $llmContext, $schema, $blob, $filename, $fileId, $system, $user, $progress, $uploadBytes, $uploadHashHex);
+                $extraAttachments = [];
+                $extraAttachmentDigests = [];
+                $referenceAttachment = $this->maybeUploadReferenceBundle($input, $blob, $hub, $execution, $run, $llmContext);
+                if ($referenceAttachment !== null) {
+                    [$refFileId, $refFilename, $refBytes, $refSha256] = $referenceAttachment;
+                    $extraAttachments[] = ['file_id' => $refFileId, 'role' => 'reference'];
+                    $extraAttachmentDigests[] = [$refFilename, $refBytes, $refSha256];
+                }
+                $this->submitAttachedOperation(
+                    $run,
+                    $execution,
+                    $llmContext,
+                    $schema,
+                    $blob,
+                    $filename,
+                    $fileId,
+                    $system,
+                    $user,
+                    $progress,
+                    $uploadBytes,
+                    $uploadHashHex,
+                    $extraAttachments,
+                    $extraAttachmentDigests,
+                );
             }
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -583,6 +607,10 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             ? 'agenthub_upload_attempts_exhausted' : 'provider_upload_unavailable');
     }
 
+    /**
+     * @param  list<array{file_id: string, role?: string}>  $extraAttachments
+     * @param  list<array{string, int, string}>  $extraAttachmentDigests
+     */
     private function submitAttachedOperation(
         AnalysisRunSnapshot $run,
         ExecutionContext $execution,
@@ -596,6 +624,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         ExtractionProgress|AttachedDocumentUpload $progress,
         ?int $uploadBytes = null,
         ?string $uploadHashHex = null,
+        array $extraAttachments = [],
+        array $extraAttachmentDigests = [],
     ): never {
         $lease = $execution->lease();
         $connection = $this->connections->for($llmContext);
@@ -625,14 +655,74 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             consumerCorrelationId: $lease->workId->value->value,
             documentVersionId: $run->documentVersionId,
         );
-        $wire = $this->codec->compile($plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId);
+        $wire = $this->codec->compile($plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId, $extraAttachments);
         $this->async->submit(
             $run,
             $execution,
             $wire,
             $fileId,
-            [[$filename, $uploadBytes ?? $blob->int('size_bytes'), $uploadHashHex ?? $blob->string('blob_hash')]],
+            [
+                [$filename, $uploadBytes ?? $blob->int('size_bytes'), $uploadHashHex ?? $blob->string('blob_hash')],
+                ...$extraAttachmentDigests,
+            ],
         );
+    }
+
+    /**
+     * Generates and uploads a compact `agelto_reference.txt` bundle via `agelto-doc-kit`
+     * when enabled, giving CLI agents pre-extracted coordinates without burning tokens.
+     *
+     * @return array{string, string, int, string}|null
+     */
+    private function maybeUploadReferenceBundle(
+        DocumentExtractionInput $input,
+        LedgerRow $blob,
+        AgentHubConnection $hub,
+        ExecutionContext $execution,
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+    ): ?array {
+        $enabled = ($llmContext->options['attach_reference_bundle'] ?? config('llm.agenthub.attach_reference_bundle', false)) === true;
+        if (! $enabled) {
+            return null;
+        }
+
+        $ext = strtolower(pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
+        if (! in_array($ext, ['pdf', 'xlsx', 'xlsm', 'xls', 'xlsb', 'ods'], true)) {
+            return null;
+        }
+
+        $runner = new DocKitRunner;
+        if (! $runner->isAvailable()) {
+            return null;
+        }
+
+        $tmpSource = PipelineTemporaryFile::create('dockit_src_', $ext);
+        try {
+            $this->streamSourcePdfToTempFile($blob, $tmpSource, $execution);
+            $pageRange = ($ext === 'pdf' && $input->sliceStartPage !== null)
+                ? sprintf('%d..%d', $input->sliceStartPage, $input->sliceEndPage ?? $input->sliceStartPage)
+                : null;
+            $bundle = $runner->prepareReferenceBundle($tmpSource, $pageRange);
+            if ($bundle === null || strlen($bundle) > $hub->maxUploadBytes) {
+                return null;
+            }
+            $refFilename = 'agelto_reference.txt';
+            $refSha256 = hash('sha256', $bundle);
+            $refBytes = strlen($bundle);
+            $refFileId = $this->client->uploadFile(
+                $this->network->forExecution($hub, $execution, $run),
+                $refFilename,
+                $bundle,
+            );
+
+            return [$refFileId, $refFilename, $refBytes, $refSha256];
+        } catch (\Throwable) {
+            // Reference bundle is strictly a best-effort accelerator; never block primary extraction.
+            return null;
+        } finally {
+            @unlink($tmpSource);
+        }
     }
 
     private function composeRepairSystem(string $baseSystem): string
@@ -743,13 +833,17 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
 
             // Build section-matched or index-matched replacements from `$repairRows`.
+            // When rows carry explicit `section_title`/`section_id`, match strictly on those fields;
+            // otherwise (standard v2 schema without `section_title`), track sections via `row_type === 'section_header'` (`name`).
+            $hasExplicitSectionField = $this->rowsCarryExplicitSectionTitle($baseRows) || $this->rowsCarryExplicitSectionTitle($repairRows);
             $repairByRowIndex = [];
             $repairBySection = [];
+            $activeRepairSection = '';
             foreach ($repairRows as $rRow) {
                 if (is_int($rRow['row_index'] ?? null)) {
                     $repairByRowIndex[(int) $rRow['row_index']] = $rRow;
                 }
-                $rSection = $this->normalizeSectionKey(is_string($rRow['section_title'] ?? null) ? $rRow['section_title'] : '');
+                $rSection = $this->resolveRowSectionNorm($rRow, $activeRepairSection, useHeaderFallback: ! $hasExplicitSectionField);
                 if ($rSection !== '') {
                     $repairBySection[$rSection][] = $rRow;
                 }
@@ -758,10 +852,11 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $mergedRows = [];
             $replacedSections = [];
             $hasAnySectionTarget = $authorizedSectionNorms !== [];
+            $activeBaseSection = '';
 
             foreach ($baseRows as $bRow) {
                 $bIdx = is_int($bRow['row_index'] ?? null) ? (int) $bRow['row_index'] : null;
-                $bSectionNorm = $this->normalizeSectionKey(is_string($bRow['section_title'] ?? null) ? $bRow['section_title'] : '');
+                $bSectionNorm = $this->resolveRowSectionNorm($bRow, $activeBaseSection, useHeaderFallback: ! $hasExplicitSectionField);
                 $inTargetedSection = $bSectionNorm !== '' && isset($authorizedSectionNorms[$bSectionNorm]);
 
                 if ($inTargetedSection) {
@@ -838,9 +933,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 if (! is_array($cand)) {
                     continue;
                 }
+                $activeCandSection = '';
                 foreach ((array) ($cand['rows'] ?? []) as $row) {
-                    if (is_array($row) && is_string($row['section_title'] ?? null) && $sectionId !== ''
-                        && $this->normalizeSectionKey($row['section_title']) === $sectionId) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+                    $rowNorm = $this->resolveRowSectionNorm($row, $activeCandSection);
+                    if ($sectionId !== '' && $rowNorm === $sectionId) {
                         return $this->toStringKeyedArray($cand);
                     }
                 }
@@ -864,6 +963,58 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         }
 
         return $out;
+    }
+
+    /**
+     * @param  list<array<mixed, mixed>>  $rows
+     */
+    private function rowsCarryExplicitSectionTitle(array $rows): bool
+    {
+        foreach ($rows as $row) {
+            if (is_string($row['section_title'] ?? null) && trim($row['section_title']) !== '') {
+                return true;
+            }
+            if (is_string($row['section_id'] ?? null) && trim($row['section_id']) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Resolves the normalized section key for a row, supporting both explicit `section_title`/`section_id`
+     * and the canonical v2/v3 layout where sections begin at `row_type === 'section_header'` (`name`).
+     *
+     * @param  array<mixed, mixed>  $row
+     */
+    private function resolveRowSectionNorm(array $row, string &$activeSectionNorm, bool $useHeaderFallback = true): string
+    {
+        foreach (['section_title', 'section_id'] as $explicitKey) {
+            if (is_string($row[$explicitKey] ?? null) && trim($row[$explicitKey]) !== '') {
+                $norm = $this->normalizeSectionKey($row[$explicitKey]);
+                if ($norm !== '') {
+                    $activeSectionNorm = $norm;
+
+                    return $norm;
+                }
+            }
+        }
+
+        if (! $useHeaderFallback) {
+            return '';
+        }
+
+        $rowType = is_string($row['row_type'] ?? null) ? $row['row_type'] : null;
+        if ($rowType === 'section_header') {
+            $headerTitle = is_string($row['name'] ?? null) ? $row['name'] : '';
+            $norm = $this->normalizeSectionKey($headerTitle);
+            if ($norm !== '') {
+                $activeSectionNorm = $norm;
+            }
+        }
+
+        return $activeSectionNorm;
     }
 
     private function normalizeSectionKey(string $title): string

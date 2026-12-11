@@ -53,15 +53,22 @@ final readonly class AnalysisRunReadRepository
                 CASE WHEN count(DISTINCT p.currency)=1 THEN min(p.currency) END AS cost_currency,
                 CASE WHEN count(DISTINCT p.currency)>1 THEN NULL ELSE
                     ceil(coalesce(sum(b.upper_bound) FILTER (WHERE b.state='reserved'),0)*1000000)::bigint END AS reserved_micros,
-                CASE WHEN count(*)=0 OR bool_or(c.usage_status='unknown' OR c.usage IS NULL) THEN NULL ELSE sum((c.usage->>'uncached_input')::bigint) END AS prompt_tokens,
-                CASE WHEN count(*)=0 OR bool_or(c.usage_status='unknown' OR c.usage IS NULL) THEN NULL ELSE sum((c.usage->>'cached_input')::bigint) END AS cached_tokens,
-                CASE WHEN count(*)=0 OR bool_or(c.usage_status='unknown' OR c.usage IS NULL) THEN NULL ELSE sum((c.usage->>'output')::bigint) END AS completion_tokens,
-                CASE WHEN count(*)=0 OR bool_or(c.usage_status='unknown' OR c.usage IS NULL) THEN NULL ELSE
-                    sum((c.usage->>'uncached_input')::bigint+(c.usage->>'cached_input')::bigint+(c.usage->>'output')::bigint+(c.usage->>'thinking')::bigint) END AS total_tokens");
+                CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
+                    ELSE sum((c.usage->>'uncached_input')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS prompt_tokens,
+                CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
+                    ELSE sum((c.usage->>'cached_input')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS cached_tokens,
+                CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
+                    ELSE sum((c.usage->>'output')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS completion_tokens,
+                CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
+                    ELSE sum(coalesce((c.usage->>'thinking')::bigint,0)) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS thinking_tokens,
+                CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
+                    ELSE sum((c.usage->>'uncached_input')::bigint+(c.usage->>'cached_input')::bigint+(c.usage->>'output')::bigint+coalesce((c.usage->>'thinking')::bigint,0))
+                        FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS total_tokens");
 
         return $query->leftJoinLateral($work, 'execution')->leftJoinLateral($usage, 'usage')
             ->select('prc_analysis_runs.*', 'execution.started_at', 'execution.reasons', 'usage.calls', 'usage.unknown_calls',
-                'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.total_tokens')
+                'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.thinking_tokens', 'usage.total_tokens')
+            ->selectRaw("(recipe_json#>>'{llm,options,billing_mode}' = 'subscription_quota' OR (recipe_json#>>'{llm,provider}' = 'agenthub' AND coalesce(recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota')) AS is_subscription")
             ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
                     WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN 'superseded'

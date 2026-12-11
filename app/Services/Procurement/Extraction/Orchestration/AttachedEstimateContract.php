@@ -202,10 +202,11 @@ final class AttachedEstimateContract
         ?ExtractionArithmeticPolicy $arithmetic = null,
         bool $validateWholeEstimateTotals = true,
     ): array {
-        if (! ($this->validator ?? self::sharedValidator())->validate($raw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
+        $normalizedRaw = WireToCanonicalHydrator::hydrateRawJsonIfCompact($raw);
+        if (! ($this->validator ?? self::sharedValidator())->validate($normalizedRaw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
-        $decoded = CanonicalJson::decodeAssocObject($raw);
+        $decoded = CanonicalJson::decodeAssocObject($normalizedRaw);
 
         return $this->validateDecodedPayload($decoded, $arithmetic, validateWholeEstimateTotals: $validateWholeEstimateTotals);
     }
@@ -220,10 +221,11 @@ final class AttachedEstimateContract
      */
     public function validateStructure(string $raw, CanonicalSchema $schema): array
     {
-        if (! ($this->validator ?? self::sharedValidator())->validate($raw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
+        $normalizedRaw = WireToCanonicalHydrator::hydrateRawJsonIfCompact($raw);
+        if (! ($this->validator ?? self::sharedValidator())->validate($normalizedRaw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
-        $decoded = CanonicalJson::decodeAssocObject($raw);
+        $decoded = CanonicalJson::decodeAssocObject($normalizedRaw);
 
         return $this->validateDecodedPayload($decoded, validateArithmetic: false);
     }

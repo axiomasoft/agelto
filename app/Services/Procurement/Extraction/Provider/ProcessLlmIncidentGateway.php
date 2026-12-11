@@ -8,10 +8,10 @@ use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlChangeStatus;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
-use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Process\ControlScope;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
@@ -132,6 +132,42 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
             }
 
             return $paused;
+        });
+    }
+
+    public function resumeAnalysisScopes(string $reason, ?int $changedBy = null): array
+    {
+        $stageScopeKeys = [];
+        foreach (self::ANALYSIS_STAGES as $stage) {
+            $stageScopeKeys[] = ScopeKind::Documents->value.':stage:'.$stage->value;
+        }
+
+        $safeReason = mb_substr(trim($reason) !== '' ? trim($reason) : 'llm_account_reactivated', 0, 200);
+
+        return $this->transactions->run(function () use ($stageScopeKeys, $safeReason, $changedBy): array {
+            $resumed = [];
+            foreach ($stageScopeKeys as $scopeKey) {
+                $row = ControlScope::query()->where('scope_key', $scopeKey)->first();
+                if ($row === null || $row->desired_mode !== ControlMode::Paused) {
+                    continue;
+                }
+
+                $result = $this->controls->setMode(
+                    scopeKey: $scopeKey,
+                    mode: ControlMode::Enabled,
+                    changedBy: $changedBy,
+                    reason: $safeReason,
+                    expectedVersion: $row->control_version,
+                    eventId: ProcessUuid::random(),
+                    projectionMessageId: ProcessUuid::random(),
+                );
+
+                if ($result->status === ControlChangeStatus::Applied) {
+                    $resumed[] = $scopeKey;
+                }
+            }
+
+            return $resumed;
         });
     }
 }

@@ -23,6 +23,7 @@ use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Telemetry\LogChannel;
@@ -46,6 +47,7 @@ use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Illuminate\Container\Container;
 use Illuminate\Http\Client\Response;
 
@@ -550,9 +552,24 @@ final readonly class AgentHubAsyncGeneration
                 $lastAttempt = is_array($remote['attempts'] ?? null) && $remote['attempts'] !== []
                     ? $remote['attempts'][array_key_last($remote['attempts'])]
                     : null;
+                $attemptErrorCode = is_array($lastAttempt) && is_string($lastAttempt['error_code'] ?? null)
+                    ? trim($lastAttempt['error_code'])
+                    : null;
+                $remoteErrorCode = is_string($remote['error_code'] ?? null) ? trim($remote['error_code']) : null;
+                $resolvedCode = ($attemptErrorCode !== null && $attemptErrorCode !== '')
+                    ? $attemptErrorCode
+                    : (($remoteErrorCode !== null && $remoteErrorCode !== '') ? $remoteErrorCode : null);
+
                 if (is_array($lastAttempt) && is_int($lastAttempt['http_status'] ?? null)) {
                     $status = $lastAttempt['http_status'];
                     $body = is_string($lastAttempt['error'] ?? null) ? $lastAttempt['error'] : $body;
+                } elseif ($resolvedCode !== null) {
+                    $status = self::httpStatusForHubErrorCode($resolvedCode);
+                    $body = CanonicalJson::encode([
+                        'error_code' => $resolvedCode,
+                        'status' => is_string($remote['status'] ?? null) ? $remote['status'] : 'FAILED',
+                        'attempts' => is_array($remote['attempts'] ?? null) ? $remote['attempts'] : [],
+                    ]);
                 } else {
                     return;
                 }
@@ -575,6 +592,9 @@ final readonly class AgentHubAsyncGeneration
         $failoverRequest = null;
         if ($provenSafeFailure && $hopCount < $maxHops) {
             $stored = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+            $preferredMode = $run->inputMode === AnalysisInputMode::AttachedDocumentDialogue
+                ? AnalysisInputMode::AttachedDocumentDialogue->value
+                : ($stored['preferred_mode'] ?? null);
             $failoverRequest = new TargetSelectionRequest(
                 docType: $stored['doc_type'] ?? 'any',
                 purpose: TaskPurpose::Rows,
@@ -584,7 +604,7 @@ final readonly class AgentHubAsyncGeneration
                 pageCount: $stored['page_count'] ?? 1,
                 isScanned: $stored['is_scanned'] ?? false,
                 expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 0,
-                preferredMode: $stored['preferred_mode'] ?? null,
+                preferredMode: $preferredMode,
                 excludedAccountIds: $excludedIds,
                 documentVersionId: $run->documentVersionId,
             );
@@ -610,9 +630,32 @@ final readonly class AgentHubAsyncGeneration
             if (! $linkageAlreadyConsumed) {
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
             }
+            $nextContext = SmartTargetResolver::toPinnedContext($failoverOutcome);
+            if ($nextContext->provider === 'agenthub'
+                && ($nextContext->options['input_mode'] ?? null) === AnalysisInputMode::AttachedDocumentDialogue->value
+            ) {
+                $attachedKeys = ['attached_schema', 'attached_system', 'attached_user', 'attached_schema_name', 'attached_wire_format'];
+                $carried = array_intersect_key($context->options, array_flip($attachedKeys));
+                if (! is_string($carried['attached_schema'] ?? null)
+                    || ! is_string($carried['attached_system'] ?? null)
+                    || ! is_string($carried['attached_user'] ?? null)
+                ) {
+                    $carried = array_merge($carried, AttachedEstimateContract::snapshot());
+                }
+                $nextContext = new PinnedLlmContext(
+                    provider: $nextContext->provider,
+                    account: $nextContext->account,
+                    apiVersion: $nextContext->apiVersion,
+                    model: $nextContext->model,
+                    routePolicyVersion: $nextContext->routePolicyVersion,
+                    options: array_merge($nextContext->options, $carried),
+                    thinking: $nextContext->thinking,
+                    catalogAccountId: $nextContext->catalogAccountId,
+                );
+            }
             $this->mapping->persistFailoverState(
                 workId: $workId,
-                context: SmartTargetResolver::toPinnedContext($failoverOutcome),
+                context: $nextContext,
                 hopCount: $hopCount + 1,
                 excludedAccountIds: $excludedIds,
             );
@@ -653,5 +696,19 @@ final readonly class AgentHubAsyncGeneration
         }
 
         return LlmAccount::query()->with('provider')->where('budget_account_id', $context->account)->orderBy('id')->first();
+    }
+
+    private static function httpStatusForHubErrorCode(string $errorCode): int
+    {
+        return match (strtolower(trim($errorCode))) {
+            'quota_budget_exceeded', 'billing_hard_limit_reached', 'payment_required', 'credit_balance_exhausted', 'insufficient_quota' => 402,
+            'auth_required', 'invalid_token', 'unauthorized', 'invalid_api_key' => 401,
+            'policy_denied' => 403,
+            'quota_exhausted', 'rate_limit', 'rate_limit_exceeded', 'too_many_requests' => 429,
+            'timeout', 'gateway_timeout', 'print_timeout' => 504,
+            'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable', 'service_unavailable' => 503,
+            'validation_failed', 'invalid_request', 'ingest_invalid_input' => 422,
+            default => 502,
+        };
     }
 }
