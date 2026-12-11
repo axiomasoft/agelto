@@ -327,10 +327,10 @@ fn is_valid_scheme(scheme: &str) -> bool {
 
 fn normalize_host(host: &str) -> String {
     let trimmed = host.trim();
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        if let Some(close) = rest.find(']') {
-            return rest[..close].to_ascii_lowercase();
-        }
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some(close) = rest.find(']')
+    {
+        return rest[..close].to_ascii_lowercase();
     }
     trimmed
         .split(':')

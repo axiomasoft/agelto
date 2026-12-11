@@ -11,7 +11,6 @@ set -euo pipefail
 #   sudo ./install-yandex-policy.sh --crx-only --crx public/desktop-extension/agelto-extension.crx
 #   ./install-yandex-policy.sh --update-url http://127.0.0.1:8787/updates.xml --policy-dir /tmp/test-policy
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 EXT_ID="dppclpdomednagohpngppiegpldkpofa"
 UPDATE_URL=""
 DEV_UNPACKED=0

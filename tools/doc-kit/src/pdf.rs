@@ -148,10 +148,10 @@ fn detect_pdf_page_count(path: &Path) -> Result<usize> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix("Pages:") {
-            if let Ok(count) = rest.trim().parse::<usize>() {
-                return Ok(count);
-            }
+        if let Some(rest) = line.strip_prefix("Pages:")
+            && let Ok(count) = rest.trim().parse::<usize>()
+        {
+            return Ok(count);
         }
     }
     bail!("pdfinfo Pages header not found")

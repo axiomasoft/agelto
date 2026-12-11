@@ -649,7 +649,7 @@ impl ChromiumCdpDriver {
 
         cleanup_guard.cleanup().await;
 
-        staged_res.map(DriverDownloadOutcome::Staged)
+        staged_res.map(|staged| DriverDownloadOutcome::Staged(Box::new(staged)))
     }
 
     async fn execute_in_context(

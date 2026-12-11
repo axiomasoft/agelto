@@ -133,7 +133,7 @@ pub struct DriverStagedDownload {
 #[derive(Debug, Clone)]
 pub enum DriverDownloadOutcome {
     /// Driver produced a verified local staging file ready for `/downloads/{id}/upload`.
-    Staged(DriverStagedDownload),
+    Staged(Box<DriverStagedDownload>),
     /// Driver delegates execution to an attached browser extension (`download_poll` / `ingest.rs`).
     DeferredToExtension,
 }
