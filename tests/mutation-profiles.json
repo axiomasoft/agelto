@@ -1,0 +1,27 @@
+{
+    "format": "mutation-profiles/v1",
+    "about": "Targets of the on-demand mutation run (.github/workflows/deep-checks.yml): money and failure-classification logic whose unit tests must check results, not only execute lines. min_score is a ratchet: the score measured when the floor was set (2026-12-11), rounded down; raise it when tests improve, never lower it to pass.",
+    "profiles": {
+        "llm-cost": {
+            "classes": [
+                "App\\Dto\\Llm\\Requests\\CostMath",
+                "App\\Dto\\Llm\\Requests\\PricingSnapshot",
+                "App\\Services\\Llm\\ReportMoney"
+            ],
+            "tests": [
+                "tests/Unit/Llm/CostMathAndPricingSnapshotTest.php",
+                "tests/Unit/Llm/ReportMoneyAndTrackingUsageTest.php"
+            ],
+            "min_score": 68
+        },
+        "process-db-failures": {
+            "classes": [
+                "App\\Services\\Procurement\\Process\\Infrastructure\\DatabaseFailureClassifier"
+            ],
+            "tests": [
+                "tests/Unit/ProcessCore/DatabaseFailureClassifierTest.php"
+            ],
+            "min_score": 94
+        }
+    }
+}
