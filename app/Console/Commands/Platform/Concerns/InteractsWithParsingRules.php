@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use JsonException;
 use ValueError;
 
@@ -46,7 +47,7 @@ trait InteractsWithParsingRules
             return null;
         }
 
-        $platform = Platform::query()->where('code', trim($platformCode))->first();
+        $platform = app(PlatformCatalogRepository::class)->byCode($platformCode);
         if ($platform === null) {
             $this->error(sprintf('Площадка с кодом "%s" не найдена.', $platformCode));
 

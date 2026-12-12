@@ -29,9 +29,9 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
+use App\Repositories\Procurement\Crawler\AcquisitionReadRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Detail\DetailHandler;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionAssessment;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
@@ -58,16 +58,14 @@ final readonly class AcquisitionHandler implements StageHandler
 {
     public function __construct(private StageCode $stage, private PlatformRegistry $platforms,
         private AcquisitionValidation $validation, private ProfileResolver $routes,
-        private SourceCatalogRepository $catalog, private ?UrlPolicy $urls = null) {}
+        private SourceCatalogRepository $catalog, private ?UrlPolicy $urls = null, private AcquisitionReadRepository $acquisitions = new AcquisitionReadRepository) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
         if ($input->stage() !== $this->stage || (! $input instanceof ListingInput && ! $input instanceof DetailInput && ! $input instanceof StatusRefreshInput)) {
             throw new \InvalidArgumentException('Wrong acquisition stage input.');
         }
-        $run = LedgerRow::one('SELECT p.code, p.id AS platform_id, r.configuration_snapshot, r.configuration_schema_version
-            FROM prc_process_work w JOIN prc_platforms p ON p.id=w.platform_id
-            JOIN prc_process_runs r ON r.id=w.origin_run_id WHERE w.id=?', [$execution->lease()->workId->value->value]);
+        $run = $this->acquisitions->originForWork($execution->lease()->workId->value->value);
         if ($run === null || ! in_array($run->int('configuration_schema_version'), [1, 2, 3], true)) {
             ProcessLog::deliveryWarning('acquisition_blocked', [
                 'stage' => $this->stage->value,
@@ -146,7 +144,7 @@ final readonly class AcquisitionHandler implements StageHandler
 
         $registryCode = $input instanceof ListingInput
             ? app(ListingStoreRepository::class)->task($input)->registry
-            : LedgerRow::one('SELECT r.code FROM prc_procurements p JOIN prc_registries r ON r.id=p.registry_id WHERE p.id=?', [$input->procurementId])?->string('code');
+            : $this->acquisitions->registryCode($input->procurementId);
 
         try {
             $ruleSet = app(ParsingRuleSetResolver::class)->resolveForPlatformId(

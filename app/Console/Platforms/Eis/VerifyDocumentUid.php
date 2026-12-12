@@ -9,6 +9,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Models\Procurement\Platform\Registry;
+use App\Repositories\Platforms\Eis\EisCatalogRepository;
 use App\Services\Platforms\Eis\Card\DocumentsParser;
 use App\Services\Platforms\Eis\Card\EisCardUrlBuilder;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
@@ -162,7 +163,7 @@ final class VerifyDocumentUid extends Command
     /** @return array{0: Response, 1: array{duration_ms: int, wait_ms: int, proxy_source: string|null}} */
     private function request(Registry $registry, string $url, ProfileResolver $proxies, StandaloneOutbound $outbound): array
     {
-        $platform = $registry->platform()->firstOrFail();
+        $platform = app(EisCatalogRepository::class)->registryPlatform($registry);
         $startedAt = Monotonic::nanoseconds();
         $platformCode = $platform->getAttribute('code');
         if (! is_string($platformCode)) {
@@ -182,10 +183,7 @@ final class VerifyDocumentUid extends Command
 
     private function registry(): Registry
     {
-        return Registry::query()
-            ->where('code', 'fz44')
-            ->whereHas('platform', static fn ($query) => $query->where('code', 'eis'))
-            ->firstOrFail();
+        return app(EisCatalogRepository::class)->registry44();
     }
 
     /**

@@ -10,6 +10,8 @@ use App\Dto\Procurement\Acquisition\Listing\ListingCoverage;
 use App\Dto\Procurement\Acquisition\Listing\ListingPage;
 use App\Dto\Procurement\Acquisition\Listing\ListingResult;
 use App\Dto\Procurement\Platform\Diagnostics\ResponseAssessment;
+use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
+use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Platform\AssessmentReason;
@@ -19,7 +21,9 @@ use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Procurement\Crawler\ListingCoverageRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Services\Platforms\Eis\EisListingPartitioner;
+use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -153,6 +157,24 @@ test('capped split parent does not close discovery and every descendant is requi
         ->and(app(ListingCoverageRepository::class)->read($run['stream'])->verifiedThrough)->toBeNull();
 });
 
+test('a page contributes to observed coverage only after a terminal receipt', function (): void {
+    $day = (new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow')))->modify('-2 days')->format('Y-m-d');
+    $run = F::run($day);
+    $task = app(ListingStoreRepository::class)->task($run['input']);
+    $cursor = EisListingCursor::decode($task->cursor);
+    $coverage = app(ListingCoverageRepository::class);
+    F::finish($run['work'], $run['input'], new ListingPage(
+        new ProcurementSummaries([F::summary('A')]), 500,
+        new ResponseAssessment(Completeness::Complete, AssessmentReason::Valid, ContentHash::of('page')),
+        TerminalProof::None, $cursor->next(500)->envelope(),
+    ));
+    expect($coverage->read($run['stream'])->observedThrough)->toBeNull();
+    $next = F::next($run['crawl']) ?? throw new LogicException('Missing successor');
+    F::finish($next['work'], $next['input'], F::page([F::summary('B')]));
+    $result = $coverage->read($run['stream']);
+    expect($result->observedThrough)->toBe($day)->and($result->verifiedThrough)->toBeNull();
+});
+
 test('open boundary retains closing debt beyond fresh horizon with immutable recovery filter', function (): void {
     $day = (new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow')))->modify('-2 days')->format('Y-m-d');
     $run = F::run($day);
@@ -259,3 +281,20 @@ test('root budget keeps an immutable continuation debt instead of discarding the
         ->and($coverage->debt[0]->windowStart)->toBe('2026-01-02')->and($coverage->debt[0]->windowEnd)->toBe('2026-01-03')
         ->and(DB::table('prc_process_runs')->where('id', $run['run']->value)->value('discovery_outcome'))->toBe('incomplete');
 });
+
+test('привязка всех идентификаторов страницы читает реестр один раз и проверяет каждую строку', function (int $size): void {
+    $registry = Registry::factory()->eis()->create();
+    $sources = array_map(static fn (int $i) => F::summary((string) $i)->identity, range(1, $size));
+    $resolver = app(IdentityResolver::class);
+    $reads = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$reads): void {
+        if (str_contains($query->sql, 'prc_registries') && str_contains($query->sql, 'platform_code')) {
+            $reads++;
+        }
+    });
+    $resolved = $resolver->resolvePage($registry->id, $registry->code, $sources);
+    expect($reads)->toBe(1)
+        ->and(array_column($resolved, 'source'))->toBe($sources);
+    $sources[] = new SourceIdentity($sources[0]->platform, new SourceIdentifierType('registry:other'), $sources[0]->value);
+    expect(fn () => $resolver->resolvePage($registry->id, $registry->code, $sources))->toThrow(InvalidArgumentException::class);
+})->with([1, 50, 500]);

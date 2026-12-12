@@ -62,43 +62,43 @@ final readonly class RefreshRepository
         if ($limit < 1 || $limit > 100) {
             throw new \InvalidArgumentException('Invalid refresh scan bound.');
         }
-        $rows = LedgerRow::all("SELECT p.id FROM prc_procurements p
-            WHERE EXISTS (
+        $rows = LedgerRow::all("SELECT p.id, due.status_due, due.detail_due
+            FROM prc_procurements p
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(p.next_status_due_at <= statement_timestamp(), false)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM prc_operation_intents a
+                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
+                          AND a.stage = 'status_refresh' AND a.state IN ('active', 'pending')
+                    ) AS status_due,
+                    EXISTS (
+                        SELECT 1 FROM prc_operation_intents i
+                        WHERE i.subject_kind = 'prc_procurements' AND i.subject_id = p.id::text
+                          AND i.stage = 'detail' AND i.state = 'terminal' AND i.next_due_at <= statement_timestamp()
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM prc_operation_intents a
+                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
+                          AND a.stage = 'detail' AND a.state IN ('active', 'pending')
+                    ) AS detail_due
+            ) due
+            WHERE (due.status_due OR due.detail_due)
+              AND EXISTS (
                 SELECT 1 FROM prc_operation_intents tpl
                 JOIN prc_process_work w ON w.intent_id = tpl.id
                 JOIN prc_process_runs r ON r.id = w.origin_run_id
                 WHERE tpl.subject_kind = 'prc_procurements' AND tpl.subject_id = p.id::text
                   AND tpl.stage = 'detail' AND tpl.state = 'terminal' AND w.state = 'succeeded'
             )
-            AND (
-                (
-                    p.next_status_due_at <= clock_timestamp()
-                    AND NOT EXISTS (
-                        SELECT 1 FROM prc_operation_intents a
-                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
-                          AND a.stage = 'status_refresh' AND a.state IN ('active', 'pending')
-                    )
-                )
-                OR (
-                    EXISTS (
-                        SELECT 1 FROM prc_operation_intents i
-                        WHERE i.subject_kind = 'prc_procurements' AND i.subject_id = p.id::text
-                          AND i.stage = 'detail' AND i.state = 'terminal' AND i.next_due_at <= clock_timestamp()
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM prc_operation_intents a
-                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
-                          AND a.stage = 'detail' AND a.state IN ('active', 'pending')
-                    )
-                )
-            )
             ORDER BY p.id LIMIT ?", [$limit]);
         $works = [];
         foreach ($rows as $row) {
-            foreach ([$this->scheduleDetail($row->int('id')), $this->scheduleStatus($row->int('id'))] as $work) {
-                if ($work !== null) {
-                    $works[] = $work;
-                }
+            // The scan is only a hint. allocate() rechecks each trigger under the head lock.
+            if ($row->bool('detail_due') && ($detail = $this->scheduleDetail($row->int('id'))) !== null) {
+                $works[] = $detail;
+            }
+            if ($row->bool('status_due') && ($status = $this->scheduleStatus($row->int('id'))) !== null) {
+                $works[] = $status;
             }
         }
 
@@ -128,7 +128,9 @@ final readonly class RefreshRepository
             if ($template === null) {
                 return null;
             }
-            $statusDue = LedgerRow::one('SELECT COALESCE(next_status_due_at<=clock_timestamp(),false) AS due FROM prc_procurements WHERE id=?', [$p->id]);
+            $statusDue = $stage === StageCode::StatusRefresh
+                ? LedgerRow::one('SELECT COALESCE(next_status_due_at<=clock_timestamp(),false) AS due FROM prc_procurements WHERE id=?', [$p->id])
+                : null;
             if ($stage === StageCode::Detail ? ! $template->bool('due') : ! ($statusDue?->bool('due') ?? false)) {
                 return null;
             }

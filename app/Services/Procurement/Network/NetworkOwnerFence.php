@@ -19,6 +19,7 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
+use App\Repositories\Procurement\Network\OwnerFenceRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -27,7 +28,9 @@ use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 /** Reuses Process authority; standalone operations lock their immutable control closure first. */
 final readonly class NetworkOwnerFence
 {
-    public function __construct(private AuthorityRepository $authority, private SubjectLockResolver $subjects) {}
+    public function __construct(private AuthorityRepository $authority, private SubjectLockResolver $subjects,
+        private OwnerFenceRepository $records = new OwnerFenceRepository,
+    ) {}
 
     public function snapshot(ExecutionLease|OutboundOperationHandle $owner, ?ProviderKey $provider = null): ?AuthoritySnapshot
     {
@@ -36,7 +39,7 @@ final readonly class NetworkOwnerFence
         }
         $snapshot = $this->authority->readAuthoritySnapshot($owner->workId, $owner->handlerVersion);
         if ($snapshot instanceof AuthoritySnapshot && $provider !== null) {
-            $control = LedgerRow::one('SELECT id,scope_key,desired_mode,control_version FROM prc_control_scopes WHERE scope_key=?', ['provider:'.$provider->value]);
+            $control = $this->records->providerControl($provider);
             if ($control === null || ! in_array($owner->stage, [StageCode::Screening, StageCode::Extraction], true)) {
                 return null;
             }
@@ -85,9 +88,7 @@ final readonly class NetworkOwnerFence
                 $versions['subject:'.$key] = $subject->headGeneration;
             }
 
-            $attempt = LedgerRow::one('SELECT adapter_health_id, adapter_health_epoch FROM prc_process_attempts
-                WHERE id = ? AND work_id = ? AND generation = ? AND finished_at IS NULL',
-                [$owner->attemptId->value, $owner->workId->value->value, $owner->generation]);
+            $attempt = $this->records->activeAttempt($owner);
             if ($attempt === null) {
                 return new TransportBlocked(NetworkBlockedReason::OwnerLost);
             }
@@ -96,17 +97,13 @@ final readonly class NetworkOwnerFence
                 adapterHealthId: ($id = $attempt->nullableString('adapter_health_id')) === null ? null : new ProcessUuid($id),
                 adapterHealthEpoch: $attempt->nullableInt('adapter_health_epoch'), attemptId: $owner->attemptId);
         }
-        $parentId = LedgerRow::one('SELECT parent_attempt_id FROM prc_outbound_operations WHERE id=?', [$owner->id->value])?->nullableString('parent_attempt_id');
+        $parentId = $this->records->parentId($owner);
         $parent = $parentId === null ? null : $this->parentLease($parentId);
         $parentSnapshot = $parent === null ? null : $this->snapshot($parent);
         if ($parentId !== null && ($parent === null || $parentSnapshot === null)) {
             return new TransportBlocked(NetworkBlockedReason::OwnerLost);
         }
-        $controls = LedgerRow::all(
-            'SELECT c.id, c.scope_key, c.desired_mode FROM prc_control_scopes c
-             JOIN prc_outbound_operation_controls oc ON oc.control_scope_id = c.id
-             WHERE oc.operation_id = ? ORDER BY c.scope_key COLLATE "C" FOR SHARE OF c', [$owner->id->value],
-        );
+        $controls = $this->records->lockControlScopes($owner);
         if ($parent !== null) {
             $lockedKeys = array_map(static fn (LedgerRow $row): string => $row->string('scope_key'), $controls);
             foreach ($parentSnapshot->controls as $scope) {
@@ -120,11 +117,7 @@ final readonly class NetworkOwnerFence
                 return $parentState;
             }
         }
-        $operation = LedgerRow::one(
-            'SELECT kind, platform_id, provider_key, adapter_health_id, adapter_health_epoch, parent_attempt_id, generation, owner_token, state, probe_token, deadline_at::text AS deadline_at,
-                    lease_until > clock_timestamp() AND deadline_at > clock_timestamp() AS live
-             FROM prc_outbound_operations WHERE id = ? FOR UPDATE', [$owner->id->value],
-        );
+        $operation = $this->records->lockOperation($owner);
         if ($operation === null || $controls === [] || ! $operation->bool('live') || $operation->string('state') !== 'open'
             || $operation->int('generation') !== $owner->generation || $operation->string('owner_token') !== $owner->ownerToken->value
             || $operation->string('kind') !== $owner->kind->value || $operation->nullableString('parent_attempt_id') !== $parentId) {
@@ -149,10 +142,7 @@ final readonly class NetworkOwnerFence
     /** Unlocked immutable attempt linkage; lock() rechecks the complete live parent prefix. */
     private function parentLease(string $attemptId): ?ExecutionLease
     {
-        $row = LedgerRow::one("SELECT a.work_id,a.generation,a.handler_version,w.owner_token,w.lease_until,
-            w.input_revision,encode(w.input_hash,'hex') AS input_hash,w.checkpoint_seq,w.stage
-            FROM prc_process_attempts a JOIN prc_process_work w ON w.id=a.work_id AND w.generation=a.generation
-            WHERE a.id=? AND a.finished_at IS NULL AND w.state='running' AND w.owner_token IS NOT NULL", [$attemptId]);
+        $row = $this->records->activeParent($attemptId);
 
         return $row === null ? null : new ExecutionLease(new WorkId(new ProcessUuid($row->string('work_id'))),
             new ProcessUuid($attemptId), $row->int('generation'), new ProcessUuid($row->string('owner_token')),

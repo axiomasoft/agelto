@@ -15,19 +15,21 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Crawler\ListingSortField;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Crawler\Crawler;
+use App\Repositories\Procurement\Crawler\AcquisitionScheduleRepository;
 use App\Repositories\Procurement\Crawler\ListingCoverageRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Platforms\Eis\EisListingPartitioner;
-use App\Services\Procurement\Acquisition\Contracts\AcquisitionProfilePreparer;
+use App\Services\Procurement\Acquisition\Contracts\CoverageAwareProfilePreparer;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 
 /** App integration role: reference catalogue reads precede the pure partition plan. */
-final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
+final readonly class EisProfilePreparer implements CoverageAwareProfilePreparer
 {
     public function __construct(private EisPolicy $policy, private Okpd2NodeReadRepository $nodes,
-        private ListingCoverageRepository $coverage, private OutboundPolicy $outbound) {}
+        private ListingCoverageRepository $coverage, private OutboundPolicy $outbound,
+        private AcquisitionScheduleRepository $scheduleReader = new AcquisitionScheduleRepository,
+    ) {}
 
     public function prepare(Crawler $profile, AcquisitionKind $kind, ?\DateTimeImmutable $from = null,
         ?\DateTimeImmutable $through = null): AcquisitionLaunch
@@ -40,7 +42,7 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
         if ($registry->code !== 'fz44' || $registry->platform?->getAttribute('code') !== 'eis') {
             throw new \InvalidArgumentException('Unsupported EIS profile registry.');
         }
-        if ($this->policy->listingSourceMode === 'rss' && in_array($kind, [AcquisitionKind::Archive, AcquisitionKind::Delta], true)) {
+        if (! $this->canVerifyCoverage() && in_array($kind, [AcquisitionKind::Archive, AcquisitionKind::Delta], true)) {
             throw new \InvalidArgumentException('EIS RSS listing mode cannot prove archive or delta coverage; use CSV mode.');
         }
         $ids = $this->nodes->externalIds($registry->platform_id, $filter->okpd2Codes);
@@ -48,8 +50,7 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
             throw new \InvalidArgumentException('Profile contains unresolved OKPD2 codes.');
         }
         $typed = $filter->listingFilter(array_values($ids));
-        $clock = LedgerRow::one('SELECT clock_timestamp()::text AS now') ?? throw new \LogicException('Missing DB clock.');
-        $now = new \DateTimeImmutable($clock->string('now'));
+        $now = new \DateTimeImmutable($this->scheduleReader->clock());
         $initial = $from ?? $filter->publishedFrom?->toDateTimeImmutable();
         if ($kind === AcquisitionKind::Archive && $initial === null) {
             throw new \InvalidArgumentException('Archive range requires a start date.');
@@ -85,8 +86,14 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
         $first = $partitioner->plan($typed, $start, $start, $axis, $low, $high, $this->policy->blockSize);
         $stream = $partitioner->streamKey($registry->id, $first->windows[0]->cursor, $access, '1');
         if ($kind !== AcquisitionKind::Archive && $from === null) {
-            $resumed = $this->coverage->read($stream)->resumeFrom($start);
-            $start = $start <= $finish ? min($finish, $resumed) : $resumed;
+            if ($this->canVerifyCoverage()) {
+                $resumed = $this->coverage->read($stream)->resumeFrom($start);
+                $start = $start <= $finish ? min($finish, $resumed) : $resumed;
+            } else {
+                // RSS is observation only. Keep the current source day and the normal
+                // two-day overlap. A later CSV run resumes from the verified watermark.
+                $start = max($start, (new \DateTimeImmutable($finish, $this->policy->sourceTimezone))->modify('-2 days')->format('Y-m-d'));
+            }
         }
         $plan = $partitioner->plan($typed, $start, $finish, $axis, $low, $high, $this->policy->blockSize);
         $version = $profile->profile_version;
@@ -107,6 +114,11 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
         return new AcquisitionLaunch($profile->id, $version, $registry->platform_id, $registry->id, $registry->code,
             $kind, '1', $partitioner->snapshot($typed), $access, $stream, $plan,
             new VersionedPayload(json_encode($payloadData, JSON_THROW_ON_ERROR), $stageProfiles === [] ? 2 : 3));
+    }
+
+    public function canVerifyCoverage(): bool
+    {
+        return $this->policy->listingSourceMode !== 'rss';
     }
 
     public function recoveryPlan(ListingTask $task): ListingPlan

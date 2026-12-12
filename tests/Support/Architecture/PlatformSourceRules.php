@@ -90,6 +90,11 @@ final class PlatformSourceRules
                 'App\\Services\\Platforms\\Eis\\Card\\EisCardCatalog',
                 'App\\Services\\Platforms\\Eis\\EisSourceClock',
             ],
+            'app/Repositories/Platforms/Eis/EisCatalogRepository.php' => [
+                'App\Models\Procurement\Crawler\Crawler',
+                'App\Models\Procurement\Platform\Registry',
+                'App\Models\Procurement\Platform\Platform',
+            ],
             'app/Console/Platforms/Eis/SyncOkpd2Nodes.php' => [
                 'App\\Models\\Procurement\\Crawler\\Crawler',
             ],
@@ -126,7 +131,7 @@ final class PlatformSourceRules
                 'App\\Models\\Procurement\\Crawler\\Crawler',
                 'App\\Repositories\\Procurement\\Crawler\\ListingCoverageRepository',
                 'App\\Repositories\\Procurement\\Platform\\Okpd2NodeReadRepository',
-                'App\Repositories\Procurement\Process\Support\LedgerRow',
+                'App\Repositories\Procurement\Crawler\AcquisitionScheduleRepository',
                 'App\\Services\\Procurement\\Acquisition\\Contracts\\AcquisitionProfilePreparer',
                 'App\\Services\\Procurement\\Network\\OutboundPolicy',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileResolver',
@@ -138,7 +143,7 @@ final class PlatformSourceRules
             'app/Services/Platforms/Eis/EisDefinition.php' => [
                 'App\\Filament\\Platforms\\Eis\\EisUiExtension',
             ],
-            'app/Services/Platforms/Eis/EisExtensionPersister.php' => [
+            'app/Repositories/Platforms/Eis/EisDetailStoreRepository.php' => [
                 'App\Repositories\Procurement\Process\Support\CallerTransaction',
             ],
             'app/Filament/Platforms/Eis/EisUiExtension.php' => [

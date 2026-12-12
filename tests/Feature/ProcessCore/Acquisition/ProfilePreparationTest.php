@@ -15,6 +15,7 @@ use App\Models\Procurement\Platform\Okpd2Node;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\EisListingSource;
+use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Facades\DB;
@@ -66,3 +67,27 @@ test('profile descriptor rejects an implementation outside its typed contract', 
 })->group('platform-definition-boot');
 
 pest()->group('acquisition-operations');
+
+test('тридцать дней RSS не создают архивный повтор, CSV возвращается к исходной границе', function (): void {
+    $route = ListingStoreRepository::id('rss-route')->value;
+    DB::table('pxm_route_profiles')->insert(['id' => $route, 'tenant_key' => 'system', 'profile_key' => 'rss-test', 'strategy_key' => 'uniform_random', 'revision' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $profile = EisCrawlerFactory::new()->create([
+        'route_profile_id' => $route,
+        'created_at' => '2025-01-01 10:00:00',
+        'filter' => new EisSearchFilter(okpd2Codes: ['43'], searchString: null),
+    ]);
+    Okpd2Node::factory()->create(['platform_id' => $profile->registry->platform_id, 'code' => '43', 'external_id' => '123']);
+    $through = new DateTimeImmutable('2025-01-30T12:00:00+03:00');
+    config()->set('platforms.eis.listing_source_mode', 'rss');
+    $rss = app()->makeWith(EisProfilePreparer::class, ['policy' => new EisPolicy(config())]);
+    $launch = $rss->prepare($profile, AcquisitionKind::Fresh, through: $through);
+    expect($rss->canVerifyCoverage())->toBeFalse()
+        ->and(array_column($launch->plan->windows, 'start'))->toBe(['2025-01-28', '2025-01-29', '2025-01-30']);
+
+    config()->set('platforms.eis.listing_source_mode', 'csv');
+    $csv = app()->makeWith(EisProfilePreparer::class, ['policy' => new EisPolicy(config())]);
+    $full = $csv->prepare($profile, AcquisitionKind::Fresh, through: $through);
+    expect($csv->canVerifyCoverage())->toBeTrue()
+        ->and($full->streamKey)->toEqual($launch->streamKey)
+        ->and($full->plan->windows)->toHaveCount(30);
+});

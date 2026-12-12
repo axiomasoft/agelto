@@ -350,13 +350,16 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
         $catalog->upsertProfile(new UpsertRouteProfileCommand(Uuid::random(), TenantKey::system(), 'eis-download', [$routeId], 'uniform_random', $actor()));
         $sync = app(WorkstationSyncService::class);
         $ws = $sync->registerWorkstation('ws-scoping', 'eis-download');
-        $binding = $sync->bindProfile($ws['workstation_id'], 'prof-1', $routeId->value);
-        $sync->recordAckBatch($ws['workstation_id'], [[
-            'profile_name' => 'prof-1',
-            'desired_generation' => $binding['desired_generation'],
-            'applied_generation' => $binding['desired_generation'],
-            'apply_status' => 'applied',
-        ]]);
+        $bind = static function (string $namespace) use ($sync, $ws, $routeId): void {
+            $binding = $sync->bindProfile($ws['workstation_id'], 'prof-1', $routeId->value, namespace: $namespace);
+            $sync->recordAckBatch($ws['workstation_id'], [[
+                'profile_name' => 'prof-1',
+                'desired_generation' => $binding['desired_generation'],
+                'applied_generation' => $binding['desired_generation'],
+                'apply_status' => 'applied',
+            ]]);
+        };
+        $bind('alpha');
         $token = $ws['token'];
 
         $pdfPayload = "%PDF-1.4\nOVERLAPPING_CHALLENGE_TOKEN";
@@ -370,6 +373,12 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
 
         $tasks->enqueueDocumentForWork($betaDesktopWork->value, $betaDoc->id, 'https://beta.test/file.pdf', null, 'beta.pdf', 'eis-download', 65536);
         $finalizer->finish($betaDesktopContext->lease(), new StageDeferred(DeferralReason::WaitingRemoteJob, $retryAt));
+        test()->withToken($token)->postJson('/api/desktop/v1/downloads/next', [
+            'profile_name' => 'prof-1',
+            'route_profile_key' => 'eis-download',
+            'lease_seconds' => 180,
+        ])->assertNoContent();
+        $bind('beta');
         $claimBeta = test()->withToken($token)->postJson('/api/desktop/v1/downloads/next', [
             'profile_name' => 'prof-1',
             'route_profile_key' => 'eis-download',
@@ -396,6 +405,7 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
 
         $tasks->enqueueDocumentForWork($alphaDesktopWork->value, $alphaDoc->id, 'https://alpha.test/file.pdf', null, 'alpha.pdf', 'eis-download', 65536);
         $finalizer->finish($alphaDesktopContext->lease(), new StageDeferred(DeferralReason::WaitingRemoteJob, $retryAt));
+        $bind('alpha');
         $claimAlpha = test()->withToken($token)->postJson('/api/desktop/v1/downloads/next', [
             'profile_name' => 'prof-1',
             'route_profile_key' => 'eis-download',

@@ -319,9 +319,18 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             $day = (new \DateTimeImmutable($cursor->day))->format('d.m.Y');
             $dateColumn = $this->dateColumnForField($rules, $cursor->dateField, $batch['header']);
             $summaries = [];
+            $malformed = $batch['malformed'];
             foreach ($rows as $row) {
                 $context?->tick();
-                $summary = $parser->parse($row);
+                try {
+                    $summary = $parser->parse($row);
+                } catch (\UnexpectedValueException|\InvalidArgumentException) {
+                    // Inspect the rest of the batch to distinguish an isolated bad field
+                    // from a schema failure regardless of the order of the rows.
+                    $malformed++;
+
+                    continue;
+                }
                 $dateValue = $row[$dateColumn];
                 $priceMatches = true;
                 if ($summary->initialPrice !== null) {
@@ -333,7 +342,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 }
                 $summaries[] = $summary;
             }
-            if ($batch['malformed'] > 0) {
+            if ($malformed > 0) {
                 // A validated row proves the header/parser contract; isolated malformed records
                 // still invalidate this whole block, without indicting the adapter version.
                 return $invalid(AssessmentReason::SchemaMismatch, $count,

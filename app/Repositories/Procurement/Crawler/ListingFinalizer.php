@@ -58,8 +58,10 @@ final class ListingFinalizer implements StagePublicationRepository
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
         $result = $this->result($input, $result);
-        $identities = array_map(fn (ProcurementSummary $s) => $this->identities->resolve($result->task->registryId, $s->identity),
-            $result->page->assessment->usable() ? $result->page->summaries->items : []);
+        $identities = $this->identities->resolvePage($result->task->registryId, $result->task->registry, array_map(
+            static fn (ProcurementSummary $summary) => $summary->identity,
+            $result->page->assessment->usable() ? $result->page->summaries->items : [],
+        ));
 
         return $this->publication = new ListingPublicationLocks($identities, $this->locks, $this->snapshots);
     }
@@ -135,6 +137,7 @@ final class ListingFinalizer implements StagePublicationRepository
             ->whereIn('registry_number', array_map(fn (ProcurementSummary $s) => $s->identity->value->value, $result->page->summaries->items))
             ->pluck('registry_number')->all();
         $seen = [];
+        $semantic = null;
         foreach ($result->page->summaries->items as $i => $summary) {
             $identityKey = json_encode($summary->identity->toArray(), JSON_THROW_ON_ERROR);
             if (isset($seen[$identityKey]) || in_array($summary->identity->value->value, $ignored, true)) {
@@ -162,7 +165,8 @@ final class ListingFinalizer implements StagePublicationRepository
                 sourceUpdatedBefore: $summary->updatedBefore === null ? null : Carbon::instance($summary->updatedBefore));
             $procurement = $this->snapshots->persistLocked($data, $locked,
                 processRunId: AcquisitionProvenance::runFor($input), observedAt: Carbon::instance($result->observedAt));
-            $detail = $this->detailIntent($procurement->id, $procurement->head_generation, $input, $summary, $task->registryId, $result->observedAt);
+            $semantic ??= $this->detailSemanticHash($input, $summary, $locked->identity->platformId, $task->registry);
+            $detail = $this->detailIntent($procurement->id, $procurement->head_generation, $input, $summary, $semantic, $result->observedAt);
             $successors[$detail->intentId->value] = $detail;
             $references[] = new ListingDetailReference($detail->intentId, $procurement->id,
                 $summary->fingerprint, $summary->sourceRevision, $summary->detailLocator);
@@ -243,12 +247,17 @@ final class ListingFinalizer implements StagePublicationRepository
         return ['outcome' => $outcome, 'reason' => $reason, 'next' => $next];
     }
 
-    private function detailIntent(int $procurementId, int $head, ListingInput $input, ProcurementSummary $summary, int $registryId, \DateTimeImmutable $observedAt): DetailInput
+    private function detailSemanticHash(ListingInput $input, ProcurementSummary $summary, int $platformId, string $registryCode): ContentHash
     {
-        $detailRulesHash = $this->activeDetailRulesHash($summary, $registryId);
-        $semantic = $detailRulesHash !== null
+        $detailRulesHash = $this->activeDetailRulesHash($summary, $platformId, $registryCode);
+
+        return $detailRulesHash !== null
             ? ContentHash::of($input->filterHash->hex.':'.$input->adapterVersion.':'.$detailRulesHash)
             : ContentHash::of($input->filterHash->hex.':'.$input->adapterVersion);
+    }
+
+    private function detailIntent(int $procurementId, int $head, ListingInput $input, ProcurementSummary $summary, ContentHash $semantic, \DateTimeImmutable $observedAt): DetailInput
+    {
         $key = ContentHash::of(json_encode([$procurementId, $summary->sourceRevision, $summary->fingerprint->hex,
             $semantic->hex, $input->accessPolicyHash->hex], JSON_THROW_ON_ERROR));
         $id = ListingStoreRepository::id('detail:'.$key->hex);
@@ -296,23 +305,14 @@ final class ListingFinalizer implements StagePublicationRepository
             $semantic, $input->accessPolicyHash, $input->adapterVersion);
     }
 
-    private function activeDetailRulesHash(ProcurementSummary $summary, int $registryId): ?string
+    private function activeDetailRulesHash(ProcurementSummary $summary, int $platformId, string $registryCode): ?string
     {
-        $platformCode = $summary->identity->platform->value;
-        $row = LedgerRow::one(
-            'SELECT r.platform_id, r.code AS registry_code FROM prc_registries r WHERE r.id = ?',
-            [$registryId],
-        );
-        if ($row === null) {
-            return null;
-        }
-
         try {
             $resolved = app(ParsingRuleSetResolver::class)->resolveForPlatformId(
-                platformId: $row->int('platform_id'),
-                platformCode: $platformCode,
+                platformId: $platformId,
+                platformCode: $summary->identity->platform->value,
                 stage: StageCode::Detail,
-                registryCode: $row->string('registry_code'),
+                registryCode: $registryCode,
             );
 
             return $resolved?->rulesHashHex;

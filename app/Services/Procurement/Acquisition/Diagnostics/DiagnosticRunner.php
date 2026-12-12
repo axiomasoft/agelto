@@ -15,14 +15,14 @@ use App\Dto\Procurement\Platform\Diagnostics\DiagnosticInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Models\Procurement\Crawler\Crawler;
+use App\Repositories\Procurement\Crawler\AdapterDiagnosticRepository;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
 use App\Services\Procurement\Network\Contracts\DiagnosticCheck;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 
 final readonly class DiagnosticRunner
 {
-    public function __construct(private AcquisitionProfiles $profiles, private AcquisitionDiagnostic $diagnostic,
+    public function __construct(private AdapterDiagnosticRepository $diagnostics, private AcquisitionProfiles $profiles, private AcquisitionDiagnostic $diagnostic,
         private ProfileResolver $routes) {}
 
     public function run(DiagnosticCheck $check, PlatformDefinition $definition, int $platformId,
@@ -30,9 +30,7 @@ final readonly class DiagnosticRunner
     {
         $from = $at->modify('-1 day')->setTime(0, 0);
         $through = $from->setTime(23, 59, 59);
-        $profile = Crawler::query()->where('listing_kind', AcquisitionKind::Fresh->value)
-            ->where('is_active', true)->whereHas('registry', fn ($query) => $query->where('platform_id', $platformId))
-            ->with('registry.platform')->orderBy('id')->first();
+        $profile = $this->diagnostics->firstFreshProfile($platformId);
         $pages = [];
         $requests = 0;
         $unavailable = null;

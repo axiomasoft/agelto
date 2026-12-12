@@ -12,9 +12,9 @@ final class AcquisitionWriteRules
     {
         $violations = [];
         $writes = '(?:create|insert|insertGetId|upsert|update|updateOrCreate|firstOrCreate|save|delete)';
-        if ($path !== 'app/Services/Platforms/Eis/EisExtensionPersister.php'
+        if ($path !== 'app/Repositories/Platforms/Eis/EisDetailStoreRepository.php'
             && preg_match('/(?:\bEisDetails(?=::)|(?:table|from)\([\'"]prc_eis_details[\'"]\))[^;]*?(?:->|::)'.$writes.'\s*\(/s', $source)) {
-            $violations[] = $path.': extension write outside EisExtensionPersister';
+            $violations[] = $path.': extension write outside EisDetailStoreRepository';
         }
         if ($path !== 'app/Repositories/Procurement/ProcurementStoreRepository.php'
             && preg_match('/(?:\bProcurement(?=::)|(?:table|from)\([\'"]prc_procurements[\'"]\))[^;]*?(?:->|::)(?:create|insert|insertGetId|upsert|firstOrCreate|updateOrCreate)\s*\(/s', $source)) {

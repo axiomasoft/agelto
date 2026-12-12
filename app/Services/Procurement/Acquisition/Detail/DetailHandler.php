@@ -56,8 +56,6 @@ final readonly class DetailHandler implements StageHandler
         $snapshots = [];
         foreach ($parts as $part) {
             if (isset($progress->parts[$part])) {
-                $snapshots[] = $this->artifacts->read($progress->parts[$part]);
-
                 continue;
             }
             $execution->tick();
@@ -97,7 +95,7 @@ final readonly class DetailHandler implements StageHandler
                 desktopTaskRejected: false,
             );
             $execution->checkpoint($progress);
-            $snapshots[] = $snapshot;
+            $snapshots[$part] = $snapshot;
         }
         $execution->tick();
         $control = $this->source->fetchPart($request, $parts[0], $execution);
@@ -107,6 +105,14 @@ final readonly class DetailHandler implements StageHandler
                 default => throw new \LogicException('Unknown control outcome.'),
             };
         }
+        // A deferred tab or control request needs only the checkpoint references.
+        // Rehydrate saved parts in the adapter's order, verifying each digest before assembly.
+        $ordered = [];
+        foreach ($parts as $part) {
+            $execution->tick();
+            $ordered[] = $snapshots[$part] ?? $this->artifacts->read($progress->parts[$part]);
+        }
+        $snapshots = $ordered;
         $first = $snapshots[0];
         $stable = $control->snapshot->complete() && $control->snapshot->identity->toArray() === $request->identity->toArray()
             && $this->digest($first) === $this->digest($control->snapshot);

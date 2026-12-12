@@ -8,7 +8,7 @@ use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
-use App\Models\Procurement\Platform\Platform;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -26,7 +26,7 @@ class ParsingRuleSetForm
                     ->schema([
                         Select::make('platform_id')
                             ->label('Площадка')
-                            ->options(static fn (): array => Platform::query()->orderBy('name')->pluck('name', 'id')->all())
+                            ->options(static fn (): array => app(PlatformCatalogRepository::class)->platforms())
                             ->required()
                             ->searchable(),
                         Select::make('stage')

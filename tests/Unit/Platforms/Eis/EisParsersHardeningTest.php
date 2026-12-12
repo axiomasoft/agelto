@@ -431,3 +431,52 @@ test('CommonInfoParser поддерживает голые заголовки л
         ->and($unmappedSnapshot->authorizesCommonInfoReconciliation())->toBeFalse()
         ->and($unmappedSnapshot->commonInfo->financingRows)->toBe([]);
 });
+
+test('CSV различает ошибку строки и нарушение схемы независимо от порядка записей', function (): void {
+    $source = EisContractManifest::listing();
+    $header = 'Реестровый номер закупки;Наименование закупки;Этап закупки;Дата размещения;Дата обновления;Начальная (максимальная) цена контракта';
+    $valid = '00042;Работы;Подача заявок;31.10.2026;31.10.2026;100';
+    $parse = static fn (string $csv) => $source->parse(EisContractManifest::request(), ContractRuntime::response($csv, 'text/csv'));
+    foreach (['bad;width', str_replace('00042', 'bad', $valid), str_replace(';100', ';bad', $valid)] as $bad) {
+        foreach ([[$valid, $bad], [$bad, $valid]] as $rows) {
+            $page = $parse($header."\n".implode("\n", $rows)."\n");
+            expect($page->assessment->reason)->toBe(AssessmentReason::SchemaMismatch)
+                ->and($page->assessment->failureScope)->toBe(FailureScope::Item)
+                ->and($page->rowsTotal)->toBe(2)
+                ->and($page->summaries->items)->toBe([])
+                ->and($page->nextCursor)->toBeNull();
+        }
+        expect($parse("{$header}\n{$bad}\n")->assessment->failureScope)->toBe(FailureScope::Adapter);
+    }
+    expect($parse("bad;header\n")->assessment->failureScope)->toBe(FailureScope::Adapter)
+        ->and($parse("{$header}\n")->assessment->completeness)->toBe(Completeness::CompleteEmpty)
+        ->and($parse("{$header};Дополнение\n{$valid};текст\n")->assessment->reason)->toBe(AssessmentReason::Valid);
+});
+
+test('запрос одной вкладки и статуса не сообщает о пропущенных вкладках, полный разбор требует документы', function (): void {
+    Log::spy();
+    $body = file_get_contents(base_path(EisContractManifest::CARD.'contract-common.html'));
+    if ($body === false) {
+        throw new LogicException('Missing common info fixture.');
+    }
+    $common = ContractRuntime::response($body, 'text/html');
+    $outbound = new RecordingOutbound([new TransportSucceeded($common), new TransportSucceeded($common)]);
+    $source = EisContractManifest::detail($outbound);
+    $request = EisContractManifest::detailRequest();
+    expect($source->fetchPart($request, 'common-info', ContractRuntime::context()))->toBeInstanceOf(DetailFetched::class)
+        ->and($source->refresh($request, ContractRuntime::context()))->toBeInstanceOf(DetailFetched::class)
+        ->and($outbound->plans)->toHaveCount(2);
+    $missing = static fn (string $message, array $context): bool => ($context['tab'] ?? null) === 'documents';
+    $full = $source->parse($request, ['common-info' => $common]);
+    expect($full)->toBeInstanceOf(DetailFetched::class)
+        ->and($full->snapshot->complete())->toBeFalse();
+    Log::shouldHaveReceived('warning')->withArgs($missing)->once();
+});
+
+test('отдельный маршрут статуса не меняет маршрут вкладок карточки', function (): void {
+    config()->set('platforms.eis.detail_desktop.route_profile', 'detail-pool');
+    config()->set('platforms.eis.stage_route_profiles.status_refresh', 'status-pool');
+    $policy = new EisPolicy(config());
+    expect($policy->statusDesktopRouteProfile)->toBe('status-pool')
+        ->and($policy->detailDesktopRouteProfile)->toBe('detail-pool');
+});

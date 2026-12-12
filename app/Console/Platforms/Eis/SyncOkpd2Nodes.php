@@ -6,6 +6,7 @@ namespace App\Console\Platforms\Eis;
 
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Models\Procurement\Crawler\Crawler;
+use App\Repositories\Platforms\Eis\EisCatalogRepository;
 use App\Services\Platforms\Eis\Filters\Okpd2NodeSynchronizer;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -36,13 +37,11 @@ final class SyncOkpd2Nodes extends Command
             maxRequests: is_numeric($maxRequests) ? (int) $maxRequests : null,
         );
 
-        $activeCodes = Crawler::query()->where('is_active', true)
-            ->whereHas('registry.platform', fn ($query) => $query->where('code', 'eis'))
-            ->with('registry.platform')->get()->flatMap(static function (Crawler $profile): array {
-                $filter = $profile->filter;
+        $activeCodes = app(EisCatalogRepository::class)->activeCrawlers()->flatMap(static function (Crawler $profile): array {
+            $filter = $profile->filter;
 
-                return $filter instanceof EisSearchFilter ? $filter->okpd2Codes : [];
-            })->all();
+            return $filter instanceof EisSearchFilter ? $filter->okpd2Codes : [];
+        })->all();
         $report['drifted_active_codes'] = array_values(array_unique(array_intersect($report['drifted_codes'], $activeCodes)));
 
         $this->line(sprintf(

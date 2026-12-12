@@ -44,3 +44,19 @@ test('ошибка конфига валит разбор с адресом ош
         $c['scheduling']['status_capacity_percent'] = 101;
     }, 'outbound.scheduling.status_capacity_percent'],
 ]);
+
+test('политика отказов адаптера отвергает неполные, ошибочные и нетипизированные параметры', function (): void {
+    $config = sourceControlConfig();
+    unset($config['adapter_health']['input_layout_attempts']);
+    expect(fn () => new OutboundPolicy(new Repository(['outbound' => $config])))
+        ->toThrow(InvalidArgumentException::class, 'outbound.adapter_health');
+
+    $config['adapter_health']['input_layout_attempt'] = 1;
+    expect(fn () => new OutboundPolicy(new Repository(['outbound' => $config])))
+        ->toThrow(InvalidArgumentException::class, 'outbound.adapter_health');
+
+    $config = sourceControlConfig();
+    $config['adapter_health']['input_fault_attempts'] = '1';
+    expect(fn () => new OutboundPolicy(new Repository(['outbound' => $config])))
+        ->toThrow(InvalidArgumentException::class, 'outbound.adapter_health.input_fault_attempts');
+});

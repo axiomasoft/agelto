@@ -21,7 +21,7 @@ final readonly class ListingCoverageRepository
                 NOT bool_or(COALESCE(terminal_proof->>'outcome' IN ('observed','incomplete'),true)) AS complete,
                 COALESCE(
                     bool_and(terminal_proof IS NOT NULL) AND
-                    bool_and(terminal_proof->>'outcome' IN ('observed','complete','split','pass')) AND
+                    bool_and(terminal_proof->>'outcome' IN ('observed','complete','split','pass','page')) AND
                     bool_or(terminal_proof->>'outcome' IN ('observed','complete')),
                     false
                 ) AS observed,
@@ -121,5 +121,25 @@ final readonly class ListingCoverageRepository
         }
 
         return $due;
+    }
+
+    /** @return list<LedgerRow> */
+    public function streamsForProfile(int $profileId): array
+    {
+        return LedgerRow::all("SELECT DISTINCT b.partition_payload->>'streamKey' AS stream
+            FROM prc_crawl_blocks b JOIN prc_crawl_runs c ON c.id=b.crawl_run_id
+            JOIN prc_process_runs r ON r.id=c.process_run_id WHERE r.profile_id=? ORDER BY stream", [$profileId]);
+    }
+
+    public function originalRequest(ListingTask $task, int $profileId): LedgerRow
+    {
+        return LedgerRow::one("SELECT c.listing_kind,c.adapter_version,encode(c.access_policy_hash,'hex') AS access_hash,
+            r.configuration_snapshot::text AS configuration,r.configuration_schema_version
+            FROM prc_crawl_blocks b JOIN prc_crawl_runs c ON c.id=b.crawl_run_id
+            JOIN prc_process_runs r ON r.id=c.process_run_id
+            WHERE (b.id=? OR b.partition_payload->>'streamKey'=?) AND r.profile_id=?
+            ORDER BY (b.id = ?::uuid) DESC, r.requested_at DESC LIMIT 1",
+            [$task->rootBlockId->value, $task->streamKey->hex, $profileId, $task->rootBlockId->value])
+            ?? throw new \LogicException('Missing coverage provenance.');
     }
 }

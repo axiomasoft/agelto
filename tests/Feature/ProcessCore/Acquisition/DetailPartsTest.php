@@ -15,6 +15,7 @@ use App\Dto\Procurement\Details\SupplierResultsData;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Inputs\DetailInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -237,6 +238,7 @@ test('EIS parts roundtrip immutable artifacts with optional tabs and fresh contr
     expect($codec->encode($codec->decode($codec->encode($out->result))))->toBe($codec->encode($out->result));
     app(WorkFinalizer::class)->finish($lease, $out);
     expect(DB::table('prc_process_work')->value('state'))->toBe('succeeded')->and(DB::table('prc_detail_snapshots')->where('part_key', 'like', '%:published')->count())->toBe(1);
+    expect(DB::table('prc_procurements')->where('id', $f['p']->id)->whereRaw('next_status_due_at > clock_timestamp()')->exists())->toBeTrue();
 });
 
 test('lease takeover rejects old checkpoint and final publication', function (): void {
@@ -407,4 +409,30 @@ test('три неполных HTML ответа без номера карточ
         && $context['tab'] === 'common-info'
         && $context['http_status'] === 200
         && $context['identity_matches'] === 0)->times(3);
+});
+
+test('отложенный контроль не читает сохранённые вкладки, сборка проверяет их SHA', function (): void {
+    F::bind();
+    Storage::fake('local');
+    $f = F::work();
+    $first = new DetailFetched(F::snapshot($f['request'], 'attributes'));
+    $wait = new FetchDeferred(NetworkDeferralReason::NoRoute, new RetryAt(new DateTimeImmutable('+1 minute')));
+    $lease = FinalizeFixtures::running($f['work']);
+    $handler = detailFixtureHandler(new DetailFixtureSource([$first, $wait], ['attributes']));
+    $result = $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease));
+    app(WorkFinalizer::class)->finish($lease, $result);
+    $lease = FinalizeFixtures::rerun($f['work']);
+    $progress = $lease->checkpoint?->stageProgress;
+    if (! $progress instanceof DetailProgress) {
+        throw new LogicException('Expected saved detail progress.');
+    }
+    Storage::disk('local')->put($progress->parts['attributes']->key, 'corrupted fixture');
+    $handler = detailFixtureHandler(new DetailFixtureSource([$wait], ['attributes']));
+    $result = $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease));
+    expect($result)->toBeInstanceOf(StageDeferred::class);
+    app(WorkFinalizer::class)->finish($lease, $result);
+    $lease = FinalizeFixtures::rerun($f['work']);
+    $handler = detailFixtureHandler(new DetailFixtureSource([$first], ['attributes']));
+    expect(fn () => $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease)))
+        ->toThrow(RuntimeException::class, 'integrity failure');
 });

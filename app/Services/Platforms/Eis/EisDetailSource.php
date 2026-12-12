@@ -36,6 +36,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -196,7 +197,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             }
             $responses[$part] = $response;
         }
-        $outcome = $this->parse($request, $responses);
+        $outcome = $this->parseTabs($request, $responses, [$part => $plans[$part]]);
         if ($outcome instanceof FetchItemRejected) {
             $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
 
@@ -246,7 +247,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 plan: $plan,
                 context: $context,
                 platformCode: 'eis',
-                routeProfileKey: $this->policy->detailDesktopRouteProfile,
+                routeProfileKey: $request->statusOnly ? $this->policy->statusDesktopRouteProfile : $this->policy->detailDesktopRouteProfile,
                 refererUrl: 'https://zakupki.gov.ru/',
                 expectedFilename: sprintf('eis-%s-%s.%s', $request->identity->value->value, $tab, $ext),
                 allowDirect: $this->policy->detailDesktopAllowDirect,
@@ -349,6 +350,16 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if ($plans instanceof FetchItemRejected) {
             return $plans;
         }
+
+        return $this->parseTabs($request, $responses, $plans);
+    }
+
+    /**
+     * @param  array<string,ResponseEnvelope>  $responses
+     * @param  array<string,OutboundRequestPlan|null>  $plans
+     */
+    private function parseTabs(DetailRequest $request, array $responses, array $plans): DetailFetchResult
+    {
         if (array_diff(array_keys($responses), array_keys($plans)) !== []) {
             throw new \InvalidArgumentException('Unexpected EIS response part.');
         }
@@ -638,29 +649,18 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             return $this->policy->detailSourceMode === 'xml' ? $outcome : null;
         }
 
-        if ($part === 'common-info') {
-            if ($request->statusOnly && ! $parsed['stageConfirmed']) {
-                if ($this->policy->detailSourceMode === 'xml_with_html_fallback') {
-                    if ($desktopTaskId !== null && $this->desktopTransport !== null) {
-                        $this->desktopTransport->consume($desktopTaskId);
-                    }
-
-                    return null;
-                }
+        // A status observation requires only the verified identity, title and stage.
+        $attributesComplete = $request->statusOnly
+            ? $parsed['stageConfirmed'] && trim($parsed['title']) !== ''
+            : $parsed['complete'];
+        $needsHtml = ! $attributesComplete || (! $request->statusOnly
+            && (! $parsed['partiesComplete'] || ! $parsed['itemsComplete'] || ! $parsed['financingComplete']));
+        if ($part === 'common-info' && $needsHtml && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+            if ($desktopTaskId !== null && $this->desktopTransport !== null) {
+                $this->desktopTransport->consume($desktopTaskId);
             }
 
-            // In fallback mode, use HTML for common-info whenever XML cannot prove full common-info
-            // (items/financing are not extracted by XML notice parser yet, or attributes/parties incomplete).
-            if (
-                $this->policy->detailSourceMode === 'xml_with_html_fallback'
-                && (! $parsed['complete'] || ! $parsed['partiesComplete'] || ! $parsed['itemsComplete'] || ! $parsed['financingComplete'])
-            ) {
-                if ($desktopTaskId !== null && $this->desktopTransport !== null) {
-                    $this->desktopTransport->consume($desktopTaskId);
-                }
-
-                return null;
-            }
+            return null;
         }
 
         if ($part === 'documents' && ! $parsed['documentsComplete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
@@ -674,11 +674,16 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         $fetchedAt = new \DateTimeImmutable;
         $hash = ContentHash::of($body);
         if ($part === 'common-info') {
-            $attributesComplete = $parsed['complete'] && (! $request->statusOnly || $parsed['stageConfirmed']);
+            // A responsible organization alone cannot replace a previously observed customer.
+            $rolesComplete = $parsed['partiesComplete']
+                && array_any($parsed['parties'], static fn (PartyData $party): bool => $party->role === ProcurementPartyRole::Customer)
+                && array_any($parsed['parties'], static fn (PartyData $party): bool => $party->role === ProcurementPartyRole::Placer);
             $parts = [
                 new SnapshotPart('attributes', $attributesComplete ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
                 new SnapshotPart('source_stage', $parsed['stageConfirmed'] ? Completeness::Complete : Completeness::Partial, $request->statusOnly, $hash, $fetchedAt),
-                new SnapshotPart('parties', $parsed['partiesComplete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
+                new SnapshotPart('extension', Completeness::Partial, false, $hash, $fetchedAt),
+                new SnapshotPart('parties', $rolesComplete ? Completeness::Complete : Completeness::Partial,
+                    ! $request->statusOnly && ! $parsed['partiesComplete'], $hash, $fetchedAt),
                 new SnapshotPart('items', $parsed['itemsComplete'] ? ($parsed['commonInfo']->items === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
                 new SnapshotPart('financing', $parsed['financingComplete'] ? ($parsed['commonInfo']->financingRows === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
             ];

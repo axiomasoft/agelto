@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Detail;
 
 use App\Dto\Procurement\Details\ProtocolData;
-use Illuminate\Support\Facades\DB;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 
 /**
  * Подбирает `current_version_id` документа-источника для протокола закупки.
@@ -16,13 +16,11 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class ProtocolDocumentVersionResolver
 {
+    public function __construct(private DocumentActionRepository $records = new DocumentActionRepository) {}
+
     public function resolve(int $procurementId, ProtocolData $data): ?int
     {
-        $candidates = DB::table('prc_documents')
-            ->where('procurement_id', $procurementId)
-            ->whereNull('removed_at')
-            ->whereNotNull('current_version_id')
-            ->get(['current_version_id', 'title', 'kind', 'external_id']);
+        $candidates = $this->records->protocolCandidates($procurementId);
 
         if ($candidates->isEmpty()) {
             return null;

@@ -88,12 +88,7 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="purchaseObjectInfo"]',
         ]) ?? '';
 
-        $confirmedStage = $this->firstText($xpath, [
-            '//*[local-name()="commonInfo"]/*[local-name()="stage"]',
-            '//*[local-name()="commonInfo"]/*[local-name()="purchaseStage"]',
-            '//*[local-name()="commonInfo"]/*[local-name()="purchaseStatus"]',
-            '//*[local-name()="commonInfo"]/*[local-name()="status"]',
-        ]);
+        $confirmedStage = $this->confirmedStage($xpath);
         $stageConfirmed = $confirmedStage !== null;
         $stage = $confirmedStage ?? $this->firstText($xpath, [
             '//*[local-name()="commonInfo"]/*[local-name()="docType"]',
@@ -162,6 +157,7 @@ final readonly class EisXmlNoticeParser
             && $partiesStats['skipped'] === 0
             && $partiesStats['conflicting'] === 0;
         $documentsComplete = $documentsStats['containerPresent']
+            && ($documentsStats['raw'] === 0 || $documentsStats['accepted'] > 0)
             && $documentsStats['skipped'] === 0
             && $documentsStats['conflicting'] === 0;
 
@@ -181,6 +177,32 @@ final readonly class EisXmlNoticeParser
             'partiesStats' => $partiesStats,
             'documentsStats' => $documentsStats,
         ];
+    }
+
+    private function confirmedStage(\DOMXPath $xpath): ?string
+    {
+        $nodes = $xpath->query('//*[local-name()="commonInfo"]/*[
+            local-name()="stage" or local-name()="purchaseStage" or local-name()="purchaseStatus" or local-name()="status"
+        ]');
+        if ($nodes === false) {
+            return null;
+        }
+        $stage = null;
+        foreach ($nodes as $node) {
+            if (! $node instanceof \DOMElement || $node->childElementCount > 0) {
+                return null;
+            }
+            $value = trim($node->textContent);
+            if ($value === '') {
+                continue;
+            }
+            if ($stage !== null && $value !== $stage) {
+                return null;
+            }
+            $stage = $value;
+        }
+
+        return $stage;
     }
 
     /**
@@ -380,8 +402,22 @@ final readonly class EisXmlNoticeParser
             if (! $container instanceof \DOMNode) {
                 continue;
             }
+            // A nil or textual placeholder does not prove that attachments were removed.
+            if ($container instanceof \DOMElement
+                && in_array($container->getAttributeNS('http://www.w3.org/2001/XMLSchema-instance', 'nil'), ['true', '1'], true)) {
+                $stats['skipped']++;
+
+                continue;
+            }
+            foreach ($container->childNodes as $child) {
+                if ($child instanceof \DOMText && trim($child->textContent) !== '') {
+                    $stats['skipped']++;
+                }
+            }
             $children = $xpath->query('./*', $container);
             if ($children === false) {
+                $stats['skipped']++;
+
                 continue;
             }
             foreach ($children as $node) {

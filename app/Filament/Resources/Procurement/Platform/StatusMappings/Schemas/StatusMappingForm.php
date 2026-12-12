@@ -8,6 +8,7 @@ use App\Enums\Procurement\ProcurementStatus;
 use App\Enums\Procurement\StatusMappingApplicability;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Platform\StatusMapping;
+use App\Repositories\Procurement\Platform\StatusMappingReadRepository;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Section;
@@ -101,11 +102,7 @@ final class StatusMappingForm
                             ->rules(static function (Get $get, ?Model $record): array {
                                 $unique = Rule::unique('prc_status_mappings', 'source_stage')
                                     ->where(function (QueryBuilder $query) use ($get): QueryBuilder {
-                                        return match ($get('applicability')) {
-                                            StatusMappingApplicability::Platform, StatusMappingApplicability::Platform->value => $query->where('platform_id', $get('platform_id')),
-                                            StatusMappingApplicability::Registry, StatusMappingApplicability::Registry->value => $query->where('registry_id', $get('registry_id')),
-                                            default => $query->whereRaw('false'),
-                                        };
+                                        return app(StatusMappingReadRepository::class)->uniqueScope($query, $get('applicability'), $get('platform_id'), $get('registry_id'));
                                     });
 
                                 if ($record instanceof Model) {

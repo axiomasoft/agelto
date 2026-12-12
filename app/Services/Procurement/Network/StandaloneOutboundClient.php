@@ -32,8 +32,8 @@ use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
+use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -56,6 +56,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
         private AdapterHealthRepository $adapters,
         private ProcessTransaction $transaction,
         private ?UrlPolicy $urls = null,
+        private SourceCatalogReadRepository $reads = new SourceCatalogReadRepository,
     ) {}
 
     /**
@@ -156,10 +157,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
         if ($probeOnly && ($idempotency !== IdempotencyClass::ReadOnly || ! in_array($method, ['GET', 'HEAD'], true))) {
             return new TransportBlocked(NetworkBlockedReason::ConfigurationHold);
         }
-        $target = LedgerRow::one('SELECT id, endpoint_policy::text AS endpoint_policy FROM prc_source_targets
-            WHERE platform_id IS NOT DISTINCT FROM ?::bigint AND provider_key IS NOT DISTINCT FROM ?::text
-              AND target_key = ? AND canonical_origin = ? AND retired_at IS NULL',
-            [$platformId, $providerKey?->value, $targetKey, $url->origin->value()]);
+        $target = $this->reads->target($platformId, $providerKey?->value, $targetKey, $url->origin->value());
         if ($target === null) {
             return new TransportBlocked(NetworkBlockedReason::ConfigurationHold);
         }

@@ -2,26 +2,37 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisCardRoutes;
+use App\Dto\Platforms\Eis\EisDetailExtension;
+use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Acquisition\Detail\DetailFetched;
 use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
 use App\Dto\Procurement\Acquisition\Detail\DetailResult;
 use App\Dto\Procurement\Acquisition\Detail\ProcurementSnapshot;
 use App\Dto\Procurement\Details\ProtocolData;
 use App\Dto\Procurement\Details\SupplierResultsData;
+use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Platform\SnapshotConsistency;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
+use App\Repositories\Procurement\ProcurementReadRepository;
+use App\Services\Platforms\Eis\Card\EisDetailParser;
+use App\Services\Platforms\Eis\EisDetailSource;
 use App\Services\Procurement\Acquisition\Status\StatusRefreshHandler;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Platforms\Contract\ContractRuntime;
+use Tests\Support\Platforms\Contract\RecordingOutbound;
 use Tests\Support\ProcessCore\DetailFixtures as F;
 use Tests\Support\ProcessCore\DetailFixtureSource;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -99,3 +110,71 @@ test('due detail with unchanged control retains supplier results and creates a n
         ->and(DB::table('prc_procurements')->value('detail_cycle_seq'))->toBe(1)
         ->and(DB::table('prc_process_work')->where('state', 'succeeded')->count())->toBe(2);
 });
+
+test('частичная XML-карточка и статус публикуют только подтверждённые поля своего поколения', function (bool $statusFirst): void {
+    F::bind();
+    $f = F::work(value: '0338200009125000001');
+    $p = $f['p'];
+    $base = F::snapshot($f['request'], 'attributes');
+    $head = new ProcurementSnapshot(
+        $base->identity, $base->title, $base->sourceStage, [], [], [], [], $base->parts,
+        new EisDetailExtension(etpName: 'Old ETP', contactPersonName: 'Current contact', etpNumber: 'ETP-42', hasCommonInfo: true),
+    );
+    $finalizer = app(WorkFinalizer::class);
+    $finalizer->finish(FinalizeFixtures::running($f['work']), new StageSucceeded(new DetailResult(
+        $head, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable,
+    )));
+    DB::update('UPDATE prc_operation_intents SET next_due_at=clock_timestamp() WHERE id=?', [$f['input']->intentId->value]);
+    $refreshes = app(RefreshRepository::class);
+    $detailWork = $refreshes->scheduleDetail($p->id) ?? throw new LogicException('Missing detail cycle');
+    $detailLease = FinalizeFixtures::running($detailWork);
+    $statusWork = $refreshes->scheduleStatus($p->id) ?? throw new LogicException('Missing status cycle');
+    $statusLease = FinalizeFixtures::running($statusWork);
+
+    $routes = new EisCardRoutes(procedures: ['ea20' => [
+        'common-info' => 'https://zakupki.gov.ru/common-info?regNumber={regNumber}',
+        'documents' => 'https://zakupki.gov.ru/documents?regNumber={regNumber}',
+        'event-journal' => null,
+        'supplier-results' => null,
+    ]], procedureTypes: ['Электронный аукцион' => 'ea20']);
+    $xml = static fn (string $content): TransportSucceeded => new TransportSucceeded(ContractRuntime::response(
+        '<epNotificationEF2020><commonInfo><purchaseNumber>0338200009125000001</purchaseNumber>'
+        .'<purchaseObjectInfo>XML title</purchaseObjectInfo>'.$content.'</epNotificationEF2020>', 'application/xml',
+    ));
+    $outbound = new RecordingOutbound([
+        $xml('<docType>epNotificationEF2020</docType></commonInfo><maxPrice>750000.00</maxPrice>'
+            .'<ETP><name>New ETP</name></ETP><purchaseResponsibleInfo><responsibleOrgInfo>'
+            .'<fullName>Placer</fullName></responsibleOrgInfo></purchaseResponsibleInfo>'),
+        $xml('<purchaseStage>Работа комиссии</purchaseStage></commonInfo>'),
+    ]);
+    config()->set('platforms.eis.detail_transport', 'http');
+    config()->set('platforms.eis.detail_source_mode', 'xml');
+    $details = new EisDetailSource(new EisPolicy(config()), $routes, app(EisDetailParser::class), $outbound, ProcessUuid::random());
+    $contexts = app(ExecutionContextFactory::class);
+    $partial = $details->fetchPart($f['request'], 'common-info', $contexts->open($detailLease));
+    expect($partial)->toBeInstanceOf(DetailFetched::class);
+    $detail = new StageSucceeded(new DetailResult($partial->snapshot, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable));
+
+    config()->set('platforms.eis.detail_source_mode', 'xml_with_html_fallback');
+    $statuses = new EisDetailSource(new EisPolicy(config()), $routes, app(EisDetailParser::class), $outbound, ProcessUuid::random());
+    $handler = new StatusRefreshHandler($refreshes, app(DetailSnapshotRepository::class), $statuses, new FetchOutcomeBridge);
+    $status = $handler->execute(F::input($statusWork), $contexts->open($statusLease));
+    expect($status)->toBeInstanceOf(StageSucceeded::class)->and($outbound->plans)->toHaveCount(2);
+
+    if ($statusFirst) {
+        expect($finalizer->finish($statusLease, $status)->state)->toBe(WorkState::Succeeded)
+            ->and($finalizer->finish($detailLease, $detail)->state)->toBe(WorkState::Superseded);
+    } else {
+        expect($finalizer->finish($detailLease, $detail)->state)->toBe(WorkState::Succeeded)
+            ->and($finalizer->finish($statusLease, $status)->state)->toBe(WorkState::Succeeded);
+        expect(DB::table('prc_procurements')->where('id', $p->id)->whereRaw('next_status_due_at <= clock_timestamp()')->exists())->toBeTrue();
+    }
+
+    $revision = app(ProcurementReadRepository::class)->findLatestRevision($p->id) ?? throw new LogicException('Missing revision');
+    expect($p->refresh()->source_stage)->toBe($statusFirst ? 'Работа комиссии' : $base->sourceStage)
+        ->and($revision->snapshot['extension']['etpName'])->toBe($statusFirst ? 'Old ETP' : 'New ETP')
+        ->and($revision->snapshot['extension']['contactPersonName'])->toBe('Current contact')
+        ->and($revision->snapshot['extension']['etpNumber'])->toBe('ETP-42')
+        ->and(DB::table('prc_eis_details')->where('procurement_id', $p->id)->value('contact_person->name'))->toBe('Current contact')
+        ->and(DB::table('prc_detail_snapshots')->where('part_key', 'like', '%:status')->count())->toBe(1);
+})->with([false, true]);

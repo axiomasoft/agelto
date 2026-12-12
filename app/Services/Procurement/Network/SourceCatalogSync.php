@@ -17,9 +17,9 @@ use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -42,6 +42,7 @@ final readonly class SourceCatalogSync
         private ProcessTransaction $transaction,
         private AgeltoProviderNetworkCatalog $providerFactory,
         private SourceTargetProxymaSynchronizer $proxyma,
+        private SourceCatalogReadRepository $reads = new SourceCatalogReadRepository,
     ) {}
 
     /**
@@ -64,7 +65,7 @@ final readonly class SourceCatalogSync
 
     public function sync(SourceTargetDefinitions $catalog): CatalogSyncReport
     {
-        $platform = LedgerRow::one('SELECT id FROM prc_platforms WHERE code = ?', [$catalog->platformCode])
+        $platform = $this->reads->platform($catalog->platformCode)
             ?? throw new \InvalidArgumentException('Source catalog platform is not installed: '.$catalog->platformCode);
         $this->ensureBaseTopology(self::platformScopes($catalog->platformCode));
         [$eventId, $projectionId] = [ProcessUuid::random(), ProcessUuid::random()];

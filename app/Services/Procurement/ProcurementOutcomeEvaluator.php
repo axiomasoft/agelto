@@ -7,8 +7,9 @@ namespace App\Services\Procurement;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Enums\Procurement\ProcurementStatus;
 use App\Events\Procurement\ProcurementSucceeded;
-use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Estimate\EstimateSummaryRepository;
+use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -18,11 +19,13 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class ProcurementOutcomeEvaluator
 {
-    public function __construct(private ProcurementStoreRepository $store) {}
+    public function __construct(private ProcurementStoreRepository $store,
+        private ProcurementReadRepository $records = new ProcurementReadRepository,
+    ) {}
 
     public function evaluate(Procurement $procurement): void
     {
-        $procurement = $procurement->fresh();
+        $procurement = $this->records->fresh($procurement);
 
         if ($procurement === null) {
             throw new \LogicException('Нельзя вычислить outcome удалённой закупки.');
@@ -32,7 +35,7 @@ final readonly class ProcurementOutcomeEvaluator
             return;
         }
 
-        $award = $procurement->awards()->whereNotNull('winner_org_id')->first();
+        $award = $this->records->firstWinningAward($procurement);
         $status = $procurement->getAttribute('status');
         assert($status instanceof ProcurementStatus);
         $isStatusOutcome = $status->isPositiveTerminal();
@@ -48,7 +51,7 @@ final readonly class ProcurementOutcomeEvaluator
         }
 
         $reason = $isStatusOutcome ? 'status' : 'award';
-        $estimatesCount = Estimate::query()->where('procurement_id', $procurement->id)->count();
+        $estimatesCount = app(EstimateSummaryRepository::class)->procurementCount($procurement->id);
 
         $this->store->storeEvent(
             procurementId: $procurement->id,

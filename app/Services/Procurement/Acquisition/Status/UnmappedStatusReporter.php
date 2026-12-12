@@ -10,7 +10,6 @@ use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class UnmappedStatusReporter
 {
@@ -25,7 +24,7 @@ final readonly class UnmappedStatusReporter
         $raw = ContentHash::of($p->source_stage);
         $key = ContentHash::of(json_encode(['unmapped_status', $p->platform_id, $p->registry_id, $raw->hex], JSON_THROW_ON_ERROR));
         // This is a new-raw-status incident, not an execution circuit. Resolved history is retained.
-        $prior = LedgerRow::one("SELECT id,state FROM prc_process_incidents WHERE fingerprint=decode(?,'hex') ORDER BY id FOR UPDATE", [$key->hex]);
+        $prior = $this->incidents->lockByFingerprint($key);
         if ($prior?->string('state') === 'resolved') {
             return;
         }

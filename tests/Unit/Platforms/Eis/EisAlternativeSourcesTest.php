@@ -415,3 +415,18 @@ test('xml parse failures are classified by cause', function (): void {
     self::assertSame(EisXmlParseFailure::UnexpectedSchema, $rss->parseDetailed('<?xml version="1.0"?><feed><entry/></feed>'));
     self::assertNull($rss->parse('<?xml version="1.0"?><feed/>'));
 });
+
+test('неоднозначный статус и неподтверждённое отсутствие вложений не закрывают разделы XML', function (string $attachments): void {
+    $identity = new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue('0338200009125000001'));
+    $notice = '<epNotificationEF2020><commonInfo><purchaseNumber>0338200009125000001</purchaseNumber>'
+        .'<purchaseStage>Подача заявок</purchaseStage><status>Работа комиссии</status></commonInfo>'
+        .$attachments.'</epNotificationEF2020>';
+    $parsed = (new EisXmlNoticeParser)->parse($notice, $identity);
+    self::assertNotNull($parsed);
+    self::assertFalse($parsed['stageConfirmed']);
+    self::assertFalse($parsed['documentsComplete']);
+})->with([
+    'nil' => ['<attachmentsInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>'],
+    'placeholder' => ['<attachmentsInfo>unavailable</attachmentsInfo>'],
+    'filtered' => ['<attachmentsInfo><attachmentInfo><fileName>doc.pdf</fileName><url>https://invalid.example/doc.pdf?uid=1</url></attachmentInfo></attachmentsInfo>'],
+]);

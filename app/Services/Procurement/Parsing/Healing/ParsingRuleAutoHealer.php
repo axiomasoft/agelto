@@ -17,9 +17,9 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
+use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -38,6 +38,7 @@ final class ParsingRuleAutoHealer
         private readonly CandidateDiscovery $discovery,
         private readonly FallbackPromotion $promotion,
         private readonly ?PlatformChallengeResolver $challenges = null,
+        private SourceCatalogReadRepository $platformReads = new SourceCatalogReadRepository,
     ) {}
 
     /**
@@ -109,7 +110,7 @@ final class ParsingRuleAutoHealer
             return null;
         }
 
-        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id = ?', [$ruleSet->platform_id])?->nullableString('code');
+        $platformCode = $this->platformReads->platformRow($ruleSet->platform_id)?->nullableString('code');
         $platform = $platformCode !== null && $platformCode !== '' ? new PlatformCode($platformCode) : null;
         $challenges = $this->challenges ?? app(PlatformChallengeResolver::class);
         if ($challenges->isChallengeHtml($brokenSample, $platform) || $challenges->isTransientErrorHtml($brokenSample, $platform)) {
@@ -348,7 +349,7 @@ final class ParsingRuleAutoHealer
 
     private function resolvePlatformDefinition(int $platformId): ?PlatformDefinition
     {
-        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id = ?', [$platformId])?->string('code');
+        $platformCode = $this->platformReads->platformRow($platformId)?->string('code');
         if ($platformCode === null || trim($platformCode) === '') {
             return null;
         }

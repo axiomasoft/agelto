@@ -11,6 +11,7 @@ use App\Dto\Procurement\Details\PurchaseItemRowData;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Telemetry\LogChannel;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Health\PlatformHealthReadRepository;
 use App\Repositories\Procurement\ProcurementDetailStoreRepository;
 use App\Services\Procurement\Acquisition\Detail\ExtensionWriter;
 use App\Services\Reference\ClassifierResolver;
@@ -31,6 +32,7 @@ final readonly class CommonInfoProcessor
         private ClassifierResolver $classifierResolver,
         private ProcurementDetailStoreRepository $storeRepository,
         private OrganizationPartiesProcessor $organizationPartiesProcessor,
+        private PlatformHealthReadRepository $platformReads = new PlatformHealthReadRepository,
     ) {}
 
     public function process(Procurement $procurement, CommonInfoSnapshot $snapshot): void
@@ -48,7 +50,7 @@ final readonly class CommonInfoProcessor
             return;
         }
 
-        $platformCode = DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code');
+        $platformCode = $this->platformReads->platformCode($procurement->platform_id);
         if (! is_string($platformCode)) {
             throw new \LogicException('Missing procurement platform.');
         }

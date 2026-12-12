@@ -10,7 +10,6 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\ProcurementSnapshotData;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Procurement\ProcurementIngestProcessor;
 use App\Support\Database\PostgresAdvisoryLock;
@@ -53,17 +52,11 @@ final readonly class SnapshotFinalizer
         }
         uksort($rows, static fn (int $left, int $right): int => $left <=> $right);
         foreach ($rows as $row) {
-            Procurement::query()->whereKey($row->id)->lockForUpdate()->firstOrFail();
+            $this->read->lockSubject($row->id);
         }
-        $transaction = $this->transactionId();
+        $transaction = $this->read->transactionId();
 
         return array_map(fn (ProcurementIdentity $identity): LockedProcurement => new LockedProcurement($identity, $this->read->findProcurement($identity), $transaction), $identities);
-    }
-
-    private function transactionId(): string
-    {
-        return LedgerRow::one('SELECT txid_current()::text AS id')?->string('id')
-            ?? throw new \LogicException('Missing transaction identity.');
     }
 
     /** No transaction nesting, advisory acquisition or external I/O after the work fence. */
@@ -71,7 +64,7 @@ final readonly class SnapshotFinalizer
         ?ProcessUuid $processRunId = null, ?Carbon $observedAt = null): Procurement
     {
         CallerTransaction::require('Snapshot publication');
-        if ($locked->transactionId !== $this->transactionId()
+        if ($locked->transactionId !== $this->read->transactionId()
             || $data->identity->toArray() !== $locked->identity->source->toArray()
             || $data->registryId !== $locked->identity->registryId) {
             throw new \LogicException('Snapshot lock binding mismatch.');

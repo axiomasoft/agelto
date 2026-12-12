@@ -10,6 +10,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
+use App\Repositories\Platforms\Eis\EisCatalogRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeStoreRepository;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
@@ -332,7 +333,7 @@ final readonly class Okpd2NodeSynchronizer
 
     private function requirePlatform(): Platform
     {
-        $platform = Platform::query()->where('code', self::PLATFORM_CODE)->first();
+        $platform = app(EisCatalogRepository::class)->platform(self::PLATFORM_CODE);
 
         if (! $platform instanceof Platform) {
             throw new RuntimeException(

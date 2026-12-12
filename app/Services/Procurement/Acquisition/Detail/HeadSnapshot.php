@@ -16,6 +16,22 @@ final readonly class HeadSnapshot
     public function __construct(private PlatformRegistry $platforms,
         private ProcurementReadRepository $read) {}
 
+    /** Partial sources can supply a value but cannot establish that an omitted field was cleared. */
+    public function mergeObservedExtension(Procurement $p, SourceIdentity $identity, object $observed): object
+    {
+        $type = $this->platforms->get($identity->platform)->extension?->dto;
+        if ($type !== $observed::class) {
+            throw new \InvalidArgumentException('Unexpected partial extension type.');
+        }
+        $previous = $this->make($p, $identity)->extension;
+        if ($previous === null) {
+            return $observed;
+        }
+        $fields = array_filter(get_object_vars($observed), static fn (mixed $value): bool => $value !== null);
+
+        return new $type(...array_replace(get_object_vars($previous), $fields));
+    }
+
     public function make(Procurement $p, SourceIdentity $identity, ?string $title = null, ?string $stage = null,
         ?object $extension = null, ?string $initialPrice = null): ProcurementSnapshotData
     {

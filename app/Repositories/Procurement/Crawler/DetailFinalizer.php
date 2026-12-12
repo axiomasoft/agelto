@@ -55,7 +55,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         private IdentityResolver $identities, private HeadSnapshot $heads, private CommonInfoProcessor $common,
         private EventJournalProcessor $events, private SupplierResultsProcessor $results,
         private UnmappedStatusReporter $unknown, private DetailValueCodec $codec, private RefreshPolicy $policy,
-        private DocumentCatalogRepository $documents) {}
+        private DocumentCatalogRepository $documents, private RefreshRepository $refreshes) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -134,12 +134,16 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         $complete = $this->completeParts($s);
         $observedAt = Carbon::instance($result->observedAt);
         $hasAttributes = isset($complete['attributes']);
+        $extension = $hasAttributes ? $s->extension : null;
+        if ($extension !== null && $this->hasPart($s, 'extension') && ! isset($complete['extension'])) {
+            $extension = $this->heads->mergeObservedExtension($p, $s->identity, $extension);
+        }
         $p = $this->snapshots->persistLocked($this->heads->make(
             p: $p,
             identity: $s->identity,
             title: $hasAttributes ? $s->title : null,
             stage: $hasAttributes && trim($s->sourceStage) !== '' ? $s->sourceStage : null,
-            extension: $hasAttributes ? $s->extension : null,
+            extension: $extension,
             initialPrice: $hasAttributes ? $s->initialPrice : null,
         ),
             new LockedProcurement($identity, $p, $tx->string('id')),
@@ -150,7 +154,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         $financingComplete = $hasFinancingPart ? isset($complete['financing']) : isset($complete['attributes']);
         $this->common->process($p, new CommonInfoSnapshot(
             status: isset($complete['attributes']) ? DetailSnapshotStatus::Complete : DetailSnapshotStatus::Incomplete,
-            commonInfo: new CommonInfoData(extension: $s->extension, financingRows: $s->financing, items: $s->items),
+            commonInfo: new CommonInfoData(extension: $extension, financingRows: $s->financing, items: $s->items),
             parties: $s->parties,
             partiesComplete: isset($complete['parties']),
             itemsComplete: $itemsComplete,
@@ -204,7 +208,14 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         ) !== 1) {
             throw new \LogicException('Detail intent fence failed.');
         }
-        DB::update('UPDATE prc_procurements SET next_status_due_at=COALESCE(next_status_due_at,clock_timestamp()) WHERE id=?', [$p->id]);
+        // A verified control read already checked the first tab. Preserve an existing
+        // due trigger, and keep immediate verification for legacy or incomplete evidence.
+        $observedStage = $result->progress->parts !== [] && $hasAttributes
+            && trim($s->title) !== '' && trim($s->sourceStage) !== ''
+            && (! $this->hasPart($s, 'source_stage') || isset($complete['source_stage']));
+        $delay = $observedStage ? $this->refreshes->statusSeconds($p) : 0;
+        DB::update("UPDATE prc_procurements SET next_status_due_at=clock_timestamp()+(? * interval '1 second')
+            WHERE id=? AND next_status_due_at IS NULL", [$delay, $p->id]);
 
         return [];
     }

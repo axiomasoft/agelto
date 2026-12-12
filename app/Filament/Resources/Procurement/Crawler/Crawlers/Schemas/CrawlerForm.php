@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Crawler\Crawlers\Schemas;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Models\Procurement\Platform\Registry;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionCron;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use App\Services\Procurement\Proxyma\Panel\SettingsSections;
@@ -76,7 +77,7 @@ final class CrawlerForm
             return [self::unavailablePlatformPlaceholder()];
         }
 
-        $registry = Registry::query()->with('platform')->find((int) $registryId);
+        $registry = app(PlatformCatalogRepository::class)->registryWithPlatform((int) $registryId);
 
         if (! $registry instanceof Registry) {
             return [self::unavailablePlatformPlaceholder()];

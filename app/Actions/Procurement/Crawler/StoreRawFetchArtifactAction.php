@@ -6,16 +6,17 @@ namespace App\Actions\Procurement\Crawler;
 
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
-use App\Models\Procurement\Crawler\RawArtifact;
+use App\Repositories\Procurement\Process\Diagnostics\RawArtifactRepository;
 use App\Services\Procurement\Process\Diagnostics\RawArtifactRetention;
 use Illuminate\Filesystem\FilesystemAdapter;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
 
 /** Stores one content-addressed raw fetch object without allowing an overwrite. */
 final readonly class StoreRawFetchArtifactAction
 {
+    public function __construct(private RawArtifactRepository $artifacts = new RawArtifactRepository) {}
+
     /**
      * @param  array<string, mixed>  $requestIdentity
      */
@@ -26,9 +27,7 @@ final readonly class StoreRawFetchArtifactAction
         $path = "{$prefix}/{$identityHash}/{$contentHash}.{$extension}";
 
         return RawArtifactRetention::withAddress($disk, $path, function () use ($disk, $path, $contents, $contentHash): string {
-            DB::table((new RawArtifact)->getTable())->upsert([
-                ['id' => hash('sha256', $disk.':'.$path), 'disk' => $disk, 'path' => $path, 'last_seen_at' => now()],
-            ], ['id'], ['last_seen_at' => DB::raw('GREATEST(prc_raw_artifacts.last_seen_at, EXCLUDED.last_seen_at)')]);
+            $this->artifacts->observe($disk, $path);
             try {
                 return $this->write($disk, $path, $contents, $contentHash);
             } catch (FilesystemException $failure) {

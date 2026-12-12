@@ -42,10 +42,10 @@ final readonly class AcquisitionCron
         }
     }
 
-    public function next(string $from, bool $allowCurrent = false): \DateTime
+    public function next(string $from, bool $allowCurrent = false): \DateTimeImmutable
     {
         try {
-            return $this->expression->getNextRunDate($from, 0, $allowCurrent, $this->timezone);
+            return \DateTimeImmutable::createFromMutable($this->expression->getNextRunDate($from, 0, $allowCurrent, $this->timezone));
         } catch (\RuntimeException $failure) {
             throw new \InvalidArgumentException('Не удалось определить следующую дату запуска.', previous: $failure);
         }

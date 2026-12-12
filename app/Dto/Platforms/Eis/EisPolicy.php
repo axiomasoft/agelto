@@ -59,6 +59,8 @@ final readonly class EisPolicy
 
     public string $detailDesktopRouteProfile;
 
+    public string $statusDesktopRouteProfile;
+
     public int $detailDesktopPollDeferSeconds;
 
     public int $detailDesktopMaxAttempts;
@@ -235,6 +237,10 @@ final readonly class EisPolicy
             throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.route_profile: expected valid route profile key.');
         }
         $this->detailDesktopRouteProfile = $detailRouteProfile;
+        $statusRoute = $this->stageRouteProfiles['status_refresh'] ?? null;
+        $this->statusDesktopRouteProfile = $statusRoute !== null && $statusRoute !== ($this->stageRouteProfiles['detail'] ?? null)
+            ? $statusRoute
+            : $detailRouteProfile;
 
         $detailPollDeferSeconds = $detailDesktop['poll_defer_seconds'] ?? $this->listingDesktopPollDeferSeconds;
         if (! is_int($detailPollDeferSeconds) || $detailPollDeferSeconds < 5 || $detailPollDeferSeconds > 300) {

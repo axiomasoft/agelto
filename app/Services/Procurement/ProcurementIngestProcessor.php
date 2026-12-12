@@ -97,7 +97,7 @@ final readonly class ProcurementIngestProcessor
             status: $status,
         );
 
-        return $procurement->refresh();
+        return $this->procurements->refresh($procurement);
     }
 
     /**
@@ -173,7 +173,7 @@ final readonly class ProcurementIngestProcessor
         $oldSnapshot = $latestRevision === null ? [] : $latestRevision->snapshot;
         $this->storeDiffEvents(procurementId: $procurement->id, revisionId: $revision->id, occurredAt: $now, oldSnapshot: $oldSnapshot, newSnapshot: $snapshot);
 
-        return $procurement->refresh();
+        return $this->procurements->refresh($procurement);
     }
 
     /**

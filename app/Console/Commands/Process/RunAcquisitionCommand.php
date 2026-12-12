@@ -9,7 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Models\Procurement\Crawler\Crawler;
+use App\Repositories\Procurement\Crawler\ProfileBindingRepository;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
 use Illuminate\Console\Attributes\Signature;
@@ -29,8 +29,7 @@ final class RunAcquisitionCommand extends Command
     {
         try {
             $identifier = (string) $this->argument('profile');
-            $profile = ctype_digit($identifier) ? Crawler::query()->findOrFail((int) $identifier)
-                : Crawler::query()->where('name', $identifier)->firstOrFail();
+            $profile = app(ProfileBindingRepository::class)->requireProfile($identifier);
             $kind = AcquisitionKind::from((string) $this->option('kind'));
             $command = new ProcessUuid((string) ($this->option('command-id') ?? Str::uuid()));
             $from = $this->option('from');

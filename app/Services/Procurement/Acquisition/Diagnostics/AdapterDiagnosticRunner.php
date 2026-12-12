@@ -22,13 +22,9 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\AdapterVerdict;
 use App\Enums\Procurement\Network\NetworkChangeStatus;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
-use App\Models\Procurement\Crawler\Crawler;
-use App\Models\Procurement\Platform\Platform;
-use App\Models\Procurement\Procurement;
-use App\Models\User;
+use App\Repositories\Procurement\Crawler\AdapterDiagnosticRepository;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
 use App\Services\Procurement\Platform\Contracts\ListingFilterCodec;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -39,7 +35,7 @@ use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 
 final readonly class AdapterDiagnosticRunner
 {
-    public function __construct(
+    public function __construct(private AdapterDiagnosticRepository $diagnostics,
         private PlatformRegistry $platforms,
         private ResetAdapterHealth $resetHealth,
         private AcquisitionProfiles $profiles,
@@ -73,7 +69,7 @@ final readonly class AdapterDiagnosticRunner
         if ($platformArg === '') {
             throw new \InvalidArgumentException('Код площадки должен быть непустой строкой.');
         }
-        $platform = Platform::query()->where('code', $platformArg)->firstOrFail();
+        $platform = $this->diagnostics->platform($platformArg);
         $code = $platform->getAttribute('code');
         if (! is_string($code)) {
             throw new \LogicException('Platform code is unavailable.');
@@ -90,7 +86,7 @@ final readonly class AdapterDiagnosticRunner
         $resetInfo = null;
         if ($resetVersion !== null) {
             $version = self::positiveOption('reset-version', $resetVersion);
-            $actor = User::query()->findOrFail(self::positiveOption('actor-id', $actorId));
+            $actor = $this->diagnostics->actor(self::positiveOption('actor-id', $actorId));
             if (! is_string($reason) || trim($reason) === '') {
                 throw new \InvalidArgumentException('--reason обязателен для ручного восстановления.');
             }
@@ -143,8 +139,7 @@ final readonly class AdapterDiagnosticRunner
      */
     private function prepareListing(PlatformDefinition $definition, int $platformId, mixed $crawlerId): array
     {
-        $crawler = Crawler::query()->whereKey(self::positiveOption('crawler-id', $crawlerId))
-            ->whereHas('registry', fn ($query) => $query->where('platform_id', $platformId))->firstOrFail();
+        $crawler = $this->diagnostics->crawler(self::positiveOption('crawler-id', $crawlerId), $platformId);
         $launch = $this->profiles->preparer($crawler)->prepare($crawler, $crawler->listing_kind, null, null);
         $partitioning = $definition->partitioning;
         if (! $partitioning instanceof SupportedListingPartitioningCapability) {
@@ -168,21 +163,14 @@ final readonly class AdapterDiagnosticRunner
      */
     private function prepareDetail(int $platformId, mixed $procurementId, bool $releaseInput, mixed $actorId, mixed $reason): array
     {
-        $procurement = Procurement::query()->whereKey(self::positiveOption('procurement-id', $procurementId))
-            ->where('platform_id', $platformId)->firstOrFail();
-        $work = LedgerRow::one(
-            "SELECT w.id,w.transition_seq,w.input_payload::text AS input,w.input_schema_version,
-                r.configuration_snapshot::text AS configuration,r.configuration_schema_version
-             FROM prc_process_work w JOIN prc_process_runs r ON r.id=w.origin_run_id
-             WHERE w.stage='detail' AND w.input_payload->>'procurement_id'=? ORDER BY w.created_at DESC,w.id DESC LIMIT 1",
-            [(string) $procurement->id],
-        ) ?? throw new \InvalidArgumentException('No immutable acquisition detail request exists for this procurement.');
+        $procurement = $this->diagnostics->procurement(self::positiveOption('procurement-id', $procurementId), $platformId);
+        $work = $this->diagnostics->latestDetailRequest($procurement->id);
         $input = $this->payloads->decodeInput(new VersionedPayload($work->string('input'), $work->int('input_schema_version')));
         if (! $input instanceof DetailInput) {
             throw new \LogicException('Invalid detail work input.');
         }
         if ($releaseInput) {
-            $actor = User::query()->findOrFail(self::positiveOption('actor-id', $actorId));
+            $actor = $this->diagnostics->actor(self::positiveOption('actor-id', $actorId));
             if (! is_string($reason) || trim($reason) === '') {
                 throw new \InvalidArgumentException('--reason обязателен для повтора входа.');
             }

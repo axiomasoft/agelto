@@ -19,8 +19,8 @@ use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
+use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +34,7 @@ final class ParsingRuleManager
         private readonly ParsingRuleValidator $validator,
         private readonly ParsingRuleStoreRepository $store,
         private readonly ?PlatformRegistry $platformRegistry = null,
+        private SourceCatalogReadRepository $platformReads = new SourceCatalogReadRepository,
     ) {}
 
     /**
@@ -222,7 +223,7 @@ final class ParsingRuleManager
         }
 
         if ($platformCode === null && $platformId !== null) {
-            $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id = ?', [$platformId])?->string('code');
+            $platformCode = $this->platformReads->platformRow($platformId)?->string('code');
         }
 
         if ($platformCode === null || trim($platformCode) === '') {

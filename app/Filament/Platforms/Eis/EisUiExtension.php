@@ -10,10 +10,9 @@ use App\Contracts\Procurement\Platform\ResolvesProfileSearchUrl;
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Platforms\Eis\EisProcedureType;
-use App\Models\Platforms\Eis\EisDetails;
 use App\Models\Procurement\Crawler\Crawler;
-use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Platforms\Eis\EisCatalogRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Fieldset;
@@ -48,7 +47,7 @@ final readonly class EisUiExtension implements PlatformUiExtension, ResolvesExte
     {
         return [Fieldset::make('ЕИС')->schema(static function (Get $get): array {
             $id = $get('registry_id');
-            $registry = is_numeric($id) ? Registry::query()->find((int) $id) : null;
+            $registry = is_numeric($id) ? app(EisCatalogRepository::class)->registry((int) $id) : null;
 
             return $registry === null ? [] : app(EisCrawlerPlatformForm::class)->components($registry);
         })];
@@ -130,7 +129,7 @@ final readonly class EisUiExtension implements PlatformUiExtension, ResolvesExte
 
     public function procurementInfolistSections(Procurement $procurement): array
     {
-        $details = EisDetails::query()->find($procurement->id);
+        $details = app(EisCatalogRepository::class)->details($procurement->id);
         $hasDetails = $details !== null && (
             filled($details->getAttribute('ikz'))
             || filled($details->getAttribute('etp_number'))
