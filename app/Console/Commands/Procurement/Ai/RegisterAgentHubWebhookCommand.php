@@ -11,88 +11,112 @@ use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
-use JsonException;
+use InvalidArgumentException;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Registers the inbound AgentHub webhook callback URL and records non-secret endpoint metadata.
+ * Registers or synchronizes the inbound Agelto webhook endpoint in AgentHub without persisting secrets.
  */
-#[AsCommand(name: 'llm:agenthub:register-webhook')]
+#[AsCommand(name: 'llm:agenthub:register-webhook', description: 'Зарегистрировать или синхронизировать внутренний webhook Agelto в AgentHub')]
 final class RegisterAgentHubWebhookCommand extends Command
 {
     protected $signature = 'llm:agenthub:register-webhook
-        {--connection=default : AgentHub connection identifier}
-        {--url= : Explicit http/https webhook callback URL}';
+        {--connection=default : Идентификатор подключения AgentHub}
+        {--url= : Переопределить URL вебхука Agelto}';
 
-    protected $description = 'Register or synchronize the inbound AgentHub webhook endpoint';
-
-    public function handle(
-        AgentHubWebhookTransport $transport,
-        ControLlmOptions $options,
-    ): int {
+    public function handle(AgentHubWebhookTransport $transport, ControLlmOptions $options): int
+    {
         $rawConnection = $this->option('connection');
         $connectionId = is_string($rawConnection) && trim($rawConnection) !== '' ? trim($rawConnection) : 'default';
 
         try {
             $connection = AgeltoAgentHubConnection::configured($connectionId);
         } catch (OperationDenied $denied) {
-            $this->error('AgentHub connection is not configured: '.$denied->getMessage());
-
-            return self::FAILURE;
-        }
-
-        $webhookUrl = $this->resolveWebhookUrl($connectionId);
-        if ($webhookUrl === null) {
-            $this->error('Invalid or missing webhook URL. Pass --url=https://... to register.');
-
-            return self::INVALID;
-        }
-
-        $configuredKey = config("llm.agenthub.connections.{$connectionId}.webhook_secret_key");
-        $secretKey = is_string($configuredKey) && trim($configuredKey) !== '' ? trim($configuredKey) : 'agenthub_webhook_secret';
-        $rawSecret = config('llm.credentials.'.$secretKey);
-        $secret = is_string($rawSecret) ? $rawSecret : '';
-
-        $result = $transport->registerWebhook($connectionId, $webhookUrl, $secret);
-        if ($result['status'] < 200 || $result['status'] >= 300) {
-            $this->error(sprintf('Failed to register AgentHub webhook (HTTP %d).', $result['status']));
+            $this->error('Подключение AgentHub не настроено: '.$denied->getMessage());
 
             return self::FAILURE;
         }
 
         try {
-            $decoded = json_decode($result['body'], associative: true, flags: JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            $this->error('AgentHub returned invalid JSON when registering webhook.');
+            $webhookUrl = $this->resolveWebhookUrl($connectionId);
+        } catch (InvalidArgumentException $invalid) {
+            $this->error($invalid->getMessage());
+
+            return self::INVALID;
+        }
+        if ($webhookUrl === null) {
+            $this->error('Некорректный URL вебхука. Укажите валидный http/https URL через --url или AGENTHUB_WEBHOOK_CALLBACK_BASE_URL.');
+
+            return self::INVALID;
+        }
+
+        $lockKey = 'agenthub:webhook:register:'.$connectionId.':'.$this->normalizeUrl($webhookUrl);
+        DB::connection($options->connection)->selectOne('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$lockKey]);
+
+        try {
+            return $this->registerUnderLock($transport, $options, $connection, $connectionId, $webhookUrl);
+        } finally {
+            DB::connection($options->connection)->selectOne('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$lockKey]);
+        }
+    }
+
+    private function registerUnderLock(
+        AgentHubWebhookTransport $transport,
+        ControLlmOptions $options,
+        AgeltoAgentHubConnection $connection,
+        string $connectionId,
+        string $webhookUrl,
+    ): int {
+        $listResponse = $transport->listWebhooks($connection);
+        if (! $listResponse->successful()) {
+            $this->error('Не удалось получить список webhooks из AgentHub (HTTP '.$listResponse->status().').');
 
             return self::FAILURE;
         }
 
-        if (! is_array($decoded)) {
-            $this->error('AgentHub returned an unexpected JSON payload when registering webhook.');
+        $secretKey = $this->resolveWebhookSecretKey($connectionId);
+        $envSecretName = strtoupper($secretKey);
+
+        $existing = $this->findMatchingEndpoint($listResponse->json('data'), $webhookUrl);
+        if ($existing !== null) {
+            if (! $this->persistEndpointMetadata($options, $connectionId, $existing['id'], $existing['url'], $secretKey)) {
+                return self::FAILURE;
+            }
+
+            $this->info("Webhook уже зарегистрирован в AgentHub: {$existing['id']} ({$existing['url']}).");
+            $this->line("Секрет подписи в БД не сохраняется; убедитесь, что {$envSecretName} (ключ {$secretKey}) задан в .env / Docker Secret.");
+
+            return self::SUCCESS;
+        }
+
+        $createResponse = $transport->registerWebhook($connection, $webhookUrl);
+        if (! in_array($createResponse->status(), [200, 201], true)) {
+            $this->error('Не удалось зарегистрировать webhook в AgentHub (HTTP '.$createResponse->status().').');
 
             return self::FAILURE;
         }
 
-        $endpointId = is_string($decoded['id'] ?? null) ? $decoded['id'] : '';
-        if ($endpointId === '') {
-            $this->error('AgentHub webhook registration response is missing endpoint id.');
+        $endpointId = $createResponse->json('id');
+        $registeredUrl = $createResponse->json('url');
+        $signingSecret = $createResponse->json('signing_secret');
+
+        if (! is_string($endpointId) || $endpointId === '') {
+            $this->error('AgentHub вернул некорректный ответ при создании webhook (отсутствует id).');
 
             return self::FAILURE;
         }
 
-        $finalUrl = is_string($decoded['url'] ?? null) && $decoded['url'] !== ''
-            ? $decoded['url']
-            : $webhookUrl;
-
+        $finalUrl = is_string($registeredUrl) && $registeredUrl !== '' ? $registeredUrl : $webhookUrl;
         if (! $this->persistEndpointMetadata($options, $connectionId, $endpointId, $finalUrl, $secretKey)) {
             return self::FAILURE;
         }
 
-        $this->info("Registered AgentHub webhook {$endpointId} ({$finalUrl}).");
-        if (is_string($decoded['signing_secret'] ?? null) && $decoded['signing_secret'] !== '') {
-            $envName = strtoupper($secretKey);
-            $this->line($envName.'='.$decoded['signing_secret']);
+        $this->info("Webhook зарегистрирован в AgentHub: {$endpointId} ({$finalUrl}).");
+        if (is_string($signingSecret) && $signingSecret !== '') {
+            $this->warn("Добавьте секрет в .env или Docker Secret для ключа '{$secretKey}' (в БД секрет НЕ сохраняется):");
+            $this->line("{$envSecretName}={$signingSecret}");
+        } else {
+            $this->line("Убедитесь, что {$envSecretName} (ключ {$secretKey}) задан в .env / Docker Secret (в БД секрет НЕ сохраняется).");
         }
 
         return self::SUCCESS;
@@ -101,17 +125,20 @@ final class RegisterAgentHubWebhookCommand extends Command
     private function resolveWebhookUrl(string $connectionId): ?string
     {
         $override = $this->option('url');
-        $raw = is_string($override) && trim($override) !== ''
-            ? trim($override)
-            : (is_string(config('app.url')) && trim((string) config('app.url')) !== ''
-                ? rtrim(trim((string) config('app.url')), '/').'/api/agenthub/v1/webhook'
-                : '');
+        $configured = config("llm.agenthub.connections.{$connectionId}.webhook_url");
+        $callbackBaseUrl = config('llm.agenthub.webhook_callback_base_url', 'http://app:8080');
 
-        if ($raw === '') {
+        if (is_string($override) && trim($override) !== '') {
+            $rawCandidate = trim($override);
+        } elseif (is_string($configured) && trim($configured) !== '') {
+            $rawCandidate = trim($configured);
+        } elseif (is_string($callbackBaseUrl) && trim($callbackBaseUrl) !== '') {
+            $rawCandidate = rtrim(trim($callbackBaseUrl), '/').'/api/agenthub/v1/webhook';
+        } else {
             return null;
         }
 
-        $validated = filter_var($raw, FILTER_VALIDATE_URL);
+        $validated = filter_var($rawCandidate, FILTER_VALIDATE_URL);
         if (! is_string($validated)) {
             return null;
         }
@@ -121,27 +148,89 @@ final class RegisterAgentHubWebhookCommand extends Command
             return null;
         }
 
-        if ($connectionId === 'default' || str_contains($validated, 'connection=')) {
-            return $validated;
-        }
-
-        return $validated.(str_contains($validated, '?') ? '&' : '?').'connection='.rawurlencode($connectionId);
+        return $this->withConnectionQuery($validated, $connectionId);
     }
 
-    private function persistEndpointMetadata(
-        ControLlmOptions $options,
-        string $connectionId,
-        string $endpointId,
-        string $url,
-        string $secretKey,
-    ): bool {
-        return DB::connection($options->connection)->transaction(function () use ($options, $connectionId, $endpointId, $url, $secretKey): bool {
+    private function withConnectionQuery(string $url, string $connectionId): string
+    {
+        $rawQuery = parse_url($url, PHP_URL_QUERY);
+        $query = [];
+        if (is_string($rawQuery) && $rawQuery !== '') {
+            parse_str($rawQuery, $query);
+        }
+
+        if (array_key_exists('connection', $query)) {
+            $existing = $query['connection'];
+            if (! is_string($existing) || $existing !== $connectionId) {
+                throw new InvalidArgumentException(sprintf(
+                    'Параметр connection=%s в URL конфликтует с --connection=%s.',
+                    is_string($existing) ? $existing : '',
+                    $connectionId,
+                ));
+            }
+
+            return $url;
+        }
+
+        if ($connectionId === 'default') {
+            return $url;
+        }
+
+        return $url.(str_contains($url, '?') ? '&' : '?').'connection='.rawurlencode($connectionId);
+    }
+
+    /**
+     * @return array{id: string, url: string}|null
+     */
+    private function findMatchingEndpoint(mixed $items, string $targetUrl): ?array
+    {
+        if (! is_array($items)) {
+            return null;
+        }
+
+        $normalizedTarget = $this->normalizeUrl($targetUrl);
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $id = $item['id'] ?? null;
+            $url = $item['url'] ?? null;
+            $enabled = $item['enabled'] ?? true;
+
+            if (! is_string($id) || $id === '' || ! is_string($url) || $enabled === false) {
+                continue;
+            }
+
+            if ($this->normalizeUrl($url) === $normalizedTarget) {
+                return ['id' => $id, 'url' => $url];
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeUrl(string $url): string
+    {
+        return rtrim(trim($url), '/');
+    }
+
+    private function resolveWebhookSecretKey(string $connectionId): string
+    {
+        $secretKey = config("llm.agenthub.connections.{$connectionId}.webhook_secret_key");
+
+        return is_string($secretKey) && $secretKey !== '' ? $secretKey : 'agenthub_webhook_secret';
+    }
+
+    private function persistEndpointMetadata(ControLlmOptions $options, string $connectionId, string $endpointId, string $url, string $resolvedSecretKey): bool
+    {
+        return DB::connection($options->connection)->transaction(function () use ($options, $connectionId, $endpointId, $url, $resolvedSecretKey): bool {
             $providerQuery = Provider::on($options->connection)->where('code', 'agenthub');
             $providerQuery->getQuery()->lockForUpdate();
             /** @var Provider|null $provider */
             $provider = $providerQuery->first();
             if ($provider === null) {
-                $this->error("Provider 'agenthub' was not found.");
+                $this->error("Провайдер 'agenthub' не найден в llm_providers.");
 
                 return false;
             }
@@ -159,7 +248,7 @@ final class RegisterAgentHubWebhookCommand extends Command
 
             $config->put('connection_id', $connectionId);
             $config->put('webhook_endpoint_id', $endpointId);
-            $config->put('webhook_secret_key', $secretKey);
+            $config->put('webhook_secret_key', $resolvedSecretKey);
             $config->put('webhook_endpoints', $endpoints);
             $config->forget('signing_secret');
             $config->forget('webhook_secret');

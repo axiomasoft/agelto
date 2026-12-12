@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Tests\Feature\BrowseHub;
+namespace Tests\Feature\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Http\Controllers\Procurement\LegacyDesktopV1CompatibilityController;
@@ -34,7 +34,9 @@ use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures;
+use Tests\Support\Procurement\BrowseHub\MultipartFixture;
 
 beforeEach(function (): void {
     PermitFixtures::clean();
@@ -190,6 +192,7 @@ function seedLegacyPendingDesktopTask(
 }
 
 test('legacy v1 config и ack сохраняют HTTP-контракт', function (): void {
+    ProxymaCallerFixtures::install($this->wire);
     $ws = provisionLegacyWorkstation('ws-legacy-cfg', 'pxm-legacy-cfg');
 
     $this->getJson('/api/desktop/v1/config')->assertUnauthorized();
@@ -359,7 +362,10 @@ test('legacy v1 downloads next -> heartbeat -> fail -> upload сохраняют
 });
 
 test('legacy v1 multipart start и complete сохраняют валидацию ошибок', function (): void {
+    $disk = MultipartFixture::install();
     $fixtures = new DownloadFixtures($this->wire);
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
     $station = provisionLegacyWorkstation('ws-legacy-mp', 'pxm-legacy-mp');
     [, $work] = $fixtures->running();
     $task = seedLegacyPendingDesktopTask($fixtures, $work);
@@ -389,12 +395,16 @@ test('legacy v1 multipart start и complete сохраняют валидаци�
         'lease_attempt' => 1,
     ], $headers)->assertNotFound()->assertJsonPath('code', 'multipart_not_found');
 
-    $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
-    expect($session['session_id'])->toBeString();
+    try {
+        $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
+        expect($session['session_id'])->toBeString();
 
-    $this->postJson($path.'/complete', [
-        'session_id' => $session['session_id'],
-        'profile_name' => $station['profile_name'],
-        'lease_attempt' => 1,
-    ], $headers)->assertUnprocessable()->assertJsonPath('code', 'multipart_incomplete');
+        $this->postJson($path.'/complete', [
+            'session_id' => $session['session_id'],
+            'profile_name' => $station['profile_name'],
+            'lease_attempt' => 1,
+        ], $headers)->assertUnprocessable()->assertJsonPath('code', 'multipart_incomplete');
+    } finally {
+        MultipartFixture::cleanup($disk, $task);
+    }
 });

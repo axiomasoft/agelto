@@ -62,8 +62,8 @@ use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -114,7 +114,7 @@ test('EstimatePipelineControlPage отображает живую телемет
 
     ExecutionFixtures::authority([StageCode::Download, StageCode::Prepare]);
 
-    $provider = Provider::factory()->create(['code' => 'openai-main', 'driver' => 'openai']);
+    $provider = ProviderFactory::new()->create(['code' => 'openai-main', 'driver' => 'openai']);
     $account = LlmAccount::query()->create([
         'provider_id' => $provider->id,
         'execution_via' => 'direct_api',
@@ -203,7 +203,7 @@ test('EstimatePipelineControlPage переключает настройки ав
     $initialDownload = $settings->auto_download_enabled;
     $initialAnalysis = $settings->auto_analysis_enabled;
 
-    $provider = Provider::factory()->create(['code' => 'gemini-topup', 'driver' => 'gemini']);
+    $provider = ProviderFactory::new()->create(['code' => 'gemini-topup', 'driver' => 'gemini']);
     $account = LlmAccount::query()->create([
         'provider_id' => $provider->id,
         'execution_via' => 'direct_api',
@@ -534,7 +534,7 @@ test('RetryPipelineFailuresAction и TelemetryService ограничиваютс
     expect($secondRetry)->toBe(['retried_work_items' => 0, 'requeued_discrepancy_estimates' => 0, 'skipped' => 0, 'skip_reasons' => []]);
 
     // 4. Top-up idempotency via submission_id
-    $provider = Provider::factory()->create(['code' => 'topup-idem', 'driver' => 'openai']);
+    $provider = ProviderFactory::new()->create(['code' => 'topup-idem', 'driver' => 'openai']);
     $account = LlmAccount::query()->create([
         'provider_id' => $provider->id,
         'execution_via' => 'direct_api',
@@ -1270,7 +1270,7 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
         ->assertSee('2026-12-08 05:12:34');
 
     // 2. RecordLlmAccountTopUpAction requires stable non-empty submission_id before crediting
-    $provider = Provider::factory()->create(['code' => 'topup-req', 'driver' => 'openai']);
+    $provider = ProviderFactory::new()->create(['code' => 'topup-req', 'driver' => 'openai']);
     $account = LlmAccount::query()->create([
         'provider_id' => $provider->id,
         'execution_via' => 'direct_api',

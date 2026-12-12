@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Procurement\BrowseHub;
+
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use BrowseHub\Database\SchemaTables;
+use Illuminate\Support\Facades\DB;
+
+final readonly class BrowseHubTaskReadRepository
+{
+    /** @return list<LedgerRow> */
+    public function appliedProfiles(string $platformCode): array
+    {
+        $bindings = SchemaTables::table('profile_bindings');
+        $workstations = SchemaTables::table('workstations');
+
+        return LedgerRow::all(
+            "SELECT b.workstation_id, b.profile_name, w.route_pool_key
+             FROM {$bindings} b
+             JOIN {$workstations} w ON w.id = b.workstation_id
+             WHERE w.enabled AND b.apply_status = 'applied'
+               AND (b.namespace IS NULL OR b.namespace = '' OR b.namespace = ?)
+             ORDER BY b.workstation_id, b.profile_name",
+            [$platformCode],
+        );
+    }
+
+    public function activeTaskForWork(string $workId): ?LedgerRow
+    {
+        $tasksTable = SchemaTables::table('tasks');
+
+        return LedgerRow::one(
+            "SELECT t.id, l.task_kind, t.status, t.target_url AS source_url, t.attempts,
+                    COALESCE(l.uploaded_blob_id::text, t.artifact_ref) AS uploaded_blob_id,
+                    (t.lease_until IS NOT NULL AND t.lease_until > clock_timestamp()) AS lease_active,
+                    t.context_payload::text AS context_payload
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             WHERE l.work_id = ? AND t.status IN ('pending', 'leased', 'uploaded')
+             ORDER BY t.created_at DESC, t.id DESC
+             LIMIT 1",
+            [$workId],
+        );
+    }
+
+    public function latestTaskForWork(string $workId): ?LedgerRow
+    {
+        $tasksTable = SchemaTables::table('tasks');
+
+        return LedgerRow::one(
+            "SELECT t.id, t.status, t.route_pool_key AS route_profile_key,
+                    COALESCE(l.uploaded_blob_id::text, t.artifact_ref) AS uploaded_blob_id,
+                    t.artifact_filename AS uploaded_filename,
+                    t.artifact_mime AS uploaded_mime,
+                    t.artifact_size_bytes AS uploaded_size_bytes,
+                    encode(t.artifact_sha256, 'hex') AS uploaded_sha256_hex,
+                    t.error_code
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             WHERE l.work_id = ?
+             ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                      t.created_at DESC,
+                      t.id DESC
+             LIMIT 1",
+            [$workId],
+        );
+    }
+
+    public function taskStatus(?string $taskId, string $workId): ?string
+    {
+        $tasksTable = SchemaTables::table('tasks');
+
+        if ($taskId !== null && $taskId !== '') {
+            $status = DB::table($tasksTable)->where('id', $taskId)->value('status');
+            if (is_string($status) && $status !== '') {
+                return $status;
+            }
+        }
+
+        $activeStatus = DB::table($tasksTable.' as t')
+            ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+            ->where('l.work_id', $workId)
+            ->whereIn('t.status', ['pending', 'leased', 'uploaded'])
+            ->value('t.status');
+
+        return is_string($activeStatus) && $activeStatus !== '' ? $activeStatus : null;
+    }
+
+    public function latestListingTaskForWork(
+        string $workId,
+        string $taskKind = 'listing_csv',
+        ?string $sourceUrl = null,
+        ?string $readingKey = null,
+    ): ?LedgerRow {
+        $tasksTable = SchemaTables::table('tasks');
+        $selectColumns = "SELECT t.id, t.status, t.route_pool_key AS route_profile_key,
+                    t.target_url AS source_url, t.attempts,
+                    COALESCE(l.uploaded_blob_id::text, t.artifact_ref) AS uploaded_blob_id,
+                    t.artifact_filename AS uploaded_filename,
+                    t.artifact_mime AS uploaded_mime,
+                    t.artifact_size_bytes AS uploaded_size_bytes,
+                    encode(t.artifact_sha256, 'hex') AS uploaded_sha256_hex,
+                    t.error_code, t.error_detail, t.context_payload::text AS context_payload
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id";
+
+        if ($readingKey !== null) {
+            $byKey = LedgerRow::one(
+                $selectColumns."
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.context_payload->>'reading_key' = ?
+                   AND t.status IN ('pending', 'leased', 'uploaded', 'failed')
+                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
+                 ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                          t.created_at DESC,
+                          t.id DESC
+                 LIMIT 1",
+                [$workId, $taskKind, $readingKey],
+            );
+            if ($byKey !== null) {
+                return $byKey;
+            }
+        }
+
+        if ($sourceUrl !== null) {
+            return LedgerRow::one(
+                $selectColumns."
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ?
+                   AND t.status IN ('pending', 'leased', 'uploaded', 'failed')
+                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
+                 ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                          t.created_at DESC,
+                          t.id DESC
+                 LIMIT 1",
+                [$workId, $taskKind, $sourceUrl],
+            );
+        }
+
+        return LedgerRow::one(
+            $selectColumns."
+             WHERE l.work_id = ? AND l.task_kind = ?
+               AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
+             ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                      t.created_at DESC,
+                      t.id DESC
+             LIMIT 1",
+            [$workId, $taskKind],
+        );
+    }
+
+    public function countFailedListingTasksForWork(
+        string $workId,
+        string $taskKind = 'listing_csv',
+        ?string $sourceUrl = null,
+        ?string $readingKey = null,
+    ): int {
+        return $this->aggregateFailedMetric($workId, $taskKind, $sourceUrl, $readingKey, 'count(*)');
+    }
+
+    public function countPhysicalClaimsForReading(
+        string $workId,
+        string $taskKind = 'listing_csv',
+        ?string $sourceUrl = null,
+        ?string $readingKey = null,
+    ): int {
+        return $this->aggregateFailedMetric($workId, $taskKind, $sourceUrl, $readingKey, 'COALESCE(SUM(t.attempts), 0)');
+    }
+
+    private function aggregateFailedMetric(
+        string $workId,
+        string $taskKind,
+        ?string $sourceUrl,
+        ?string $readingKey,
+        string $aggregateSql,
+    ): int {
+        $tasksTable = SchemaTables::table('tasks');
+
+        if ($readingKey !== null) {
+            return LedgerRow::one(
+                "SELECT {$aggregateSql}::bigint AS total
+                 FROM {$tasksTable} t
+                 JOIN prc_browsehub_task_links l ON l.task_id = t.id
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.status = 'failed'
+                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
+                   AND (
+                       t.context_payload->>'reading_key' = ?
+                       OR (t.context_payload->>'reading_key' IS NULL AND (?::text IS NULL OR t.target_url = ?))
+                   )",
+                [$workId, $taskKind, $readingKey, $sourceUrl, $sourceUrl],
+            )?->int('total') ?? 0;
+        }
+
+        if ($sourceUrl !== null) {
+            return LedgerRow::one(
+                "SELECT {$aggregateSql}::bigint AS total
+                 FROM {$tasksTable} t
+                 JOIN prc_browsehub_task_links l ON l.task_id = t.id
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ? AND t.status = 'failed'
+                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')",
+                [$workId, $taskKind, $sourceUrl],
+            )?->int('total') ?? 0;
+        }
+
+        return LedgerRow::one(
+            "SELECT {$aggregateSql}::bigint AS total
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             WHERE l.work_id = ? AND l.task_kind = ? AND t.status = 'failed'
+               AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')",
+            [$workId, $taskKind],
+        )?->int('total') ?? 0;
+    }
+}

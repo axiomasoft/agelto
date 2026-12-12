@@ -2,10 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
@@ -15,24 +11,16 @@ use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\StructuredDisposition;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use ControLlm\Errors\OperationDenied;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -40,6 +28,18 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -73,7 +73,7 @@ test('recipe v2 seals complete purpose snapshots and rejects old or tampered cod
             'extra' => $value['tasks'][0]['extra'] = true,
             'contract_version' => $value['tasks'][0]['contract_version'] = 99,
         };
-        expect(fn () => TaskManifest::restore(json_encode($value, JSON_THROW_ON_ERROR)))->toThrow(InvalidArgumentException::class);
+        expect(fn () => AnalysisRecipe::restoreTasks(json_encode($value, JSON_THROW_ON_ERROR)))->toThrow(InvalidArgumentException::class);
     }
     Http::assertNothingSent();
 });

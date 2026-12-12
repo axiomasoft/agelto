@@ -13,6 +13,7 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
@@ -114,7 +115,7 @@ final class RecoveryReconciler
             $this->category('blocked_release', $this->releaseBlocked(...)),
             $this->category('blocked_provider', $this->recoverBlockedProvider(...)),
             $this->category('handler_fault_sweep', $this->sweepHandlerFaults(...)),
-            $this->category('desktop_terminal_cleanup', $this->reconcileTerminalDesktopTasks(...)),
+            $this->category('desktop_terminal_cleanup', $this->reconcileDesktopTasks(...)),
             $this->invariantScan,
         ];
     }
@@ -257,6 +258,14 @@ final class RecoveryReconciler
         }
 
         return $recovered;
+    }
+
+    private function reconcileDesktopTasks(): int
+    {
+        // Сначала исключаем завершённые работы. Просроченные аренды обрабатываем даже при отключении станции.
+        $terminal = $this->reconcileTerminalDesktopTasks();
+
+        return $terminal + app(BrowseHubTaskRepository::class)->reconcileExpiredLeases(self::BATCH - $terminal);
     }
 
     /** Завершает активные desktop-задачи, чьи родительские работы уже перешли в терминальное состояние. */

@@ -2,7 +2,16 @@
 
 declare(strict_types=1);
 
+use BrowseHub\Filament\Resources\Workstations\WorkstationResource;
+use BrowseHub\Filament\Widgets\WorkstationsOverviewWidget;
+use ControLlm\Filament\Pages\PromptCompositionPage;
+use ControLlm\Filament\Resources\ExecutionTargets\ExecutionTargetResource;
+use ControLlm\Filament\Resources\LlmAccounts\LlmAccountResource;
+use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\LlmRoutingPolicyResource;
 use ControLlm\Filament\Resources\Prompts\PromptResource;
+use ControLlm\Filament\Resources\Providers\ProviderResource;
+use ControLlm\Filament\Widgets\LlmSpendChartWidget;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
@@ -45,11 +54,18 @@ return [
 
     'exclude' => [
         'resources' => [
-            // Авторизация канонических промтов зависит от поля is_protected.
+            // Ресурсы пакетов передают решения AzGuard через Authorizer приложения.
+            WorkstationResource::class,
+            ProviderResource::class,
+            LlmModelResource::class,
+            LlmAccountResource::class,
+            LlmRoutingPolicyResource::class,
+            ExecutionTargetResource::class,
             PromptResource::class,
         ],
         'pages' => [
             CreateRecord::class,
+            PromptCompositionPage::class,
             // Proxyma проверяет чтение и мутации через собственный UiAuthorizer.
             Endpoints::class,
             Routes::class,
@@ -64,6 +80,9 @@ return [
         'widgets' => [
             AccountWidget::class,
             FilamentInfoWidget::class,
+            // На mount и hydrate права обоих виджетов проверяет AdminPanelProvider.
+            WorkstationsOverviewWidget::class,
+            LlmSpendChartWidget::class,
         ],
     ],
 

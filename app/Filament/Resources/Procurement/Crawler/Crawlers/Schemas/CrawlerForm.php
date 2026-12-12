@@ -6,9 +6,9 @@ namespace App\Filament\Resources\Procurement\Crawler\Crawlers\Schemas;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Models\Procurement\Platform\Registry;
+use App\Services\Procurement\Acquisition\Orchestration\AcquisitionCron;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use App\Services\Procurement\Proxyma\Panel\SettingsSections;
-use Cron\CronExpression;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -53,7 +53,7 @@ final class CrawlerForm
                                         return;
                                     }
 
-                                    if (! is_string($value) || ! CronExpression::isValidExpression($value)) {
+                                    if (! is_string($value) || ! AcquisitionCron::isRunnable($value)) {
                                         $fail('Невалидное cron-выражение.');
                                     }
                                 };

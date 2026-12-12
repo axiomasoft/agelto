@@ -53,7 +53,7 @@ function alignedDomainLayoutLayers(): array
         // подобласть `Network` — единственный writer network authority rows.
         'App\Repositories\Procurement' => [
             'root' => ['ProcurementDetailStoreRepository', 'ProcurementReadRepository', 'ProcurementStoreRepository'],
-            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
+            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Document', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
         ],
     ];
 }

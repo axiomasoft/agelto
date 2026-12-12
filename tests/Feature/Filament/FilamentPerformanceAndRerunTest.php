@@ -19,8 +19,6 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
 use App\Filament\Resources\Procurement\Ai\Analyses\RelationManagers\CorrectionsRelationManager;
-use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
-use ControLlm\Filament\Resources\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Process\Runs\Pages\ListProcessRuns;
 use App\Filament\Resources\Procurement\Process\Work\Pages\ListWorkItems;
 use App\Filament\Resources\Procurement\Process\Work\WorkItemResource;
@@ -28,7 +26,6 @@ use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Document\DocumentRepresentation;
@@ -43,6 +40,10 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
+use ControLlm\Filament\Resources\Prompts\PromptResource;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -258,7 +259,7 @@ test('карточка перечитывает историю при новой
 });
 
 test('карточка промта показывает сто последних версий той же пары', function (): void {
-    $versions = Prompt::factory()->count(101)->state(['key' => 'many-versions'])
+    $versions = PromptFactory::new()->count(101)->state(['key' => 'many-versions'])
         ->state(new Sequence(fn (Sequence $sequence): array => ['version' => $sequence->index + 1]))
         ->create();
     $link = static fn (Prompt $record): string => 'href="'.PromptResource::getUrl(name: 'view', parameters: ['record' => $record]).'"';

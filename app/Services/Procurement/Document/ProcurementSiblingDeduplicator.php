@@ -713,7 +713,13 @@ final readonly class ProcurementSiblingDeduplicator
     private function corroboratesSiblingIdentity(string $stem, array $canonical, array $sibling): bool
     {
         $canonHead = $this->readRepresentationHead($canonical['repr_disk'], $canonical['repr_path'], $canonical['repr_size']);
+        if ($canonHead === null) {
+            return false;
+        }
         $siblingHead = $this->readRepresentationHead($sibling['repr_disk'], $sibling['repr_path'], $sibling['repr_size']);
+        if ($siblingHead === null) {
+            return false;
+        }
 
         $canonNums = $this->extractEstimateIdentifiers($canonHead);
         $siblingNums = $this->extractEstimateIdentifiers($siblingHead);
@@ -767,25 +773,27 @@ final readonly class ProcurementSiblingDeduplicator
         return count($nonGeneric) < 2;
     }
 
-    private function readRepresentationHead(string $diskName, string $path, int $sizeBytes): string
+    private function readRepresentationHead(string $diskName, string $path, int $sizeBytes): ?string
     {
         if ($sizeBytes <= 0) {
-            return '';
+            return null;
         }
         try {
             $stream = Storage::disk($diskName)->readStream($path);
             if (! is_resource($stream)) {
-                return '';
+                return null;
             }
             try {
-                $chunk = fread($stream, min(self::IDENTITY_PEEK_BYTES, $sizeBytes));
+                // Один fread может вернуть меньше запрошенного даже у исправного потока.
+                $expected = min(self::IDENTITY_PEEK_BYTES, $sizeBytes);
+                $chunk = stream_get_contents($stream, $expected);
 
-                return is_string($chunk) ? $chunk : '';
+                return is_string($chunk) && strlen($chunk) === $expected && trim($chunk) !== '' ? $chunk : null;
             } finally {
                 fclose($stream);
             }
         } catch (\Throwable) {
-            return '';
+            return null;
         }
     }
 

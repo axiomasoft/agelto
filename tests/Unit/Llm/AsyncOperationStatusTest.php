@@ -5,6 +5,7 @@ declare(strict_types=1);
 use ControLlm\Domain\Dto\Async\AsyncOperationAck;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 
 /** @return list<string> */
@@ -104,7 +105,10 @@ test('репозиторий различает активные и термин
         ];
     };
 
-    DB::shouldReceive('selectOne')
+    $connection = Mockery::mock(Connection::class);
+    DB::shouldReceive('connection')->andReturn($connection);
+
+    $connection->shouldReceive('selectOne')
         ->times(5)
         ->withArgs(static fn (string $sql): bool => str_contains($sql, "encode(request_sha256,'hex')"))
         ->andReturn(
@@ -114,11 +118,6 @@ test('репозиторий различает активные и термин
             $makeRow('completed', true, true, null),
             $makeRow('completed', true, true, '{"status":"COMPLETED"}'),
         );
-
-    DB::shouldReceive('selectOne')
-        ->once()
-        ->withArgs(static fn (string $sql, array $bindings): bool => str_contains($sql, 'SELECT connection_id FROM llm_async_operations') && $bindings === [$physical])
-        ->andReturn((object) ['connection_id' => 'conn-fixture']);
 
     $activeNotExpired = $repository->get($physical);
     $activeExpired = $repository->get($physical);
@@ -136,7 +135,7 @@ test('репозиторий различает активные и термин
     $expectedTerminalPgArray = '{'.implode(',', agentHubReceiptTerminalStatuses()).'}';
     $ack = AsyncOperationAck::fromMetadata(['job_id' => $job, 'status' => 'COMPLETED']);
 
-    DB::shouldReceive('update')
+    $connection->shouldReceive('update')
         ->once()
         ->withArgs(static function (string $sql, array $bindings) use ($job, $physical, $expectedTerminalPgArray): bool {
             return str_contains($sql, 'NOT (remote_status::text = ANY(?::text[]))')

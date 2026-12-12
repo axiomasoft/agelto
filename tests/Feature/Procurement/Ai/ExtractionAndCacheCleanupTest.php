@@ -2,10 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
@@ -21,21 +17,8 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
-use ControLlm\Infrastructure\Eloquent\Prompt;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Prompts\PromptCanonReader;
-use ControLlm\Application\Prompts\PromptCanonSynchronizer;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
@@ -48,6 +31,24 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Prompts\PromptCanonReader;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Factories\Llm\PromptFactory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -132,7 +133,7 @@ test('конфликт защищённой версии откатывает в
     $records = app(PromptCanonReader::class)->read();
     $first = $records->first();
     $conflict = $records->last();
-    $protected = Prompt::factory()->create([...$conflict, 'content' => 'Ранее закреплённый текст', 'is_protected' => true]);
+    $protected = PromptFactory::new()->create([...$conflict, 'content' => 'Ранее закреплённый текст', 'is_protected' => true]);
 
     expect($first['key'])->not->toBe($conflict['key'])
         ->and(fn () => app(PromptCanonSynchronizer::class)->sync())->toThrow(RuntimeException::class, 'Увеличьте version')
@@ -170,7 +171,7 @@ test('после разбиения обнаружение отправляет 
     app()->bind(AnalysisProviderSendGate::class, static fn () => throw new RuntimeException('Остановка перед сетевой отправкой'));
     $snapshot = $run->recipe->tasks->task(TaskPurpose::Discovery);
     $task = new StructuredTask(PageDiscoveryOutput::class, $snapshot->prompt, TaskPurpose::Discovery,
-        new DiscoverySemanticValidator($range, $checkpoint->assignments));
+        new DiscoverySemanticValidator($range, $checkpoint->assignments), AiFixtures::schema(PageDiscoveryOutput::class));
     expect(fn () => app(AnalysisGeneration::class)->discoveryReceipt($run, $range, 0, $task, $contexts->open($lease)))
         ->toThrow(RuntimeException::class, 'Остановка перед сетевой отправкой');
     $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);

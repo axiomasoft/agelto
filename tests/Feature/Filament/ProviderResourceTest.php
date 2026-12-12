@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use ControLlm\Filament\Resources\Providers\Pages\ListProviders;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\User;
+use ControLlm\Filament\Resources\Providers\Pages\ListProviders;
+use Database\Factories\Llm\ProviderFactory;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
@@ -18,7 +18,7 @@ beforeEach(function (): void {
 });
 
 test('список провайдеров показывает код, драйвер и адрес подключения', function (): void {
-    $provider = Provider::factory()->create([
+    $provider = ProviderFactory::new()->create([
         'code' => 'reserve-gemini',
         'driver' => 'gemini',
         'base_url' => 'https://generativelanguage.googleapis.com',

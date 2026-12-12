@@ -8,6 +8,7 @@ use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
@@ -248,7 +249,7 @@ final class AnalysisTargetFields
                 throw new InvalidArgumentException('Нет доступных моделей для выбранного уровня сложности.');
             }
 
-            return SmartTargetResolver::toPinnedContext($resolved);
+            return AnalysisContextFactory::fromTarget($resolved);
         }
 
         $model = $data['model'] ?? null;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\BrowseHub;
 
+use App\Repositories\Procurement\BrowseHub\AgeltoProcessCoreTaskGate;
 use BrowseHub\Contracts\Challenges\PayloadValidator;
 use BrowseHub\Contracts\Routing\AllowedHostsResolver;
 use BrowseHub\Contracts\Storage\ArtifactStorage;

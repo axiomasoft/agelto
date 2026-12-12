@@ -14,12 +14,15 @@ use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
@@ -30,7 +33,7 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
@@ -40,7 +43,9 @@ use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateActio
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -179,6 +184,73 @@ test('Барьер 1 в AnalysisFeeder переводит PDF-дубль ряд�
     // Subsequent reconcile does not pick up deduplicated_sibling PDF.
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(0);
 });
+
+test('Барьер 1 сохраняет PDF и ожидающий скрининг до восстановления обоих представлений', function (string $brokenExtension, ?string $replacement): void {
+    $procurement = Procurement::factory()->create();
+    $domain = DocumentStorageFixtures::domain();
+    $policy = app(PreparePolicy::class);
+    $intent = ProcessUuid::random();
+    $paths = [];
+    $contents = ['xlsx' => "1\tЛСР 02-01-01\n", 'pdf' => "[page:1]\nЛСР 02-01-01\n"];
+
+    foreach ($contents as $extension => $content) {
+        $title = 'ЛСР_02-01-01.'.$extension;
+        $doc = Document::factory()->create([
+            'procurement_id' => $procurement->id,
+            'platform_id' => $procurement->platform_id,
+            'title' => $title,
+            'extension' => $extension,
+        ]);
+        $rev = DocumentStorageFixtures::observe(
+            new DocumentHead($doc->id, 1, null),
+            DocumentStorageFixtures::upload($title, $domain),
+            new SourceDocumentMetadata($title, 'application/octet-stream', detectedExtension: $extension),
+        );
+        $representation = DocumentStorageFixtures::upload($content, $domain);
+        $paths[$extension] = $representation->reservation->objectKey();
+        $isPdf = $extension === 'pdf';
+        app(ProcessTransaction::class)->run(function () use ($domain, $doc, $rev, $representation, $policy, $isPdf, $intent): void {
+            app(StorageCapacityRepository::class)->lockDomains([$domain]);
+            $coverage = $isPdf
+                ? new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete')
+                : new RepresentationCoverage(CoverageUnit::Row, 1, [new DocumentRange(0, 1)], [], [], 'complete');
+            app(DocumentRepresentationRepository::class)->storeLocked(
+                $rev->head, $representation, $policy->hash, $isPdf ? RepresentationKind::Text : RepresentationKind::TextGrid,
+                'complete', 'fixture/1', 'text/plain', $coverage,
+            );
+            DB::table('prc_documents')->where('id', $doc->id)->update(['status' => 'prepared']);
+            if ($isPdf) {
+                app(WorkStoreRepository::class)->storeIntent(
+                    $intent, ContentHash::of('screening-pending:'.$rev->id), StageCode::Screening,
+                    new SubjectKey(SubjectKind::DocumentVersion, $rev->id), $policy->hash, $representation->hash,
+                    1, $rev->head->generation, IntentState::Pending,
+                );
+            }
+        });
+        if ($isPdf) {
+            $pdf = $doc;
+        }
+    }
+
+    $disk = Storage::disk('local');
+    $path = $paths[$brokenExtension];
+    expect($replacement === null ? $disk->delete($path) : $disk->put($path, $replacement))->toBeTrue();
+    $deduplicator = app(ProcurementSiblingDeduplicator::class);
+    $intentState = fn () => DB::table('prc_operation_intents')->where('id', $intent->value)->value('state');
+    expect($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([])
+        ->and($pdf->refresh()->status)->toBe(DocumentStatus::Prepared)
+        ->and($pdf->deduplicated_by_document_id)->toBeNull()
+        ->and($intentState())->toBe(IntentState::Pending->value);
+
+    expect($disk->put($path, $contents[$brokenExtension]))->toBeTrue()
+        ->and($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([$pdf->id])
+        ->and($pdf->refresh()->status)->toBe(DocumentStatus::DeduplicatedSibling)
+        ->and($intentState())->toBe(IntentState::Terminal->value);
+})->with([
+    'нет объекта XLSX' => ['xlsx', null],
+    'нет объекта PDF' => ['pdf', null],
+    'прочитана только часть текста' => ['pdf', '[page:1]'],
+]);
 
 test('Барьер 2 дедуплицирует разноимённые сметы закупки через BCMath, выбирает GSFX > XLSX > digital PDF > scanned PDF и исключает дубли из итогов', function (): void {
     $procurement = Procurement::factory()->create();

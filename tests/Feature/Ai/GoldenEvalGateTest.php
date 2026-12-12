@@ -2,13 +2,8 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
-use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use ControLlm\Domain\Enums\ComplexityTier;
-use ControLlm\Domain\Enums\DocumentTypeScope;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\EstimateCardinality;
@@ -16,24 +11,16 @@ use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Document\RepresentationKind;
-use ControLlm\Errors\OperationDenied;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ViewParsingDictionary;
-use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
-use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
 use App\Guards\Admin\Permissions\PromptPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use App\Models\Llm\ParsingDictionary;
-use ControLlm\Infrastructure\Eloquent\Prompt;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
@@ -54,6 +41,20 @@ use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer
 use App\Services\Procurement\Fixture\WorkingCopyProvisioner;
 use App\Services\Procurement\Gold\GoldCorpusBuilder;
 use App\Services\Procurement\Tuning\PromptCritic;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
+use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Factories\Llm\PromptFactory;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\File;
@@ -344,7 +345,7 @@ test('GoldenEvalGateService закрывается fail-closed при dry-run, �
     expect($base['gate']['passed'])->toBeTrue();
 
     // Candidate prompt с регрессией на holdout (копейка не сошлась + налоговый режим неверен)
-    $candidatePrompt = Prompt::factory()->create([
+    $candidatePrompt = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'global-candidate-p63',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -909,7 +910,7 @@ test('GoldenEvalGateService: tracked cache-hit связывается с canonic
         ->and($hit2['gate']['baseline_run_id'])->toBeNull();
 
     // Регрессирующий кандидат сравнивается строго с canonical baseline (не с tracked cache-hit без EvalResult!).
-    $badPrompt = Prompt::factory()->create([
+    $badPrompt = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'canon-regress-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -980,7 +981,7 @@ test('GoldenEvalGateService: атомарная привязка fingerprint, н
         ->and($calls)->toBe(2);
 
     // Changed inputs на уже привязанном/финализированном runId аллоцируют новый canonical run и не трогают старый.
-    $newPrompt = Prompt::factory()->create([
+    $newPrompt = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'changed-inputs-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -995,7 +996,7 @@ test('GoldenEvalGateService: атомарная привязка fingerprint, н
 
     // Resume in-flight run после worker interruption: сперва выполняем 1 пример (slice=1), затем дозапускаем без дублей.
     $callsBeforeSlice = $calls;
-    $secondPrompt = Prompt::factory()->create([
+    $secondPrompt = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'inflight-resume-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,

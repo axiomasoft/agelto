@@ -5,14 +5,19 @@ declare(strict_types=1);
 use App\Services\Procurement\ControLlm\Settings\SpatieLlmRoutingSettingsAdapter;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Contracts\Events\LlmAlertNotifier;
+use ControLlm\Contracts\Events\LlmIncidentGateway;
 use ControLlm\Contracts\Settings\RoutingSettingsProvider;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Events\NullLlmIncidentGateway;
+use ControLlm\Infrastructure\Events\PsrLogLlmAlertNotifier;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
+use Psr\Log\NullLogger;
 
 test('SmartTargetResolver matches routing-golden.v1.json byte-for-byte across all 4200 scenarios', function (): void {
     $fixturePath = base_path('tests/Fixtures/Llm/routing-golden.v1.json');
@@ -124,6 +129,8 @@ test('SmartTargetResolver matches routing-golden.v1.json byte-for-byte across al
         }
     };
     app()->instance(RoutingSettingsProvider::class, $routingBox);
+    app()->instance(LlmAlertNotifier::class, new PsrLogLlmAlertNotifier(new NullLogger));
+    app()->instance(LlmIncidentGateway::class, new NullLlmIncidentGateway);
     $resolver = app(SmartTargetResolver::class);
 
     $mismatches = [];

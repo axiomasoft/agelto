@@ -36,6 +36,7 @@ use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
@@ -1594,7 +1595,7 @@ final readonly class AnalysisGeneration
             $this->consumeSettledIfFinalized($lease, $call);
             $this->mapping->persistFailoverState(
                 workId: $lease->workId,
-                context: SmartTargetResolver::toPinnedContext($failoverOutcome),
+                context: AnalysisContextFactory::fromTarget($failoverOutcome),
                 hopCount: $hopCount + 1,
                 excludedAccountIds: $excludedIds,
                 purpose: $purpose,
@@ -1661,7 +1662,7 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
         }
 
-        $pinned = SmartTargetResolver::toPinnedContext($resolved);
+        $pinned = AnalysisContextFactory::fromTarget($resolved);
         $this->mapping->persistFailoverState(
             workId: $lease->workId,
             context: $pinned,
@@ -1812,7 +1813,7 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
         }
 
-        $this->mapping->storeColumnMapperContext($run->id, SmartTargetResolver::toPinnedContext($resolved));
+        $this->mapping->storeColumnMapperContext($run->id, AnalysisContextFactory::fromTarget($resolved));
     }
 
     private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease, TaskPurpose $purpose): ?VerifiedReceipt

@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
@@ -11,13 +9,15 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
-use ControLlm\Application\Schema\CanonicalSchemaValidator;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Enums\StructuredDisposition;
 use Tests\Support\ProcessCore\AiFixtures;
 
 uses()->group('structured-extraction-contract', 'analysis-execution');
@@ -26,7 +26,7 @@ test('page coverage не выдаёт число страниц за число 
     $range = new PageRange(0, 2);
     $anchors = ['page:0' => 0, 'page:1' => 1, 'page:0:line:0' => 0, 'page:0:line:2' => 0, 'page:1:line:0' => 1];
     $task = new StructuredTask(PageExtractionOutput::class, new PromptSnapshot('Extract source pages.', 1), TaskPurpose::Rows,
-        new ExtractionSemanticValidator($range, 1, $anchors));
+        new ExtractionSemanticValidator($range, 1, $anchors), AiFixtures::schema(PageExtractionOutput::class));
     $raw = json_decode(AiFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);
     $raw['rows'] = [$raw['rows'][0], $raw['rows'][0]];
     $raw['rows'][0]['source_anchor'] = 'page:0:line:0';
@@ -57,7 +57,7 @@ test('empty page extraction требует независимый blank proof', 
 
 test('discovery сохраняет все страницы и identity через split, ambiguity запрещает публикацию', function (): void {
     $task = new StructuredTask(PageDiscoveryOutput::class, new PromptSnapshot('Discover estimates.', 1), TaskPurpose::Discovery,
-        new DiscoverySemanticValidator(new PageRange(2, 4), [0 => 1, 1 => 1]));
+        new DiscoverySemanticValidator(new PageRange(2, 4), [0 => 1, 1 => 1]), AiFixtures::schema(PageDiscoveryOutput::class));
     $validator = new StructuredTaskValidator(new CanonicalSchemaValidator);
     $raw = ['pages' => [['page_index' => 2, 'estimate_ordinal' => 2], ['page_index' => 3, 'estimate_ordinal' => 2]], 'ambiguous_pages' => []];
     expect($validator->validate($task, json_encode($raw, JSON_THROW_ON_ERROR), 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);

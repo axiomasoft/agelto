@@ -12,9 +12,7 @@ use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
 use App\Services\Platforms\Eis\Filters\Okpd2NodeSynchronizer;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
@@ -22,6 +20,8 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
+use ControLlm\Application\Execution\ProviderCodecs;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\Platforms\Eis\EisCsvFixture;
@@ -235,7 +235,7 @@ test('package path не даёт unconfigured provider получить сете
     $wire = new WireFixture;
     try {
         CallerFixtures::provider($wire);
-        Provider::factory()->create(['code' => 'wire', 'is_active' => true]);
+        ProviderFactory::new()->create(['code' => 'wire', 'is_active' => true]);
         ProxymaCallerFixtures::install($wire);
         expect(app(ProviderCodecs::class)->has('wire'))->toBeFalse()
             ->and(app(AnalysisProviderConnections::class)->profileOptions())->toBe([])

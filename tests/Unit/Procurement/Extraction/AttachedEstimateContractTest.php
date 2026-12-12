@@ -20,6 +20,7 @@ use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -427,7 +428,7 @@ test('AttachedEstimateContract::snapshot использует PromptComposer с 
 
     // Активация новой версии extraction:attached_full обновляет и attached_user без хардкода в PHP.
     $current = Prompt::query()->where('key', 'extraction:attached_full')->where('is_active', true)->sole();
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => $current->document_type,
         'key' => $current->key,
         'step' => $current->step,
@@ -478,7 +479,7 @@ test('AttachedEstimateContract::snapshot использует PromptComposer с 
 test('AttachedEstimateContract::snapshot извлекает attached_user строго по каноническому ключу extraction:attached_full из одного снимка активных промптов', function (): void {
     // Дополнительное правило с ключом `alpha` (сортируется раньше `extraction:attached_full`) и тем же priority=0
     // и собственным заголовком user-инструкции не должно подменять `attached_user`.
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => 'estimate',
         'key' => 'alpha',
         'step' => EstimatePromptStep::ExtractionAttachedFull->value,

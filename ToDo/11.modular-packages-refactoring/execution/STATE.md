@@ -42,6 +42,7 @@
 | **5** | `PR 5.1` (`WP-5.1`, удаление legacy compat/таблиц) | `agelto` | `PENDING` | — | — | — |
 | **5** | `PR 5.2` (`WP-5.2`, регрессия `ToDo/3,8,9,10`) | `agelto` | `PENDING` | — | — | — |
 | **5B** | Финальный 4-осевой Neon Cross-Audit (`FINAL-AUDIT-REPORT.md`) | all 6 repos | `DONE` | `FINAL-AUDIT-REPORT.md` | Axis1/2=`WARN`, Axis3/4=`FAIL` (pre-deploy fixes listed) | `gemini-4-neon-high` (2×2) |
+| **5C** | Dev DB cutover, сидеры, закрытие 4 pre-deploy находок, вынос AgentHub из `controllm` (`v1.1.0`) | `controllm` + `agelto` | `DONE` | `controllm` `340e708` (`v1.1.0`) / `agelto` `main` | `PASS` (gate 16/16, PG17 14/14, phpstan 0, pint, schema-parity 21/21, golden 4200/4200, ci-contract) | — |
 
 ---
 
@@ -49,8 +50,7 @@
 
 - `md5(pg_get_functiondef('llm_request_identity_guard()'::regprocedure))`: `7b5d1dc6b74eefdcc0bababaa9c25722` *(снято с dev/test БД в WP-3.3a — перепроверить против prod перед деплоем!)*
 - `pg_indexes.indexdef` для `llm_routing_policies`: `CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, is_active, priority)` *(перепроверить против prod перед деплоем!)*
-- Путь к дампу БД перед PR 3.3: `<storage/app/backups/pre-controllm-YYYYMMDD.dump>`
-- Путь к дампу БД перед PR 4.3: `<storage/app/backups/pre-browsehub-YYYYMMDD.dump>`
+- Путь к дампу БД перед PR 3.3 / PR 4.3 (dev БД `agelto`, in-place cutover): `storage/app/backups/pre-modular-cutover-20261212-0816.dump` (1.4 GB, `pg_dump -Fc`, 0 потерянных строк; снимки в `pre-modular-counts.txt` и `post-modular-counts.txt`)
 - RO deploy-ключи настроены: `github-controllm` (`[ ]`), `github-agenthub` (`[ ]`) *(для публичного `browsehub` deploy-ключ пока не требуется)*
 
 ---
@@ -58,5 +58,5 @@
 ## 4. Журнал решений и блокеров
 - `proxyma v1.1.0` (`9eef757`): тег `v1.1.0` и ветка `release/v1.1.0` запушены на GitHub; `origin/main` ушёл вперёд на 2 коммита (`8ce5de3`, `01bf0db`) — не делали `--force`, смержить через PR.
 - `agenthub v1.1.0` (`deac741`), `controllm v1.0.0` (`601d25a`, старый `10adc045` сохранён в ветке `old`), публичный `browsehub v1.0.0` (`96949df`, `make leak-gate` = 0) — теги и `main` запушены на GitHub.
-- `agelto` (`b81b3ccd`): выполнены `PR 1.5`, `PR 2.3`, `PR 4.0`, `PR 3.3`, `PR 4.3` локально на `main`.
-- **Остановка перед ops/prod-этапами:** `PR 4.4` (rollout станций), `PR 5.1` (удаление legacy после 24ч `legacy_v1 = 0`) и `PR 5.2` (финальная регрессия после `PR 5.1`) оставлены для оператора; перед prod-деплоем `agelto` сверить 2 SQL-литерала из §3 и закрыть точечные находки Осей 3–4 из `FINAL-AUDIT-REPORT.md` (`ci.yml:262`, `timestamp(0)/(6)` drift, `routing-golden.v1.json` test, `pruneExpired`).
+- `agelto` (`main`): выполнены `PR 1.5`, `PR 2.3`, `PR 4.0`, `PR 3.3`, `PR 4.3`, а также dev DB in-place cutover (0 потерь), идемпотентные сидеры (`BrowseHubProfilesSeeder`, `LlmWorkspaceAccountsSeeder`), закрытие 4 pre-deploy находок из `FINAL-AUDIT-REPORT.md` (`ci.yml:262`, `timestamp(0)/(6)` drift + `ModularSchemaParityTest`, `RoutingGoldenParityTest` 4200/4200, `PipelineRunStateRepository::pruneExpired` + `extra_skills_enabled = false`) и перенос моста `AgentHub` из `controllm v1.1.0` (`340e708`, `git grep -i agenthub` = 0) в `app/Services/Procurement/ControLlm/AgentHub/`.
+- **Остановка перед ops/prod-этапами:** `PR 4.4` (rollout станций), `PR 5.1` (удаление legacy после 24ч `legacy_v1 = 0`) и `PR 5.2` (финальная регрессия после `PR 5.1`) оставлены для оператора; перед prod-деплоем `agelto` сверить 2 SQL-литерала из §3 против prod БД.

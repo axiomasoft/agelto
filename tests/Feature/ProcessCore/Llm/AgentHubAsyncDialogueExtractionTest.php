@@ -1460,6 +1460,65 @@ test('Точечное слияние многосметного ремонта 
         ->and($merged['estimates'][1]['rows'][0]['total_price_curr'])->toBe('2000.00');
 });
 
+test('ремонт по цели арифметической проверки сохраняет соседний одноимённый раздел и учитывает ordinal сметы', function (): void {
+    $handler = app(AttachedDocumentExtractionHandler::class);
+    $merge = new ReflectionMethod($handler, 'mergeAuthorizedRepairTargets');
+    $contract = app(AttachedEstimateContract::class);
+    $estimate = agentHubV2Estimate([
+        'ordinal' => 7,
+        'rows' => [
+            agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Работы: монтаж']),
+            agentHubV2Row(['row_index' => 2, 'total_price_curr' => '500.00']),
+            agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Работы: монтаж']),
+            agentHubV2Row(['row_index' => 4, 'total_price_curr' => '900.00']),
+            agentHubV2Row(['row_index' => 5, 'row_type' => 'subtotal', 'name' => 'Итого по разделу', 'total_price_curr' => '1000.00']),
+        ],
+    ]);
+    $base = ['estimates' => [$estimate, agentHubV2Estimate(['ordinal' => 1])]];
+    $targets = $contract->verifyEstimate($estimate)->repairTargets;
+    expect($targets)->toHaveCount(1)
+        ->and($targets[0]->sectionIdentity)->toBe('estimate:7:section:3:Работы: монтаж');
+    $payload = ['targets' => [$targets[0]->toArray()]];
+
+    $corrected = $estimate;
+    $corrected['rows'][1]['total_price_curr'] = '1.00';
+    $corrected['rows'][3]['total_price_curr'] = '1000.00';
+    $repair = ['estimates' => [$base['estimates'][1], $corrected]];
+    $merged = $merge->invoke($handler, $base, $repair, $payload);
+    $expected = $base;
+    $expected['estimates'][0]['rows'][3]['total_price_curr'] = '1000.00';
+    expect($merged)->toBe($expected)
+        ->and($contract->verifyEstimate($merged['estimates'][0])->repairTargets)->toBeEmpty();
+
+    $headerOnly = $estimate;
+    $headerOnly['rows'] = array_slice($headerOnly['rows'], 0, 3);
+    expect($merge->invoke($handler, $base, ['estimates' => [$headerOnly]], $payload))->toBe($base);
+
+    $corrected['ordinal'] = 1;
+    expect($merge->invoke($handler, $base, ['estimates' => [$corrected]], $payload))->toBe($base);
+});
+
+test('точечный ремонт КС-3 и раздела без заголовка изменяет только отмеченные строки', function (string $identity): void {
+    $handler = app(AttachedDocumentExtractionHandler::class);
+    $merge = new ReflectionMethod($handler, 'mergeAuthorizedRepairTargets');
+    $base = ['estimates' => [agentHubV2Estimate(['ordinal' => 3, 'rows' => [
+        agentHubV2Row(['row_index' => 1, 'name' => 'Первая строка']),
+        agentHubV2Row(['row_index' => 2, 'name' => 'Вторая строка']),
+    ]])]];
+    $response = $base;
+    $response['estimates'][0]['rows'][0]['name'] = 'Лишняя правка';
+    $response['estimates'][0]['rows'][1]['name'] = 'Исправлено';
+    $payload = ['targets' => [[
+        'estimate_ordinal' => 3,
+        'section_identity' => $identity,
+        'anomalous_row_indexes' => [2],
+    ]]];
+    $expected = $base;
+    $expected['estimates'][0]['rows'][1]['name'] = 'Исправлено';
+
+    expect($merge->invoke($handler, $base, $response, $payload))->toBe($expected);
+})->with(['estimate:3:ks3:2', 'estimate:3:section:root:Без заголовка']);
+
 test('mergeAuthorizedRepairTargets корректно заменяет многострочный раздел без section_title без дублирования строк 2..N и защищает от cross-splice', function (): void {
     $handler = app(AttachedDocumentExtractionHandler::class);
     $mergeMethod = (new ReflectionClass($handler))->getMethod('mergeAuthorizedRepairTargets');

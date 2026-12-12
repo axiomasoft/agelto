@@ -343,7 +343,31 @@
             "catalog_sha256": "433783c2f2783bd62a8552db522e2b9cff489b9bfd0a5ef127d1ba33300d1508"
         },
         "document_repair_ownership": [],
-        "agenthub_bridge": []
+        "agenthub_bridge": [],
+        "modular_packages_20261212": {
+            "source_command": "make core-test-acquisition / clean-reset",
+            "source_run": "20261212T050837.457272Z-2084420",
+            "catalog_sha256": "2cb3bd6acf0179beea20f97884a5b1eda8ca948f6b7045dd1514f0091d121b7b",
+            "schema_sha256": "5308806af0a44704d7193413bc4c10a61512abe32f9b27b293a07d1c98590c79",
+            "tables": [
+                "bh_control_outbox",
+                "bh_profile_bindings",
+                "bh_workstations",
+                "llm_account_quota_snapshots",
+                "llm_accounts",
+                "llm_async_operations",
+                "llm_budget_periods",
+                "llm_budget_reservations",
+                "llm_call_scopes",
+                "llm_context_caches",
+                "llm_file_assets",
+                "llm_prompts",
+                "llm_provider_calls",
+                "llm_routing_policies",
+                "prc_desktop_captures"
+            ],
+            "note": "Снимок PostgreSQL 19 после перехода на BrowseHub и ControLlm. У prc_desktop_captures миграция снимает внешний ключ на прежнюю таблицу станций."
+        }
     },
     "migrations": [
         {
@@ -1909,7 +1933,7 @@
             "bh_control_outbox": {
                 "owner": "BrowseHub",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.bh_control_outbox (\n    id bigint NOT NULL,\n    method text NOT NULL,\n    payload jsonb NOT NULL,\n    partition integer DEFAULT 0 NOT NULL,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
+                "definition": "CREATE TABLE public.bh_control_outbox (\n    id bigint NOT NULL,\n    method text NOT NULL,\n    payload jsonb NOT NULL,\n    partition integer DEFAULT 0 NOT NULL,\n    created_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
                 "columns": [
                     {
                         "table_schema": "public",
@@ -1989,7 +2013,7 @@
             "bh_profile_bindings": {
                 "owner": "BrowseHub",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.bh_profile_bindings (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    namespace character varying(32) DEFAULT 'default'::character varying NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_ref character varying(191),\n    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,\n    auto_managed boolean DEFAULT false NOT NULL,\n    binding_revision bigint DEFAULT '1'::bigint NOT NULL,\n    desired_generation character varying(128),\n    applied_generation character varying(128),\n    apply_status character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL,\n    apply_error character varying(255),\n    applied_at timestamp(0) with time zone,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
+                "definition": "CREATE TABLE public.bh_profile_bindings (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    namespace character varying(32) DEFAULT 'default'::character varying NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_ref character varying(191),\n    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,\n    auto_managed boolean DEFAULT false NOT NULL,\n    binding_revision bigint DEFAULT 1 NOT NULL,\n    desired_generation character varying(128),\n    applied_generation character varying(128),\n    apply_status character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL,\n    apply_error character varying(255),\n    applied_at timestamp(6) with time zone,\n    last_seen_at timestamp(6) with time zone,\n    created_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL\n);",
                 "columns": [
                     {
                         "table_schema": "public",
@@ -2687,7 +2711,7 @@
             "bh_workstations": {
                 "owner": "BrowseHub",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.bh_workstations (\n    id uuid NOT NULL,\n    name character varying(128) NOT NULL,\n    route_pool_key character varying(128),\n    token_hash character varying(64) NOT NULL,\n    enabled boolean DEFAULT true NOT NULL,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL,\n    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL\n);",
+                "definition": "CREATE TABLE public.bh_workstations (\n    id uuid NOT NULL,\n    name character varying(128) NOT NULL,\n    route_pool_key character varying(128),\n    token_hash character varying(64) NOT NULL,\n    enabled boolean DEFAULT true NOT NULL,\n    last_seen_at timestamp(6) with time zone,\n    created_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL,\n    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL\n);",
                 "columns": [
                     {
                         "table_schema": "public",
@@ -3278,7 +3302,7 @@
             "llm_account_quota_snapshots": {
                 "owner": "Llm",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.llm_account_quota_snapshots (\n    account_id uuid NOT NULL,\n    quota_group text NOT NULL,\n    window_5h_state text DEFAULT 'unknown'::text NOT NULL,\n    window_5h_used_fraction double precision,\n    window_5h_resets_at timestamp with time zone,\n    window_7d_state text DEFAULT 'unknown'::text NOT NULL,\n    window_7d_used_fraction double precision,\n    window_7d_resets_at timestamp with time zone,\n    extra_windows jsonb DEFAULT '[]'::jsonb NOT NULL,\n    daily_budget_used_micros bigint,\n    daily_budget_limit_micros bigint,\n    cooldown_until timestamp with time zone,\n    probed_at timestamp with time zone,\n    synced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_account_quota_snapshots_daily_budget_limit_micros_check CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0))),\n    CONSTRAINT llm_account_quota_snapshots_daily_budget_used_micros_check CHECK (((daily_budget_used_micros IS NULL) OR (daily_budget_used_micros >= 0))),\n    CONSTRAINT llm_account_quota_snapshots_quota_group_check CHECK (((length(quota_group) >= 1) AND (length(quota_group) <= 64))),\n    CONSTRAINT llm_account_quota_snapshots_window_5h_used_fraction_check CHECK (((window_5h_used_fraction IS NULL) OR ((window_5h_used_fraction >= (0)::double precision) AND (window_5h_used_fraction <= (1)::double precision)))),\n    CONSTRAINT llm_account_quota_snapshots_window_7d_used_fraction_check CHECK (((window_7d_used_fraction IS NULL) OR ((window_7d_used_fraction >= (0)::double precision) AND (window_7d_used_fraction <= (1)::double precision))))\n);",
+                "definition": "CREATE TABLE public.llm_account_quota_snapshots (\n    account_id uuid NOT NULL,\n    quota_group text NOT NULL,\n    window_5h_state text DEFAULT 'unknown'::text NOT NULL,\n    window_5h_used_fraction double precision,\n    window_5h_resets_at timestamp with time zone,\n    window_7d_state text DEFAULT 'unknown'::text NOT NULL,\n    window_7d_used_fraction double precision,\n    window_7d_resets_at timestamp with time zone,\n    extra_windows jsonb DEFAULT '[]'::jsonb NOT NULL,\n    daily_budget_used_micros bigint,\n    daily_budget_limit_micros bigint,\n    cooldown_until timestamp with time zone,\n    probed_at timestamp with time zone,\n    synced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_account_quota_snapshots_daily_budget_used_micros_check CHECK (((daily_budget_used_micros IS NULL) OR (daily_budget_used_micros >= 0))),\n    CONSTRAINT llm_account_quota_snapshots_quota_group_check CHECK (((length(quota_group) >= 1) AND (length(quota_group) <= 64))),\n    CONSTRAINT llm_account_quota_snapshots_window_5h_used_fraction_check CHECK (((window_5h_used_fraction IS NULL) OR ((window_5h_used_fraction >= (0)::double precision) AND (window_5h_used_fraction <= (1)::double precision)))),\n    CONSTRAINT llm_account_quota_snapshots_window_7d_used_fraction_check CHECK (((window_7d_used_fraction IS NULL) OR ((window_7d_used_fraction >= (0)::double precision) AND (window_7d_used_fraction <= (1)::double precision)))),\n    CONSTRAINT llm_quota_snapshots_daily_limit_check CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -3430,13 +3454,6 @@
                         "type": "f"
                     },
                     {
-                        "definition": "CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))",
-                        "name": "llm_account_quota_snapshots_daily_budget_limit_micros_check",
-                        "schema": "public",
-                        "table_name": "llm_account_quota_snapshots",
-                        "type": "c"
-                    },
-                    {
                         "definition": "CHECK (((daily_budget_used_micros IS NULL) OR (daily_budget_used_micros >= 0)))",
                         "name": "llm_account_quota_snapshots_daily_budget_used_micros_check",
                         "schema": "public",
@@ -3470,6 +3487,13 @@
                         "schema": "public",
                         "table_name": "llm_account_quota_snapshots",
                         "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))",
+                        "name": "llm_quota_snapshots_daily_limit_check",
+                        "schema": "public",
+                        "table_name": "llm_account_quota_snapshots",
+                        "type": "c"
                     }
                 ],
                 "indexes": [
@@ -3484,7 +3508,7 @@
             "llm_accounts": {
                 "owner": "Llm",
                 "retention": "business",
-                "definition": "CREATE TABLE public.llm_accounts (\n    id uuid NOT NULL,\n    provider_id bigint NOT NULL,\n    execution_via text NOT NULL,\n    remote_connection_id text,\n    remote_account_id uuid,\n    remote_provider text,\n    label text NOT NULL,\n    credential_key text,\n    budget_account_id text NOT NULL,\n    billing_group_id text,\n    billing_mode text NOT NULL,\n    billing_tier text DEFAULT 'paid_standard'::text NOT NULL,\n    status text DEFAULT 'active'::text NOT NULL,\n    cooldown_until timestamp with time zone,\n    status_reason text,\n    max_concurrency integer DEFAULT 4 NOT NULL,\n    active_inflight integer DEFAULT 0 NOT NULL,\n    credit_deposited_micros bigint,\n    ledger_spent_micros bigint DEFAULT 0 NOT NULL,\n    ledger_reserved_micros bigint DEFAULT 0 NOT NULL,\n    provider_reported_spent_micros bigint,\n    provider_spend_synced_at timestamp with time zone,\n    daily_budget_micros bigint,\n    ten_min_spend_guard_micros bigint,\n    billing_sync_config jsonb,\n    balance_exhausted_at timestamp with time zone,\n    is_available_remote boolean DEFAULT true NOT NULL,\n    locally_enabled boolean DEFAULT true NOT NULL,\n    last_synced_at timestamp with time zone,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_accounts_active_inflight_check CHECK ((active_inflight >= 0)),\n    CONSTRAINT llm_accounts_billing_mode_check CHECK (((length(billing_mode) >= 1) AND (length(billing_mode) <= 32))),\n    CONSTRAINT llm_accounts_budget_account_id_check CHECK (((length(budget_account_id) >= 1) AND (length(budget_account_id) <= 128))),\n    CONSTRAINT llm_accounts_credit_deposited_micros_check CHECK (((credit_deposited_micros IS NULL) OR (credit_deposited_micros >= 0))),\n    CONSTRAINT llm_accounts_daily_budget_micros_check CHECK (((daily_budget_micros IS NULL) OR (daily_budget_micros > 0))),\n    CONSTRAINT llm_accounts_execution_via_check CHECK (((length(execution_via) >= 1) AND (length(execution_via) <= 32))),\n    CONSTRAINT llm_accounts_label_check CHECK (((length(label) >= 1) AND (length(label) <= 128))),\n    CONSTRAINT llm_accounts_ledger_reserved_micros_check CHECK ((ledger_reserved_micros >= 0)),\n    CONSTRAINT llm_accounts_ledger_spent_micros_check CHECK ((ledger_spent_micros >= 0)),\n    CONSTRAINT llm_accounts_max_concurrency_check CHECK ((max_concurrency >= 1)),\n    CONSTRAINT llm_accounts_provider_reported_spent_micros_check CHECK (((provider_reported_spent_micros IS NULL) OR (provider_reported_spent_micros >= 0))),\n    CONSTRAINT llm_accounts_status_check CHECK (((length(status) >= 1) AND (length(status) <= 32))),\n    CONSTRAINT llm_accounts_ten_min_spend_guard_micros_check CHECK (((ten_min_spend_guard_micros IS NULL) OR (ten_min_spend_guard_micros > 0)))\n);",
+                "definition": "CREATE TABLE public.llm_accounts (\n    id uuid NOT NULL,\n    provider_id bigint NOT NULL,\n    execution_via text NOT NULL,\n    remote_connection_id text,\n    remote_account_id uuid,\n    remote_provider text,\n    label text NOT NULL,\n    credential_key text,\n    budget_account_id text NOT NULL,\n    billing_group_id text,\n    billing_mode text NOT NULL,\n    billing_tier text DEFAULT 'paid_standard'::text NOT NULL,\n    status text DEFAULT 'active'::text NOT NULL,\n    cooldown_until timestamp with time zone,\n    status_reason text,\n    max_concurrency integer DEFAULT 4 NOT NULL,\n    active_inflight integer DEFAULT 0 NOT NULL,\n    credit_deposited_micros bigint,\n    ledger_spent_micros bigint DEFAULT 0 NOT NULL,\n    ledger_reserved_micros bigint DEFAULT 0 NOT NULL,\n    provider_reported_spent_micros bigint,\n    provider_spend_synced_at timestamp with time zone,\n    daily_budget_micros bigint,\n    ten_min_spend_guard_micros bigint,\n    billing_sync_config jsonb,\n    balance_exhausted_at timestamp with time zone,\n    is_available_remote boolean DEFAULT true NOT NULL,\n    locally_enabled boolean DEFAULT true NOT NULL,\n    last_synced_at timestamp with time zone,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_accounts_active_inflight_check CHECK ((active_inflight >= 0)),\n    CONSTRAINT llm_accounts_banned_tier_check CHECK ((billing_tier IS DISTINCT FROM 'free_noncommercial'::text)),\n    CONSTRAINT llm_accounts_billing_mode_check CHECK (((length(billing_mode) >= 1) AND (length(billing_mode) <= 32))),\n    CONSTRAINT llm_accounts_budget_account_id_check CHECK (((length(budget_account_id) >= 1) AND (length(budget_account_id) <= 128))),\n    CONSTRAINT llm_accounts_credit_deposited_micros_check CHECK (((credit_deposited_micros IS NULL) OR (credit_deposited_micros >= 0))),\n    CONSTRAINT llm_accounts_daily_budget_micros_check CHECK (((daily_budget_micros IS NULL) OR (daily_budget_micros > 0))),\n    CONSTRAINT llm_accounts_execution_via_check CHECK (((length(execution_via) >= 1) AND (length(execution_via) <= 32))),\n    CONSTRAINT llm_accounts_label_check CHECK (((length(label) >= 1) AND (length(label) <= 128))),\n    CONSTRAINT llm_accounts_ledger_reserved_micros_check CHECK ((ledger_reserved_micros >= 0)),\n    CONSTRAINT llm_accounts_ledger_spent_micros_check CHECK ((ledger_spent_micros >= 0)),\n    CONSTRAINT llm_accounts_max_concurrency_check CHECK ((max_concurrency >= 1)),\n    CONSTRAINT llm_accounts_provider_reported_spent_micros_check CHECK (((provider_reported_spent_micros IS NULL) OR (provider_reported_spent_micros >= 0))),\n    CONSTRAINT llm_accounts_status_check CHECK (((length(status) >= 1) AND (length(status) <= 32))),\n    CONSTRAINT llm_accounts_ten_min_spend_guard_micros_check CHECK (((ten_min_spend_guard_micros IS NULL) OR (ten_min_spend_guard_micros > 0)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -3806,6 +3830,13 @@
                         "type": "c"
                     },
                     {
+                        "definition": "CHECK ((billing_tier IS DISTINCT FROM 'free_noncommercial'::text))",
+                        "name": "llm_accounts_banned_tier_check",
+                        "schema": "public",
+                        "table_name": "llm_accounts",
+                        "type": "c"
+                    },
+                    {
                         "definition": "CHECK (((length(billing_mode) >= 1) AND (length(billing_mode) <= 32)))",
                         "name": "llm_accounts_billing_mode_check",
                         "schema": "public",
@@ -3947,7 +3978,7 @@
             "llm_async_operations": {
                 "owner": "Llm async operations",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'agenthub_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id text,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    webhook_event_ids jsonb DEFAULT '[]'::jsonb NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
+                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'async_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id text,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    webhook_event_ids jsonb DEFAULT '[]'::jsonb NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -4442,7 +4473,7 @@
                     },
                     {
                         "definition": "UNIQUE (account_id, currency, period_start, period_end)",
-                        "name": "llm_budget_periods_account_id_currency_period_start_period__key",
+                        "name": "llm_budget_periods_acct_cur_win_uq",
                         "schema": "public",
                         "table_name": "llm_budget_periods",
                         "type": "u"
@@ -4492,8 +4523,8 @@
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_budget_periods_account_id_currency_period_start_period__key ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)",
-                        "indexname": "llm_budget_periods_account_id_currency_period_start_period__key",
+                        "indexdef": "CREATE UNIQUE INDEX llm_budget_periods_acct_cur_win_uq ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)",
+                        "indexname": "llm_budget_periods_acct_cur_win_uq",
                         "schemaname": "public",
                         "tablename": "llm_budget_periods"
                     },
@@ -4508,7 +4539,7 @@
             "llm_budget_reservations": {
                 "owner": "P3.9",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_budget_reservations (\n    id uuid NOT NULL,\n    operation_id uuid NOT NULL,\n    period_id uuid NOT NULL,\n    upper_bound numeric(24,8) NOT NULL,\n    state text NOT NULL,\n    settled_amount numeric(24,8),\n    pricing_snapshot jsonb NOT NULL,\n    pricing_snapshot_schema_version smallint NOT NULL,\n    CONSTRAINT llm_budget_reservations_check CHECK (((state = 'settled'::text) = (settled_amount IS NOT NULL))),\n    CONSTRAINT llm_budget_reservations_check1 CHECK (((settled_amount >= (0)::numeric) AND (settled_amount <= upper_bound))),\n    CONSTRAINT llm_budget_reservations_pricing_snapshot_schema_version_check CHECK ((pricing_snapshot_schema_version >= 1)),\n    CONSTRAINT llm_budget_reservations_upper_bound_check CHECK ((upper_bound >= (0)::numeric))\n);",
+                "definition": "CREATE TABLE public.llm_budget_reservations (\n    id uuid NOT NULL,\n    operation_id uuid NOT NULL,\n    period_id uuid NOT NULL,\n    upper_bound numeric(24,8) NOT NULL,\n    state text NOT NULL,\n    settled_amount numeric(24,8),\n    pricing_snapshot jsonb NOT NULL,\n    pricing_snapshot_schema_version smallint NOT NULL,\n    CONSTRAINT llm_budget_res_pricing_ver_check CHECK ((pricing_snapshot_schema_version >= 1)),\n    CONSTRAINT llm_budget_reservations_check CHECK (((state = 'settled'::text) = (settled_amount IS NOT NULL))),\n    CONSTRAINT llm_budget_reservations_check1 CHECK (((settled_amount >= (0)::numeric) AND (settled_amount <= upper_bound))),\n    CONSTRAINT llm_budget_reservations_upper_bound_check CHECK ((upper_bound >= (0)::numeric))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -4593,6 +4624,13 @@
                 ],
                 "constraints": [
                     {
+                        "definition": "CHECK ((pricing_snapshot_schema_version >= 1))",
+                        "name": "llm_budget_res_pricing_ver_check",
+                        "schema": "public",
+                        "table_name": "llm_budget_reservations",
+                        "type": "c"
+                    },
+                    {
                         "definition": "CHECK (((state = 'settled'::text) = (settled_amount IS NOT NULL)))",
                         "name": "llm_budget_reservations_check",
                         "schema": "public",
@@ -4642,13 +4680,6 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((pricing_snapshot_schema_version >= 1))",
-                        "name": "llm_budget_reservations_pricing_snapshot_schema_version_check",
-                        "schema": "public",
-                        "table_name": "llm_budget_reservations",
-                        "type": "c"
-                    },
-                    {
                         "definition": "CHECK ((upper_bound >= (0)::numeric))",
                         "name": "llm_budget_reservations_upper_bound_check",
                         "schema": "public",
@@ -4686,7 +4717,7 @@
             "llm_call_scopes": {
                 "owner": "LLM provider call runtime state",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    spend_scope_key text\n);",
+                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(6) with time zone,\n    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    spend_scope_key text,\n    CONSTRAINT llm_call_scopes_expiry_check CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL))),\n    CONSTRAINT llm_call_scopes_spend_scope_key_check CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -4703,7 +4734,7 @@
                         "column_name": "provider_state",
                         "data_type": "jsonb",
                         "is_nullable": "YES",
-                        "ordinal_position": 2,
+                        "ordinal_position": 3,
                         "table_name": "llm_call_scopes",
                         "table_schema": "public",
                         "udt_name": "jsonb"
@@ -4713,7 +4744,7 @@
                         "column_name": "expires_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "YES",
-                        "ordinal_position": 3,
+                        "ordinal_position": 4,
                         "table_name": "llm_call_scopes",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -4723,7 +4754,7 @@
                         "column_name": "created_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 4,
+                        "ordinal_position": 5,
                         "table_name": "llm_call_scopes",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -4733,7 +4764,7 @@
                         "column_name": "updated_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 5,
+                        "ordinal_position": 6,
                         "table_name": "llm_call_scopes",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -4743,7 +4774,7 @@
                         "column_name": "spend_scope_key",
                         "data_type": "text",
                         "is_nullable": "YES",
-                        "ordinal_position": 6,
+                        "ordinal_position": 7,
                         "table_name": "llm_call_scopes",
                         "table_schema": "public",
                         "udt_name": "text"
@@ -4993,18 +5024,18 @@
                         "type": "f"
                     },
                     {
+                        "definition": "UNIQUE (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)",
+                        "name": "llm_context_caches_identity_uq",
+                        "schema": "public",
+                        "table_name": "llm_context_caches",
+                        "type": "u"
+                    },
+                    {
                         "definition": "PRIMARY KEY (id)",
                         "name": "llm_context_caches_pkey",
                         "schema": "public",
                         "table_name": "llm_context_caches",
                         "type": "p"
-                    },
-                    {
-                        "definition": "UNIQUE (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)",
-                        "name": "llm_context_caches_provider_id_account_id_api_surface_model_key",
-                        "schema": "public",
-                        "table_name": "llm_context_caches",
-                        "type": "u"
                     },
                     {
                         "definition": "FOREIGN KEY (provider_id) REFERENCES llm_providers(id)",
@@ -5037,14 +5068,14 @@
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_context_caches_pkey ON public.llm_context_caches USING btree (id)",
-                        "indexname": "llm_context_caches_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX llm_context_caches_identity_uq ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)",
+                        "indexname": "llm_context_caches_identity_uq",
                         "schemaname": "public",
                         "tablename": "llm_context_caches"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_context_caches_provider_id_account_id_api_surface_model_key ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)",
-                        "indexname": "llm_context_caches_provider_id_account_id_api_surface_model_key",
+                        "indexdef": "CREATE UNIQUE INDEX llm_context_caches_pkey ON public.llm_context_caches USING btree (id)",
+                        "indexname": "llm_context_caches_pkey",
                         "schemaname": "public",
                         "tablename": "llm_context_caches"
                     }
@@ -5498,18 +5529,18 @@
                         "type": "c"
                     },
                     {
+                        "definition": "UNIQUE (provider_id, account_id, api_surface, content_hash, mime)",
+                        "name": "llm_file_assets_identity_uq",
+                        "schema": "public",
+                        "table_name": "llm_file_assets",
+                        "type": "u"
+                    },
+                    {
                         "definition": "PRIMARY KEY (id)",
                         "name": "llm_file_assets_pkey",
                         "schema": "public",
                         "table_name": "llm_file_assets",
                         "type": "p"
-                    },
-                    {
-                        "definition": "UNIQUE (provider_id, account_id, api_surface, content_hash, mime)",
-                        "name": "llm_file_assets_provider_id_account_id_api_surface_content__key",
-                        "schema": "public",
-                        "table_name": "llm_file_assets",
-                        "type": "u"
                     },
                     {
                         "definition": "FOREIGN KEY (provider_id) REFERENCES llm_providers(id)",
@@ -5521,14 +5552,14 @@
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_file_assets_pkey ON public.llm_file_assets USING btree (id)",
-                        "indexname": "llm_file_assets_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX llm_file_assets_identity_uq ON public.llm_file_assets USING btree (provider_id, account_id, api_surface, content_hash, mime)",
+                        "indexname": "llm_file_assets_identity_uq",
                         "schemaname": "public",
                         "tablename": "llm_file_assets"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_file_assets_provider_id_account_id_api_surface_content__key ON public.llm_file_assets USING btree (provider_id, account_id, api_surface, content_hash, mime)",
-                        "indexname": "llm_file_assets_provider_id_account_id_api_surface_content__key",
+                        "indexdef": "CREATE UNIQUE INDEX llm_file_assets_pkey ON public.llm_file_assets USING btree (id)",
+                        "indexname": "llm_file_assets_pkey",
                         "schemaname": "public",
                         "tablename": "llm_file_assets"
                     }
@@ -6390,30 +6421,30 @@
                 ],
                 "constraints": [
                     {
-                        "definition": "UNIQUE (document_type, key, version)",
-                        "name": "llm_prompts_document_type_key_version_unique",
-                        "schema": "public",
-                        "table_name": "llm_prompts",
-                        "type": "u"
-                    },
-                    {
                         "definition": "PRIMARY KEY (id)",
                         "name": "llm_prompts_pkey",
                         "schema": "public",
                         "table_name": "llm_prompts",
                         "type": "p"
+                    },
+                    {
+                        "definition": "UNIQUE (scope_key, key, version)",
+                        "name": "llm_prompts_scope_key_key_version_unique",
+                        "schema": "public",
+                        "table_name": "llm_prompts",
+                        "type": "u"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_prompts_document_type_key_version_unique ON public.llm_prompts USING btree (document_type, key, version)",
-                        "indexname": "llm_prompts_document_type_key_version_unique",
+                        "indexdef": "CREATE UNIQUE INDEX llm_prompts_pkey ON public.llm_prompts USING btree (id)",
+                        "indexname": "llm_prompts_pkey",
                         "schemaname": "public",
                         "tablename": "llm_prompts"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_prompts_pkey ON public.llm_prompts USING btree (id)",
-                        "indexname": "llm_prompts_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX llm_prompts_scope_key_key_version_unique ON public.llm_prompts USING btree (scope_key, key, version)",
+                        "indexname": "llm_prompts_scope_key_key_version_unique",
                         "schemaname": "public",
                         "tablename": "llm_prompts"
                     }
@@ -6422,7 +6453,7 @@
             "llm_provider_calls": {
                 "owner": "P3.9",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_provider_calls (\n    physical_call_id uuid NOT NULL,\n    logical_request_id uuid NOT NULL,\n    ordinal bigint NOT NULL,\n    provider_id bigint NOT NULL,\n    account_id text NOT NULL,\n    api_surface text NOT NULL,\n    model text NOT NULL,\n    resolved_model_version text,\n    request_epoch bigint NOT NULL,\n    owner_attempt_id uuid NOT NULL,\n    owner_work_generation bigint NOT NULL,\n    send_authorization_token uuid NOT NULL,\n    send_claimed_at timestamp with time zone,\n    sent_at timestamp with time zone,\n    response_at timestamp with time zone,\n    wire_fingerprint bytea,\n    http_status smallint,\n    finish_reason text,\n    usage_status text NOT NULL,\n    usage jsonb,\n    usage_schema_version smallint,\n    cost_estimate numeric(24,8) NOT NULL,\n    cost_actual numeric(24,8),\n    receipt_id uuid,\n    receipt_state text NOT NULL,\n    receipt_upload_key text NOT NULL,\n    receipt_disk text,\n    receipt_key text,\n    receipt_hash bytea,\n    receipt_schema_version smallint,\n    reservation_id uuid NOT NULL,\n    outcome text,\n    charge_evidence text,\n    failure_code text,\n    timeout_phase text,\n    CONSTRAINT llm_provider_calls_check CHECK (((usage IS NULL) = (usage_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check1 CHECK (((receipt_key IS NULL) = (receipt_hash IS NULL))),\n    CONSTRAINT llm_provider_calls_check2 CHECK (((receipt_key IS NULL) = (receipt_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check3 CHECK (((receipt_state = 'verified'::text) = (receipt_key IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check4 CHECK (((receipt_state <> ALL (ARRAY['verified'::text, 'unknown'::text])) OR (send_claimed_at IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check5 CHECK (((receipt_state <> 'not_sent'::text) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric)))),\n    CONSTRAINT llm_provider_calls_check6 CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key))),\n    CONSTRAINT llm_provider_calls_cost_actual_check CHECK ((cost_actual >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_cost_estimate_check CHECK ((cost_estimate >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),\n    CONSTRAINT llm_provider_calls_ordinal_check CHECK ((ordinal >= 1)),\n    CONSTRAINT llm_provider_calls_owner_work_generation_check CHECK ((owner_work_generation >= 1)),\n    CONSTRAINT llm_provider_calls_receipt_hash_check CHECK ((octet_length(receipt_hash) = 32)),\n    CONSTRAINT llm_provider_calls_receipt_schema_version_check CHECK ((receipt_schema_version = 1)),\n    CONSTRAINT llm_provider_calls_request_epoch_check CHECK ((request_epoch >= 1)),\n    CONSTRAINT llm_provider_calls_usage_schema_version_check CHECK ((usage_schema_version > 0)),\n    CONSTRAINT llm_provider_calls_wire_fingerprint_check CHECK ((octet_length(wire_fingerprint) = 32))\n);",
+                "definition": "CREATE TABLE public.llm_provider_calls (\n    physical_call_id uuid NOT NULL,\n    logical_request_id uuid NOT NULL,\n    ordinal bigint NOT NULL,\n    provider_id bigint NOT NULL,\n    account_id text NOT NULL,\n    api_surface text NOT NULL,\n    model text NOT NULL,\n    resolved_model_version text,\n    request_epoch bigint NOT NULL,\n    owner_attempt_id uuid NOT NULL,\n    owner_work_generation bigint NOT NULL,\n    send_authorization_token uuid NOT NULL,\n    send_claimed_at timestamp with time zone,\n    sent_at timestamp with time zone,\n    response_at timestamp with time zone,\n    wire_fingerprint bytea,\n    http_status smallint,\n    finish_reason text,\n    usage_status text NOT NULL,\n    usage jsonb,\n    usage_schema_version smallint,\n    cost_estimate numeric(24,8) NOT NULL,\n    cost_actual numeric(24,8),\n    receipt_id uuid,\n    receipt_state text NOT NULL,\n    receipt_upload_key text NOT NULL,\n    receipt_disk text,\n    receipt_key text,\n    receipt_hash bytea,\n    receipt_schema_version smallint,\n    reservation_id uuid NOT NULL,\n    outcome text,\n    charge_evidence text,\n    failure_code text,\n    timeout_phase text,\n    CONSTRAINT llm_provider_calls_check CHECK (((usage IS NULL) = (usage_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check1 CHECK (((receipt_key IS NULL) = (receipt_hash IS NULL))),\n    CONSTRAINT llm_provider_calls_check2 CHECK (((receipt_key IS NULL) = (receipt_schema_version IS NULL))),\n    CONSTRAINT llm_provider_calls_check3 CHECK (((receipt_state = 'verified'::text) = (receipt_key IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check4 CHECK (((receipt_state <> ALL (ARRAY['verified'::text, 'unknown'::text])) OR (send_claimed_at IS NOT NULL))),\n    CONSTRAINT llm_provider_calls_check5 CHECK (((receipt_state <> 'not_sent'::text) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric)))),\n    CONSTRAINT llm_provider_calls_check6 CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key))),\n    CONSTRAINT llm_provider_calls_cost_actual_check CHECK ((cost_actual >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_cost_estimate_check CHECK ((cost_estimate >= (0)::numeric)),\n    CONSTRAINT llm_provider_calls_failure_code_check CHECK (((failure_code IS NULL) OR (failure_code ~ '^[a-z][a-z0-9_.]{0,63}$'::text))),\n    CONSTRAINT llm_provider_calls_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),\n    CONSTRAINT llm_provider_calls_ordinal_check CHECK ((ordinal >= 1)),\n    CONSTRAINT llm_provider_calls_owner_work_generation_check CHECK ((owner_work_generation >= 1)),\n    CONSTRAINT llm_provider_calls_receipt_hash_check CHECK ((octet_length(receipt_hash) = 32)),\n    CONSTRAINT llm_provider_calls_receipt_schema_version_check CHECK ((receipt_schema_version = 1)),\n    CONSTRAINT llm_provider_calls_request_epoch_check CHECK ((request_epoch >= 1)),\n    CONSTRAINT llm_provider_calls_timeout_phase_check CHECK (((timeout_phase IS NULL) OR (timeout_phase = ANY (ARRAY['connect'::text, 'tls'::text, 'response'::text, 'unknown'::text])))),\n    CONSTRAINT llm_provider_calls_usage_schema_version_check CHECK ((usage_schema_version > 0)),\n    CONSTRAINT llm_provider_calls_wire_fingerprint_check CHECK ((octet_length(wire_fingerprint) = 32))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -6840,6 +6871,13 @@
                         "type": "c"
                     },
                     {
+                        "definition": "CHECK (((failure_code IS NULL) OR (failure_code ~ '^[a-z][a-z0-9_.]{0,63}$'::text)))",
+                        "name": "llm_provider_calls_failure_code_check",
+                        "schema": "public",
+                        "table_name": "llm_provider_calls",
+                        "type": "c"
+                    },
+                    {
                         "definition": "CHECK (((http_status >= 100) AND (http_status <= 599)))",
                         "name": "llm_provider_calls_http_status_check",
                         "schema": "public",
@@ -6943,6 +6981,13 @@
                         "schema": "public",
                         "table_name": "llm_provider_calls",
                         "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((timeout_phase IS NULL) OR (timeout_phase = ANY (ARRAY['connect'::text, 'tls'::text, 'response'::text, 'unknown'::text]))))",
+                        "name": "llm_provider_calls_timeout_phase_check",
+                        "schema": "public",
+                        "table_name": "llm_provider_calls",
+                        "type": "c"
                     },
                     {
                         "definition": "CHECK ((usage_schema_version > 0))",
@@ -7491,7 +7536,7 @@
             "llm_routing_policies": {
                 "owner": "Llm",
                 "retention": "business",
-                "definition": "CREATE TABLE public.llm_routing_policies (\n    id bigint NOT NULL,\n    scope_key text NOT NULL,\n    purpose text NOT NULL,\n    complexity_tier text DEFAULT 'any'::text NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    model_id bigint NOT NULL,\n    preferred_execution_via text,\n    pinned_account_id uuid,\n    input_mode text NOT NULL,\n    service_tier text DEFAULT 'standard'::text NOT NULL,\n    effort text,\n    max_output_tokens integer,\n    max_cost_usd_micros bigint,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    criteria jsonb DEFAULT '{}'::jsonb NOT NULL,\n    criteria_schema_version smallint DEFAULT 1 NOT NULL,\n    revision bigint DEFAULT 1 NOT NULL,\n    CONSTRAINT llm_routing_policies_check CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages))),\n    CONSTRAINT llm_routing_policies_complexity_tier_check CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32))),\n    CONSTRAINT llm_routing_policies_document_type_check CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64))),\n    CONSTRAINT llm_routing_policies_input_mode_check CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64))),\n    CONSTRAINT llm_routing_policies_max_cost_usd_micros_check CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0))),\n    CONSTRAINT llm_routing_policies_max_output_tokens_check CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0))),\n    CONSTRAINT llm_routing_policies_max_pages_check CHECK (((max_pages IS NULL) OR (max_pages >= 1))),\n    CONSTRAINT llm_routing_policies_min_pages_check CHECK (((min_pages IS NULL) OR (min_pages >= 1))),\n    CONSTRAINT llm_routing_policies_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64)))\n);",
+                "definition": "CREATE TABLE public.llm_routing_policies (\n    id bigint NOT NULL,\n    scope_key text NOT NULL,\n    purpose text NOT NULL,\n    complexity_tier text DEFAULT 'any'::text NOT NULL,\n    priority integer DEFAULT 0 NOT NULL,\n    model_id bigint NOT NULL,\n    preferred_execution_via text,\n    pinned_account_id uuid,\n    input_mode text NOT NULL,\n    service_tier text DEFAULT 'standard'::text NOT NULL,\n    effort text,\n    max_output_tokens integer,\n    max_cost_usd_micros bigint,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    criteria jsonb DEFAULT '{}'::jsonb NOT NULL,\n    criteria_schema_version smallint DEFAULT 1 NOT NULL,\n    revision bigint DEFAULT 1 NOT NULL,\n    CONSTRAINT llm_routing_policies_complexity_tier_check CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32))),\n    CONSTRAINT llm_routing_policies_criteria_check CHECK (((jsonb_typeof(criteria) = 'object'::text) AND\nCASE\n    WHEN (criteria ? 'min_pages'::text) THEN ((jsonb_typeof((criteria -> 'min_pages'::text)) = 'number'::text) AND ((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text))\n    ELSE true\nEND AND\nCASE\n    WHEN (criteria ? 'max_pages'::text) THEN ((jsonb_typeof((criteria -> 'max_pages'::text)) = 'number'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text))\n    ELSE true\nEND AND\nCASE\n    WHEN (criteria ? 'requires_raw_pdf_vision'::text) THEN (jsonb_typeof((criteria -> 'requires_raw_pdf_vision'::text)) = 'boolean'::text)\n    ELSE true\nEND AND\nCASE\n    WHEN (((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text)) THEN (((criteria ->> 'min_pages'::text))::integer <= ((criteria ->> 'max_pages'::text))::integer)\n    ELSE true\nEND)),\n    CONSTRAINT llm_routing_policies_criteria_schema_version_check CHECK ((criteria_schema_version = 1)),\n    CONSTRAINT llm_routing_policies_input_mode_check CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64))),\n    CONSTRAINT llm_routing_policies_max_cost_usd_micros_check CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0))),\n    CONSTRAINT llm_routing_policies_max_output_tokens_check CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0))),\n    CONSTRAINT llm_routing_policies_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64))),\n    CONSTRAINT llm_routing_policies_scope_key_check CHECK (((length(scope_key) >= 1) AND (length(scope_key) <= 64)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('llm_routing_policies_id_seq'::regclass)",
@@ -7628,7 +7673,7 @@
                         "column_name": "is_active",
                         "data_type": "boolean",
                         "is_nullable": "NO",
-                        "ordinal_position": 14,
+                        "ordinal_position": 17,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "bool"
@@ -7638,7 +7683,7 @@
                         "column_name": "created_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 15,
+                        "ordinal_position": 18,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -7648,7 +7693,7 @@
                         "column_name": "updated_at",
                         "data_type": "timestamp with time zone",
                         "is_nullable": "NO",
-                        "ordinal_position": 16,
+                        "ordinal_position": 19,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
@@ -7658,7 +7703,7 @@
                         "column_name": "criteria",
                         "data_type": "jsonb",
                         "is_nullable": "NO",
-                        "ordinal_position": 17,
+                        "ordinal_position": 20,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "jsonb"
@@ -7668,7 +7713,7 @@
                         "column_name": "criteria_schema_version",
                         "data_type": "smallint",
                         "is_nullable": "NO",
-                        "ordinal_position": 18,
+                        "ordinal_position": 21,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "int2"
@@ -7678,20 +7723,13 @@
                         "column_name": "revision",
                         "data_type": "bigint",
                         "is_nullable": "NO",
-                        "ordinal_position": 19,
+                        "ordinal_position": 22,
                         "table_name": "llm_routing_policies",
                         "table_schema": "public",
                         "udt_name": "int8"
                     }
                 ],
                 "constraints": [
-                    {
-                        "definition": "CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages)))",
-                        "name": "llm_routing_policies_check",
-                        "schema": "public",
-                        "table_name": "llm_routing_policies",
-                        "type": "c"
-                    },
                     {
                         "definition": "CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32)))",
                         "name": "llm_routing_policies_complexity_tier_check",
@@ -7700,18 +7738,18 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64)))",
-                        "name": "llm_routing_policies_document_type_check",
+                        "definition": "CHECK (((jsonb_typeof(criteria) = 'object'::text) AND\nCASE\n    WHEN (criteria ? 'min_pages'::text) THEN ((jsonb_typeof((criteria -> 'min_pages'::text)) = 'number'::text) AND ((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text))\n    ELSE true\nEND AND\nCASE\n    WHEN (criteria ? 'max_pages'::text) THEN ((jsonb_typeof((criteria -> 'max_pages'::text)) = 'number'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text))\n    ELSE true\nEND AND\nCASE\n    WHEN (criteria ? 'requires_raw_pdf_vision'::text) THEN (jsonb_typeof((criteria -> 'requires_raw_pdf_vision'::text)) = 'boolean'::text)\n    ELSE true\nEND AND\nCASE\n    WHEN (((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text)) THEN (((criteria ->> 'min_pages'::text))::integer <= ((criteria ->> 'max_pages'::text))::integer)\n    ELSE true\nEND))",
+                        "name": "llm_routing_policies_criteria_check",
                         "schema": "public",
                         "table_name": "llm_routing_policies",
                         "type": "c"
                     },
                     {
-                        "definition": "UNIQUE (document_type, purpose, complexity_tier, priority)",
-                        "name": "llm_routing_policies_document_type_purpose_complexity_tier__key",
+                        "definition": "CHECK ((criteria_schema_version = 1))",
+                        "name": "llm_routing_policies_criteria_schema_version_check",
                         "schema": "public",
                         "table_name": "llm_routing_policies",
-                        "type": "u"
+                        "type": "c"
                     },
                     {
                         "definition": "CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64)))",
@@ -7730,20 +7768,6 @@
                     {
                         "definition": "CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0)))",
                         "name": "llm_routing_policies_max_output_tokens_check",
-                        "schema": "public",
-                        "table_name": "llm_routing_policies",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((max_pages IS NULL) OR (max_pages >= 1)))",
-                        "name": "llm_routing_policies_max_pages_check",
-                        "schema": "public",
-                        "table_name": "llm_routing_policies",
-                        "type": "c"
-                    },
-                    {
-                        "definition": "CHECK (((min_pages IS NULL) OR (min_pages >= 1)))",
-                        "name": "llm_routing_policies_min_pages_check",
                         "schema": "public",
                         "table_name": "llm_routing_policies",
                         "type": "c"
@@ -7775,17 +7799,25 @@
                         "schema": "public",
                         "table_name": "llm_routing_policies",
                         "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((length(scope_key) >= 1) AND (length(scope_key) <= 64)))",
+                        "name": "llm_routing_policies_scope_key_check",
+                        "schema": "public",
+                        "table_name": "llm_routing_policies",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "UNIQUE NULLS NOT DISTINCT (scope_key, purpose, complexity_tier, priority)",
+                        "name": "llm_routing_policies_scope_uq",
+                        "schema": "public",
+                        "table_name": "llm_routing_policies",
+                        "type": "u"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_routing_policies_document_type_purpose_complexity_tier__key ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, priority)",
-                        "indexname": "llm_routing_policies_document_type_purpose_complexity_tier__key",
-                        "schemaname": "public",
-                        "tablename": "llm_routing_policies"
-                    },
-                    {
-                        "indexdef": "CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, is_active, priority)",
+                        "indexdef": "CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (scope_key, purpose, complexity_tier, is_active, priority)",
                         "indexname": "llm_routing_policies_lookup_idx",
                         "schemaname": "public",
                         "tablename": "llm_routing_policies"
@@ -7793,6 +7825,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX llm_routing_policies_pkey ON public.llm_routing_policies USING btree (id)",
                         "indexname": "llm_routing_policies_pkey",
+                        "schemaname": "public",
+                        "tablename": "llm_routing_policies"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX llm_routing_policies_scope_uq ON public.llm_routing_policies USING btree (scope_key, purpose, complexity_tier, priority) NULLS NOT DISTINCT",
+                        "indexname": "llm_routing_policies_scope_uq",
                         "schemaname": "public",
                         "tablename": "llm_routing_policies"
                     }
@@ -14009,13 +14047,6 @@
                         "schema": "public",
                         "table_name": "prc_desktop_captures",
                         "type": "u"
-                    },
-                    {
-                        "definition": "FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE",
-                        "name": "prc_desktop_captures_workstation_id_foreign",
-                        "schema": "public",
-                        "table_name": "prc_desktop_captures",
-                        "type": "f"
                     }
                 ],
                 "indexes": [
@@ -38487,7 +38518,7 @@
             },
             "constraints": [
                 "CONSTRAINT llm_budget_periods_account_id_currency_fkey FOREIGN KEY (account_id, currency) REFERENCES llm_budget_accounts(account_id, currency)",
-                "CONSTRAINT llm_budget_periods_account_id_currency_period_start_period__key UNIQUE (account_id, currency, period_start, period_end)",
+                "CONSTRAINT llm_budget_periods_acct_cur_win_uq UNIQUE (account_id, currency, period_start, period_end)",
                 "CONSTRAINT llm_budget_periods_cap_check CHECK ((cap >= (0)::numeric))",
                 "CONSTRAINT llm_budget_periods_check CHECK ((period_end > period_start))",
                 "CONSTRAINT llm_budget_periods_check1 CHECK (((spent + reserved) <= cap))",
@@ -38496,7 +38527,7 @@
                 "CONSTRAINT llm_budget_periods_spent_check CHECK ((spent >= (0)::numeric))"
             ],
             "indexes": [
-                "CREATE UNIQUE INDEX llm_budget_periods_account_id_currency_period_start_period__key ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)",
+                "CREATE UNIQUE INDEX llm_budget_periods_acct_cur_win_uq ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)",
                 "CREATE UNIQUE INDEX llm_budget_periods_pkey ON public.llm_budget_periods USING btree (id)"
             ],
             "contract": "documents-ai#s01,s04,s05,s06,s08,s09,s10"
@@ -38573,7 +38604,7 @@
                 "CONSTRAINT llm_budget_reservations_operation_id_key UNIQUE (operation_id)",
                 "CONSTRAINT llm_budget_reservations_period_id_fkey FOREIGN KEY (period_id) REFERENCES llm_budget_periods(id)",
                 "CONSTRAINT llm_budget_reservations_pkey PRIMARY KEY (id)",
-                "CONSTRAINT llm_budget_reservations_pricing_snapshot_schema_version_check CHECK ((pricing_snapshot_schema_version >= 1))",
+                "CONSTRAINT llm_budget_res_pricing_ver_check CHECK ((pricing_snapshot_schema_version >= 1))",
                 "CONSTRAINT llm_budget_reservations_upper_bound_check CHECK ((upper_bound >= (0)::numeric))"
             ],
             "indexes": [

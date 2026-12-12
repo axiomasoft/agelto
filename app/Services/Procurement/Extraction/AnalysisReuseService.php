@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction;
 
-use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
@@ -27,23 +26,23 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
+use App\Repositories\Procurement\Ai\AnalysisReuseRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Level B cross-document content-hash reuse of verified completed analyses.
  *
- * Matches `(representation_hash, recipe_hash, recipe_schema_version)` across procurements/documents:
+ * Matches original bytes, representation and analysis recipe across procurements/documents.
  * - `ignore`/`retain`: copies screening disposition & projection (`$0` LLM).
  * - `extract` (`published`, all estimates `valid`): materializes canonical estimates via `EstimateWriter`
  *   with `provenance_kind = 'reused_content_hash'` and `reused_from_run_id`, preserving procurement ownership.
@@ -63,6 +62,7 @@ final readonly class AnalysisReuseService
         private ?EstimateParsingSettings $settings = null,
         private ?RunStoreRepository $runs = null,
         private ?AnalysisPlanRepository $plans = null,
+        private AnalysisReuseRepository $reuse = new AnalysisReuseRepository,
     ) {}
 
     public function isEnabled(): bool
@@ -90,7 +90,10 @@ final readonly class AnalysisReuseService
             return false;
         }
 
-        $source = $this->findReusableSourceRun($candidate, $targetRun);
+        $source = $this->reuse->findSource(
+            $targetRun,
+            $targetRun->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION,
+        );
         if ($source === null) {
             return false;
         }
@@ -183,7 +186,7 @@ final readonly class AnalysisReuseService
 
             $this->projection->screening($run, $screeningMeta['stored'], $screeningMeta['document_type']);
 
-            if ($disposition === ScreeningDisposition::Extract) {
+            if ($publicationDigest !== null) {
                 if ($run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
                     $plansRepo = $this->plans ?? app(AnalysisPlanRepository::class);
                     try {
@@ -200,14 +203,7 @@ final readonly class AnalysisReuseService
                     $this->writer->writeEstimate($estimate);
                 }
 
-                $updated = DB::update(
-                    "UPDATE prc_analysis_runs SET publication_status='published', publication_digest=decode(?, 'hex')
-                     WHERE id=? AND publication_status='unpublished' AND generation=?",
-                    [$publicationDigest->hex, $run->id->value, $run->generation],
-                );
-                if ($updated !== 1) {
-                    throw new \LogicException('Reused analysis publication CAS failed.');
-                }
+                $this->reuse->publishLocked($run, $publicationDigest);
 
                 $this->promotions->activateLocked(
                     $this->analyses->getRun($run->id),
@@ -239,47 +235,6 @@ final readonly class AnalysisReuseService
         });
     }
 
-    private function findReusableSourceRun(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $targetRun): ?LedgerRow
-    {
-        $expectedVerifierVersion = $targetRun->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION;
-
-        return LedgerRow::one(
-            "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
-             FROM prc_analysis_runs r
-             WHERE r.recipe_hash = decode(?, 'hex')
-               AND r.recipe_schema_version = ?
-               AND r.recipe_json->'arithmetic'->>'verifier_version' = ?
-               AND r.representation_hash = decode(?, 'hex')
-               AND r.document_version_id <> ?
-               AND r.screening_result IS NOT NULL
-               AND (
-                   r.screening_disposition IN ('ignore', 'retain')
-                   OR (
-                       r.screening_disposition = 'extract'
-                       AND r.publication_status = 'published'
-                       AND r.publication_digest IS NOT NULL
-                       AND EXISTS (
-                           SELECT 1 FROM prc_estimates e
-                           WHERE e.analysis_run_id = r.id AND e.validation_status = 'valid'
-                       )
-                       AND NOT EXISTS (
-                           SELECT 1 FROM prc_estimates e
-                           WHERE e.analysis_run_id = r.id AND e.validation_status <> 'valid'
-                       )
-                   )
-               )
-             ORDER BY (r.reused_from_run_id IS NULL) DESC, r.id DESC
-             LIMIT 1",
-            [
-                $targetRun->recipe->hash->hex,
-                AnalysisRecipe::CODEC_VERSION,
-                $expectedVerifierVersion,
-                $candidate->representationHash->hex,
-                $candidate->documentVersionId,
-            ],
-        );
-    }
-
     /**
      * @return array{stored: StoredScreeningResult, document_type: AiDocumentType}|null
      */
@@ -295,13 +250,7 @@ final readonly class AnalysisReuseService
                 ? (AiDocumentType::tryFrom($docTypeRaw) ?? AiDocumentType::Unknown)
                 : AiDocumentType::Unknown;
 
-            $existingProjection = LedgerRow::one(
-                "SELECT result::text AS result_json, document_type
-                 FROM prc_ai_analyses
-                 WHERE analysis_run_id = ? AND step = 'screening' AND superseded_at IS NULL
-                 ORDER BY id DESC LIMIT 1",
-                [$source->string('id')],
-            );
+            $existingProjection = $this->reuse->screeningProjection($source->string('id'));
             if ($existingProjection !== null) {
                 $decodedProjection = json_decode($existingProjection->string('result_json'), associative: true, flags: JSON_THROW_ON_ERROR);
                 if (is_array($decodedProjection)) {
@@ -365,10 +314,7 @@ final readonly class AnalysisReuseService
         ?int $procurementId,
         ?int $platformId,
     ): array {
-        $estimateRows = LedgerRow::all(
-            'SELECT * FROM prc_estimates WHERE analysis_run_id = ? ORDER BY ordinal ASC',
-            [$sourceRunId],
-        );
+        $estimateRows = $this->reuse->estimates($sourceRunId);
         if ($estimateRows === []) {
             return [];
         }
@@ -426,10 +372,7 @@ final readonly class AnalysisReuseService
             $sectionRows = [];
             $subsectionRows = [];
             $sectionIdToPosition = [];
-            $rawSections = LedgerRow::all(
-                'SELECT * FROM prc_estimate_sections WHERE estimate_id = ? ORDER BY position ASC, id ASC',
-                [$sourceEstimateId],
-            );
+            $rawSections = $this->reuse->sections($sourceEstimateId);
             foreach ($rawSections as $sec) {
                 $secId = $sec->int('id');
                 $pos = $sec->int('position');
@@ -458,10 +401,7 @@ final readonly class AnalysisReuseService
             // Work types
             $workTypeRows = [];
             $workTypeIdToTitle = [];
-            $rawWorkTypes = LedgerRow::all(
-                'SELECT * FROM prc_estimate_work_types WHERE estimate_id = ? ORDER BY position ASC, id ASC',
-                [$sourceEstimateId],
-            );
+            $rawWorkTypes = $this->reuse->workTypes($sourceEstimateId);
             foreach ($rawWorkTypes as $wt) {
                 $wtId = $wt->int('id');
                 $title = $wt->string('title');
@@ -475,10 +415,7 @@ final readonly class AnalysisReuseService
             // Items
             $itemRows = [];
             $itemIdToRowIndex = [];
-            $rawItems = LedgerRow::all(
-                'SELECT * FROM prc_estimate_items WHERE estimate_id = ? ORDER BY row_index ASC, id ASC',
-                [$sourceEstimateId],
-            );
+            $rawItems = $this->reuse->items($sourceEstimateId);
             foreach ($rawItems as $item) {
                 $itemId = $item->int('id');
                 $rowIndex = $item->int('row_index');
@@ -515,13 +452,7 @@ final readonly class AnalysisReuseService
 
             // Resources
             $resourceRows = [];
-            $rawResources = LedgerRow::all(
-                'SELECT r.* FROM prc_estimate_resources r
-                 JOIN prc_estimate_items i ON i.id = r.item_id
-                 WHERE i.estimate_id = ?
-                 ORDER BY i.row_index ASC, r.id ASC',
-                [$sourceEstimateId],
-            );
+            $rawResources = $this->reuse->resources($sourceEstimateId);
             foreach ($rawResources as $res) {
                 $itemId = $res->int('item_id');
                 if (! isset($itemIdToRowIndex[$itemId])) {
@@ -551,10 +482,7 @@ final readonly class AnalysisReuseService
 
             // Totals
             $totalRows = [];
-            $rawTotals = LedgerRow::all(
-                'SELECT * FROM prc_estimate_totals WHERE estimate_id = ? ORDER BY position ASC, id ASC',
-                [$sourceEstimateId],
-            );
+            $rawTotals = $this->reuse->totals($sourceEstimateId);
             foreach ($rawTotals as $tot) {
                 $totProv = $this->withReusedProvenance($tot->nullableString('analysis_provenance'), $sourceRunId, $sourceDocVersionId);
                 $totalRows[] = [

@@ -77,7 +77,7 @@ test('mandatory CSV columns and request retry policy cannot be disabled by the p
         ->assertFormFieldDoesNotExist('options.retryDelayMs');
 });
 
-test('невалидное cron-выражение отклоняется на форме', function (): void {
+test('невалидное cron-выражение отклоняется на форме', function (string $schedule): void {
     actingAs(crawlerFormOperator());
 
     $registry = Registry::factory()->eis()->create(['code' => 'fz44']);
@@ -87,13 +87,17 @@ test('невалидное cron-выражение отклоняется на �
             'registry_id' => $registry->getKey(),
             'name' => 'ЕИС 44-ФЗ — свежий поток',
             'listing_kind' => AcquisitionKind::Fresh->value,
-            'schedule' => 'не cron',
+            'schedule' => $schedule,
             'is_active' => false,
             'route_profile_id' => null,
         ])
         ->call('create')
         ->assertHasFormErrors(['schedule']);
-});
+})->with([
+    'ошибка синтаксиса' => 'не cron',
+    'в календаре нет 31 февраля' => '0 0 31 2 *',
+    'в календаре нет 31 февраля при пропуске дня недели' => '0 0 31 2 ?',
+]);
 
 test('неизвестный ключ фильтра отклоняется формой так же, как моделью', function (): void {
     actingAs(crawlerFormOperator());

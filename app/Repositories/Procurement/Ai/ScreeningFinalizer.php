@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
-use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
-use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -27,23 +23,18 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
-use ControLlm\Domain\Enums\ComplexityTier;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
@@ -53,6 +44,15 @@ use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -402,7 +402,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         ));
         if ($resolved instanceof ResolvedExecutionTarget) {
-            $this->mapping->storeColumnMapperContext($run->id, SmartTargetResolver::toPinnedContext($resolved));
+            $this->mapping->storeColumnMapperContext($run->id, AnalysisContextFactory::fromTarget($resolved));
         }
     }
 
@@ -430,21 +430,12 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             );
         }
 
-        $pinned = SmartTargetResolver::toPinnedContext($resolved);
+        $pinned = AnalysisContextFactory::fromTarget($resolved);
         if ($resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
             && ! isset($pinned->options['attached_schema'])
             && DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
             $contract = AttachedEstimateContract::snapshot();
-            $pinned = new PinnedLlmContext(
-                provider: $pinned->provider,
-                account: $pinned->account,
-                apiVersion: $pinned->apiVersion,
-                model: $pinned->model,
-                routePolicyVersion: $pinned->routePolicyVersion,
-                options: [...$pinned->options, ...$contract],
-                thinking: $pinned->thinking,
-                catalogAccountId: $pinned->catalogAccountId,
-            );
+            $pinned = AnalysisContextFactory::withOptions($pinned, $contract);
         }
         $this->mapping->storeExtractionContext($runId, $pinned);
 

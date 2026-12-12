@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Repositories\Procurement\BrowseHub\AgeltoProcessCoreTaskGate;
 use App\Services\Procurement\BrowseHub\AgeltoBlobArtifactStorage;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubPlugin;
 use App\Services\Procurement\BrowseHub\AgeltoCatalogAuthRunner;
 use App\Services\Procurement\BrowseHub\AgeltoPayloadValidator;
-use App\Services\Procurement\BrowseHub\AgeltoProcessCoreTaskGate;
 use App\Services\Procurement\BrowseHub\AgeltoProcessCoreTaskObserver;
 use App\Services\Procurement\BrowseHub\AgeltoS3MultipartArtifactStorage;
 use App\Services\Procurement\BrowseHub\EisRedirectHostsResolver;

@@ -1,0 +1,290 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Procurement\BrowseHub;
+
+use App\Repositories\Procurement\Process\Support\CallerTransaction;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use BrowseHub\Database\SchemaTables;
+use BrowseHub\Infrastructure\Repositories\TaskRepository;
+use Illuminate\Support\Facades\DB;
+use LogicException;
+
+final readonly class BrowseHubTaskRepository
+{
+    public function __construct(
+        private ProcessTransaction $transactions,
+        private TaskRepository $tasks,
+    ) {}
+
+    public function lockActiveTaskId(string $workId): ?string
+    {
+        CallerTransaction::require('BrowseHub work lock');
+        LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE', [$workId]);
+
+        return LedgerRow::one(
+            'SELECT task_id FROM prc_browsehub_task_links WHERE work_id = ? AND is_active = true FOR UPDATE',
+            [$workId],
+        )?->string('task_id');
+    }
+
+    public function linkTask(string $taskId, string $workId, ?int $documentId, string $taskKind): void
+    {
+        CallerTransaction::require('BrowseHub task link');
+        DB::affectingStatement(
+            'INSERT INTO prc_browsehub_task_links (
+                task_id, work_id, document_id, task_kind, uploaded_blob_id, is_active, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, NULL, true, clock_timestamp(), clock_timestamp())
+             ON CONFLICT (task_id) DO NOTHING',
+            [$taskId, $workId, $documentId, $taskKind],
+        );
+    }
+
+    public function markTaskConsumed(string $taskId): void
+    {
+        $this->transactions->run(function () use ($taskId): void {
+            $tasksTable = SchemaTables::table('tasks');
+            $updated = DB::update(
+                "UPDATE {$tasksTable}
+                 SET status = 'consumed',
+                     updated_at = clock_timestamp()
+                 WHERE id = ? AND status = 'uploaded'",
+                [$taskId],
+            );
+
+            if ($updated === 1) {
+                DB::update(
+                    'UPDATE prc_browsehub_task_links
+                     SET is_active = false,
+                         updated_at = clock_timestamp()
+                     WHERE task_id = ?',
+                    [$taskId],
+                );
+            }
+        });
+    }
+
+    public function markUploadedRejected(string $taskId, string $errorCode, string $detail): void
+    {
+        $this->transactions->run(static function () use ($taskId, $errorCode, $detail): void {
+            $tasksTable = SchemaTables::table('tasks');
+            DB::update(
+                "UPDATE {$tasksTable}
+                 SET status = 'failed',
+                     artifact_ref = NULL,
+                     artifact_filename = NULL,
+                     artifact_mime = NULL,
+                     artifact_size_bytes = NULL,
+                     artifact_sha256 = NULL,
+                     error_code = ?,
+                     error_detail = ?,
+                     updated_at = clock_timestamp()
+                 WHERE id = ? AND status IN ('uploaded', 'consumed')",
+                [$errorCode, $detail, $taskId],
+            );
+            DB::update(
+                'UPDATE prc_browsehub_task_links
+                 SET is_active = false,
+                     uploaded_blob_id = NULL,
+                     updated_at = clock_timestamp()
+                 WHERE task_id = ?',
+                [$taskId],
+            );
+        });
+    }
+
+    public function markConsumedLocked(string $workId, string $blobId): void
+    {
+        CallerTransaction::require('BrowseHub download task consumption');
+
+        $tasksTable = SchemaTables::table('tasks');
+        $row = LedgerRow::one(
+            "SELECT t.id
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             WHERE l.work_id = ?
+               AND t.status = 'uploaded'
+               AND (l.uploaded_blob_id = ? OR t.artifact_ref = ?)
+             LIMIT 1",
+            [$workId, $blobId, $blobId],
+        );
+
+        if ($row === null) {
+            throw new LogicException("Expected active uploaded BrowseHub task for work {$workId} and blob {$blobId}.");
+        }
+
+        $this->tasks->markConsumedLocked($row->string('id'));
+    }
+
+    public function markListingConsumedLocked(string $crawlBlockId, ?string $taskId = null): void
+    {
+        CallerTransaction::require('BrowseHub listing task consumption');
+
+        $tasksTable = SchemaTables::table('tasks');
+        if ($taskId !== null) {
+            $updated = DB::update(
+                "UPDATE {$tasksTable} t
+                 SET status = 'consumed',
+                     updated_at = clock_timestamp()
+                 FROM prc_browsehub_task_links l
+                 JOIN prc_process_work w ON w.id = l.work_id
+                 WHERE t.id = l.task_id
+                   AND t.id = ?
+                   AND l.task_kind = ?
+                   AND t.status = 'uploaded'
+                   AND w.crawl_block_id = ?",
+                [$taskId, 'listing_csv', $crawlBlockId],
+            );
+            if ($updated > 0) {
+                DB::update(
+                    'UPDATE prc_browsehub_task_links SET is_active = false, updated_at = clock_timestamp() WHERE task_id = ?',
+                    [$taskId],
+                );
+            }
+
+            return;
+        }
+
+        $rows = LedgerRow::all(
+            "SELECT t.id
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             JOIN prc_process_work w ON w.id = l.work_id
+             WHERE l.task_kind = ?
+               AND t.status = 'uploaded'
+               AND w.crawl_block_id = ?",
+            ['listing_csv', $crawlBlockId],
+        );
+
+        foreach ($rows as $row) {
+            $this->tasks->markConsumedLocked($row->string('id'));
+        }
+    }
+
+    public function markDetailTaskConsumedForProcurementLocked(int $procurementId, string $stage, string $taskId): void
+    {
+        CallerTransaction::require('BrowseHub detail task consumption');
+
+        $tasksTable = SchemaTables::table('tasks');
+        $row = LedgerRow::one(
+            "SELECT t.id
+             FROM {$tasksTable} t
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id
+             JOIN prc_process_work w ON w.id = l.work_id
+             WHERE t.id = ?
+               AND l.task_kind = ?
+               AND t.status = 'uploaded'
+               AND w.procurement_id = ?
+               AND w.stage = ?
+               AND w.state = 'running'
+             LIMIT 1",
+            [$taskId, 'detail_part', $procurementId, $stage],
+        );
+
+        if ($row !== null) {
+            $this->tasks->markConsumedLocked($row->string('id'));
+        }
+    }
+
+    public function markDetailTaskRejectedForProcurementLocked(
+        int $procurementId,
+        string $stage,
+        string $taskId,
+        string $errorCode,
+        string $detail,
+    ): void {
+        CallerTransaction::require('BrowseHub detail task rejection');
+
+        $tasksTable = SchemaTables::table('tasks');
+        $updated = DB::update(
+            "UPDATE {$tasksTable} t
+             SET status = 'failed',
+                 artifact_ref = NULL,
+                 artifact_filename = NULL,
+                 artifact_mime = NULL,
+                 artifact_size_bytes = NULL,
+                 artifact_sha256 = NULL,
+                 error_code = ?,
+                 error_detail = ?,
+                 updated_at = clock_timestamp()
+             FROM prc_browsehub_task_links l
+             JOIN prc_process_work w ON w.id = l.work_id
+             WHERE t.id = l.task_id
+               AND t.id = ?
+               AND l.task_kind = ?
+               AND t.status = 'uploaded'
+               AND w.procurement_id = ?
+               AND w.stage = ?
+               AND w.state = 'running'",
+            [$errorCode, $detail, $taskId, 'detail_part', $procurementId, $stage],
+        );
+
+        if ($updated > 0) {
+            DB::update(
+                'UPDATE prc_browsehub_task_links
+                 SET is_active = false,
+                     uploaded_blob_id = NULL,
+                     updated_at = clock_timestamp()
+                 WHERE task_id = ?',
+                [$taskId],
+            );
+        }
+    }
+
+    public function reconcileExpiredLeases(int $limit): int
+    {
+        // BrowseHub сам проверяет срок с запасом и открывает транзакцию на каждую аренду.
+        return $limit > 0 ? $this->tasks->expireExhaustedLeases(limit: $limit) : 0;
+    }
+
+    public function reconcileTerminalOwnerTasks(int $limit = 50): int
+    {
+        $bounded = max(1, min(200, $limit));
+        $tasksTable = SchemaTables::table('tasks');
+
+        return $this->transactions->run(static function () use ($bounded, $tasksTable): int {
+            $count = DB::affectingStatement(
+                "WITH doomed AS (
+                    SELECT t.id, w.state AS work_state
+                    FROM {$tasksTable} t
+                    JOIN prc_browsehub_task_links l ON l.task_id = t.id
+                    JOIN prc_process_work w ON w.id = l.work_id
+                    WHERE t.status IN ('pending', 'leased', 'uploaded')
+                      AND w.state IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+                    ORDER BY t.updated_at, t.id
+                    LIMIT ?
+                    FOR UPDATE OF t SKIP LOCKED
+                ),
+                updated_tasks AS (
+                    UPDATE {$tasksTable} t
+                    SET status = 'failed',
+                        lease_until = NULL,
+                        assigned_workstation_id = NULL,
+                        assigned_profile_name = NULL,
+                        artifact_ref = NULL,
+                        artifact_filename = NULL,
+                        artifact_mime = NULL,
+                        artifact_size_bytes = NULL,
+                        artifact_sha256 = NULL,
+                        error_code = 'owner_terminal',
+                        error_detail = 'Owning process work reached terminal state: ' || doomed.work_state,
+                        updated_at = clock_timestamp()
+                    FROM doomed
+                    WHERE t.id = doomed.id
+                    RETURNING t.id
+                )
+                UPDATE prc_browsehub_task_links l
+                SET is_active = false,
+                    uploaded_blob_id = NULL,
+                    updated_at = clock_timestamp()
+                FROM updated_tasks
+                WHERE l.task_id = updated_tasks.id",
+                [$bounded],
+            );
+
+            return $count;
+        });
+    }
+}

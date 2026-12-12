@@ -11,9 +11,9 @@ use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionReso
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\User;
+use Database\Factories\Llm\PromptFactory;
 use Livewire\Livewire;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -91,7 +91,7 @@ test('карточка показывает текущее тело промта
         'proposed_content' => 'Новое тело инструкции',
     ]);
 
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => $suggestion->document_type,
         'key' => $suggestion->prompt_key,
         'version' => $suggestion->base_version,

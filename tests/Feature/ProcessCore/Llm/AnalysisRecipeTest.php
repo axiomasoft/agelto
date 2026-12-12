@@ -2,11 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
@@ -23,17 +18,23 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use Database\Factories\Llm\PromptFactory;
 use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -172,11 +173,11 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     Http::assertNothingSent();
 });
 
-use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetInputBuilder;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 
 test('AnalysisRecipeFactory собирает промпты строго через PromptComposer и не зависит от удалённых contracts/*.txt', function (): void {
     AiFixtures::ensurePromptsSeeded();
@@ -207,7 +208,7 @@ test('AnalysisRecipeFactory резолвит промпты лениво при 
     $first = $factory->make($preparation, $context, $coverage);
     $currentRows = Prompt::query()->where('key', 'extraction:rows')->where('is_active', true)->sole();
 
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => $currentRows->document_type,
         'key' => $currentRows->key,
         'step' => $currentRows->step,
@@ -236,7 +237,7 @@ test('собранный промпт extraction:rows и ExtractionSemanticValid
 
     $anchors = ['page:0' => 0, 'page:1' => 1, 'page:0:line:0' => 0, 'page:1:line:0' => 1];
     $task = new StructuredTask(PageExtractionOutput::class, $rowsPrompt, TaskPurpose::Rows,
-        new ExtractionSemanticValidator(new PageRange(0, 2), 1, $anchors));
+        new ExtractionSemanticValidator(new PageRange(0, 2), 1, $anchors), AiFixtures::schema(PageExtractionOutput::class));
     $validator = app(StructuredTaskValidator::class);
 
     $payload = json_decode(AiFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);

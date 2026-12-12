@@ -9,6 +9,7 @@ use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use Psr\Log\LoggerInterface;
@@ -47,13 +48,20 @@ final readonly class AgentHubCatalogSynchronizer
 
         /** @var list<CatalogTarget> $accepted */
         $accepted = [];
+        $seen = [];
+        /** @var list<CatalogTarget> $rawTargets */
         foreach ($rawTargets as $rawTarget) {
-            if (! is_array($rawTarget)) {
-                continue;
+            $modelId = $rawTarget['model_id'];
+            $key = $rawTarget['account_id'].':'.$modelId;
+            $effort = $rawTarget['default_effort'];
+            if (isset($seen[$key]) || ($effort !== null && ! in_array($effort, $rawTarget['allowed_efforts'], true))) {
+                throw new UnexpectedValueException('Inconsistent AgentHub target or default effort.');
             }
-            $modelId = $rawTarget['model_id'] ?? null;
-            if (! is_string($modelId) || LlmModel::isBannedModelKey($modelId)) {
-                $this->logger?->info('Filtered banned or invalid AgentHub catalog target', [
+            $seen[$key] = true;
+            if (LlmModel::isBannedModelKey($modelId)
+                || ($rawTarget['billing_tier'] ?? null) === LlmAccount::BANNED_BILLING_TIER
+                || ($rawTarget['capabilities']['allows_free_tier_commercial'] ?? false) === true) {
+                $this->logger?->warning('Filtered prohibited AgentHub catalog target', [
                     'connection' => $connectionId,
                     'model_id' => $modelId,
                 ]);
@@ -61,7 +69,6 @@ final readonly class AgentHubCatalogSynchronizer
                 continue;
             }
 
-            /** @var CatalogTarget $rawTarget */
             $accepted[] = $rawTarget;
         }
 
@@ -95,13 +102,13 @@ final readonly class AgentHubCatalogSynchronizer
             throw new OperationDenied('agenthub_catalog_schema_unreadable');
         }
 
-        $decodedSchema = json_decode($rawSchema, associative: true, flags: JSON_THROW_ON_ERROR);
-        if (! is_array($decodedSchema)) {
+        $schemaDefinition = json_decode($rawSchema, flags: JSON_THROW_ON_ERROR);
+        if (! $schemaDefinition instanceof \stdClass) {
             throw new OperationDenied('agenthub_catalog_schema_invalid');
         }
 
-        /** @var array<string, mixed> $schemaDefinition */
-        $schemaDefinition = $decodedSchema;
+        // The bundled schema has an informational root URI. The loader accepts only local $defs.
+        unset($schemaDefinition->{'$id'});
 
         $result = $this->validator->validateLocal(
             raw: CanonicalJson::encode($payload),

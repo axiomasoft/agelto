@@ -72,10 +72,11 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         }
 
         $rawEffort = $context->thinking['effort'] ?? null;
-        $reasoningEffort = is_string($rawEffort) && $rawEffort !== 'none' ? $rawEffort : null;
+        // AgentHub echoes an explicit "none" in the receipt, distinct from an unspecified effort.
+        $reasoningEffort = is_string($rawEffort) ? $rawEffort : null;
         $schemaName = is_string($context->options['attached_schema_name'] ?? null) && $context->options['attached_schema_name'] !== ''
             ? $context->options['attached_schema_name']
-            : ($attachments === [] ? 'controllm_window_v1' : 'controllm_document_v1');
+            : ($attachments === [] ? 'agelto_window_v1' : 'agelto_estimates_v1');
         $preset = is_string($context->options['agenthub_preset'] ?? null) && trim($context->options['agenthub_preset']) !== ''
             ? trim($context->options['agenthub_preset'])
             : ($this->agentHubOptions->defaultPreset !== '' ? $this->agentHubOptions->defaultPreset : null);
@@ -90,9 +91,17 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             if ($packs !== null && $packs !== []) {
                 $v11Fields['capability_packs'] = array_values($packs);
             }
+            $extraSkills = self::optionArray($context->options['agenthub_extra_skills'] ?? null);
+            if ($extraSkills !== null && $extraSkills !== []) {
+                $v11Fields['extra_skills'] = array_values($extraSkills);
+            }
             $validatorConfig = self::optionArray($context->options['agenthub_validator_config'] ?? null);
             if ($validatorConfig !== null && $validatorConfig !== []) {
                 $v11Fields['validator_config'] = $validatorConfig;
+            }
+            $repairPrompt = $context->options['agenthub_repair_prompt_template'] ?? null;
+            if (is_string($repairPrompt) && $repairPrompt !== '') {
+                $v11Fields['repair_prompt_template'] = $repairPrompt;
             }
         }
 

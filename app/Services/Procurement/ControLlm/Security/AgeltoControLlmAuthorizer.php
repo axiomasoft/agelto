@@ -8,11 +8,13 @@ use App\Guards\Admin\Permissions\ExecutionTargetPermission;
 use App\Guards\Admin\Permissions\LlmAccountPermission;
 use App\Guards\Admin\Permissions\LlmModelPermission;
 use App\Guards\Admin\Permissions\LlmRoutingPolicyPermission;
+use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Permissions\PromptPermission;
 use App\Guards\Admin\Permissions\ProviderPermission;
 use App\Models\User;
 use BackedEnum;
 use ControLlm\Contracts\Authorization\Authorizer;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -58,8 +60,8 @@ final readonly class AgeltoControLlmAuthorizer implements Authorizer
         'prompt.create' => PromptPermission::Create,
         'prompt.update' => PromptPermission::Update,
         'prompt.delete' => PromptPermission::Delete,
-        'prompt_composition.view' => PromptPermission::ViewAny,
-        'spend_chart.view' => LlmAccountPermission::ViewAny,
+        'prompt_composition.view' => ProcessControlPermission::PromptCompositionPageView,
+        'spend_chart.view' => ProcessControlPermission::LlmSpendChartWidgetView,
         'controllm.panel.view' => LlmAccountPermission::ViewAny,
         'controllm.panel.manage' => LlmRoutingPolicyPermission::Update,
         'controllm.panel.execute' => LlmAccountPermission::Update,
@@ -75,6 +77,11 @@ final readonly class AgeltoControLlmAuthorizer implements Authorizer
         $permission = self::ABILITY_MAP[$ability] ?? null;
         if ($permission === null) {
             return false;
+        }
+
+        // PromptPolicy учитывает is_protected на конкретной записи.
+        if ($permission === PromptPermission::Update || $permission === PromptPermission::Delete) {
+            return $record instanceof Prompt && $actor->can($permission === PromptPermission::Update ? 'update' : 'delete', $record);
         }
 
         return $actor->hasPermission($permission, panelId: 'admin');

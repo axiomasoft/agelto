@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
@@ -14,9 +13,10 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
 
 final class ChunkAssemblyFixtures
 {
@@ -59,7 +59,7 @@ final class ChunkAssemblyFixtures
         }
         unset($node);
         $task = new StructuredTask(ExtractionOutput::class, $window->run->recipe->tasks->task(TaskPurpose::Rows)->prompt,
-            TaskPurpose::Rows, new ExtractionSemanticValidator($range, $window->estimateOrdinal, $window->sourceAnchors));
+            TaskPurpose::Rows, new ExtractionSemanticValidator($range, $window->estimateOrdinal, $window->sourceAnchors), AiFixtures::schema(ExtractionOutput::class));
         $result = app(StructuredTaskValidator::class)->validate($task, CanonicalJson::encode($raw), 'STOP');
         $hash = ContentHash::of(CanonicalJson::encode($result->data?->toArray()));
 

@@ -51,7 +51,7 @@ use ControLlm\Filament\Resources\Providers\Pages\EditProvider;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Factories\Llm\ProviderFactory;
 use Filament\Forms\Components\TextInput;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
@@ -155,7 +155,7 @@ test('ListExecutionTargets ставит SyncAgentHubCatalogJob в очередь
 test('ExecutionTarget и ViewEstimate не падают на null model/allowed_efforts и ре-авторизуют launchCandidate', function (): void {
     config(['llm.agenthub.enabled' => true]);
 
-    $provider = Provider::factory()->create();
+    $provider = ProviderFactory::new()->create();
 
     $account = LlmAccount::query()->create([
         'id' => (string) Str::uuid7(),
@@ -402,7 +402,7 @@ test('ProviderForm использует TextInput, unique(ignoreRecord) и SafeU
     $admin->assignRole(SuperAdminRole::class);
     actingAs($admin);
 
-    $existing = Provider::factory()->create([
+    $existing = ProviderFactory::new()->create([
         'code' => 'openai-main',
         'driver' => 'openai',
         'base_url' => 'https://api.openai.com/v1',

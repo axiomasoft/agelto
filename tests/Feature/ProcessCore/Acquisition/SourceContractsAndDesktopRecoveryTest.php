@@ -68,9 +68,11 @@ use App\Services\Procurement\Detail\CommonInfoProcessor;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Platform\PlatformRegistry;
+use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Configuration\TasksOptions;
 use BrowseHub\Database\SchemaTables;
 use BrowseHub\Domain\Enums\OperationKind;
 use BrowseHub\Infrastructure\Repositories\TaskRepository;
@@ -412,7 +414,76 @@ XML;
         ->and(DB::table('prc_procurements')->where('source_identity_value', '0338200009125000099')->exists())->toBeTrue();
 });
 
-test('S3 + T1 + T2 + T3: desktop RSS MIME, исчерпание expired lease, отказ upload для терминальной работы и защита GC', function (): void {
+test('BrowseHub повторяет выдачу после льготного срока и однократно будит работу при исчерпании попыток', function (bool $viaReconciler): void {
+    $ws = provisionDesktopWorkstationForRecovery($this->wire);
+    $run = ListingFixtures::run(from: '2025-01-16');
+    $workId = $run['work']->value;
+    $work = DB::table('prc_process_work')->where('id', $workId->value);
+    $work->update([
+        'state' => 'deferred',
+        'reason_code' => DeferralReason::WaitingRemoteJob->value,
+        'due_at' => DB::raw("clock_timestamp() + interval '5 minutes'"),
+    ]);
+    $task = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
+        workId: $workId,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?test=expire',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'expire.csv',
+        routeProfileKey: 'eis-listing',
+        maxBytes: 1024 * 1024,
+        contextPayload: ['max_attempts' => 2],
+    );
+    $repo = app(TaskRepository::class);
+    $claim = static fn () => $repo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
+    $cleanup = collect(app(RecoveryReconciler::class)->categories())
+        ->sole(static fn (ReconcileCategory $category): bool => $category->name() === 'desktop_terminal_cleanup');
+    $tasksTable = SchemaTables::table('tasks');
+    $grace = app(TasksOptions::class)->leaseGraceSeconds;
+    $expire = static fn (): int => DB::update(
+        "UPDATE {$tasksTable} SET lease_until = clock_timestamp() - make_interval(secs => ?) WHERE id = ?",
+        [$grace + 1, $task->id],
+    );
+    $row = DB::table($tasksTable)->where('id', $task->id);
+    $link = DB::table('prc_browsehub_task_links')->where('task_id', $task->id);
+
+    $first = $claim();
+    expect($first?->id)->toBe($task->id)->and($first?->attempts)->toBe(1);
+    // При штатном запасе 30 с прежняя просрочка 5 с ещё не даёт права на повторную выдачу.
+    $row->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
+    expect($cleanup->reconcile())->toBe(0)
+        ->and($claim())->toBeNull()
+        ->and($row->value('status'))->toBe('leased')
+        ->and($row->value('attempts'))->toBe(1);
+
+    expect($expire())->toBe(1);
+    if ($viaReconciler) {
+        expect($cleanup->reconcile())->toBe(1)
+            ->and($row->value('status'))->toBe('pending')
+            ->and($work->value('state'))->toBe('deferred')
+            ->and($link->value('is_active'))->toBeTrue();
+    }
+    $second = $claim();
+    expect($second?->id)->toBe($task->id)
+        ->and($second?->attempts)->toBe(2)
+        ->and($repo->checkUploadOwnership($task->id, $ws['workstation_id'], $ws['profile_name'], 1)['outcome'])->toBe('lease_superseded');
+
+    expect($expire())->toBe(1);
+    if ($viaReconciler) {
+        expect($cleanup->reconcile())->toBe(1)
+            ->and($work->value('state'))->toBe('ready');
+    }
+    expect($claim())->toBeNull()
+        ->and($row->value('status'))->toBe('failed')
+        ->and($row->value('attempts'))->toBe(2)
+        ->and($row->value('error_code'))->toBe('lease_attempts_exhausted')
+        ->and($link->value('is_active'))->toBeFalse()
+        ->and($work->value('state'))->toBe('ready')
+        ->and($cleanup->reconcile())->toBe(0)
+        ->and(DB::table('prc_process_transitions')->where('work_id', $workId->value)->where('reason_code', 'desktop_download_failed')->count())->toBe(1);
+})->with(['при запросе следующей задачи' => false, 'без опроса станции' => true]);
+
+test('S3 + T1 + T3: desktop RSS MIME, отказ upload для терминальной работы и защита GC', function (): void {
     $ws = provisionDesktopWorkstationForRecovery($this->wire);
     $run = ListingFixtures::run(from: '2025-01-15', kind: AcquisitionKind::Fresh);
     $tasks = app(AgeltoBrowseHubTasks::class);
@@ -486,39 +557,6 @@ XML;
         'lease_until' => null,
     ]);
     expect(app(ArtifactGcRepository::class)->markDeletion($blobRef, 900))->not->toBeNull();
-
-    // 2. T2: 2 истечения lease при max_attempts=2 => 3-я выдача невозможна, задача failed(lease_attempts_exhausted), work разбужен!
-    $run2 = ListingFixtures::run(from: '2025-01-16', registry: Registry::query()->where('code', 'fz44')->firstOrFail());
-    DB::table('prc_process_work')->where('id', $run2['work']->value->value)->update([
-        'state' => 'deferred',
-        'reason_code' => DeferralReason::WaitingRemoteJob->value,
-        'due_at' => DB::raw("clock_timestamp() + interval '5 minutes'"),
-    ]);
-    $expTask = $tasks->enqueueTextTaskForWork(
-        workId: $run2['work']->value,
-        platformCode: 'eis',
-        sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?test=expire',
-        refererUrl: 'https://zakupki.gov.ru/',
-        expectedFilename: 'expire.csv',
-        routeProfileKey: 'eis-listing',
-        maxBytes: 1024 * 1024,
-        contextPayload: ['max_attempts' => 2],
-    );
-    $c1 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
-    expect($c1?->id)->toBe($expTask->id)->and($c1?->attempts)->toBe(1);
-    DB::table($tasksTable)->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
-
-    $c2 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
-    expect($c2?->id)->toBe($expTask->id)->and($c2?->attempts)->toBe(2);
-    DB::table($tasksTable)->where('id', $expTask->id)->update(['lease_until' => DB::raw("clock_timestamp() - interval '5 seconds'")]);
-
-    // Третий claim не выдаёт задачу, а финализирует её как lease_attempts_exhausted и будит work!
-    $c3 = $taskRepo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
-    expect($c3)->toBeNull();
-    $expRow = DB::table($tasksTable)->where('id', $expTask->id)->sole();
-    expect($expRow->status)->toBe('failed')
-        ->and($expRow->error_code)->toBe('lease_attempts_exhausted')
-        ->and(DB::table('prc_process_work')->where('id', $run2['work']->value->value)->value('state'))->toBe('ready');
 
     // FetchOutcomeBridge: StorageUnavailable -> DeferralReason::StorageUnavailable
     $bridged = (new FetchOutcomeBridge)->failure(new FetchDeferred(NetworkDeferralReason::StorageUnavailable, new RetryAt(new DateTimeImmutable('+10 seconds'))));

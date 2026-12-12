@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
 use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use Database\Seeders\LlmCatalogSeeder;
@@ -24,6 +30,99 @@ use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 
 pest()->group('analysis-execution', 'provider-and-worker-recovery');
+
+/** @param list<array<string, mixed>> $targets */
+function syncAgentHubCatalogTargets(int $revision, string $observedAt, array $targets): int
+{
+    return app(AgentHubCatalogSynchronizer::class)->sync(catalogPayload: [
+        'revision' => $revision,
+        'observed_at' => $observedAt,
+        'targets' => $targets,
+    ]);
+}
+
+test('некорректный каталог AgentHub отвергается до записи целей', function (string $error): void {
+    $catalog = AgentHubFixtures::catalog();
+    switch ($error) {
+        case 'unknown_field':
+            $catalog['targets'][0]['extra'] = 1;
+            break;
+        case 'invalid_quota':
+            $catalog['targets'][0]['quota_summary'] = [
+                'active_inflight' => 1, 'max_concurrency' => 2, 'window_5h' => ['window_seconds' => -1],
+            ];
+            break;
+        case 'invalid_default':
+            $catalog['targets'][0]['default_effort'] = 'medium';
+            break;
+        case 'duplicate':
+            $catalog['targets'][] = $catalog['targets'][0];
+            break;
+    }
+
+    $before = ExecutionTarget::query()->count();
+    expect(fn () => app(AgentHubCatalogSynchronizer::class)->sync(catalogPayload: $catalog))
+        ->toThrow(UnexpectedValueException::class)
+        ->and(ExecutionTarget::query()->count())->toBe($before);
+})->with(['unknown_field', 'invalid_quota', 'invalid_default', 'duplicate']);
+
+test('выбранная маршрутизатором цель AgentHub сохраняет тариф и учётную запись после добавления контракта', function (): void {
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections' => ['fixture' => [
+            'origin' => 'https://agenthub.example',
+            'budget_account' => 'agenthub-fixture',
+            'credential_key' => 'fixture',
+        ]],
+        'llm.credentials.fixture' => 'fixture-only',
+    ]);
+    $provider = (new Provider)->forceFill([
+        'driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway',
+        'base_url' => 'https://agenthub.example', 'connection_config' => [],
+    ]);
+    $account = (new LlmAccount)->forceFill([
+        'id' => '22222222-2222-4222-8222-222222222222',
+        'remote_account_id' => AgentHubFixtures::ACCOUNT, 'remote_connection_id' => 'fixture',
+        'budget_account_id' => 'agenthub-fixture', 'remote_provider' => 'gemini',
+        'billing_mode' => 'metered_api', 'billing_tier' => 'paid_standard',
+    ])->setRelation('provider', $provider);
+    $pricing = [
+        'currency' => 'USD', 'input_per_million_usd' => '1.00', 'output_per_million_usd' => '8.00',
+        'cached_input_per_million_usd' => '0.20', 'max_cost_usd' => '1.250000',
+    ];
+    $resolved = new ResolvedExecutionTarget(
+        account: $account,
+        model: (new LlmModel)->forceFill(['model_key' => 'fixture-model']),
+        target: (new ExecutionTarget)->forceFill(['pricing_override' => $pricing]),
+        policy: new LlmRoutingPolicy,
+        pricing: AgentHubPricing::metered($pricing),
+        inputMode: 'attached_document_dialogue',
+        plannedCacheTtl: 'none',
+        resolvedEffort: 'low',
+        score: 1.0,
+    );
+
+    $pinned = AnalysisContextFactory::fromTarget($resolved);
+    $context = AnalysisContextFactory::withOptions($pinned, ['attached_schema' => '{}', 'rules_hash' => 'fixture']);
+    $connections = app(AnalysisProviderConnections::class);
+    $restored = $connections->for(PinnedLlmContext::restore($context->json));
+    expect($restored->context->options)->toHaveKey('agenthub_pricing')->not->toHaveKey('external_pricing')
+        ->and($restored->context->options['rules_hash'])->toBe('fixture')
+        ->and($restored->context->thinking)->toBe(['effort' => 'low'])
+        ->and($restored->context->catalogAccountId)->toBe($account->id)
+        ->and($restored->context->billingMode)->toBe('metered_api')
+        ->and($restored->context->billingTier)->toBe('paid_standard')
+        ->and($restored->pricing->upperBound)->toBe('1.25000000');
+
+    // Older runs used the generic external driver format. Reuse only the pinned tariff.
+    $legacy = SmartTargetResolver::toPinnedContext($resolved);
+    expect($legacy->options)->toHaveKey('external_pricing')
+        ->and($connections->for(PinnedLlmContext::restore($legacy->json))->pricing->upperBound)->toBe('1.25000000')
+        ->and(fn () => $connections->for(AnalysisContextFactory::withOptions($legacy, ['external_pricing' => '{}'])))
+        ->toThrow(OperationDenied::class, 'provider_configuration_hold')
+        ->and(fn () => $connections->for(AnalysisContextFactory::withOptions($legacy, ['origin' => 'https://other.example'])))
+        ->toThrow(OperationDenied::class, 'provider_configuration_hold');
+});
 
 test('платная цель AgentHub принимает вложение только с поддержкой вложений и нормализации', function (array $capabilities): void {
     $account = new LlmAccount;
@@ -129,9 +228,8 @@ test('сбой каталога сохраняет кэш, исчезнувша�
 
 test('неизвестный metered Gemini аккаунт при sync помечается unknown_unverified и не включается автоматически', function (): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [[
         'account_id' => '22222222-2222-4222-8222-222222222222',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'api',
@@ -160,9 +258,8 @@ test('неизвестный metered Gemini аккаунт при sync поме�
 
 test('sync сохраняет фактический vendor (grok/claude), не активирует неизвестные модели и нормализует тарифные ключи шлюза', function (): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [
         [
             'account_id' => '33333333-3333-4333-8333-333333333333',
             'model_id' => 'grok-4.6',
@@ -312,9 +409,8 @@ test('AgentHub picker/launch исключает direct_api цели и треб�
 
 test('пересинхронизация при смене billing_mode с subscription_quota на metered_api без подтверждённого tier отправляет аккаунт и цель в карантин', function (): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [[
         'account_id' => '55555555-5555-4555-8555-555555555555',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'cli',
@@ -339,7 +435,7 @@ test('пересинхронизация при смене billing_mode с subsc
         ->and($target->locally_enabled)->toBeTrue()
         ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeTrue();
 
-    $repo->sync('default', 2, '2026-12-08T00:05:00Z', [[
+    syncAgentHubCatalogTargets(2, '2026-12-08T00:05:00Z', [[
         'account_id' => '55555555-5555-4555-8555-555555555555',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'api',
@@ -367,9 +463,8 @@ test('пересинхронизация при смене billing_mode с subsc
 
 test('metered цель без max_cost_usd не включается автоматически и не попадает в AgentHub picker', function (): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [[
         'account_id' => '66666666-6666-4666-8666-666666666666',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'api',
@@ -674,14 +769,13 @@ test('AgentHubCatalogSynchronizer синхронизирует quota_summary п�
         'billing_tier' => 'paid_standard',
         'availability' => 'ready',
         'cooldown_until' => null,
-    ]]))->toThrow(InvalidArgumentException::class);
+    ]], providerCode: 'agenthub'))->toThrow(InvalidArgumentException::class);
 });
 
 test('непроверенный Gemini CLI (subscription_quota) без подтверждённого billing_tier отправляется в карантин', function (?string $rawTier): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [[
         'account_id' => '12121212-1212-4121-8121-121212121212',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'cli',
@@ -710,9 +804,8 @@ test('непроверенный Gemini CLI (subscription_quota) без подт
 
 test('подтверждённый Gemini CLI (subscription_quota) с billing_tier=subscription_pro активируется корректно', function (): void {
     (new LlmCatalogSeeder)->run();
-    $repo = app(ExecutionTargetRepository::class);
 
-    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+    syncAgentHubCatalogTargets(1, '2026-12-08T00:00:00Z', [[
         'account_id' => '13131313-1313-4131-8131-131313131313',
         'model_id' => 'gemini-4-hydrogen',
         'kind' => 'cli',

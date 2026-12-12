@@ -153,10 +153,10 @@ use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Spatie\LaravelData\Data;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -276,7 +276,7 @@ test('Gemini 4 uses Files API and multi-turn Interactions previous_interaction_i
     );
     PermitFixtures::clean();
     [$work, $lease, $run, $period] = PageRuntimeFixtures::work($geminiContext);
-    Provider::query()->where('code', 'gemini')->first() ?? Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
+    Provider::query()->where('code', 'gemini')->first() ?? ProviderFactory::new()->create(['code' => 'gemini', 'is_active' => true]);
     app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
 
     $server = new WireFixture;
@@ -614,11 +614,12 @@ test('WindowPlanner dense pages, CanonicalSchemaValidator limit, StructuredTaskV
                 TaskPurpose::Rows,
                 new class implements SemanticValidator
                 {
-                    public function errors(Data $data): array
+                    public function errors(object $data): array
                     {
                         return [];
                     }
                 },
+                AiFixtures::schema(FlatTotalNode::class),
             ),
             '{}',
             'STOP',
@@ -870,7 +871,7 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
     });
 
     $lease130 = FinalizeFixtures::running($work130);
-    Provider::query()->where('code', 'gemini')->first() ?? Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
+    Provider::query()->where('code', 'gemini')->first() ?? ProviderFactory::new()->create(['code' => 'gemini', 'is_active' => true]);
     $screeningRaw = json_encode([
         'document_type' => 'estimate',
         'confidence' => 0.96,
@@ -1031,7 +1032,7 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
         'size_bytes' => $realPdfUpload->sizeBytes,
     ]);
     $reqRepo->storeDocumentRoutingInputs($runGem->documentVersionId, new TargetSelectionRequest('estimate', TaskPurpose::Discovery, ComplexityTier::Medium, requiresRawPdfVision: true, pageCount: 1));
-    Provider::query()->where('code', 'gemini')->first() ?? Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
+    Provider::query()->where('code', 'gemini')->first() ?? ProviderFactory::new()->create(['code' => 'gemini', 'is_active' => true]);
     app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
 
     $gemWire = new WireFixture;
@@ -1088,7 +1089,7 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
         name: 'oai-vision-fail-closed',
     );
     $snapDiscovery = $runVis->recipe->tasks->task(TaskPurpose::Discovery);
-    $taskDiscovery = new StructuredTask(PageDiscoveryOutput::class, $snapDiscovery->prompt, TaskPurpose::Discovery, new DiscoverySemanticValidator(new PageRange(0, 4)));
+    $taskDiscovery = new StructuredTask(PageDiscoveryOutput::class, $snapDiscovery->prompt, TaskPurpose::Discovery, new DiscoverySemanticValidator(new PageRange(0, 4)), $snapDiscovery->schema);
     expect(fn () => app(AnalysisGeneration::class)->discoveryReceipt($runVis, new PageRange(0, 4), 0, $taskDiscovery, app(ExecutionContextFactory::class)->open($leaseVis)))
         ->toThrow(OperationDenied::class, 'raw_pdf_vision_source_unavailable');
 
@@ -1365,7 +1366,7 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
 test('AnalysisDocumentResultRepository isolates slice estimate_ordinal, deduplicates by source_location, validates totals post-merge, and keeps order-invariant provenance', function (): void {
     PageRuntimeFixtures::prepared();
     [, , $baseRun] = makeTrack3WindowRun(pageCount: 150);
-    Provider::query()->where('code', 'openai')->first() ?? Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    Provider::query()->where('code', 'openai')->first() ?? ProviderFactory::new()->create(['code' => 'openai', 'is_active' => true]);
     $policies = app(ReceiptPolicies::class);
     $prevOpenAiPolicy = $policies->for('openai');
     $policies->register('openai', new FinancialFixtures);

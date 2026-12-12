@@ -1353,13 +1353,24 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
         $baseEstimates = array_values((array) ($baseCanonical['estimates'] ?? []));
         $repairEstimates = array_values((array) ($repairCanonical['estimates'] ?? []));
+        $repairsByOrdinal = [];
+        foreach ($repairEstimates as $estimate) {
+            if (is_array($estimate) && is_int($estimate['ordinal'] ?? null)) {
+                $repairsByOrdinal[$estimate['ordinal']] = $estimate;
+            }
+        }
         $mergedEstimates = [];
 
-        foreach ($baseEstimates as $index => $baseEstimate) {
+        foreach ($baseEstimates as $baseEstimate) {
             if (! is_array($baseEstimate)) {
                 continue;
             }
-            $ordinal = $index + 1;
+            $ordinal = $baseEstimate['ordinal'] ?? null;
+            if (! is_int($ordinal)) {
+                $mergedEstimates[] = $baseEstimate;
+
+                continue;
+            }
             $ordinalTargets = $targetsByOrdinal[$ordinal] ?? [];
             if ($ordinalTargets === []) {
                 // Keep untargeted estimates untouched.
@@ -1368,7 +1379,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 continue;
             }
 
-            $repairEstimate = $this->resolveMatchingRepairEstimate($repairEstimates, $index, $ordinalTargets);
+            $repairEstimate = $repairsByOrdinal[$ordinal] ?? null;
             if ($repairEstimate === null) {
                 $mergedEstimates[] = $baseEstimate;
 
@@ -1380,25 +1391,44 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             $authorizedRowIndexes = [];
             $authorizedSectionNorms = [];
+            $indexedSections = [];
             $includeRootTotals = false;
 
             foreach ($ordinalTargets as $target) {
+                $sectionId = is_string($target['section_id'] ?? null) ? trim($target['section_id']) : '';
+                $sectionIdentity = is_string($target['section_identity'] ?? null) ? trim($target['section_identity']) : '';
+                $identity = null;
+                if (preg_match('/^estimate:(\d+):(.+)$/sD', $sectionIdentity, $m) === 1) {
+                    if ((int) $m[1] !== $ordinal) {
+                        continue;
+                    }
+                    $identity = $this->normalizeSectionKey($m[2]);
+                }
+                if ($identity !== null && preg_match('/^ks3:(\d+)$/D', $identity, $ks3) === 1) {
+                    $index = (int) $ks3[1];
+                    if (in_array($index, (array) ($target['anomalous_row_indexes'] ?? []), true)) {
+                        $authorizedRowIndexes[$index] = true;
+                    }
+
+                    continue;
+                }
+                $lastRow = 0;
                 foreach ((array) ($target['anomalous_row_indexes'] ?? []) as $rowIdx) {
                     if (is_int($rowIdx)) {
                         $authorizedRowIndexes[$rowIdx] = true;
+                        $lastRow = max($lastRow, $rowIdx);
                     }
                 }
-                $sectionId = is_string($target['section_id'] ?? null) ? trim($target['section_id']) : '';
-                $sectionIdentity = is_string($target['section_identity'] ?? null) ? trim($target['section_identity']) : '';
-                $normalizedFromIdentity = null;
-                if ($sectionIdentity !== '' && preg_match('/^estimate:\d+:(.+)$/', $sectionIdentity, $m) === 1) {
-                    $normalizedFromIdentity = $m[1];
-                }
-
-                if ($sectionId === 'root' || $normalizedFromIdentity === 'root') {
+                if ($identity !== null && preg_match('/^section:\d+:/', $identity) === 1) {
+                    $indexedSections[$identity] = $lastRow;
+                    $authorizedSectionNorms[$identity] = true;
+                } elseif ($identity === 'ks3:footer' || ($identity !== null && str_starts_with($identity, 'section:root:'))) {
+                    // Для таких целей верификатор перечисляет строки без привязки к заголовку.
+                    continue;
+                } elseif ($sectionId === 'root' || $identity === 'root') {
                     $includeRootTotals = true;
-                } elseif ($normalizedFromIdentity !== null) {
-                    $authorizedSectionNorms[$this->normalizeSectionKey($normalizedFromIdentity)] = true;
+                } elseif ($identity !== null) {
+                    $authorizedSectionNorms[$identity] = true;
                 } elseif ($sectionId !== '') {
                     $authorizedSectionNorms[$this->normalizeSectionKey($sectionId)] = true;
                 }
@@ -1408,14 +1438,16 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             // When rows carry explicit `section_title`/`section_id`, match strictly on those fields;
             // otherwise (standard v2 schema without `section_title`), track sections via `row_type === 'section_header'` (`name`).
             $hasExplicitSectionField = $this->rowsCarryExplicitSectionTitle($baseRows) || $this->rowsCarryExplicitSectionTitle($repairRows);
+            $repairSectionKeys = $this->indexedSectionKeys($repairRows, $indexedSections);
+            $baseSectionKeys = $this->indexedSectionKeys($baseRows, $indexedSections);
             $repairByRowIndex = [];
             $repairBySection = [];
             $activeRepairSection = '';
-            foreach ($repairRows as $rRow) {
+            foreach ($repairRows as $offset => $rRow) {
                 if (is_int($rRow['row_index'] ?? null)) {
                     $repairByRowIndex[(int) $rRow['row_index']] = $rRow;
                 }
-                $rSection = $this->resolveRowSectionNorm($rRow, $activeRepairSection, useHeaderFallback: ! $hasExplicitSectionField);
+                $rSection = $repairSectionKeys[$offset] ?? $this->resolveRowSectionNorm($rRow, $activeRepairSection, useHeaderFallback: ! $hasExplicitSectionField);
                 if ($rSection !== '') {
                     $repairBySection[$rSection][] = $rRow;
                 }
@@ -1426,19 +1458,19 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $hasAnySectionTarget = $authorizedSectionNorms !== [];
             $activeBaseSection = '';
 
-            foreach ($baseRows as $bRow) {
+            foreach ($baseRows as $offset => $bRow) {
                 $bIdx = is_int($bRow['row_index'] ?? null) ? (int) $bRow['row_index'] : null;
-                $bSectionNorm = $this->resolveRowSectionNorm($bRow, $activeBaseSection, useHeaderFallback: ! $hasExplicitSectionField);
+                $bSectionNorm = $baseSectionKeys[$offset] ?? $this->resolveRowSectionNorm($bRow, $activeBaseSection, useHeaderFallback: ! $hasExplicitSectionField);
                 $inTargetedSection = $bSectionNorm !== '' && isset($authorizedSectionNorms[$bSectionNorm]);
 
                 if ($inTargetedSection) {
                     if (! isset($replacedSections[$bSectionNorm])) {
                         $replacementSlice = $repairBySection[$bSectionNorm] ?? [];
-                        if ($replacementSlice === [] && $repairBySection === [] && count($authorizedSectionNorms) === 1 && count($repairEstimates) === 1 && $repairRows !== []) {
+                        if ($indexedSections === [] && $replacementSlice === [] && $repairBySection === [] && count($authorizedSectionNorms) === 1 && count($repairEstimates) === 1 && $repairRows !== []) {
                             // Repair returned a sub-slice containing only the targeted section without section_title repetition.
                             $replacementSlice = $repairRows;
                         }
-                        if ($replacementSlice !== []) {
+                        if ($replacementSlice !== [] && (! isset($indexedSections[$bSectionNorm]) || count($replacementSlice) > 1)) {
                             $replacedSections[$bSectionNorm] = true;
                             foreach ($replacementSlice as $repRow) {
                                 $mergedRows[] = $repRow;
@@ -1466,7 +1498,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             // Append any newly restored section rows if the targeted section had 0 rows in baseCanonical.
             foreach ($authorizedSectionNorms as $secNorm => $_) {
-                if (! isset($replacedSections[$secNorm]) && isset($repairBySection[$secNorm])) {
+                if (! isset($indexedSections[$secNorm]) && ! isset($replacedSections[$secNorm]) && isset($repairBySection[$secNorm])) {
                     foreach ($repairBySection[$secNorm] as $repRow) {
                         $mergedRows[] = $repRow;
                     }
@@ -1487,38 +1519,44 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
     }
 
     /**
-     * @param  list<mixed>  $repairEstimates
-     * @param  list<array<string, mixed>>  $ordinalTargets
-     * @return ?array<string, mixed>
+     * Заголовки с одинаковым текстом различает row_index, закреплённый в EstimateArithmeticVerifier.
+     * Подраздел заканчивается на его subtotal, последующие строки относятся к родительскому разделу.
+     *
+     * @param  list<array<mixed, mixed>>  $rows
+     * @param  array<string, int>  $targets
+     * @return array<int, string>
      */
-    private function resolveMatchingRepairEstimate(array $repairEstimates, int $index, array $ordinalTargets): ?array
+    private function indexedSectionKeys(array $rows, array $targets): array
     {
-        if (isset($repairEstimates[$index]) && is_array($repairEstimates[$index])) {
-            return $this->toStringKeyedArray($repairEstimates[$index]);
+        if ($targets === []) {
+            return [];
         }
-        if (count($repairEstimates) === 1 && is_array($repairEstimates[0])) {
-            return $this->toStringKeyedArray($repairEstimates[0]);
-        }
-        foreach ($ordinalTargets as $t) {
-            $sectionId = is_string($t['section_id'] ?? null) ? $this->normalizeSectionKey($t['section_id']) : '';
-            foreach ($repairEstimates as $cand) {
-                if (! is_array($cand)) {
-                    continue;
-                }
-                $activeCandSection = '';
-                foreach ((array) ($cand['rows'] ?? []) as $row) {
-                    if (! is_array($row)) {
-                        continue;
-                    }
-                    $rowNorm = $this->resolveRowSectionNorm($row, $activeCandSection);
-                    if ($sectionId !== '' && $rowNorm === $sectionId) {
-                        return $this->toStringKeyedArray($cand);
-                    }
-                }
+
+        $keys = [];
+        $key = null;
+        $subsectionEnd = null;
+        foreach ($rows as $offset => $row) {
+            $index = $row['row_index'] ?? null;
+            if (! is_int($index)) {
+                continue;
+            }
+            if ($subsectionEnd !== null && $index > $subsectionEnd) {
+                $key = null;
+                $subsectionEnd = null;
+            }
+            $type = $row['row_type'] ?? null;
+            if ($type === 'section_header' || ($type === 'subsection_header' && ($key === null || $subsectionEnd !== null))) {
+                $name = is_string($row['name'] ?? null) ? $this->normalizeSectionKey($row['name']) : '';
+                $candidate = "section:{$index}:{$name}";
+                $key = isset($targets[$candidate]) ? $candidate : null;
+                $subsectionEnd = $type === 'subsection_header' && $key !== null ? $targets[$key] : null;
+            }
+            if ($key !== null) {
+                $keys[$offset] = $key;
             }
         }
 
-        return null;
+        return $keys;
     }
 
     /**

@@ -93,9 +93,9 @@ use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
 use ControLlm\Infrastructure\Eloquent\LlmCall;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Database\Seeders\Platforms\Eis\EisPlatformSeeder;
 use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Forms\Components\Select;
@@ -985,7 +985,7 @@ test('ViewEstimate and AnalysisTargetFields find and resolve eligible accounts a
     app()->instance(StageRegistry::class, new StageRegistry);
     [, $run] = AiUiFixtures::accepted();
 
-    $provider = Provider::factory()->create(['is_active' => true]);
+    $provider = ProviderFactory::new()->create(['is_active' => true]);
 
     $bulkAccount = LlmAccount::query()->create([
         'id' => (string) Str::uuid7(),
@@ -1182,7 +1182,7 @@ test('telemetry separates currencies in reuse savings, paginates accounts/workst
         ->and($telemetry['dedup_reuse']['estimated_saved_by_currency'])->toBe(['RUB' => '250.00', 'USD' => '1.25']);
 
     // 2. Create 105 accounts (with quota snapshots) and 18 workstations.
-    $provider = Provider::factory()->create();
+    $provider = ProviderFactory::new()->create();
     $accounts = [];
     for ($i = 1; $i <= 105; $i++) {
         $label = sprintf('Acc-%03d', $i);
@@ -1300,7 +1300,7 @@ test('ProviderForm rejects uppercase OpenAI code and StatusMapping Form/Table se
         ->call('create')
         ->assertHasFormErrors(['code']);
 
-    $provider = Provider::factory()->create(['code' => 'openai-valid', 'driver' => 'openai']);
+    $provider = ProviderFactory::new()->create(['code' => 'openai-valid', 'driver' => 'openai']);
     Livewire::test(EditProvider::class, ['record' => $provider->getKey()])
         ->fillForm(['code' => 'OpenAI'])
         ->call('save')

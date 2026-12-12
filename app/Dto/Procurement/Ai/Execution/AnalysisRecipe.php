@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Execution;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 
 final readonly class AnalysisRecipe
 {
@@ -63,7 +65,7 @@ final readonly class AnalysisRecipe
         }
         $arithmetic = property_exists($reader->object, 'arithmetic') ? $reader->object('arithmetic') : null;
         $recipe = new self(new ContentHash($reader->string('preparation_hash')), $reader->string('analyzer_version'),
-            TaskManifest::restore(CanonicalJson::encode($reader->object('tasks')->object)),
+            self::restoreTasks(CanonicalJson::encode($reader->object('tasks')->object)),
             PinnedLlmContext::restore(CanonicalJson::encode($reader->object('llm')->object)),
             new CoverageStrategy($coverage->integer('windowSpan'), $coverage->integer('overlap'), $coverage->integer('minSpan'),
                 $coverage->integer('maxDepth'), $coverage->integer('maxSplits'), $degraded), $reader->string('currency'), $reader->string('locale'),
@@ -78,6 +80,22 @@ final readonly class AnalysisRecipe
         }
 
         return $recipe;
+    }
+
+    /** Пакет сохраняет произвольные строковые коды. В Agelto снимок восстанавливает доменный enum. */
+    public static function restoreTasks(string $json): TaskManifest
+    {
+        $manifest = TaskManifest::restore($json);
+
+        return new TaskManifest(array_map(static function (TaskSnapshot $task): TaskSnapshot {
+            try {
+                $purpose = TaskPurpose::fromPurpose($task->purpose);
+            } catch (\ValueError $error) {
+                throw new \InvalidArgumentException('Unknown analysis task purpose.', previous: $error);
+            }
+
+            return new TaskSnapshot($purpose, $task->prompt, $task->schema, $task->contractVersion);
+        }, $manifest->tasks));
     }
 
     public function assertSame(self $candidate): void

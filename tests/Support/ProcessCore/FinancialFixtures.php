@@ -4,31 +4,32 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\ProviderUsage;
-use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Infrastructure\Eloquent\Provider;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Contracts\Execution\ReceiptPolicy;
-use ControLlm\Application\Providers\GeminiWireCodec;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\GeminiWireCodec;
+use ControLlm\Contracts\Execution\ReceiptPolicy;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderUsage;
+use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
 
 /** Only fixture response policy; deliberately never registered in application production wiring. */
@@ -38,7 +39,7 @@ final class FinancialFixtures implements ReceiptPolicy
     {
         StoredDocumentFixtures::reset();
         DB::statement('TRUNCATE llm_provider_requests,llm_provider_calls,llm_budget_reservations,llm_budget_periods,llm_budget_accounts CASCADE');
-        Provider::query()->where('code', 'fixture-provider')->first() ?? Provider::factory()->create(['code' => 'fixture-provider', 'is_active' => true]);
+        Provider::query()->where('code', 'fixture-provider')->first() ?? ProviderFactory::new()->create(['code' => 'fixture-provider', 'is_active' => true]);
         app(ReceiptPolicies::class)->register('fixture-provider', new self);
         app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
         ExecutionFixtures::authority([StageCode::Screening]);

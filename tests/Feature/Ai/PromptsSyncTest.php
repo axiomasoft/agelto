@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Ai\CorePromptStep;
 use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 
 /**
  * `ai:prompts:sync` бьёт через `artisan(...)` (Implementation Rule 7): разбор канона и
@@ -47,7 +48,7 @@ test('откат канона гасит осиротевшую старшую �
 
     $canon = Prompt::query()->where('is_active', true)->where('is_protected', true)->firstOrFail();
 
-    $orphan = Prompt::factory()->create([
+    $orphan = PromptFactory::new()->create([
         'document_type' => $canon->document_type,
         'key' => $canon->key,
         'step' => $canon->step,
@@ -75,7 +76,7 @@ test('откат канона гасит осиротевшую старшую �
 test('--check находит protected-запись, исчезнувшую из файлов', function (): void {
     $this->artisan('ai:prompts:sync')->assertExitCode(0);
 
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'key' => 'ghost:vanished',
         'step' => CorePromptStep::Global->value,
         'content' => 'этого файла больше нет в resources/ai/prompts',

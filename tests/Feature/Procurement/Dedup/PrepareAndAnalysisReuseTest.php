@@ -56,7 +56,6 @@ use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PrepareHandler;
@@ -82,6 +81,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Settings\EstimateParsingSettings;
+use ControLlm\Application\Schema\CanonicalJson;
 use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -803,6 +803,79 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
 
     Http::assertNothingSent();
 });
+
+test('Одинаковый текст разных оригиналов не переносит опубликованную смету в другую закупку', function (AnalysisInputMode $mode, bool $legacyCopy): void {
+    $period = FinancialFixtures::reset();
+    AiFixtures::storageDomains();
+    ScreeningRuntimeFixtures::bind();
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    $base = AiFixtures::recipe();
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+
+    $domain = DocumentStorageFixtures::domain();
+    // У двух сканов одинаковая длина и текстовая шапка. Суммы отличаются только в изображении.
+    $text = DocumentStorageFixtures::upload("[page:1]\nЛСР 02-01-01\n", $domain);
+    $prepare = function (string $bytes) use ($domain, $text, $recipe, $mode): AnalysisRunSnapshot {
+        $procurement = Procurement::factory()->create();
+        $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'title' => 'ЛСР.pdf', 'extension' => 'pdf']);
+        $rev = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload($bytes, $domain));
+        $repId = app(ProcessTransaction::class)->run(function () use ($domain, $rev, $text, $recipe): int {
+            app(StorageCapacityRepository::class)->lockDomains([$domain]);
+            $coverage = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+
+            return app(DocumentRepresentationRepository::class)->storeLocked($rev->head, $text, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $coverage);
+        });
+
+        return new AnalysisRunSnapshot(ProcessUuid::random(), $rev->id, $repId, $text->hash, $recipe, 1, $rev->head->generation, 2, 'seed', inputMode: $mode);
+    };
+    $publish = function (AnalysisRunSnapshot $run, ?ProcessUuid $copiedFrom = null): void {
+        app(ProcessTransaction::class)->run(function () use ($run, $copiedFrom): void {
+            $document = DB::table('prc_documents')->where('current_version_id', $run->documentVersionId)->lockForUpdate()->sole();
+            DB::table('prc_document_versions')->where('id', $run->documentVersionId)->lockForUpdate()->sole();
+            $screening = CanonicalJson::encode(['document_type' => 'estimate', 'confidence' => 0.99, 'summary' => 'ЛСР', 'estimate_cardinality' => 'single', 'tags' => []]);
+            $analyses = app(AnalysisRepository::class);
+            if ($copiedFrom === null) {
+                $analyses->storeRunLocked($run);
+                DB::table('prc_analysis_runs')->where('id', $run->id->value)->update([
+                    'screening_result' => $screening, 'screening_result_schema_version' => 1, 'screening_disposition' => 'extract',
+                ]);
+            } else {
+                expect($analyses->startReusedRunLocked($document->id, $run, $copiedFrom, null, null, $screening, 1, 'extract'))->toBeTrue();
+            }
+            DB::update("UPDATE prc_analysis_runs SET publication_status='published', publication_digest=decode(?, 'hex') WHERE id=?",
+                [ContentHash::of('published-estimate')->hex, $run->id->value]);
+            DB::table('prc_document_versions')->where('id', $run->documentVersionId)->update(['published_analysis_run_id' => $run->id->value]);
+            DB::table('prc_estimates')->insert([
+                'uuid' => (string) Str::uuid(), 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
+                'ordinal' => 1, 'estimate_number' => '02-01-01', 'currency' => 'RUB', 'total_amount' => '1000.00', 'rows_extracted' => 1,
+                'validation_status' => 'valid', 'analysis_provenance' => '{}', 'analysis_provenance_schema_version' => 1, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+    };
+
+    $donor = $prepare('scan-1000');
+    $publish($donor);
+    if ($legacyCopy) {
+        // Ранее ошибочно скопированная сумма не должна стать источником для новых версий.
+        $publish($prepare('scan-2000'), $donor->id);
+    }
+    $target = $prepare('scan-2000');
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
+    $fresh = DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->sole();
+    expect($fresh->reused_from_run_id)->toBeNull()
+        ->and($fresh->publication_status)->toBe('unpublished')
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->exists())->toBeFalse()
+        ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+    Http::assertNothingSent();
+})->with([
+    'вложенный оригинал' => [AnalysisInputMode::AttachedDocumentDialogue, false],
+    'маршрут выбирается после скрининга' => [AnalysisInputMode::WindowedStructured, false],
+    'есть старая копия с неверным источником' => [AnalysisInputMode::AttachedDocumentDialogue, true],
+]);
 
 test('AnalysisReuseService проверяет verifier_version, закрывает ручной request при hit и разрешает rerun переиспользованного анализа', function (): void {
     $period = FinancialFixtures::reset();

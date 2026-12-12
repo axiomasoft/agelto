@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use ControLlm\Filament\Pages\PromptCompositionPage;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
+use ControLlm\Filament\Pages\PromptCompositionPage;
+use Database\Factories\Llm\PromptFactory;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
@@ -22,7 +22,7 @@ function promptCompositionViewer(): void
 test('экран композиции берёт шаги из реестра и показывает цепочку правила и версии', function (): void {
     promptCompositionViewer();
 
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => 'any',
         'key' => 'global-rule',
         'step' => 'global',
@@ -31,7 +31,7 @@ test('экран композиции берёт шаги из реестра и
         'priority' => 1,
         'is_protected' => true,
     ]);
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => 'estimate',
         'key' => 'rows-rule',
         'step' => 'extraction:rows',

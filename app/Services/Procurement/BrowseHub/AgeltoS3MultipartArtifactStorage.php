@@ -206,12 +206,10 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
             $uploadEndpoint = $legacyEndpoint;
         }
 
-        $enabled = $this->options->enabled || (is_string($uploadEndpoint) && $uploadEndpoint !== '');
-
         return new S3MultipartArtifactStorage(
             filesystems: $this->filesystems,
             options: new MultipartOptions(
-                enabled: $enabled,
+                enabled: $this->options->enabled,
                 uploadEndpoint: $uploadEndpoint,
                 disk: $disk,
                 partSizeBytes: $this->options->partSizeBytes,

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
@@ -26,7 +25,6 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -34,7 +32,7 @@ use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\AnalysisReuseService;
@@ -44,6 +42,9 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
 use App\Settings\PipelineConcurrencySettings;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
@@ -248,16 +249,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             || ! is_string($context->options['attached_system'] ?? null)
             || ! is_string($context->options['attached_user'] ?? null)
         )) {
-            $context = new PinnedLlmContext(
-                $context->provider,
-                $context->account,
-                $context->apiVersion,
-                $context->model,
-                $context->routePolicyVersion,
-                array_merge($context->options, AttachedEstimateContract::snapshot()),
-                $context->thinking,
-                $context->catalogAccountId,
-            );
+            $context = AnalysisContextFactory::withOptions($context, AttachedEstimateContract::snapshot());
         }
 
         $windowPages = $this->extractionWindowPages();

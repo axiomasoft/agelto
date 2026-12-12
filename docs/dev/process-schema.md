@@ -1232,7 +1232,7 @@ Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 Constraints:
 - `CONSTRAINT llm_budget_periods_account_id_currency_fkey FOREIGN KEY (account_id, currency) REFERENCES llm_budget_accounts(account_id, currency)`
-- `CONSTRAINT llm_budget_periods_account_id_currency_period_start_period__key UNIQUE (account_id, currency, period_start, period_end)`
+- `CONSTRAINT llm_budget_periods_acct_cur_win_uq UNIQUE (account_id, currency, period_start, period_end)`
 - `CONSTRAINT llm_budget_periods_cap_check CHECK ((cap >= (0)::numeric))`
 - `CONSTRAINT llm_budget_periods_check CHECK ((period_end > period_start))`
 - `CONSTRAINT llm_budget_periods_check1 CHECK (((spent + reserved) <= cap))`
@@ -1241,7 +1241,7 @@ Constraints:
 - `CONSTRAINT llm_budget_periods_spent_check CHECK ((spent >= (0)::numeric))`
 
 Indexes:
-- `CREATE UNIQUE INDEX llm_budget_periods_account_id_currency_period_start_period__key ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)`
+- `CREATE UNIQUE INDEX llm_budget_periods_acct_cur_win_uq ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)`
 - `CREATE UNIQUE INDEX llm_budget_periods_pkey ON public.llm_budget_periods USING btree (id)`
 
 #### llm_budget_reservations
@@ -1267,7 +1267,7 @@ Constraints:
 - `CONSTRAINT llm_budget_reservations_operation_id_key UNIQUE (operation_id)`
 - `CONSTRAINT llm_budget_reservations_period_id_fkey FOREIGN KEY (period_id) REFERENCES llm_budget_periods(id)`
 - `CONSTRAINT llm_budget_reservations_pkey PRIMARY KEY (id)`
-- `CONSTRAINT llm_budget_reservations_pricing_snapshot_schema_version_check CHECK ((pricing_snapshot_schema_version >= 1))`
+- `CONSTRAINT llm_budget_res_pricing_ver_check CHECK ((pricing_snapshot_schema_version >= 1))`
 - `CONSTRAINT llm_budget_reservations_upper_bound_check CHECK ((upper_bound >= (0)::numeric))`
 
 Indexes:
@@ -1903,7 +1903,7 @@ Retention: runtime.
 | method | text / text | NO | text NOT NULL |
 | payload | jsonb / jsonb | NO | jsonb NOT NULL |
 | partition | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
 - `bh_control_outbox_pkey`: `PRIMARY KEY (id)`
@@ -1925,15 +1925,15 @@ Retention: runtime.
 | route_ref | character varying / varchar | YES | character varying(191) |
 | metadata | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
 | auto_managed | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| binding_revision | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
+| binding_revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | desired_generation | character varying / varchar | YES | character varying(128) |
 | applied_generation | character varying / varchar | YES | character varying(128) |
 | apply_status | character varying / varchar | NO | character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL |
 | apply_error | character varying / varchar | YES | character varying(255) |
-| applied_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
-| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| applied_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
 - `bh_profile_bindings_pkey`: `PRIMARY KEY (id)`
@@ -2022,9 +2022,9 @@ Retention: runtime.
 | route_pool_key | character varying / varchar | YES | character varying(128) |
 | token_hash | character varying / varchar | NO | character varying(64) NOT NULL |
 | enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
-| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
-| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT clock_timestamp() NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL |
 | capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
 
 Constraints:
@@ -2160,12 +2160,12 @@ Retention: runtime.
 
 Constraints:
 - `llm_account_quota_snapshots_account_id_fkey`: `FOREIGN KEY (account_id) REFERENCES llm_accounts(id) ON DELETE CASCADE`
-- `llm_account_quota_snapshots_daily_budget_limit_micros_check`: `CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))`
 - `llm_account_quota_snapshots_daily_budget_used_micros_check`: `CHECK (((daily_budget_used_micros IS NULL) OR (daily_budget_used_micros >= 0)))`
 - `llm_account_quota_snapshots_pkey`: `PRIMARY KEY (account_id, quota_group)`
 - `llm_account_quota_snapshots_quota_group_check`: `CHECK (((length(quota_group) >= 1) AND (length(quota_group) <= 64)))`
 - `llm_account_quota_snapshots_window_5h_used_fraction_check`: `CHECK (((window_5h_used_fraction IS NULL) OR ((window_5h_used_fraction >= (0)::double precision) AND (window_5h_used_fraction <= (1)::double precision))))`
 - `llm_account_quota_snapshots_window_7d_used_fraction_check`: `CHECK (((window_7d_used_fraction IS NULL) OR ((window_7d_used_fraction >= (0)::double precision) AND (window_7d_used_fraction <= (1)::double precision))))`
+- `llm_quota_snapshots_daily_limit_check`: `CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))`
 
 Indexes:
 - `llm_account_quota_snapshots_pkey`: `CREATE UNIQUE INDEX llm_account_quota_snapshots_pkey ON public.llm_account_quota_snapshots USING btree (account_id, quota_group)`
@@ -2210,6 +2210,7 @@ Retention: business.
 
 Constraints:
 - `llm_accounts_active_inflight_check`: `CHECK ((active_inflight >= 0))`
+- `llm_accounts_banned_tier_check`: `CHECK ((billing_tier IS DISTINCT FROM 'free_noncommercial'::text))`
 - `llm_accounts_billing_mode_check`: `CHECK (((length(billing_mode) >= 1) AND (length(billing_mode) <= 32)))`
 - `llm_accounts_budget_account_id_check`: `CHECK (((length(budget_account_id) >= 1) AND (length(budget_account_id) <= 128)))`
 - `llm_accounts_credit_deposited_micros_check`: `CHECK (((credit_deposited_micros IS NULL) OR (credit_deposited_micros >= 0)))`
@@ -2241,7 +2242,7 @@ Retention: financial.
 | --- | --- | --- | --- |
 | physical_call_id | uuid / uuid | NO | uuid NOT NULL |
 | connection_id | text / text | NO | text NOT NULL |
-| operation_kind | text / text | NO | text DEFAULT 'agenthub_job'::text NOT NULL |
+| operation_kind | text / text | NO | text DEFAULT 'async_job'::text NOT NULL |
 | idempotency_key | text / text | NO | text NOT NULL |
 | request_sha256 | bytea / bytea | NO | bytea NOT NULL |
 | remote_file_id | uuid / uuid | YES | uuid |
@@ -2316,7 +2317,7 @@ Retention: financial.
 
 Constraints:
 - `llm_budget_periods_account_id_currency_fkey`: `FOREIGN KEY (account_id, currency) REFERENCES llm_budget_accounts(account_id, currency)`
-- `llm_budget_periods_account_id_currency_period_start_period__key`: `UNIQUE (account_id, currency, period_start, period_end)`
+- `llm_budget_periods_acct_cur_win_uq`: `UNIQUE (account_id, currency, period_start, period_end)`
 - `llm_budget_periods_cap_check`: `CHECK ((cap >= (0)::numeric))`
 - `llm_budget_periods_check`: `CHECK ((period_end > period_start))`
 - `llm_budget_periods_check1`: `CHECK (((spent + reserved) <= cap))`
@@ -2325,7 +2326,7 @@ Constraints:
 - `llm_budget_periods_spent_check`: `CHECK ((spent >= (0)::numeric))`
 
 Indexes:
-- `llm_budget_periods_account_id_currency_period_start_period__key`: `CREATE UNIQUE INDEX llm_budget_periods_account_id_currency_period_start_period__key ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)`
+- `llm_budget_periods_acct_cur_win_uq`: `CREATE UNIQUE INDEX llm_budget_periods_acct_cur_win_uq ON public.llm_budget_periods USING btree (account_id, currency, period_start, period_end)`
 - `llm_budget_periods_pkey`: `CREATE UNIQUE INDEX llm_budget_periods_pkey ON public.llm_budget_periods USING btree (id)`
 
 #### llm_budget_reservations
@@ -2344,6 +2345,7 @@ Retention: financial.
 | pricing_snapshot_schema_version | smallint / int2 | NO | smallint NOT NULL |
 
 Constraints:
+- `llm_budget_res_pricing_ver_check`: `CHECK ((pricing_snapshot_schema_version >= 1))`
 - `llm_budget_reservations_check`: `CHECK (((state = 'settled'::text) = (settled_amount IS NOT NULL)))`
 - `llm_budget_reservations_check1`: `CHECK (((settled_amount >= (0)::numeric) AND (settled_amount <= upper_bound)))`
 - `llm_budget_reservations_id_operation_id_key`: `UNIQUE (id, operation_id)`
@@ -2351,7 +2353,6 @@ Constraints:
 - `llm_budget_reservations_operation_id_key`: `UNIQUE (operation_id)`
 - `llm_budget_reservations_period_id_fkey`: `FOREIGN KEY (period_id) REFERENCES llm_budget_periods(id)`
 - `llm_budget_reservations_pkey`: `PRIMARY KEY (id)`
-- `llm_budget_reservations_pricing_snapshot_schema_version_check`: `CHECK ((pricing_snapshot_schema_version >= 1))`
 - `llm_budget_reservations_upper_bound_check`: `CHECK ((upper_bound >= (0)::numeric))`
 
 Indexes:
@@ -2368,9 +2369,9 @@ Retention: runtime.
 | --- | --- | --- | --- |
 | physical_call_id | uuid / uuid | NO | uuid NOT NULL |
 | provider_state | jsonb / jsonb | YES | jsonb |
-| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
-| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
 | spend_scope_key | text / text | YES | text |
 
 Constraints:
@@ -2412,16 +2413,16 @@ Constraints:
 - `llm_context_caches_content_ordering_hash_check`: `CHECK ((octet_length(content_ordering_hash) = 32))`
 - `llm_context_caches_cost_check`: `CHECK ((cost >= (0)::numeric))`
 - `llm_context_caches_creation_token_fkey`: `FOREIGN KEY (creation_token) REFERENCES llm_provider_calls(physical_call_id)`
+- `llm_context_caches_identity_uq`: `UNIQUE (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
 - `llm_context_caches_pkey`: `PRIMARY KEY (id)`
-- `llm_context_caches_provider_id_account_id_api_surface_model_key`: `UNIQUE (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
 - `llm_context_caches_provider_id_fkey`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id)`
 - `llm_context_caches_representation_hash_check`: `CHECK ((octet_length(representation_hash) = 32))`
 - `llm_context_caches_schema_tool_policy_hash_check`: `CHECK ((octet_length(schema_tool_policy_hash) = 32))`
 - `llm_context_caches_system_hash_check`: `CHECK ((octet_length(system_hash) = 32))`
 
 Indexes:
+- `llm_context_caches_identity_uq`: `CREATE UNIQUE INDEX llm_context_caches_identity_uq ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
 - `llm_context_caches_pkey`: `CREATE UNIQUE INDEX llm_context_caches_pkey ON public.llm_context_caches USING btree (id)`
-- `llm_context_caches_provider_id_account_id_api_surface_model_key`: `CREATE UNIQUE INDEX llm_context_caches_provider_id_account_id_api_surface_model_key ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
 
 #### llm_execution_targets
 
@@ -2490,13 +2491,13 @@ Constraints:
 - `llm_file_assets_content_hash_check`: `CHECK ((octet_length(content_hash) = 32))`
 - `llm_file_assets_creation_token_fkey`: `FOREIGN KEY (creation_token) REFERENCES llm_provider_calls(physical_call_id)`
 - `llm_file_assets_file_size_bytes_check`: `CHECK (((file_size_bytes IS NULL) OR (file_size_bytes > 0)))`
+- `llm_file_assets_identity_uq`: `UNIQUE (provider_id, account_id, api_surface, content_hash, mime)`
 - `llm_file_assets_pkey`: `PRIMARY KEY (id)`
-- `llm_file_assets_provider_id_account_id_api_surface_content__key`: `UNIQUE (provider_id, account_id, api_surface, content_hash, mime)`
 - `llm_file_assets_provider_id_fkey`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id)`
 
 Indexes:
+- `llm_file_assets_identity_uq`: `CREATE UNIQUE INDEX llm_file_assets_identity_uq ON public.llm_file_assets USING btree (provider_id, account_id, api_surface, content_hash, mime)`
 - `llm_file_assets_pkey`: `CREATE UNIQUE INDEX llm_file_assets_pkey ON public.llm_file_assets USING btree (id)`
-- `llm_file_assets_provider_id_account_id_api_surface_content__key`: `CREATE UNIQUE INDEX llm_file_assets_provider_id_account_id_api_surface_content__key ON public.llm_file_assets USING btree (provider_id, account_id, api_surface, content_hash, mime)`
 
 #### llm_financial_actions
 
@@ -2640,12 +2641,12 @@ Retention: business.
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 
 Constraints:
-- `llm_prompts_document_type_key_version_unique`: `UNIQUE (document_type, key, version)`
 - `llm_prompts_pkey`: `PRIMARY KEY (id)`
+- `llm_prompts_scope_key_key_version_unique`: `UNIQUE (scope_key, key, version)`
 
 Indexes:
-- `llm_prompts_document_type_key_version_unique`: `CREATE UNIQUE INDEX llm_prompts_document_type_key_version_unique ON public.llm_prompts USING btree (document_type, key, version)`
 - `llm_prompts_pkey`: `CREATE UNIQUE INDEX llm_prompts_pkey ON public.llm_prompts USING btree (id)`
+- `llm_prompts_scope_key_key_version_unique`: `CREATE UNIQUE INDEX llm_prompts_scope_key_key_version_unique ON public.llm_prompts USING btree (scope_key, key, version)`
 
 #### llm_provider_calls
 
@@ -2699,6 +2700,7 @@ Constraints:
 - `llm_provider_calls_check6`: `CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key)))`
 - `llm_provider_calls_cost_actual_check`: `CHECK ((cost_actual >= (0)::numeric))`
 - `llm_provider_calls_cost_estimate_check`: `CHECK ((cost_estimate >= (0)::numeric))`
+- `llm_provider_calls_failure_code_check`: `CHECK (((failure_code IS NULL) OR (failure_code ~ '^[a-z][a-z0-9_.]{0,63}$'::text)))`
 - `llm_provider_calls_http_status_check`: `CHECK (((http_status >= 100) AND (http_status <= 599)))`
 - `llm_provider_calls_logical_request_id_fkey`: `FOREIGN KEY (logical_request_id) REFERENCES llm_provider_requests(logical_request_id)`
 - `llm_provider_calls_logical_request_id_ordinal_key`: `UNIQUE (logical_request_id, ordinal)`
@@ -2714,6 +2716,7 @@ Constraints:
 - `llm_provider_calls_request_epoch_check`: `CHECK ((request_epoch >= 1))`
 - `llm_provider_calls_reservation_fk`: `FOREIGN KEY (reservation_id, physical_call_id) REFERENCES llm_budget_reservations(id, operation_id) DEFERRABLE INITIALLY DEFERRED`
 - `llm_provider_calls_reservation_id_key`: `UNIQUE (reservation_id)`
+- `llm_provider_calls_timeout_phase_check`: `CHECK (((timeout_phase IS NULL) OR (timeout_phase = ANY (ARRAY['connect'::text, 'tls'::text, 'response'::text, 'unknown'::text]))))`
 - `llm_provider_calls_usage_schema_version_check`: `CHECK ((usage_schema_version > 0))`
 - `llm_provider_calls_wire_fingerprint_check`: `CHECK ((octet_length(wire_fingerprint) = 32))`
 
@@ -2830,24 +2833,23 @@ Retention: business.
 | revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 
 Constraints:
-- `llm_routing_policies_check`: `CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages)))`
 - `llm_routing_policies_complexity_tier_check`: `CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32)))`
-- `llm_routing_policies_document_type_check`: `CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64)))`
-- `llm_routing_policies_document_type_purpose_complexity_tier__key`: `UNIQUE (document_type, purpose, complexity_tier, priority)`
+- `llm_routing_policies_criteria_check`: `CHECK (((jsonb_typeof(criteria) = 'object'::text) AND CASE WHEN (criteria ? 'min_pages'::text) THEN ((jsonb_typeof((criteria -> 'min_pages'::text)) = 'number'::text) AND ((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text)) ELSE true END AND CASE WHEN (criteria ? 'max_pages'::text) THEN ((jsonb_typeof((criteria -> 'max_pages'::text)) = 'number'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text)) ELSE true END AND CASE WHEN (criteria ? 'requires_raw_pdf_vision'::text) THEN (jsonb_typeof((criteria -> 'requires_raw_pdf_vision'::text)) = 'boolean'::text) ELSE true END AND CASE WHEN (((criteria ->> 'min_pages'::text) ~ '^[0-9]{1,9}$'::text) AND ((criteria ->> 'max_pages'::text) ~ '^[0-9]{1,9}$'::text)) THEN (((criteria ->> 'min_pages'::text))::integer <= ((criteria ->> 'max_pages'::text))::integer) ELSE true END))`
+- `llm_routing_policies_criteria_schema_version_check`: `CHECK ((criteria_schema_version = 1))`
 - `llm_routing_policies_input_mode_check`: `CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64)))`
 - `llm_routing_policies_max_cost_usd_micros_check`: `CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0)))`
 - `llm_routing_policies_max_output_tokens_check`: `CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0)))`
-- `llm_routing_policies_max_pages_check`: `CHECK (((max_pages IS NULL) OR (max_pages >= 1)))`
-- `llm_routing_policies_min_pages_check`: `CHECK (((min_pages IS NULL) OR (min_pages >= 1)))`
 - `llm_routing_policies_model_id_fkey`: `FOREIGN KEY (model_id) REFERENCES llm_models(id) ON DELETE RESTRICT`
 - `llm_routing_policies_pinned_account_id_fkey`: `FOREIGN KEY (pinned_account_id) REFERENCES llm_accounts(id) ON DELETE SET NULL`
 - `llm_routing_policies_pkey`: `PRIMARY KEY (id)`
 - `llm_routing_policies_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64)))`
+- `llm_routing_policies_scope_key_check`: `CHECK (((length(scope_key) >= 1) AND (length(scope_key) <= 64)))`
+- `llm_routing_policies_scope_uq`: `UNIQUE NULLS NOT DISTINCT (scope_key, purpose, complexity_tier, priority)`
 
 Indexes:
-- `llm_routing_policies_document_type_purpose_complexity_tier__key`: `CREATE UNIQUE INDEX llm_routing_policies_document_type_purpose_complexity_tier__key ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, priority)`
-- `llm_routing_policies_lookup_idx`: `CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, is_active, priority)`
+- `llm_routing_policies_lookup_idx`: `CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (scope_key, purpose, complexity_tier, is_active, priority)`
 - `llm_routing_policies_pkey`: `CREATE UNIQUE INDEX llm_routing_policies_pkey ON public.llm_routing_policies USING btree (id)`
+- `llm_routing_policies_scope_uq`: `CREATE UNIQUE INDEX llm_routing_policies_scope_uq ON public.llm_routing_policies USING btree (scope_key, purpose, complexity_tier, priority) NULLS NOT DISTINCT`
 
 #### migrations
 
@@ -3889,7 +3891,6 @@ Retention: runtime.
 Constraints:
 - `prc_desktop_captures_pkey`: `PRIMARY KEY (id)`
 - `prc_desktop_captures_work_uuid_work_revision_unique`: `UNIQUE (work_uuid, work_revision)`
-- `prc_desktop_captures_workstation_id_foreign`: `FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE`
 
 Indexes:
 - `prc_desktop_captures_pkey`: `CREATE UNIQUE INDEX prc_desktop_captures_pkey ON public.prc_desktop_captures USING btree (id)`
@@ -7350,5 +7351,3 @@ Indexes:
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
 
 <!-- schema-inventory:end -->
-
-

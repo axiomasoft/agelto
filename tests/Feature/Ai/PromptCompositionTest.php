@@ -49,7 +49,7 @@ test('часть правил каждого шага не превышает б
     $composer = app(PromptComposer::class);
 
     foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases()] as $step) {
-        $rulesPart = $composer->compose(step: $step, includeDictionaries: false)->systemPart;
+        $rulesPart = $composer->compose(step: $step, includeContextProviders: false)->systemPart;
 
         expect(mb_strlen($rulesPart))->toBeLessThanOrEqual(12000);
     }
@@ -59,7 +59,7 @@ test('синонимы словарей доезжают до боевой си�
     $step = EstimatePromptStep::ExtractionRows;
 
     $systemPart = app(PromptComposer::class)
-        ->compose($step, [RowsChunkResponse::class])
+        ->compose($step)
         ->systemPart;
 
     foreach (['Номер п/п', '№№ п/п', 'Шифр расценки и коды ресурсов', 'Единица измерения', 'Кол-во единиц', 'всего в текущем уровне цен'] as $headerSynonym) {
@@ -86,7 +86,7 @@ test('системная часть ни одного шага не несёт �
     ];
 
     foreach ($steps as [$step, $root]) {
-        $systemPart = $composer->compose($step, [$root])->systemPart;
+        $systemPart = $composer->compose($step)->systemPart;
 
         // Структуру контракта несёт ИСХОДЯЩАЯ СХЕМА (`response_schema` + `#[Description]`,
         // /). Маркер печати исходника v1 и его синтаксические следы в системной части

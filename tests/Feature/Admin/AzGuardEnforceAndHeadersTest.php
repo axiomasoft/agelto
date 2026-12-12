@@ -3,11 +3,7 @@
 declare(strict_types=1);
 
 use App\Filament\Pages\FinalPromptPage;
-use ControLlm\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
-use ControLlm\Filament\Resources\Prompts\PromptResource;
-use ControLlm\Filament\Resources\Providers\Pages\CreateProvider;
-use ControLlm\Filament\Resources\Providers\ProviderResource;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\RelationManagers\EventsRelationManager;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
@@ -15,7 +11,6 @@ use App\Guards\Admin\Permissions\PromptPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -23,6 +18,11 @@ use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Services\Documentation\PrivateDocumentationLocator;
+use ControLlm\Filament\Pages\PromptCompositionPage;
+use ControLlm\Filament\Resources\Prompts\PromptResource;
+use ControLlm\Filament\Resources\Providers\Pages\CreateProvider;
+use ControLlm\Filament\Resources\Providers\ProviderResource;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -77,7 +77,7 @@ test('отдельное удаление не выдаёт права на ма
     $admin->assignRole(SuperAdminRole::class);
     $this->actingAs($admin);
 
-    expect(ProviderResource::canDelete(Provider::factory()->create()))->toBeTrue()
+    expect(ProviderResource::canDelete(ProviderFactory::new()->create()))->toBeTrue()
         ->and(ProviderResource::canDeleteAny())->toBeFalse()
         ->and(PromptResource::canDeleteAny())->toBeFalse();
 });

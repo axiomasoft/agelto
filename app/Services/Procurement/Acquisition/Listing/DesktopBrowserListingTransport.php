@@ -223,7 +223,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         array $readingContext = [],
         string $stageLabel = 'listing',
     ): TransportDeferred {
-        if (! $this->tasks->hasEligibleDownloadProfile($routeProfileKey, $allowDirect)) {
+        if (! $this->tasks->hasEligibleDownloadProfile($routeProfileKey, $platformCode, $allowDirect)) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
                 'stage' => $stageLabel,
                 'platform' => $platformCode,

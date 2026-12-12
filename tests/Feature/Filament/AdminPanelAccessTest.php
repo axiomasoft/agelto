@@ -7,19 +7,20 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Pages\PipelineSettingsPage;
-use ControLlm\Filament\Resources\LlmAccounts\LlmAccountResource;
-use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
-use ControLlm\Filament\Resources\LlmRoutingPolicies\LlmRoutingPolicyResource;
-use ControLlm\Filament\Resources\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
-use ControLlm\Filament\Widgets\LlmSpendChartWidget;
 use App\Guards\Admin\Permissions\DocumentationPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
+use ControLlm\Filament\Resources\LlmAccounts\LlmAccountResource;
+use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\LlmRoutingPolicyResource;
+use ControLlm\Filament\Resources\Prompts\PromptResource;
+use ControLlm\Filament\Widgets\LlmSpendChartWidget;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 use Filament\Facades\Filament;
 
 use function Pest\Laravel\actingAs;
@@ -161,7 +162,7 @@ test('PromptResource вне enum-RBAC каталога, остальные ре�
 test('PromptResource: без права на промты viewAny/view/create denied несмотря на исключение из enum-каталога', function () {
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
-    $prompt = Prompt::factory()->create(['is_protected' => false]);
+    $prompt = PromptFactory::new()->create(['is_protected' => false]);
 
     actingAs($analyst);
 

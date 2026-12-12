@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
-use App\Services\Procurement\ControLlm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
 use App\Settings\LlmRoutingSettings;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
@@ -45,12 +44,12 @@ test('llm:agenthub:register-webhook регистрирует endpoint, сохр�
             /** @param list<array{origin: string, token: string, url: string}> $registeredCalls */
             public function __construct(private string $endpointId, private string $signingSecret, private array &$registeredCalls) {}
 
-            public function listWebhooks(AgentHubConnection $connection): Response
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
             {
                 $this->registeredCalls[] = ['origin' => $connection->origin, 'token' => $connection->credential(), 'url' => $url];
 
@@ -109,7 +108,7 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
         {
             public function __construct(private string $existingId, private int &$listCalls, private int &$registerCalls) {}
 
-            public function listWebhooks(AgentHubConnection $connection): Response
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
                 $this->listCalls++;
 
@@ -125,7 +124,7 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
                 ], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
             {
                 $this->registerCalls++;
 
@@ -187,12 +186,12 @@ test('llm:agenthub:register-webhook использует внутренний Do
             /** @param list<array{origin: string, url: string}> $registered */
             public function __construct(private array &$registered) {}
 
-            public function listWebhooks(AgentHubConnection $connection): Response
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
             {
                 $this->registered[] = ['origin' => $connection->origin, 'url' => $url];
                 $id = str_contains($connection->origin, 'secondary')
@@ -292,14 +291,14 @@ test('llm:agenthub:register-webhook удерживает advisory lock PostgreSQ
                 private ?bool &$lockHeldDuringCreate,
             ) {}
 
-            public function listWebhooks(AgentHubConnection $connection): Response
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
                 $this->lockHeldDuringList = ! $this->tryCompetitorLock();
 
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => $this->endpoints], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
             {
                 $this->lockHeldDuringCreate = ! $this->tryCompetitorLock();
                 $created = [
@@ -416,14 +415,14 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
             /** @param list<array{method: string, origin: string, url: ?string}> $calls */
             public function __construct(private string $signingSecret, private array &$calls) {}
 
-            public function listWebhooks(AgentHubConnection $connection): Response
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
                 $this->calls[] = ['method' => 'GET', 'origin' => $connection->origin, 'url' => null];
 
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
             {
                 $this->calls[] = ['method' => 'POST', 'origin' => $connection->origin, 'url' => $url];
 

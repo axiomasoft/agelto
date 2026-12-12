@@ -2,23 +2,23 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\EstimateType;
+use App\Services\Procurement\Extraction\Pipeline\ColumnMapperSemanticValidator;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Application\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\ColumnMapperSemanticValidator;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\StructuredDisposition;
 
 function sampleColumnMapperJson(array $sheetOverrides = []): string
 {
@@ -89,6 +89,7 @@ test('ColumnMapperOutput v2 валидирует 12-гр. БИМ, 12-гр. РИ�
         new PromptSnapshot('Map spreadsheet columns.', 1),
         TaskPurpose::ColumnMapper,
         new ColumnMapperSemanticValidator,
+        new CanonicalSchema((new JsonSchemaGenerator)->generate(ColumnMapperOutput::class, canonical: true)),
     );
     $validator = new StructuredTaskValidator(new CanonicalSchemaValidator);
 
@@ -135,6 +136,7 @@ test('ColumnMapperOutput v2 отклоняет unit_scale_rub вне {1, 1000}, 
         new PromptSnapshot('Map spreadsheet columns.', 1),
         TaskPurpose::ColumnMapper,
         new ColumnMapperSemanticValidator,
+        new CanonicalSchema((new JsonSchemaGenerator)->generate(ColumnMapperOutput::class, canonical: true)),
     );
     $validator = new StructuredTaskValidator(new CanonicalSchemaValidator);
 
@@ -168,6 +170,7 @@ test('ColumnMapperOutput v2 поддерживает каноническую 12
         new PromptSnapshot('Map spreadsheet columns.', 1),
         TaskPurpose::ColumnMapper,
         new ColumnMapperSemanticValidator,
+        new CanonicalSchema((new JsonSchemaGenerator)->generate(ColumnMapperOutput::class, canonical: true)),
     );
     $validator = new StructuredTaskValidator(new CanonicalSchemaValidator);
 

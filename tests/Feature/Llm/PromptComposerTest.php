@@ -2,18 +2,18 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Procurement\Ai\CorePromptStep;
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\Correction;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use ControLlm\Infrastructure\Repositories\PromptReadRepository;
 use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Infrastructure\Eloquent\Prompt;
+use ControLlm\Infrastructure\Repositories\PromptReadRepository;
+use Database\Factories\Llm\PromptFactory;
 
 afterEach(function (): void {
     app(ParsingDictionaryRepository::class)->invalidateAll();
@@ -25,9 +25,9 @@ function promptComposer(): PromptComposer
 }
 
 test('compose() склеивает global → step-global → step в порядке priority ASC', function (): void {
-    Prompt::factory()->create(['key' => 'step-rule', 'step' => CorePromptStep::ScreeningClassify->value, 'content' => 'C: правило шага', 'priority' => 0, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'global-rule', 'step' => CorePromptStep::Global->value, 'content' => 'A: общее правило', 'priority' => 0, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'screening-global-rule', 'step' => CorePromptStep::ScreeningGlobal->value, 'content' => 'B: правило скрининга', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'step-rule', 'step' => CorePromptStep::ScreeningClassify->value, 'content' => 'C: правило шага', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'global-rule', 'step' => CorePromptStep::Global->value, 'content' => 'A: общее правило', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'screening-global-rule', 'step' => CorePromptStep::ScreeningGlobal->value, 'content' => 'B: правило скрининга', 'priority' => 0, 'version' => 1]);
 
     $composed = promptComposer()->compose(CorePromptStep::ScreeningClassify);
 
@@ -35,8 +35,8 @@ test('compose() склеивает global → step-global → step в поряд
 });
 
 test('compose() внутри одного шага сортирует по priority ASC', function (): void {
-    Prompt::factory()->create(['key' => 'second', 'step' => CorePromptStep::Global->value, 'content' => 'второе', 'priority' => 5, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'first', 'step' => CorePromptStep::Global->value, 'content' => 'первое', 'priority' => 1, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'second', 'step' => CorePromptStep::Global->value, 'content' => 'второе', 'priority' => 5, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'first', 'step' => CorePromptStep::Global->value, 'content' => 'первое', 'priority' => 1, 'version' => 1]);
 
     $composed = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
@@ -44,8 +44,8 @@ test('compose() внутри одного шага сортирует по prior
 });
 
 test('деактивированное правило выпадает из композиции и из prompt_version_set', function (): void {
-    Prompt::factory()->create(['key' => 'active-rule', 'step' => CorePromptStep::Global->value, 'content' => 'активное', 'priority' => 0, 'version' => 1, 'is_active' => true]);
-    Prompt::factory()->create(['key' => 'inactive-rule', 'step' => CorePromptStep::Global->value, 'content' => 'неактивное', 'priority' => 1, 'version' => 1, 'is_active' => false]);
+    PromptFactory::new()->create(['key' => 'active-rule', 'step' => CorePromptStep::Global->value, 'content' => 'активное', 'priority' => 0, 'version' => 1, 'is_active' => true]);
+    PromptFactory::new()->create(['key' => 'inactive-rule', 'step' => CorePromptStep::Global->value, 'content' => 'неактивное', 'priority' => 1, 'version' => 1, 'is_active' => false]);
 
     $composed = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
@@ -55,8 +55,8 @@ test('деактивированное правило выпадает из ко
 });
 
 test('у ключа берётся максимальная version среди активных', function (): void {
-    Prompt::factory()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'версия 1', 'priority' => 0, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'версия 2', 'priority' => 0, 'version' => 2]);
+    PromptFactory::new()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'версия 1', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'версия 2', 'priority' => 0, 'version' => 2]);
 
     $composed = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
@@ -65,7 +65,7 @@ test('у ключа берётся максимальная version среди �
 });
 
 test('compose() добавляет блок словарей синонимов после правил', function (): void {
-    Prompt::factory()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
 
     $dictionary = ParsingDictionary::factory()->create([
         'code' => 'estimate_column_headers',
@@ -87,9 +87,9 @@ test('compose() добавляет блок словарей синонимов 
 });
 
 test('шаг без словарей не добавляет пустого разделителя к правилам', function (): void {
-    Prompt::factory()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
 
-    $composed = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal, [ScreeningResult::class]);
+    $composed = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
     expect($composed->systemPart)->toBe('правило');
 });
@@ -103,7 +103,7 @@ test('compose() без правил и без схем возвращает пу
 });
 
 test('compose() детерминирован между вызовами (база rules_hash/implicit-cache)', function (): void {
-    Prompt::factory()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'rule', 'step' => CorePromptStep::Global->value, 'content' => 'правило', 'priority' => 0, 'version' => 1]);
 
     $first = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
     $second = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
@@ -113,7 +113,7 @@ test('compose() детерминирован между вызовами (баз
 });
 
 test('PromptReadRepository отдает приоритет точному document_type перед any даже при меньшей version', function (): void {
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'domain-override-rule',
         'step' => CorePromptStep::Global->value,
@@ -122,7 +122,7 @@ test('PromptReadRepository отдает приоритет точному docume
         'version' => 10,
         'is_active' => true,
     ]);
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => AiDocumentType::Estimate->value,
         'key' => 'domain-override-rule',
         'step' => CorePromptStep::Global->value,
@@ -146,15 +146,15 @@ test('PromptReadRepository отдает приоритет точному docume
 });
 
 test('правила с одинаковым step и priority детерминированно сортируются по key независимо от порядка вставки', function (): void {
-    Prompt::factory()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
 
     $firstOrder = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
     Prompt::query()->delete();
 
-    Prompt::factory()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
-    Prompt::factory()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
+    PromptFactory::new()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
 
     $secondOrder = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
 
@@ -165,7 +165,7 @@ test('правила с одинаковым step и priority детермини
 });
 
 test('compose() с candidatePrompt отклоняет несовместимый step/document_type и соблюдает prod-приоритет (байт-в-байт с активацией)', function (): void {
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'document_type' => AiDocumentType::Estimate->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -176,7 +176,7 @@ test('compose() с candidatePrompt отклоняет несовместимый
     ]);
 
     // Кандидат any v10 при наличии активного exact estimate v1 после активации проигрывает exact-scope.
-    $anyCandidate = Prompt::factory()->create([
+    $anyCandidate = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -195,7 +195,7 @@ test('compose() с candidatePrompt отклоняет несовместимый
         ->and($previewAny->systemPart)->toBe('exact estimate v1');
 
     // Кандидат exact estimate v2 выигрывает у exact estimate v1 и при preview, и после активации.
-    $exactCandidate = Prompt::factory()->create([
+    $exactCandidate = PromptFactory::new()->create([
         'document_type' => AiDocumentType::Estimate->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -213,14 +213,14 @@ test('compose() с candidatePrompt отклоняет несовместимый
         ->and($previewExact->systemPart)->toBe('exact estimate v2');
 
     // Несовместимый step и document_type отвергаются.
-    $wrongStep = Prompt::factory()->create([
+    $wrongStep = PromptFactory::new()->create([
         'document_type' => DocumentTypeScope::Any->value,
         'key' => 'wrong-step-rule',
         'step' => CorePromptStep::ScreeningClassify->value,
         'content' => 'screening',
         'is_active' => false,
     ]);
-    $wrongScope = Prompt::factory()->create([
+    $wrongScope = PromptFactory::new()->create([
         'document_type' => 'tech_spec',
         'key' => 'wrong-scope-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
@@ -235,7 +235,7 @@ test('compose() с candidatePrompt отклоняет несовместимый
 });
 
 test('compose() включает переиспользуемые коррекции оператора для типа документа и меняет rules_hash', function (): void {
-    Prompt::factory()->create([
+    PromptFactory::new()->create([
         'key' => 'base-rule',
         'step' => CorePromptStep::Global->value,
         'content' => 'Базовое правило',

@@ -2,35 +2,9 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Cache\FileAssetKey;
-use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\Provider;
-use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
-use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\RequestLedger;
-use ControLlm\Application\Billing\LlmSpendReporter;
-use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
-use ControLlm\Application\Providers\OpenAiReceiptPolicy;
-use ControLlm\Application\Schema\JsonSchemaGenerator;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
@@ -38,6 +12,32 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use Carbon\CarbonImmutable;
+use ControLlm\Application\Billing\LlmSpendReporter;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -205,8 +205,8 @@ test('повторная авторизация возвращает тольк�
 });
 
 test('RequestRepository и ReceiptStore сохраняют Retry-After на 429 при захвате и recovery и проверяют модель при settlement', function (): void {
-    Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
-    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'gemini', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'openai', 'is_active' => true]);
     app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
     app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
 
@@ -343,8 +343,8 @@ test('RequestRepository и ReceiptStore сохраняют Retry-After на 429 
 });
 
 test('HTTP 400 BilledError с gemini-4-argon отклоняется при settlement, а InputTokenCount закрывается как $0 Success', function (): void {
-    Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
-    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'gemini', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'openai', 'is_active' => true]);
     app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
     app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
 
@@ -391,7 +391,7 @@ test('HTTP 400 BilledError с gemini-4-argon отклоняется при settl
 });
 
 test('AssetRepository delete надёжно хоронит файл: повторный replay квитанции upload не возвращает ACTIVE', function (): void {
-    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'openai', 'is_active' => true]);
     app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
 
     $requests = app(RequestRepository::class);

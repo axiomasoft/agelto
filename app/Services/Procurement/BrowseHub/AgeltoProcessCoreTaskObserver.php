@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -19,7 +20,6 @@ use BrowseHub\Contracts\Tasks\TaskLifecycleObserver;
 use BrowseHub\Domain\Dto\StagedArtifact;
 use BrowseHub\Domain\Dto\StoredArtifact;
 use BrowseHub\Infrastructure\Eloquent\Task;
-use Illuminate\Support\Facades\DB;
 use LogicException;
 use Override;
 
@@ -30,6 +30,7 @@ use Override;
 final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObserver
 {
     public function __construct(
+        private BrowseHubWorkRepository $work,
         private StorageCapacityRepository $capacity,
         private ProcessPolicy $policy,
         private OutboxRepository $outbox,
@@ -43,28 +44,15 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
             $this->capacity->lockDomains([$staged->attachment->reservation->domainId]);
         }
 
-        $workId = LedgerRow::one(
-            'SELECT work_id FROM prc_browsehub_task_links WHERE task_id = ?',
-            [$task->id],
-        )?->string('work_id');
-
-        if ($workId !== null) {
-            LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR UPDATE', [$workId]);
-        }
+        $this->work->lockOwner($task->id);
     }
 
     #[Override]
     public function onUploaded(Task $task, StoredArtifact $artifact): void
     {
-        DB::update(
-            'UPDATE prc_browsehub_task_links
-             SET uploaded_blob_id = ?,
-                 updated_at = clock_timestamp()
-             WHERE task_id = ?',
-            [$artifact->artifactRef, $task->id],
-        );
+        $this->work->attachBlob($task->id, $artifact->artifactRef);
 
-        $work = $this->lockedWorkForTask($task->id);
+        $work = $this->work->lockedWorkForTask($task->id);
         if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
             $this->wakeDeferredWorkLocked(
                 work: $work,
@@ -78,20 +66,13 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     #[Override]
     public function onFailed(Task $task, string $errorCode, ?string $detail): void
     {
-        DB::update(
-            'UPDATE prc_browsehub_task_links
-             SET is_active = false,
-                 uploaded_blob_id = NULL,
-                 updated_at = clock_timestamp()
-             WHERE task_id = ?',
-            [$task->id],
-        );
+        $this->work->retireFailed($task->id);
 
         if ($errorCode === 'owner_terminal') {
             return;
         }
 
-        $work = $this->lockedWorkForTask($task->id);
+        $work = $this->work->lockedWorkForTask($task->id);
         if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
             $this->wakeDeferredWorkLocked(
                 work: $work,
@@ -105,25 +86,7 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     #[Override]
     public function onConsumed(Task $task): void
     {
-        DB::update(
-            'UPDATE prc_browsehub_task_links
-             SET is_active = false,
-                 updated_at = clock_timestamp()
-             WHERE task_id = ?',
-            [$task->id],
-        );
-    }
-
-    private function lockedWorkForTask(string $taskId): ?LedgerRow
-    {
-        return LedgerRow::one(
-            'SELECT w.id, w.stage, w.state, w.generation, w.transition_seq
-             FROM prc_process_work w
-             JOIN prc_browsehub_task_links l ON l.work_id = w.id
-             WHERE l.task_id = ?
-             FOR UPDATE OF w',
-            [$taskId],
-        );
+        $this->work->retireConsumed($task->id);
     }
 
     private function wakeDeferredWorkLocked(LedgerRow $work, string $reasonCode, string $taskId, string $workstationId): void
@@ -132,17 +95,7 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
         $prevSeq = $work->int('transition_seq');
         $nextSeq = $prevSeq + 1;
 
-        $changed = DB::update(
-            "UPDATE prc_process_work
-             SET state = 'ready',
-                 reason_code = NULL,
-                 due_at = NULL,
-                 transition_seq = ?,
-                 updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'deferred' AND transition_seq = ?",
-            [$nextSeq, $workId, $prevSeq],
-        );
-
+        $changed = $this->work->wakeDeferred($workId, $prevSeq, $nextSeq);
         if ($changed !== 1) {
             throw new LogicException('Locked deferred work changed during BrowseHub download wake.');
         }

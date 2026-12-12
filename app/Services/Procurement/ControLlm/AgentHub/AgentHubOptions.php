@@ -15,7 +15,7 @@ final readonly class AgentHubOptions
         public bool $enabled = false,
         public bool $webhookRouteEnabled = false,
         public SecretRef $webhookSecret = new SecretRef(''),
-        public string $defaultPreset = 'structured-document-extractor',
+        public string $defaultPreset = '',
         public string $defaultClientId = 'agelto',
         public ?string $baseUrl = null,
         public SecretRef $token = new SecretRef(''),
@@ -33,11 +33,13 @@ final readonly class AgentHubOptions
         $webhookKey = is_string($default['webhook_secret_key'] ?? null) ? $default['webhook_secret_key'] : 'agenthub_webhook_secret';
         $rawWebhookSecret = config('llm.credentials.'.$webhookKey);
 
+        $rawPreset = config('llm.agenthub.default_preset');
+
         return new self(
             enabled: $enabled,
             webhookRouteEnabled: true,
             webhookSecret: new SecretRef(is_string($rawWebhookSecret) ? $rawWebhookSecret : ''),
-            defaultPreset: 'structured-document-extractor',
+            defaultPreset: is_string($rawPreset) ? trim($rawPreset) : '',
             defaultClientId: 'agelto',
             baseUrl: $origin,
             token: new SecretRef(is_string($rawToken) ? $rawToken : ''),

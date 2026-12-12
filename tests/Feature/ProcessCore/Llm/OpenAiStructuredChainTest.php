@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -18,15 +16,8 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Infrastructure\Eloquent\Provider;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
-use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
@@ -36,6 +27,16 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Contracts\Bindings\BindingCommands;
@@ -147,7 +148,7 @@ function provisionOpenAiWire(WireFixture $server, string $period): PinnedLlmCont
 
     $existingProvider = Provider::query()->where('code', 'openai')->first();
     if ($existingProvider === null) {
-        Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+        ProviderFactory::new()->create(['code' => 'openai', 'is_active' => true]);
     } else {
         DB::table('llm_providers')->where('code', 'openai')->update(['is_active' => true]);
     }

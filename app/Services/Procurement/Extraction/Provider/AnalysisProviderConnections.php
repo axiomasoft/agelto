@@ -88,6 +88,10 @@ final class AnalysisProviderConnections
             }
             try {
                 $pinnedPricing = $context->options['agenthub_pricing'] ?? null;
+                // Pre-registry runs pinned the same tariff under ControLlm's generic key.
+                if (! array_key_exists('agenthub_pricing', $context->options) && isset($context->options['origin'])) {
+                    $pinnedPricing = $context->options['external_pricing'] ?? null;
+                }
                 $pricing = match ($context->options['billing_mode'] ?? null) {
                     'subscription_quota' => new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
                         'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z'),

@@ -24,6 +24,7 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use ControLlm\Application\Execution\ProviderWireRequest;
@@ -630,11 +631,11 @@ final readonly class AgentHubAsyncGeneration
             if (! $linkageAlreadyConsumed) {
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
             }
-            $nextContext = SmartTargetResolver::toPinnedContext($failoverOutcome);
+            $nextContext = AnalysisContextFactory::fromTarget($failoverOutcome);
             if ($nextContext->provider === 'agenthub'
                 && ($nextContext->options['input_mode'] ?? null) === AnalysisInputMode::AttachedDocumentDialogue->value
             ) {
-                $attachedKeys = ['attached_schema', 'attached_system', 'attached_user', 'attached_schema_name', 'attached_wire_format'];
+                $attachedKeys = ['attached_schema', 'attached_system', 'attached_user', 'rules_hash', 'attached_schema_name', 'attached_wire_format'];
                 $carried = array_intersect_key($context->options, array_flip($attachedKeys));
                 if (! is_string($carried['attached_schema'] ?? null)
                     || ! is_string($carried['attached_system'] ?? null)
@@ -642,16 +643,7 @@ final readonly class AgentHubAsyncGeneration
                 ) {
                     $carried = array_merge($carried, AttachedEstimateContract::snapshot());
                 }
-                $nextContext = new PinnedLlmContext(
-                    provider: $nextContext->provider,
-                    account: $nextContext->account,
-                    apiVersion: $nextContext->apiVersion,
-                    model: $nextContext->model,
-                    routePolicyVersion: $nextContext->routePolicyVersion,
-                    options: array_merge($nextContext->options, $carried),
-                    thinking: $nextContext->thinking,
-                    catalogAccountId: $nextContext->catalogAccountId,
-                );
+                $nextContext = AnalysisContextFactory::withOptions($nextContext, $carried);
             }
             $this->mapping->persistFailoverState(
                 workId: $workId,

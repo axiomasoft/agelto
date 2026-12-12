@@ -34,7 +34,7 @@ use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Errors\UnknownProviderDriver;
-use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -144,7 +144,7 @@ test('review repository rejects result and execution writes while preserving all
 });
 
 test('providers without a registered owning gate or unknown driver fail closed before HTTP', function (): void {
-    Provider::factory()->create(['code' => 'unknown-test', 'driver' => 'unknown-driver', 'is_active' => true]);
+    ProviderFactory::new()->create(['code' => 'unknown-test', 'driver' => 'unknown-driver', 'is_active' => true]);
     expect(fn () => app(AgeltoProviderNetworkCatalog::class)->networkOrigins())->toThrow(UnknownProviderDriver::class)
         ->and(fn () => app(AnalysisProviderConnections::class)->preferred())->toThrow(OperationDenied::class)
         ->and(app(ProviderCodecs::class)->has('unknown-driver'))->toBeFalse();

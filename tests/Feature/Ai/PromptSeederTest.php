@@ -6,6 +6,7 @@ use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 use Database\Seeders\PromptSeeder;
 
 test('сидер создаёт по одной активной protected-записи на каждое значение PromptStep', function (): void {
@@ -30,7 +31,7 @@ test('сидер идемпотентен — повторный запуск н
 });
 
 test('деактивация исчезнувшего файла — is_active=false, не delete', function (): void {
-    $ghost = Prompt::factory()->create([
+    $ghost = PromptFactory::new()->create([
         'key' => 'ghost:vanished',
         'step' => CorePromptStep::Global->value,
         'content' => 'этого файла больше нет в resources/ai/prompts',
@@ -48,7 +49,7 @@ test('деактивация исчезнувшего файла — is_active=f
 });
 
 test('поднятая версия деактивирует старую версию того же key, не удаляя её', function (): void {
-    $old = Prompt::factory()->create([
+    $old = PromptFactory::new()->create([
         'key' => 'extraction:global',
         'step' => EstimatePromptStep::ExtractionGlobal->value,
         'content' => 'устаревший текст версии 0',
@@ -69,7 +70,7 @@ test('поднятая версия деактивирует старую вер
 });
 
 test('сидер не трогает операторские (не-protected) записи', function (): void {
-    $operator = Prompt::factory()->create([
+    $operator = PromptFactory::new()->create([
         'key' => 'operator:extra-hint',
         'step' => CorePromptStep::ScreeningClassify->value,
         'content' => 'корректирующий промт оператора',
@@ -88,7 +89,7 @@ test('сидер не трогает операторские (не-protected) �
 });
 
 test('сидер сохраняет операторскую (не-protected) запись с тем же document_type/key/version и все 11 промптов 2026 имеют ожидаемые версии', function (): void {
-    $customSameTriple = Prompt::factory()->create([
+    $customSameTriple = PromptFactory::new()->create([
         'document_type' => 'estimate',
         'key' => 'extraction:column_mapper',
         'step' => EstimatePromptStep::ExtractionColumnMapper->value,

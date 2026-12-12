@@ -26,7 +26,7 @@ use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 /** Normal physical attempts belong to Process; only an explicit canary has a probe owner. */
 final class AcquisitionPlatformOutbound implements PlatformOutbound
 {
-    /** @var array<string,TransportSucceeded> Bounded by this owner's TransferBudget. */
+    /** @var array<string,TransportSucceeded> Текстовые ответы текущего вызова до оценки адаптером. */
     private array $responses = [];
 
     public function __construct(private CallerOutbound $executor, private CallerGate $gate,
@@ -48,23 +48,29 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
         $result = $this->executor->execute($bound, $this->owner, $this->gate, $this->urls, $this->budget, $payload);
         $this->artifacts->capture($result, $plan->trafficClass);
         if ($result instanceof TransportSucceeded) {
-            $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing physical receipt.'));
-            if ($result->response->body instanceof DecodedTextBody) {
-                $this->responses[hash('sha256', $result->response->body->utf8)] = $result;
-            }
+            $this->remember($result);
         }
 
         return $result;
     }
 
+    private function remember(TransportSucceeded $result): void
+    {
+        $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing physical receipt.'));
+        if ($result->response->body instanceof DecodedTextBody) {
+            $this->responses[hash('sha256', $result->response->body->utf8)] = $result;
+        }
+    }
+
     public function desktopListingTransport(DesktopListingTransport $inner): DesktopListingTransport
     {
-        return new readonly class($inner, $this->work, $this->owner) implements DesktopListingTransport
+        return new readonly class($inner, $this->work, $this->remember(...)) implements DesktopListingTransport
         {
+            /** @param \Closure(TransportSucceeded): void $remember */
             public function __construct(
                 private DesktopListingTransport $inner,
                 private ExecutionContext|OutboundExecutionContext $work,
-                private ExecutionContext|OutboundExecutionContext $owner,
+                private \Closure $remember,
             ) {}
 
             public function fetch(
@@ -104,7 +110,7 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                     readingContext: $readingContext,
                 );
                 if ($result instanceof TransportSucceeded) {
-                    $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing desktop listing task receipt.'));
+                    ($this->remember)($result);
                 }
 
                 return $result;

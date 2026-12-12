@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use BrowseHub\Database\SchemaTables;
-use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -131,7 +131,7 @@ test('llm каталог (providers, models, accounts, quota_snapshots, targets,
         'transport_kind' => 'direct_api',
     ])))->toBe('23514');
 
-    $agentHubProvider = Provider::factory()->create([
+    $agentHubProvider = ProviderFactory::new()->create([
         'code' => 'agenthub-gateway-test',
         'driver' => 'agenthub',
     ]);

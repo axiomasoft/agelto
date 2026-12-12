@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 use App\Dto\Platforms\Eis\EisSearchFilter;
+use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
+use App\Dto\Procurement\Acquisition\Detail\DetailResult;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\ListCrawlers;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
@@ -12,8 +16,11 @@ use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\User;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
+use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
+use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionTick;
 use App\Services\Procurement\Acquisition\Orchestration\LaunchAcquisition;
+use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +28,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
+use Tests\Support\ProcessCore\DetailFixtures;
+use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
 
 pest()->group('acquisition-operations', 'run-state-reduction');
@@ -74,6 +83,44 @@ test('empty and invalid cron do not launch while another profile progresses', fu
     app(AcquisitionTick::class)->tick();
     expect(DB::table('prc_process_runs')->pluck('profile_id')->all())->toBe([$valid->id]);
     Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $context['profile_id'] === $invalid->id)->once();
+});
+
+test('невозможная дата одного профиля не мешает другому профилю и обновлению статусов', function (): void {
+    $invalid = entryProfile();
+    $invalid->update(['schedule' => '0 0 31 2 *']);
+    $valid = entryProfile();
+
+    DetailFixtures::bind();
+    $detail = DetailFixtures::work($valid->registry);
+    app(WorkFinalizer::class)->finish(FinalizeFixtures::running($detail['work']), new StageSucceeded(new DetailResult(
+        DetailFixtures::snapshot($detail['request'], 'attributes'),
+        new DetailProgress,
+        SnapshotConsistency::BoundedRevalidated,
+        new DateTimeImmutable,
+    )));
+
+    Log::spy();
+    app(AcquisitionTick::class)->tick();
+
+    expect(DB::table('prc_acquisition_schedules')->pluck('profile_id')->all())->toBe([$valid->id])
+        ->and(DB::table('prc_process_runs')->whereNotNull('profile_id')->pluck('profile_id')->all())->toBe([$valid->id])
+        ->and(DB::table('prc_process_work')->where('procurement_id', $detail['p']->id)
+            ->where('stage', 'status_refresh')->where('state', 'ready')->count())->toBe(1);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $context['profile_id'] === $invalid->id)->once();
+});
+
+test('невозможное расписание из базы не создаёт запуск и не сдвигает срок', function (): void {
+    $profile = entryProfile();
+    $scheduler = app(AcquisitionScheduler::class);
+    $scheduler->configure($profile->id, $profile->listing_kind, '* * * * *', 'UTC', $profile->profile_version);
+    $row = DB::table('prc_acquisition_schedules')->where('profile_id', $profile->id);
+    $row->update(['cron' => '0 0 31 2 *']);
+    $due = $row->value('next_due_at');
+    $launch = app(AcquisitionProfiles::class)->prepare($profile, $profile->listing_kind);
+
+    expect(fn () => $scheduler->due($launch))->toThrow(InvalidArgumentException::class)
+        ->and($row->value('next_due_at'))->toBe($due)
+        ->and(DB::table('prc_process_runs')->count())->toBe(0);
 });
 
 test('operator launch is versioned deduplicated and rejects an unauthorized actor', function (): void {

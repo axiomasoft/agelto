@@ -20,6 +20,7 @@ use App\Repositories\Procurement\Ai\PromptSuggestionReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
 use App\Services\Procurement\Analyzers\Estimate\Eval\StandaloneLlmCallRunner;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -112,7 +113,7 @@ final readonly class PromptCritic
         )->toString();
 
         $callResult = $this->runner->execute(
-            pinnedContext: SmartTargetResolver::toPinnedContext($target),
+            pinnedContext: AnalysisContextFactory::fromTarget($target),
             resolvedPricing: $target->pricing,
             task: $task,
             rulesHash: $criticPrompt->rulesHash,

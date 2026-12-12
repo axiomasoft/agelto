@@ -4,11 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
@@ -24,11 +19,10 @@ use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\RepresentationKind;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
@@ -36,17 +30,31 @@ use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use ControLlm\Contracts\Prompts\PromptScopeRegistry;
-use ControLlm\Application\Prompts\PromptComposer;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningContract;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\DB;
 
 /** Actual immutable document/representation rows. No legacy AnalysisRun or paid provider. */
 final class AiFixtures
 {
+    /** @param class-string $type */
+    public static function schema(string $type): CanonicalSchema
+    {
+        return new CanonicalSchema((new JsonSchemaGenerator)->generate($type, canonical: true));
+    }
+
     public static function storageDomains(): void
     {
         foreach (['documents.originals', 'documents.temporary'] as $key) {
@@ -94,7 +102,6 @@ final class AiFixtures
         self::ensurePromptsSeeded();
         $composed = app(PromptComposer::class)->compose(
             app(PromptScopeRegistry::class)->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'),
-            [ExtractionOutput::class],
         );
         $version = max(1, ...array_values($composed->promptVersionSet));
 
@@ -109,6 +116,7 @@ final class AiFixtures
                 sourceAnchors: $anchors,
                 arithmetic: ExtractionSemanticValidator::configuredArithmetic(),
             ),
+            self::schema(ExtractionOutput::class),
         );
 
         return $task;

@@ -12,12 +12,12 @@ use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Storage\FileLocationResolver;
-use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Validation\SemanticValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
@@ -90,7 +90,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
 
         $replayIntentId = Uuid::uuid5(Uuid::NAMESPACE_URL, "eval-run:{$evalRun->id}:example:{$example->id}")->toString();
         $result = $this->runner->execute(
-            pinnedContext: SmartTargetResolver::toPinnedContext($target),
+            pinnedContext: AnalysisContextFactory::fromTarget($target),
             resolvedPricing: $target->pricing,
             task: $task,
             rulesHash: $prompt->rulesHash,
@@ -143,7 +143,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         $replayIntentId = Uuid::uuid5(Uuid::NAMESPACE_URL, "eval-run:{$evalRun->id}:example:{$example->id}")->toString();
 
         $result = $this->runner->execute(
-            pinnedContext: SmartTargetResolver::toPinnedContext($target),
+            pinnedContext: AnalysisContextFactory::fromTarget($target),
             resolvedPricing: $target->pricing,
             task: $task,
             rulesHash: $prompt->rulesHash,

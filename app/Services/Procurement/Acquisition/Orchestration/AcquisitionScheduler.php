@@ -25,7 +25,6 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Cron\CronExpression;
 use Illuminate\Support\Facades\DB;
 
 /** Durable producers never execute a stage or publish a queue message directly. */
@@ -39,13 +38,13 @@ final readonly class AcquisitionScheduler
     public function configure(int $profileId, AcquisitionKind $kind, string $cron, string $timezone,
         int $profileVersion): void
     {
-        if ($profileId < 1 || $profileVersion < 1 || ! CronExpression::isValidExpression($cron)
-            || ! in_array($timezone, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true)) {
+        if ($profileId < 1 || $profileVersion < 1) {
             throw new \InvalidArgumentException('Invalid acquisition schedule.');
         }
-        $this->transactions->run(function () use ($profileId, $kind, $cron, $timezone, $profileVersion): void {
+        $schedule = new AcquisitionCron($cron, $timezone);
+        $this->transactions->run(function () use ($profileId, $kind, $cron, $timezone, $profileVersion, $schedule): void {
             $now = LedgerRow::one('SELECT clock_timestamp()::text AS now') ?? throw new \LogicException('Missing DB clock.');
-            $next = (new CronExpression($cron))->getNextRunDate($now->string('now'), 0, true, $timezone);
+            $next = $schedule->next($now->string('now'), allowCurrent: true);
             DB::insert('INSERT INTO prc_acquisition_schedules (profile_id,acquisition_kind,cron,timezone,profile_version,next_due_at)
                 VALUES (?,?,?,?,?,?) ON CONFLICT (profile_id,acquisition_kind) DO UPDATE SET
                 cron=EXCLUDED.cron, timezone=EXCLUDED.timezone, profile_version=EXCLUDED.profile_version,
@@ -71,12 +70,11 @@ final readonly class AcquisitionScheduler
             if ($schedule === null || ! $schedule->bool('due') || $schedule->int('profile_version') !== $launch->profileVersion) {
                 return null;
             }
-            $slot = new \DateTimeImmutable($schedule->string('slot'));
-            $id = $this->allocate($launch, RunKind::Schedule, self::scheduledKey($launch->profileId, $launch->kind, $slot), null);
             // Coalesce missed cron slots. Immutable coverage debt, not queued missed minutes,
             // owns the unobserved source range.
-            $next = (new CronExpression($schedule->string('cron')))->getNextRunDate(
-                $schedule->string('now'), 0, false, $schedule->string('timezone'));
+            $next = (new AcquisitionCron($schedule->string('cron'), $schedule->string('timezone')))->next($schedule->string('now'));
+            $slot = new \DateTimeImmutable($schedule->string('slot'));
+            $id = $this->allocate($launch, RunKind::Schedule, self::scheduledKey($launch->profileId, $launch->kind, $slot), null);
             DB::update('UPDATE prc_acquisition_schedules SET next_due_at=? WHERE profile_id=? AND acquisition_kind=?',
                 [$next->format('Y-m-d H:i:sP'), $launch->profileId, $launch->kind->value]);
 

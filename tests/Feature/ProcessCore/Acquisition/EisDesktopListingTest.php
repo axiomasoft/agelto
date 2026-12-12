@@ -402,6 +402,31 @@ test('полный браузерный путь листинга ЕИС: enqueu
         ->and(DB::table($tasksTable)->where('id', $taskId2)->value('status'))->toBe('consumed');
 });
 
+test('профиль из другого пространства имён не получает задачу даже при общем пуле станции и площадки', function (): void {
+    $ws = provisionDesktopListingWorkstation($this->wire, 'eis-listing');
+    $sync = app(WorkstationSyncService::class);
+    $binding = $sync->bindProfile($ws['workstation_id'], $ws['profile_name'], $ws['route_id'], 'default');
+    $sync->recordAckBatch($ws['workstation_id'], [[
+        'profile_name' => $ws['profile_name'],
+        'desired_generation' => $binding['desired_generation'],
+        'applied_generation' => $binding['desired_generation'],
+        'apply_status' => 'applied',
+    ]]);
+    $tasks = app(AgeltoBrowseHubTasks::class);
+    expect($tasks->hasEligibleDownloadProfile('eis-listing', 'default'))->toBeTrue()
+        ->and($tasks->hasEligibleDownloadProfile('eis-listing', 'eis'))->toBeFalse()
+        ->and($tasks->hasEligibleDownloadProfile('unrelated', 'default'))->toBeFalse();
+
+    $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-15');
+    $handler = app()->makeWith(AcquisitionHandler::class, ['stage' => StageCode::Listing]);
+    $lease = FinalizeFixtures::running($run['work']);
+    $outcome = $handler->execute($run['input'], app(ExecutionContextFactory::class)->open($lease));
+
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($outcome->reason)->toBe(DeferralReason::NoRoute)
+        ->and(DB::table(SchemaTables::table('tasks'))->count())->toBe(0);
+});
+
 test('нет подходящего профиля браузера -> StageDeferred(NoRoute) без создания задачи-сироты', function (): void {
     ProxymaCallerFixtures::install($this->wire);
     $run = setupDesktopListingRun(ProxymaCallerFixtures::DEFAULT_PROFILE_ID, '2025-01-15');

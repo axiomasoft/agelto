@@ -6,7 +6,7 @@ use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
 use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
 use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
-use ControLlm\Infrastructure\Eloquent\Prompt;
+use Database\Factories\Llm\PromptFactory;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
@@ -19,7 +19,7 @@ beforeEach(function (): void {
 });
 
 test('список промтов показывает идентифицирующие колонки', function (): void {
-    $prompt = Prompt::factory()->create([
+    $prompt = PromptFactory::new()->create([
         'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
@@ -37,14 +37,14 @@ test('список промтов показывает идентифициру�
 });
 
 test('список промтов фильтруется по ключу шагу типу и признакам', function (): void {
-    $expected = Prompt::factory()->create([
+    $expected = PromptFactory::new()->create([
         'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
         'is_active' => true,
         'is_protected' => true,
     ]);
-    $other = Prompt::factory()->create([
+    $other = PromptFactory::new()->create([
         'scope_key' => 'protocol',
         'key' => 'protocol-screening',
         'step' => 'screening:classify',
@@ -75,7 +75,7 @@ test('список промтов фильтруется по ключу шаг�
 });
 
 test('карточка показывает полное тело и все версии одной пары', function (): void {
-    $first = Prompt::factory()->create([
+    $first = PromptFactory::new()->create([
         'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
@@ -83,7 +83,7 @@ test('карточка показывает полное тело и все ве
         'content' => "Первая строка\nВторая строка",
         'is_protected' => true,
     ]);
-    $second = Prompt::factory()->create([
+    $second = PromptFactory::new()->create([
         'scope_key' => 'estimate',
         'key' => $first->key,
         'step' => 'extraction:rows',

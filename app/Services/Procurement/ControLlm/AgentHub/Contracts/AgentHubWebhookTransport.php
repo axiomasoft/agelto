@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub\Contracts;
 
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use Illuminate\Http\Client\Response;
+
 interface AgentHubWebhookTransport
 {
-    /** @return array{status: int, body: string} */
-    public function registerWebhook(string $connectionId, string $webhookUrl, string $secret): array;
+    public function listWebhooks(AgeltoAgentHubConnection $connection): Response;
+
+    public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response;
 }
