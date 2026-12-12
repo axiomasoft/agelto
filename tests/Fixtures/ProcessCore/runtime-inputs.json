@@ -324,9 +324,9 @@
             }
         },
         "proxyma": {
-            "commit": "68e3c896b906815b63b72ee7068133ee5a10c29c",
+            "commit": "e3b7e026ba7b963b346635000f711cb2d0e7ec61",
             "packages": {
-                "packages/core": "2b5a0ede8f9498bdec62a313a4f78dcfa3eb3a0f31401762f5f9523f3ee1a886",
+                "packages/core": "d357d2b7883d55ee0822c66a57459c6e98e8b2c3b5e094242af0cbdc879e1b34",
                 "packages/filament": "0526565f126f16769d76dd8755f4c2f7be8cabc201bb3ec83ec2d25137531b97"
             }
         }

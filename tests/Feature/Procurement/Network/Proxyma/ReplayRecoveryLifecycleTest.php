@@ -257,3 +257,16 @@ test('recovery сохраняет tenant isolation и policy locks для tenant
         ->and($this->table('permits')->where('tenant_key', 'acme:eu')->value('state'))->toBe('completed')
         ->and((int) $this->table('budgets')->where('tenant_key', 'acme:eu')->sum('inflight'))->toBe(0);
 });
+
+test('сверка исправляет inflight, сохраняя активную аренду и расход после таймаута', function (): void {
+    [, $input] = $this->authorized();
+    $spent = $this->quotaCounts();
+    $before = $this->accounting();
+    $this->table('budgets')->update(['inflight' => 50]);
+    expect($this->reconciler->run($this->tenant)->changed)->toBeGreaterThan(0)
+        ->and($this->accounting())->toBe($before);
+    $this->completion->record($input->operation->operationId, $input->request->physicalAttemptId, AttemptResult::failed(TransportFailure::Timeout));
+    expect((int) $this->table('budgets')->sum('inflight'))->toBe(0)
+        ->and($this->quotaCounts())->toBe($spent)
+        ->and($this->reconciler->run($this->tenant)->changed)->toBe(0);
+});

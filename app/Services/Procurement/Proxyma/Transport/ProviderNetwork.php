@@ -47,8 +47,6 @@ use Proxyma\Domain\Execution\ScheduledPermit;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Execution\WireBody;
 use Proxyma\Domain\Execution\WireRequest;
-use Proxyma\Domain\Policy\BudgetConstraint;
-use Proxyma\Domain\Policy\EffectivePolicy;
 use Proxyma\Domain\Policy\SubjectChain;
 use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
@@ -78,9 +76,7 @@ final readonly class ProviderNetwork
         }
         $target = $this->targets->provider(new ProviderKey($provider->operation->context->provider), $source->target_key);
         $subjects = new SubjectChain(new SubjectRef($tenant, 'provider', $provider->operation->context->provider));
-        $policy = self::withoutProbeBudgets(
-            $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true),
-        );
+        $policy = $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true);
         $profileId = $policy->routeProfileId ?? throw new AdmissionRejected('provider_profile_missing');
         $owner = $this->owners->reference($context->lease(), new ProviderKey($provider->operation->context->provider));
         $operation = new OperationCorrelation(new Uuid($plan->physicalRequestId->value), $owner,
@@ -161,7 +157,7 @@ final readonly class ProviderNetwork
         $lastWait = null;
         try {
             $permit = $this->reserveWithinWait($ticket, $input, null);
-            while ($permit instanceof DemandWait && Monotonic::nanoseconds() < $reserveDeadlineNs) {
+            while ($permit instanceof DemandWait && ! in_array($permit->reason, ['capacity_wait', 'fifo_predecessor_wait'], true) && Monotonic::nanoseconds() < $reserveDeadlineNs) {
                 $lastWait = $permit;
                 usleep(100_000);
                 $revalidate();
@@ -201,47 +197,6 @@ final readonly class ProviderNetwork
         }
 
         return new PreparedProviderNetwork($input, $permit, $wire, $reserveDeadlineNs);
-    }
-
-    /** Probe limits in `pxm_budgets` must not throttle ordinary LLM generation traffic. */
-    public static function withoutProbeBudgets(EffectivePolicy $policy): EffectivePolicy
-    {
-        $filtered = array_values(array_filter(
-            $policy->budgets,
-            static fn (BudgetConstraint $budget): bool => ! str_starts_with($budget->scopeKey, 'probe:'),
-        ));
-        if (count($filtered) === count($policy->budgets)) {
-            return $policy;
-        }
-
-        return new EffectivePolicy(
-            tenantKey: $policy->tenantKey,
-            subjectChain: $policy->subjectChain,
-            targetId: $policy->targetId,
-            destinationPolicyKey: $policy->destinationPolicyKey,
-            trafficKey: $policy->trafficKey,
-            routeProfileId: $policy->routeProfileId,
-            routeProfileKey: $policy->routeProfileKey,
-            routeProfileRevision: $policy->routeProfileRevision,
-            allowedProfileKeys: $policy->allowedProfileKeys,
-            timeouts: $policy->timeouts,
-            retryDelaysDisabled: $policy->retryDelaysDisabled,
-            allowDirectRoute: $policy->allowDirectRoute,
-            strategyKey: $policy->strategyKey,
-            outcomePolicyKey: $policy->outcomePolicyKey,
-            deniedRoutes: $policy->deniedRoutes,
-            allowedDestinations: $policy->allowedDestinations,
-            budgets: $filtered,
-            values: $policy->values,
-            disabledSettings: $policy->disabledSettings,
-            layerRevisions: $policy->layerRevisions,
-            appliedLayers: $policy->appliedLayers,
-            explanations: $policy->explanations,
-            effectiveRevision: $policy->effectiveRevision,
-            policyHash: $policy->policyHash,
-            schemaVersion: $policy->schemaVersion,
-            authorityVersions: $policy->authorityVersions,
-        );
     }
 
     private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ?DemandWait $lastWait): ScheduledPermit|DemandWait
