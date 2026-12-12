@@ -220,6 +220,8 @@ jobs:
           timeout 60 bash -c 'until docker exec squawk-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done'
           mapfile -t changed < <(jq -r '.[]' <<< "$MIGRATIONS")
           SQUAWK="$RUNNER_TEMP/squawk" bash docker/scripts/squawk-migrations.sh "${changed[@]}"
+      - name: Check SQL repository boundaries
+        run: php scripts/check-domain-boundaries.php
       - name: Rig and tooling unit tests
         run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
       - name: Pint

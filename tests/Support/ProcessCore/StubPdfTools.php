@@ -18,7 +18,7 @@ final class StubPdfTools implements PdfPreparationTools
     public array $calls = [];
 
     /** @param list<int> $unrecognized */
-    public function __construct(public int $count = 46, public ?int $failingPage = null, public array $unrecognized = [], public ?\Closure $afterSetup = null) {}
+    public function __construct(public int $count = 46, public ?int $failingPage = null, public array $unrecognized = [], public ?\Closure $afterSetup = null, public bool $scanned = false) {}
 
     public function pageCount(string $source, string $directory, ExecutionContext $execution, float $deadline): int
     {
@@ -36,6 +36,12 @@ final class StubPdfTools implements PdfPreparationTools
         $pages = [];
         $text = '';
         for ($p = $range->start + 1; $p <= $range->end; $p++) {
+            if ($this->scanned) {
+                $pages[] = new PreparePage($p, $p - $range->start <= $range->ocrBudget ? PageTextStatus::OcrText : PageTextStatus::NotAttempted);
+                $text .= '[page:'.$p."]\n";
+
+                continue;
+            }
             $pages[] = new PreparePage($p, in_array($p, $this->unrecognized, true) ? PageTextStatus::Unrecognized : ($p % 2 === 1 ? PageTextStatus::NativeText : PageTextStatus::OcrText));
             $text .= '[page:'.$p."]\ncontent ".$p."\n";
         }

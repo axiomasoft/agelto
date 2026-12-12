@@ -155,9 +155,8 @@ test('навигация и все страницы админки рендер�
         ProviderResource::class => 'ИИ · Подключения',
         LlmModelResource::class => 'ИИ · Подключения',
         LlmAccountResource::class => 'ИИ · Подключения',
-        // ControLlm registers all package resources under the configured panel group.
-        LlmRoutingPolicyResource::class => 'ИИ · Подключения',
-        PromptResource::class => 'ИИ · Подключения',
+        LlmRoutingPolicyResource::class => 'ИИ · Маршрутизация',
+        PromptResource::class => 'ИИ · Инструкции',
         ParsingDictionaryResource::class => 'ИИ · Инструкции',
         PromptSuggestionResource::class => 'ИИ · Инструкции',
         OperationLogResource::class => 'Сбор и обработка',

@@ -1,0 +1,148 @@
+<?php
+
+declare(strict_types=1);
+
+use Tests\Support\Architecture\QuerySites;
+
+require_once __DIR__.'/../tests/Support/Architecture/QuerySites.php';
+
+// Допуск ограничен конкретным методом и числом операций. Снятое исключение тоже требует пересмотра.
+$exceptions = [
+    'app/Services/Health/ApplicationReadiness.php' => [
+        'Health', 'Проверка соединения через SELECT 1 под отдельным лимитом времени.',
+        ['database:select' => 1],
+    ],
+    'app/Services/Health/PgTimeoutGuard.php' => [
+        'Health', 'SAVEPOINT и восстановление таймаутов на том же соединении с PostgreSQL.',
+        ['runWithPgTimeouts:statement' => 5, 'runWithPgTimeouts:selectOne' => 2,
+            'runAuthorityRead:scalar' => 1, 'runAuthorityRead:statement' => 1, 'runAuthorityRead:selectOne' => 1],
+    ],
+    'app/Models/Procurement/Ai/Analysis.php' => [
+        'Screening', 'Общая область поиска по русскому полнотекстовому индексу и тегам.',
+        ['scopeWithScreeningSearch:whereRaw' => 1],
+    ],
+    'app/Models/Procurement/Estimate/Estimate.php' => [
+        'Estimate', 'Общая область видимости опубликованной сметы и прежних анализов.',
+        ['scopePrimary:whereRaw' => 1],
+    ],
+    'app/Services/PartitionCoverage.php' => [
+        'Storage', 'Проверка системного каталога PostgreSQL, блокировка родителя и DDL партиций.',
+        ['ensureMonths:scalar' => 1, 'ensure:statement' => 2, 'ensure:select' => 1, 'hasCoverageFor:select' => 1, 'createGap:statement' => 1],
+    ],
+    'app/Services/Storage/PartitionMaintenanceService.php' => [
+        'Storage', 'Сессионный advisory lock, pg_partman, системный каталог и DDL партиций.',
+        ['acquireAdvisoryLock:selectOne' => 1, 'releaseAdvisoryLock:selectOne' => 1, 'pgPartmanIsAvailable:selectOne' => 1,
+            'maintainPartmanTable:statement' => 2, 'isRegisteredInPartman:selectOne' => 1,
+            'dropExpiredFallback:statement' => 3, 'dropExpiredFallback:select' => 1, 'resolveParentTable:selectOne' => 1],
+    ],
+    'app/Services/Procurement/Process/Execution/SystemProcessClock.php' => [
+        'Process.Execution', 'Адаптер серверного времени PostgreSQL.',
+        ['dbNow:one' => 1],
+    ],
+    'app/Services/Procurement/Process/Infrastructure/ProcessTransaction.php' => [
+        'Process.Infrastructure', 'Выбор изоляции и локальных таймаутов в начале транзакции.',
+        ['execute:statement' => 3],
+    ],
+    'app/Services/Procurement/Process/Projection/MetricProjector.php' => [
+        'Process.Projection', 'Короткий локальный таймаут блокировки проектора.',
+        ['applyLocked:statement' => 1],
+    ],
+    'app/Services/Procurement/Process/Projection/ProjectionRebuilder.php' => [
+        'Process.Projection', 'Изоляция снимка и локальные таймауты по оставшемуся времени перестройки.',
+        ['boundByDeadline:statement' => 1, 'snapshot:statement' => 5],
+    ],
+    'app/Support/Database/PostgresAdvisoryLock.php' => [
+        'Database', 'Транзакционная блокировка закупок по вычисленному в PostgreSQL ключу.',
+        ['acquireProcurements:one' => 1, 'acquireProcurements:selectOne' => 1],
+    ],
+    'app/Support/Database/PostgresBulkInserter.php' => [
+        'Database', 'Низкоуровневая пакетная вставка с поддержкой RETURNING.',
+        ['bulkInsert:select' => 1, 'bulkInsert:statement' => 1],
+    ],
+    'app/Support/Database/SqlRow.php' => [
+        'Database', 'Примитивы чтения одной строки и списка типизированных строк.',
+        ['one:selectOne' => 1, 'all:select' => 1],
+    ],
+];
+
+$root = realpath($argv[1] ?? dirname(__DIR__));
+if ($root === false || ! is_dir($root.'/app')) {
+    fwrite(STDERR, "Expected a repository root with app.\n");
+    exit(2);
+}
+$problems = [];
+$accepted = 0;
+$connectionSites = 0;
+$files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root.'/app', FilesystemIterator::SKIP_DOTS));
+foreach ($files as $file) {
+    $path = substr($file->getPathname(), strlen($root) + 1);
+    if (! $file->isFile() || ! str_ends_with($path, '.php') || str_starts_with($path, 'app/Repositories/')) {
+        continue;
+    }
+    $source = file_get_contents($file->getPathname());
+    $tokens = array_values(array_filter(PhpToken::tokenize($source), static fn (PhpToken $t): bool => ! $t->isIgnorable()));
+    $methods = [];
+    $direct = [];
+    $method = '';
+    $models = [];
+    foreach ($tokens as $i => $token) {
+        if ($token->id === T_FUNCTION && ($tokens[$i + 1]->id ?? null) === T_STRING) {
+            $method = $tokens[$i + 1]->text;
+        }
+        if ($token->id === T_USE && isset($tokens[$i + 1]) && isDomainModel($tokens[$i + 1]->text)) {
+            $alias = ($tokens[$i + 2]->id ?? null) === T_AS ? $tokens[$i + 3]->text : basename(str_replace('\\', '/', $tokens[$i + 1]->text));
+            $models[$alias] = true;
+        }
+        if ($token->id !== T_STRING || ($tokens[$i + 1]->text ?? '') !== '(' || $i < 2) {
+            continue;
+        }
+        $methods[$token->line] = $method;
+        if (in_array($tokens[$i - 1]->id, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
+            $receiver = $tokens[$i - 2]->text;
+            if (($receiver !== '$this' && in_array($token->text, ['table', 'selectOne', 'statement', 'scalar', 'unprepared', 'affectingStatement', 'selectFromWriteConnection'], true))
+                || (in_array($receiver, ['$db', '$connection', 'connection'], true) && in_array($token->text, ['select', 'insert', 'update', 'delete', 'cursor'], true))) {
+                $direct[] = ['line' => $token->line, 'method' => $token->text];
+                $connectionSites++;
+            }
+        }
+        if ($tokens[$i - 1]->id !== T_DOUBLE_COLON || str_starts_with($path, 'app/Models/')) {
+            continue;
+        }
+        $class = $tokens[$i - 2]->text;
+        if (in_array($token->text, ['query', 'on', 'onWriteConnection', 'withoutGlobalScopes', 'withoutGlobalScope'], true)
+            || ((isset($models[$class]) || isDomainModel($class))
+                && preg_match('/^(?:where.*|find.*|first.*|all|select|with|create|insert|upsert|updateOrCreate|destroy|count|pluck|orderBy|latest|oldest|cursor|chunk)$/i', $token->text))) {
+            $problems[] = "$path:$token->line $class::$token->text";
+        }
+    }
+
+    foreach ([...QuerySites::in($source), ...$direct] as $site) {
+        $key = ($methods[$site['line']] ?? '').':'.$site['method'];
+        if (($exceptions[$path][2][$key] ?? 0) < 1) {
+            $problems[] = $path.':'.$site['line'].' '.$key;
+
+            continue;
+        }
+        $exceptions[$path][2][$key]--;
+        $accepted++;
+    }
+}
+foreach ($exceptions as $path => [$owner, $reason, $sites]) {
+    foreach (array_filter($sites) as $key => $unused) {
+        $problems[] = "$path $key ($owner) unused exceptions: $unused";
+    }
+}
+if ($problems !== []) {
+    sort($problems);
+    fwrite(STDERR, implode("\n", $problems)."\n");
+    exit(1);
+}
+$audited = $accepted - $connectionSites;
+echo "Domain boundaries OK. Reviewed sites outside repositories: $audited via QuerySites, $connectionSites via connection methods.\n";
+
+function isDomainModel(string $class): bool
+{
+    $class = ltrim($class, '\\');
+
+    return str_starts_with($class, 'App\\Models\\') || str_starts_with($class, 'ControLlm\\Infrastructure\\Eloquent\\');
+}

@@ -36,7 +36,7 @@ function platformExtensionSourceLiteralIsAllowed(string $path): bool
         app_path('Models/Procurement/Platform/Registry.php'),
         app_path('Providers/AppServiceProvider.php'),
         app_path('Repositories/Procurement/ProcurementDetailStoreRepository.php'),
-        app_path('Services/Health/ReleaseStateReadiness.php'),
+        app_path('Repositories/Health/ReleaseStateRepository.php'),
         app_path('Services/Procurement/ArchiveWindowScanner.php'),
         app_path('Services/Procurement/Detail/CommonInfoProcessor.php'),
         app_path('Services/Procurement/Health/PlatformHealthChecker.php'),

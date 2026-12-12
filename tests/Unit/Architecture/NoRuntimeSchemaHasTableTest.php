@@ -6,8 +6,8 @@ use Symfony\Component\Finder\Finder;
 
 test('диагностика, телеметрия и команды здоровья не выполняют Schema::hasTable для обязательных таблиц', function (): void {
     $allowed = [
-        'Actions/Admin/ResetAdminPasswordAction.php',
-        'Notifications/PipelineAlert.php',
+        'Repositories/Admin/AdministratorRepository.php',
+        'Repositories/Procurement/Process/Diagnostics/PipelineAlertRepository.php',
     ];
 
     $violations = [];

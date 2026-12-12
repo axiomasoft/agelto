@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
             "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
-            "sha256": "5f1c7a882279d93cd9b8f5f3e2c406509a6119c1110b6b8cf0de403b4f0ad319",
+            "sha256": "19e1fb087368e069028a55ec298fc248ea53496de452c7373e02f17f5a8efc85",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "a8b1753a1e5198112d0168bb02bdd156b6c987045708fb12fc8af994270f8f7c",
+            "sha256": "c93954100b376d791807c50a286fea1e581c2c11e0251efa4ed529a07edbd39b",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1

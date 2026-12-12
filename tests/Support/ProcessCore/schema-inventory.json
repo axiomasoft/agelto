@@ -157,7 +157,9 @@
             "database/migrations/2026_11_28_100000_create_prc_parsing_rule_tables.php": "91797db775cb7286b24b2a4d1fdc84de4a8f1d97c9ca136f8825c0b779a367f6",
             "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "60bc99444dad006e92b6ba161214a0a9bc7b37492537fbc60b8b7d22a13e4787",
             "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c",
-            "database/migrations/2026_12_08_100007_create_prc_archive_entry_reservations_table.php": "98796add28f612bb63af53ff92e7c4231f108798b2919a0d87016d204363a53b"
+            "database/migrations/2026_12_08_100007_create_prc_archive_entry_reservations_table.php": "98796add28f612bb63af53ff92e7c4231f108798b2919a0d87016d204363a53b",
+            "database/migrations/2026_12_12_010000_add_document_blob_retention.php": "3d4bdaa089bedcd8b8dd979f31296e60989d2a1403bf52799c3304bd1ab02f79",
+            "database/migrations/2026_12_12_010100_add_prc_ai_document_axis_checks.php": "0797b4ab78f28d73321b43590099237f2f4ccf5e7f6a32b9563fe082d961f9c1"
         },
         "note": "P0.3 Round-2 live PostgreSQL 19.0 clean-install capture with pinned proxyma-core 9daa56a552b21971c1e692411892cd279bf0291f (12 migrations) and all 68 app migrations.",
         "amendments": [
@@ -367,6 +369,56 @@
                 "prc_desktop_captures"
             ],
             "note": "Снимок PostgreSQL 19 после перехода на BrowseHub и ControLlm. У prc_desktop_captures миграция снимает внешний ключ на прежнюю таблицу станций."
+        },
+        "document_retention_ai_axes_20261212": {
+            "source_command": "make core-test-install",
+            "source_run": "20261212T125025.594275Z-437310",
+            "source_snapshot": "install-1",
+            "catalog_sha256": "ca825807f5916eb01cb76393979443e169a1ce92b8e87e4e52f9444d7def53de",
+            "normalized_catalog_sha256": "8cef8e45d9c2e4d9f4e64fd0847234cb5677c7d39c2053e852ae19cdcb8516ba",
+            "schema_sha256": "cea0147d27e8dc4ebce11f86482f374c7288181c6f6ad05f6fa64edc564cacad",
+            "schema_inputs": {
+                "database/migrations/2026_12_12_010000_add_document_blob_retention.php": "3d4bdaa089bedcd8b8dd979f31296e60989d2a1403bf52799c3304bd1ab02f79",
+                "database/migrations/2026_12_12_010100_add_prc_ai_document_axis_checks.php": "0797b4ab78f28d73321b43590099237f2f4ccf5e7f6a32b9563fe082d961f9c1"
+            },
+            "tables": [
+                "prc_ai_analyses",
+                "prc_ai_corrections",
+                "prc_ai_dataset_examples",
+                "prc_ai_eval_runs",
+                "prc_ai_fixtures",
+                "prc_browsehub_task_links",
+                "prc_document_blobs",
+                "prc_document_representations",
+                "prc_document_versions",
+                "prc_documents",
+                "prc_operation_intents",
+                "prc_process_runs",
+                "prc_procurement_documents",
+                "prc_storage_reservations"
+            ],
+            "note": "Снимок первой чистой установки после миграций хранения оригиналов и ограничений на типы документов и этапы анализа."
+        },
+        "restore_owner_20261212": {
+            "source_command": "core-test-install",
+            "source_run": "20261212T133827.293029Z-1087608",
+            "catalog_sha256": "5cafb59c57356081f32dc605e3b889e40fbe5b03a83abbb36adff4f73023ac9b",
+            "schema_sha256": "99d66ed2ed14e7f81980f8cee9b581d6fa093d53f6b4e17ffd24a947e4eb2d3a",
+            "tables": [
+                "prc_storage_reservations"
+            ],
+            "note": "Проверены два новых nullable-поля, связь с работой и совместимость состояния резерва."
+        },
+        "retention_and_outbox_20261212": {
+            "source_command": "rig.destructive_guard + additive migrate + catalog.sql",
+            "catalog_sha256": "fb596527f13ac9f50c1c1dc067d17facd65deace0b39005bc262c2764a648850",
+            "schema_sha256": "e9f3e5bde58c0c0fe7560dbf4dd36b7543993e708b066f752387e09d5353d4dd",
+            "tables": [
+                "prc_process_work",
+                "prc_document_representations",
+                "prc_process_outbox"
+            ],
+            "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         }
     },
     "migrations": [
@@ -1017,6 +1069,41 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Align llm_async_operations.operation_kind default with neutral controllm v1.1.0 schema."
+        },
+        {
+            "path": "database/migrations/2026_12_12_010000_add_document_blob_retention.php",
+            "sha256": "3d4bdaa089bedcd8b8dd979f31296e60989d2a1403bf52799c3304bd1ab02f79",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Хранение оригиналов документов, отметка удаления, восстановление и индексы проверки ссылок."
+        },
+        {
+            "path": "database/migrations/2026_12_12_010100_add_prc_ai_document_axis_checks.php",
+            "sha256": "0797b4ab78f28d73321b43590099237f2f4ccf5e7f6a32b9563fe082d961f9c1",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Ограничения CHECK для типов документов и этапов анализа в таблицах приложения."
+        },
+        {
+            "path": "database/migrations/2026_12_12_010200_add_restore_work_to_storage_reservations.php",
+            "sha256": "9965596a233f16b92de57379e75c0dc54cb060682a3e17b03bddc004064becaf",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Привязка восстановления оригинала к работе и поколению для защиты от отмены."
+        },
+        {
+            "path": "database/migrations/2026_12_12_010300_index_document_retention_ownership.php",
+            "sha256": "eba8e8b924ac21ebbd0d43b1ee9db817f9ca5d1b57e82c0654ce69659ddbeee9",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Индексы для повторной сверки задания и использования представления при очистке."
+        },
+        {
+            "path": "database/migrations/2026_12_12_010400_add_projection_apply_failures_to_process_outbox.php",
+            "sha256": "c2c09935f7477fc427b91a49115b0e6b6441cdc76e70f2434f18554736d83ab2",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Счётчик ошибок проекции независимо от выдач и переносов."
         }
     ],
     "baseline": {
@@ -8767,7 +8854,7 @@
             "prc_ai_analyses": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_ai_analyses (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    analysis_run_id uuid,\n    result jsonb,\n    provider text,\n    model text,\n    prompt_tokens integer,\n    completion_tokens integer,\n    cached_tokens integer,\n    total_tokens integer,\n    cost_micros bigint,\n    started_at timestamp(0) with time zone,\n    finished_at timestamp(0) with time zone,\n    review_status text DEFAULT 'unreviewed'::text NOT NULL,\n    reviewed_by bigint,\n    reviewed_at timestamp(0) with time zone,\n    operator_comment text,\n    parent_analysis_id bigint,\n    superseded_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    document_type text,\n    step text NOT NULL,\n    status text NOT NULL,\n    CONSTRAINT prc_ai_analyses_screening_result_schema_check CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))\n);",
+                "definition": "CREATE TABLE public.prc_ai_analyses (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    analysis_run_id uuid,\n    result jsonb,\n    provider text,\n    model text,\n    prompt_tokens integer,\n    completion_tokens integer,\n    cached_tokens integer,\n    total_tokens integer,\n    cost_micros bigint,\n    started_at timestamp(0) with time zone,\n    finished_at timestamp(0) with time zone,\n    review_status text DEFAULT 'unreviewed'::text NOT NULL,\n    reviewed_by bigint,\n    reviewed_at timestamp(0) with time zone,\n    operator_comment text,\n    parent_analysis_id bigint,\n    superseded_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    document_type text,\n    step text NOT NULL,\n    status text NOT NULL,\n    CONSTRAINT prc_ai_analyses_document_type_check CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text]))),\n    CONSTRAINT prc_ai_analyses_screening_result_schema_check CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_ai_analyses_id_seq'::regclass)",
@@ -9029,6 +9116,13 @@
                         "type": "f"
                     },
                     {
+                        "definition": "CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))",
+                        "name": "prc_ai_analyses_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_analyses",
+                        "type": "c"
+                    },
+                    {
                         "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
                         "name": "prc_ai_analyses_document_version_id_foreign",
                         "schema": "public",
@@ -9167,7 +9261,7 @@
             "prc_ai_corrections": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_ai_corrections (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    analysis_id bigint NOT NULL,\n    estimate_id bigint,\n    document_type text NOT NULL,\n    field_path text,\n    reason text NOT NULL,\n    content text NOT NULL,\n    hint text,\n    is_reusable boolean DEFAULT false NOT NULL,\n    created_by bigint NOT NULL,\n    applied_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_ai_corrections (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    analysis_id bigint NOT NULL,\n    estimate_id bigint,\n    document_type text NOT NULL,\n    field_path text,\n    reason text NOT NULL,\n    content text NOT NULL,\n    hint text,\n    is_reusable boolean DEFAULT false NOT NULL,\n    created_by bigint NOT NULL,\n    applied_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT prc_ai_corrections_document_type_check CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_ai_corrections_id_seq'::regclass)",
@@ -9326,6 +9420,13 @@
                         "type": "f"
                     },
                     {
+                        "definition": "CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))",
+                        "name": "prc_ai_corrections_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_corrections",
+                        "type": "c"
+                    },
+                    {
                         "definition": "FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id) ON DELETE SET NULL",
                         "name": "prc_ai_corrections_estimate_id_foreign",
                         "schema": "public",
@@ -9383,7 +9484,7 @@
             "prc_ai_dataset_examples": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_ai_dataset_examples (\n    id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    fixture_id bigint,\n    analysis_id bigint,\n    document_type text NOT NULL,\n    task text NOT NULL,\n    gold jsonb,\n    gold_ref text,\n    source text NOT NULL,\n    verified_by bigint,\n    verified_at timestamp(0) with time zone,\n    version integer DEFAULT 1 NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_ai_dataset_examples (\n    id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    fixture_id bigint,\n    analysis_id bigint,\n    document_type text NOT NULL,\n    task text NOT NULL,\n    gold jsonb,\n    gold_ref text,\n    source text NOT NULL,\n    verified_by bigint,\n    verified_at timestamp(0) with time zone,\n    version integer DEFAULT 1 NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT prc_ai_dataset_examples_document_type_check CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text]))),\n    CONSTRAINT prc_ai_dataset_examples_task_check CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_ai_dataset_examples_id_seq'::regclass)",
@@ -9535,6 +9636,13 @@
                         "type": "f"
                     },
                     {
+                        "definition": "CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))",
+                        "name": "prc_ai_dataset_examples_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_dataset_examples",
+                        "type": "c"
+                    },
+                    {
                         "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
                         "name": "prc_ai_dataset_examples_document_version_id_foreign",
                         "schema": "public",
@@ -9554,6 +9662,13 @@
                         "schema": "public",
                         "table_name": "prc_ai_dataset_examples",
                         "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))",
+                        "name": "prc_ai_dataset_examples_task_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_dataset_examples",
+                        "type": "c"
                     },
                     {
                         "definition": "FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL",
@@ -9729,7 +9844,7 @@
             "prc_ai_eval_runs": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_ai_eval_runs (\n    id bigint NOT NULL,\n    document_type text NOT NULL,\n    task text NOT NULL,\n    dataset_version text NOT NULL,\n    provider text NOT NULL,\n    model text NOT NULL,\n    prompt_version_set jsonb,\n    metrics jsonb,\n    ci_status text NOT NULL,\n    started_at timestamp(0) with time zone,\n    finished_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_ai_eval_runs (\n    id bigint NOT NULL,\n    document_type text NOT NULL,\n    task text NOT NULL,\n    dataset_version text NOT NULL,\n    provider text NOT NULL,\n    model text NOT NULL,\n    prompt_version_set jsonb,\n    metrics jsonb,\n    ci_status text NOT NULL,\n    started_at timestamp(0) with time zone,\n    finished_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT prc_ai_eval_runs_document_type_check CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text]))),\n    CONSTRAINT prc_ai_eval_runs_task_check CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_ai_eval_runs_id_seq'::regclass)",
@@ -9864,11 +9979,25 @@
                 ],
                 "constraints": [
                     {
+                        "definition": "CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))",
+                        "name": "prc_ai_eval_runs_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_eval_runs",
+                        "type": "c"
+                    },
+                    {
                         "definition": "PRIMARY KEY (id)",
                         "name": "prc_ai_eval_runs_pkey",
                         "schema": "public",
                         "table_name": "prc_ai_eval_runs",
                         "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))",
+                        "name": "prc_ai_eval_runs_task_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_eval_runs",
+                        "type": "c"
                     }
                 ],
                 "indexes": [
@@ -9883,7 +10012,7 @@
             "prc_ai_fixtures": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_ai_fixtures (\n    id bigint NOT NULL,\n    code text NOT NULL,\n    document_type text NOT NULL,\n    owner_document_type text NOT NULL,\n    source_format text NOT NULL,\n    storage_path text NOT NULL,\n    disk text,\n    sha256 text NOT NULL,\n    size_bytes bigint NOT NULL,\n    mime text NOT NULL,\n    original_filename text NOT NULL,\n    source_path text NOT NULL,\n    generator text,\n    cluster_id text,\n    title text NOT NULL,\n    quirks jsonb DEFAULT '[]'::jsonb NOT NULL,\n    type_profile jsonb DEFAULT '{}'::jsonb NOT NULL,\n    is_verified boolean DEFAULT false NOT NULL,\n    document_id bigint,\n    verified_by bigint,\n    verified_at timestamp(0) with time zone,\n    notes text,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_ai_fixtures (\n    id bigint NOT NULL,\n    code text NOT NULL,\n    document_type text NOT NULL,\n    owner_document_type text NOT NULL,\n    source_format text NOT NULL,\n    storage_path text NOT NULL,\n    disk text,\n    sha256 text NOT NULL,\n    size_bytes bigint NOT NULL,\n    mime text NOT NULL,\n    original_filename text NOT NULL,\n    source_path text NOT NULL,\n    generator text,\n    cluster_id text,\n    title text NOT NULL,\n    quirks jsonb DEFAULT '[]'::jsonb NOT NULL,\n    type_profile jsonb DEFAULT '{}'::jsonb NOT NULL,\n    is_verified boolean DEFAULT false NOT NULL,\n    document_id bigint,\n    verified_by bigint,\n    verified_at timestamp(0) with time zone,\n    notes text,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT prc_ai_fixtures_document_type_check CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text]))),\n    CONSTRAINT prc_ai_fixtures_owner_document_type_check CHECK ((owner_document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_ai_fixtures_id_seq'::regclass)",
@@ -10147,6 +10276,20 @@
                         "schema": "public",
                         "table_name": "prc_ai_fixtures",
                         "type": "u"
+                    },
+                    {
+                        "definition": "CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))",
+                        "name": "prc_ai_fixtures_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_fixtures",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((owner_document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))",
+                        "name": "prc_ai_fixtures_owner_document_type_check",
+                        "schema": "public",
+                        "table_name": "prc_ai_fixtures",
+                        "type": "c"
                     },
                     {
                         "definition": "PRIMARY KEY (id)",
@@ -12931,22 +13074,28 @@
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_browsehub_task_links",
+                        "indexdef": "CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)",
                         "indexname": "prc_bh_links_active_work_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)"
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_browsehub_task_links",
+                        "indexdef": "CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)",
                         "indexname": "prc_bh_links_blob_idx",
-                        "indexdef": "CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_browsehub_task_links",
+                        "indexdef": "CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)",
                         "indexname": "prc_browsehub_task_links_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)"
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_retention_tasks_idx ON public.prc_browsehub_task_links USING btree (document_id) WHERE is_active",
+                        "indexname": "prc_retention_tasks_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links"
                     }
                 ]
             },
@@ -14649,7 +14798,7 @@
             "prc_document_blobs": {
                 "owner": "Repositories/Procurement/Document",
                 "retention": "artifacts",
-                "definition": "CREATE TABLE public.prc_document_blobs (\n    id uuid NOT NULL,\n    storage_domain_id uuid NOT NULL,\n    content_hash bytea NOT NULL,\n    disk text NOT NULL,\n    object_key text NOT NULL,\n    size_bytes bigint NOT NULL,\n    verified_at timestamp with time zone NOT NULL,\n    deletion_generation bigint DEFAULT 0 NOT NULL,\n    deletion_marked_at timestamp with time zone,\n    CONSTRAINT prc_document_blobs_content_hash_check CHECK ((octet_length(content_hash) = 32)),\n    CONSTRAINT prc_document_blobs_deletion_generation_check CHECK ((deletion_generation >= 0)),\n    CONSTRAINT prc_document_blobs_disk_check CHECK ((length(disk) > 0)),\n    CONSTRAINT prc_document_blobs_object_key_check CHECK ((length(object_key) > 0)),\n    CONSTRAINT prc_document_blobs_size_bytes_check CHECK ((size_bytes >= 0))\n);",
+                "definition": "CREATE TABLE public.prc_document_blobs (\n    id uuid NOT NULL,\n    storage_domain_id uuid NOT NULL,\n    content_hash bytea NOT NULL,\n    disk text NOT NULL,\n    object_key text NOT NULL,\n    size_bytes bigint NOT NULL,\n    verified_at timestamp with time zone NOT NULL,\n    deletion_generation bigint DEFAULT 0 NOT NULL,\n    deletion_marked_at timestamp with time zone,\n    evicted_at timestamp with time zone,\n    CONSTRAINT prc_document_blobs_content_hash_check CHECK ((octet_length(content_hash) = 32)),\n    CONSTRAINT prc_document_blobs_deletion_generation_check CHECK ((deletion_generation >= 0)),\n    CONSTRAINT prc_document_blobs_disk_check CHECK ((length(disk) > 0)),\n    CONSTRAINT prc_document_blobs_eviction_mark CHECK (((evicted_at IS NULL) OR (deletion_marked_at IS NOT NULL))),\n    CONSTRAINT prc_document_blobs_object_key_check CHECK ((length(object_key) > 0)),\n    CONSTRAINT prc_document_blobs_size_bytes_check CHECK ((size_bytes >= 0))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -14740,6 +14889,16 @@
                         "table_name": "prc_document_blobs",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "evicted_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
+                        "ordinal_position": 10,
+                        "table_name": "prc_document_blobs",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
@@ -14770,6 +14929,13 @@
                         "schema": "public",
                         "table_name": "prc_document_blobs",
                         "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((evicted_at IS NULL) OR (deletion_marked_at IS NOT NULL)))",
+                        "name": "prc_document_blobs_eviction_mark",
+                        "schema": "public",
+                        "table_name": "prc_document_blobs",
+                        "type": "c"
                     },
                     {
                         "definition": "CHECK ((length(object_key) > 0))",
@@ -14834,280 +15000,292 @@
                 "definition": "CREATE TABLE public.prc_document_representations (\n    id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    kind text NOT NULL,\n    blob_id uuid NOT NULL,\n    preparation_recipe_hash bytea NOT NULL,\n    content_hash bytea NOT NULL,\n    range_key text NOT NULL,\n    tool_version text NOT NULL,\n    coverage_manifest jsonb NOT NULL,\n    coverage_manifest_schema_version smallint NOT NULL,\n    storage_path text NOT NULL,\n    disk text NOT NULL,\n    size_bytes bigint NOT NULL,\n    page_count integer,\n    token_estimate integer,\n    mime text NOT NULL,\n    meta jsonb DEFAULT '{}'::jsonb NOT NULL,\n    generated_at timestamp(0) with time zone NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT prc_document_representations_canonical_tuple_check CHECK (((blob_id IS NOT NULL) AND (preparation_recipe_hash IS NOT NULL) AND (octet_length(preparation_recipe_hash) = 32) AND (content_hash IS NOT NULL) AND (octet_length(content_hash) = 32) AND (range_key IS NOT NULL) AND (length(range_key) > 0) AND (tool_version IS NOT NULL) AND (length(tool_version) > 0) AND (disk IS NOT NULL) AND (length(disk) > 0) AND (size_bytes IS NOT NULL) AND (size_bytes >= 0) AND (coverage_manifest IS NOT NULL) AND (jsonb_typeof(coverage_manifest) = 'object'::text) AND (coverage_manifest_schema_version IS NOT NULL) AND (coverage_manifest_schema_version = 1)))\n);",
                 "columns": [
                     {
-                        "column_default": "nextval('prc_document_representations_id_seq'::regclass)",
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
                         "column_name": "id",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "nextval('prc_document_representations_id_seq'::regclass)"
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
                         "column_name": "document_version_id",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 2,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "kind",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 3,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "blob_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "preparation_recipe_hash",
-                        "data_type": "bytea",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "bytea"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "content_hash",
-                        "data_type": "bytea",
-                        "is_nullable": "NO",
-                        "ordinal_position": 6,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "bytea"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "range_key",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 7,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "tool_version",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 8,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "coverage_manifest",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
-                        "ordinal_position": 9,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "coverage_manifest_schema_version",
-                        "data_type": "smallint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 10,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "int2"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "storage_path",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 11,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "disk",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 12,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "size_bytes",
                         "data_type": "bigint",
+                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "ordinal_position": 13,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "page_count",
-                        "data_type": "integer",
-                        "is_nullable": "YES",
-                        "ordinal_position": 14,
-                        "table_name": "prc_document_representations",
                         "table_schema": "public",
-                        "udt_name": "int4"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "token_estimate",
-                        "data_type": "integer",
-                        "is_nullable": "YES",
-                        "ordinal_position": 15,
                         "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "int4"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "mime",
+                        "column_name": "kind",
+                        "ordinal_position": 3,
                         "data_type": "text",
+                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "ordinal_position": 16,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "column_default": null
                     },
                     {
-                        "column_default": "'{}'::jsonb",
-                        "column_name": "meta",
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "blob_id",
+                        "ordinal_position": 4,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "preparation_recipe_hash",
+                        "ordinal_position": 5,
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "content_hash",
+                        "ordinal_position": 6,
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "range_key",
+                        "ordinal_position": 7,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "tool_version",
+                        "ordinal_position": 8,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "coverage_manifest",
+                        "ordinal_position": 9,
                         "data_type": "jsonb",
+                        "udt_name": "jsonb",
                         "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "coverage_manifest_schema_version",
+                        "ordinal_position": 10,
+                        "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "storage_path",
+                        "ordinal_position": 11,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "disk",
+                        "ordinal_position": 12,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "size_bytes",
+                        "ordinal_position": 13,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "page_count",
+                        "ordinal_position": 14,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "token_estimate",
+                        "ordinal_position": 15,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "mime",
+                        "ordinal_position": 16,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "meta",
                         "ordinal_position": 17,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "generated_at",
-                        "data_type": "timestamp with time zone",
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
                         "is_nullable": "NO",
+                        "column_default": "'{}'::jsonb"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
+                        "column_name": "generated_at",
                         "ordinal_position": 18,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_document_representations",
                         "column_name": "created_at",
-                        "data_type": "timestamp without time zone",
-                        "is_nullable": "YES",
                         "ordinal_position": 19,
-                        "table_name": "prc_document_representations",
-                        "table_schema": "public",
-                        "udt_name": "timestamp"
+                        "data_type": "timestamp without time zone",
+                        "udt_name": "timestamp",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "updated_at",
-                        "data_type": "timestamp without time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 20,
-                        "table_name": "prc_document_representations",
                         "table_schema": "public",
-                        "udt_name": "timestamp"
+                        "table_name": "prc_document_representations",
+                        "column_name": "updated_at",
+                        "ordinal_position": 20,
+                        "data_type": "timestamp without time zone",
+                        "udt_name": "timestamp",
+                        "is_nullable": "YES",
+                        "column_default": null
                     }
                 ],
                 "constraints": [
                     {
-                        "definition": "UNIQUE (id, document_version_id, content_hash)",
+                        "schema": "public",
+                        "table_name": "prc_document_representations",
                         "name": "prc_document_representations_analysis_unique",
-                        "schema": "public",
-                        "table_name": "prc_document_representations",
-                        "type": "u"
+                        "type": "u",
+                        "definition": "UNIQUE (id, document_version_id, content_hash)"
                     },
                     {
-                        "definition": "FOREIGN KEY (blob_id) REFERENCES prc_document_blobs(id)",
+                        "schema": "public",
+                        "table_name": "prc_document_representations",
                         "name": "prc_document_representations_blob_fk",
-                        "schema": "public",
-                        "table_name": "prc_document_representations",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (blob_id) REFERENCES prc_document_blobs(id)"
                     },
                     {
-                        "definition": "CHECK (((blob_id IS NOT NULL) AND (preparation_recipe_hash IS NOT NULL) AND (octet_length(preparation_recipe_hash) = 32) AND (content_hash IS NOT NULL) AND (octet_length(content_hash) = 32) AND (range_key IS NOT NULL) AND (length(range_key) > 0) AND (tool_version IS NOT NULL) AND (length(tool_version) > 0) AND (disk IS NOT NULL) AND (length(disk) > 0) AND (size_bytes IS NOT NULL) AND (size_bytes >= 0) AND (coverage_manifest IS NOT NULL) AND (jsonb_typeof(coverage_manifest) = 'object'::text) AND (coverage_manifest_schema_version IS NOT NULL) AND (coverage_manifest_schema_version = 1)))",
+                        "schema": "public",
+                        "table_name": "prc_document_representations",
                         "name": "prc_document_representations_canonical_tuple_check",
-                        "schema": "public",
-                        "table_name": "prc_document_representations",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((blob_id IS NOT NULL) AND (preparation_recipe_hash IS NOT NULL) AND (octet_length(preparation_recipe_hash) = 32) AND (content_hash IS NOT NULL) AND (octet_length(content_hash) = 32) AND (range_key IS NOT NULL) AND (length(range_key) > 0) AND (tool_version IS NOT NULL) AND (length(tool_version) > 0) AND (disk IS NOT NULL) AND (length(disk) > 0) AND (size_bytes IS NOT NULL) AND (size_bytes >= 0) AND (coverage_manifest IS NOT NULL) AND (jsonb_typeof(coverage_manifest) = 'object'::text) AND (coverage_manifest_schema_version IS NOT NULL) AND (coverage_manifest_schema_version = 1)))"
                     },
                     {
-                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "schema": "public",
+                        "table_name": "prc_document_representations",
                         "name": "prc_document_representations_document_version_id_foreign",
-                        "schema": "public",
-                        "table_name": "prc_document_representations",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE"
                     },
                     {
-                        "definition": "PRIMARY KEY (id)",
+                        "schema": "public",
+                        "table_name": "prc_document_representations",
                         "name": "prc_document_representations_pkey",
-                        "schema": "public",
-                        "table_name": "prc_document_representations",
-                        "type": "p"
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
                     },
                     {
-                        "definition": "UNIQUE (document_version_id, preparation_recipe_hash, kind, range_key)",
-                        "name": "prc_document_representations_recipe_range_unique",
                         "schema": "public",
                         "table_name": "prc_document_representations",
-                        "type": "u"
+                        "name": "prc_document_representations_recipe_range_unique",
+                        "type": "u",
+                        "definition": "UNIQUE (document_version_id, preparation_recipe_hash, kind, range_key)"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE INDEX prc_doc_repr_reuse_lookup_idx ON public.prc_document_representations USING btree (preparation_recipe_hash, kind, range_key, id DESC)",
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
                         "indexname": "prc_doc_repr_reuse_lookup_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_document_representations"
+                        "indexdef": "CREATE INDEX prc_doc_repr_reuse_lookup_idx ON public.prc_document_representations USING btree (preparation_recipe_hash, kind, range_key, id DESC)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_analysis_unique ON public.prc_document_representations USING btree (id, document_version_id, content_hash)",
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
                         "indexname": "prc_document_representations_analysis_unique",
-                        "schemaname": "public",
-                        "tablename": "prc_document_representations"
+                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_analysis_unique ON public.prc_document_representations USING btree (id, document_version_id, content_hash)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_document_representations_document_version_id_index ON public.prc_document_representations USING btree (document_version_id)",
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
                         "indexname": "prc_document_representations_document_version_id_index",
-                        "schemaname": "public",
-                        "tablename": "prc_document_representations"
+                        "indexdef": "CREATE INDEX prc_document_representations_document_version_id_index ON public.prc_document_representations USING btree (document_version_id)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_pkey ON public.prc_document_representations USING btree (id)",
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
                         "indexname": "prc_document_representations_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_document_representations"
+                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_pkey ON public.prc_document_representations USING btree (id)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_recipe_range_unique ON public.prc_document_representations USING btree (document_version_id, preparation_recipe_hash, kind, range_key)",
-                        "indexname": "prc_document_representations_recipe_range_unique",
                         "schemaname": "public",
-                        "tablename": "prc_document_representations"
+                        "tablename": "prc_document_representations",
+                        "indexname": "prc_document_representations_recipe_range_unique",
+                        "indexdef": "CREATE UNIQUE INDEX prc_document_representations_recipe_range_unique ON public.prc_document_representations USING btree (document_version_id, preparation_recipe_hash, kind, range_key)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
+                        "indexname": "prc_repr_blob_idx",
+                        "indexdef": "CREATE INDEX prc_repr_blob_idx ON public.prc_document_representations USING btree (blob_id) WHERE (blob_id IS NOT NULL)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_document_representations",
+                        "indexname": "prc_repr_reuse_retention_idx",
+                        "indexdef": "CREATE INDEX prc_repr_reuse_retention_idx ON public.prc_document_representations USING btree (((meta ->> 'reused_from_representation_id'::text))) WHERE ((meta ->> 'reused_from_representation_id'::text) IS NOT NULL)"
                     }
                 ]
             },
@@ -15611,13 +15789,19 @@
                         "indexname": "prc_document_versions_pkey",
                         "schemaname": "public",
                         "tablename": "prc_document_versions"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_versions_blob_idx ON public.prc_document_versions USING btree (blob_id) WHERE (blob_id IS NOT NULL)",
+                        "indexname": "prc_versions_blob_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_document_versions"
                     }
                 ]
             },
             "prc_documents": {
                 "owner": "Repositories/Procurement (subject authority; Process head fields from P1.6)",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_documents (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    procurement_id bigint,\n    platform_id bigint NOT NULL,\n    external_id text,\n    source_document_key text COLLATE pg_catalog.\"C\",\n    source_key_version integer,\n    access_descriptor jsonb,\n    access_schema_version integer,\n    access_descriptor_version bigint,\n    reference_observed_at timestamp(6) with time zone,\n    title text NOT NULL,\n    extension character varying(16),\n    kind text,\n    source_url text,\n    status text NOT NULL,\n    first_seen_revision_id bigint,\n    removed_at timestamp(0) with time zone,\n    attempts integer DEFAULT 0 NOT NULL,\n    current_version_id bigint,\n    last_error text,\n    unprocessable_reason character varying(64),\n    last_error_at timestamp(0) with time zone,\n    next_retry_at timestamp(0) with time zone,\n    failed_permanently boolean DEFAULT false NOT NULL,\n    locked_by text,\n    locked_until timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    head_generation bigint DEFAULT '1'::bigint NOT NULL,\n    acquisition_cycle_seq bigint DEFAULT '0'::bigint NOT NULL,\n    next_revalidation_due_at timestamp(6) with time zone,\n    parent_document_id bigint,\n    archive_depth smallint DEFAULT '0'::smallint NOT NULL,\n    deduplicated_by_document_id bigint,\n    deduplication_reason text,\n    CONSTRAINT prc_documents_acquisition_cycle_seq_check CHECK ((acquisition_cycle_seq >= 0)),\n    CONSTRAINT prc_documents_archive_depth_check CHECK (((archive_depth >= 0) AND (archive_depth <= 10))),\n    CONSTRAINT prc_documents_dedup_pair_check CHECK (((deduplicated_by_document_id IS NULL) = (deduplication_reason IS NULL))),\n    CONSTRAINT prc_documents_head_generation_check CHECK ((head_generation >= 1)),\n    CONSTRAINT prc_documents_reference_check CHECK ((((source_document_key IS NULL) AND (source_key_version IS NULL) AND (access_descriptor IS NULL) AND (access_schema_version IS NULL) AND (access_descriptor_version IS NULL) AND (reference_observed_at IS NULL)) OR ((source_document_key IS NOT NULL) AND ((octet_length(source_document_key) >= 1) AND (octet_length(source_document_key) <= 1024)) AND (source_key_version IS NOT NULL) AND (source_key_version >= 1) AND (access_descriptor IS NOT NULL) AND (jsonb_typeof(access_descriptor) = 'object'::text) AND (access_schema_version IS NOT NULL) AND (access_schema_version = 1) AND (access_descriptor_version IS NOT NULL) AND (access_descriptor_version >= 1) AND (reference_observed_at IS NOT NULL))))\n);",
+                "definition": "CREATE TABLE public.prc_documents (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    procurement_id bigint,\n    platform_id bigint NOT NULL,\n    external_id text,\n    source_document_key text COLLATE pg_catalog.\"C\",\n    source_key_version integer,\n    access_descriptor jsonb,\n    access_schema_version integer,\n    access_descriptor_version bigint,\n    reference_observed_at timestamp(6) with time zone,\n    title text NOT NULL,\n    extension character varying(16),\n    kind text,\n    source_url text,\n    status text NOT NULL,\n    first_seen_revision_id bigint,\n    removed_at timestamp(0) with time zone,\n    attempts integer DEFAULT 0 NOT NULL,\n    current_version_id bigint,\n    last_error text,\n    unprocessable_reason character varying(64),\n    last_error_at timestamp(0) with time zone,\n    next_retry_at timestamp(0) with time zone,\n    failed_permanently boolean DEFAULT false NOT NULL,\n    locked_by text,\n    locked_until timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    head_generation bigint DEFAULT '1'::bigint NOT NULL,\n    acquisition_cycle_seq bigint DEFAULT '0'::bigint NOT NULL,\n    next_revalidation_due_at timestamp(6) with time zone,\n    parent_document_id bigint,\n    archive_depth smallint DEFAULT '0'::smallint NOT NULL,\n    deduplicated_by_document_id bigint,\n    deduplication_reason text,\n    retention_pinned_at timestamp with time zone,\n    CONSTRAINT prc_documents_acquisition_cycle_seq_check CHECK ((acquisition_cycle_seq >= 0)),\n    CONSTRAINT prc_documents_archive_depth_check CHECK (((archive_depth >= 0) AND (archive_depth <= 10))),\n    CONSTRAINT prc_documents_dedup_pair_check CHECK (((deduplicated_by_document_id IS NULL) = (deduplication_reason IS NULL))),\n    CONSTRAINT prc_documents_head_generation_check CHECK ((head_generation >= 1)),\n    CONSTRAINT prc_documents_reference_check CHECK ((((source_document_key IS NULL) AND (source_key_version IS NULL) AND (access_descriptor IS NULL) AND (access_schema_version IS NULL) AND (access_descriptor_version IS NULL) AND (reference_observed_at IS NULL)) OR ((source_document_key IS NOT NULL) AND ((octet_length(source_document_key) >= 1) AND (octet_length(source_document_key) <= 1024)) AND (source_key_version IS NOT NULL) AND (source_key_version >= 1) AND (access_descriptor IS NOT NULL) AND (jsonb_typeof(access_descriptor) = 'object'::text) AND (access_schema_version IS NOT NULL) AND (access_schema_version = 1) AND (access_descriptor_version IS NOT NULL) AND (access_descriptor_version >= 1) AND (reference_observed_at IS NOT NULL))))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_documents_id_seq'::regclass)",
@@ -15978,6 +16162,16 @@
                         "table_name": "prc_documents",
                         "table_schema": "public",
                         "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "retention_pinned_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
+                        "ordinal_position": 37,
+                        "table_name": "prc_documents",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
@@ -19829,6 +20023,12 @@
                         "indexname": "prc_operation_intents_state_due_idx",
                         "schemaname": "public",
                         "tablename": "prc_operation_intents"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_retention_intents_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id, state) WHERE (stage = ANY (ARRAY['download'::text, 'screening'::text]))",
+                        "indexname": "prc_retention_intents_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_operation_intents"
                     }
                 ]
             },
@@ -22430,173 +22630,190 @@
             "prc_process_outbox": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_process_outbox (\n    message_id uuid NOT NULL,\n    dedup_key text NOT NULL,\n    kind text NOT NULL,\n    payload jsonb NOT NULL,\n    payload_schema_version smallint NOT NULL,\n    available_at timestamp with time zone NOT NULL,\n    claim_token uuid,\n    claim_until timestamp with time zone,\n    published_at timestamp with time zone,\n    attempts bigint DEFAULT 0 NOT NULL,\n    last_error_code text,\n    CONSTRAINT prc_process_outbox_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK ((payload_schema_version > 0))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.005', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
+                "definition": "CREATE TABLE public.prc_process_outbox (\n    message_id uuid NOT NULL,\n    dedup_key text NOT NULL,\n    kind text NOT NULL,\n    payload jsonb NOT NULL,\n    payload_schema_version smallint NOT NULL,\n    available_at timestamp with time zone NOT NULL,\n    claim_token uuid,\n    claim_until timestamp with time zone,\n    published_at timestamp with time zone,\n    attempts bigint DEFAULT 0 NOT NULL,\n    last_error_code text,\n    apply_failures integer DEFAULT 0 NOT NULL,\n    CONSTRAINT prc_process_outbox_apply_failures_check CHECK ((apply_failures >= 0)),\n    CONSTRAINT prc_process_outbox_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK ((payload_schema_version > 0))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.005', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
                 "columns": [
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
                         "column_name": "message_id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "dedup_key",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 2,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "kind",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 3,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "payload",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "payload_schema_version",
-                        "data_type": "smallint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "int2"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "available_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 6,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "claim_token",
                         "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 7,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "claim_until",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 8,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "published_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 9,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "0",
-                        "column_name": "attempts",
-                        "data_type": "bigint",
+                        "udt_name": "uuid",
                         "is_nullable": "NO",
-                        "ordinal_position": 10,
-                        "table_name": "prc_process_outbox",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "last_error_code",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 11,
-                        "table_name": "prc_process_outbox",
                         "table_schema": "public",
-                        "udt_name": "text"
+                        "table_name": "prc_process_outbox",
+                        "column_name": "dedup_key",
+                        "ordinal_position": 2,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "kind",
+                        "ordinal_position": 3,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "payload",
+                        "ordinal_position": 4,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "payload_schema_version",
+                        "ordinal_position": 5,
+                        "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "available_at",
+                        "ordinal_position": 6,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "claim_token",
+                        "ordinal_position": 7,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "claim_until",
+                        "ordinal_position": 8,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "published_at",
+                        "ordinal_position": 9,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "attempts",
+                        "ordinal_position": 10,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "last_error_code",
+                        "ordinal_position": 11,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "column_name": "apply_failures",
+                        "ordinal_position": 12,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     }
                 ],
                 "constraints": [
                     {
-                        "definition": "CHECK ((attempts >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "name": "prc_process_outbox_apply_failures_check",
+                        "type": "c",
+                        "definition": "CHECK ((apply_failures >= 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_process_outbox",
                         "name": "prc_process_outbox_attempts_check",
-                        "schema": "public",
-                        "table_name": "prc_process_outbox",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((attempts >= 0))"
                     },
                     {
-                        "definition": "UNIQUE (dedup_key)",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox",
                         "name": "prc_process_outbox_dedup_key_unique",
-                        "schema": "public",
-                        "table_name": "prc_process_outbox",
-                        "type": "u"
+                        "type": "u",
+                        "definition": "UNIQUE (dedup_key)"
                     },
                     {
-                        "definition": "CHECK ((payload_schema_version > 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox",
                         "name": "prc_process_outbox_payload_schema_version_check",
-                        "schema": "public",
-                        "table_name": "prc_process_outbox",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((payload_schema_version > 0))"
                     },
                     {
-                        "definition": "PRIMARY KEY (message_id)",
-                        "name": "prc_process_outbox_pkey",
                         "schema": "public",
                         "table_name": "prc_process_outbox",
-                        "type": "p"
+                        "name": "prc_process_outbox_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (message_id)"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_dedup_key_unique ON public.prc_process_outbox USING btree (dedup_key)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox",
                         "indexname": "prc_process_outbox_dedup_key_unique",
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox"
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_dedup_key_unique ON public.prc_process_outbox USING btree (dedup_key)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_outbox_pending_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox",
                         "indexname": "prc_process_outbox_pending_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox"
+                        "indexdef": "CREATE INDEX prc_process_outbox_pending_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_pkey ON public.prc_process_outbox USING btree (message_id)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox",
                         "indexname": "prc_process_outbox_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox"
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_pkey ON public.prc_process_outbox USING btree (message_id)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)",
-                        "indexname": "prc_process_outbox_published_idx",
                         "schemaname": "public",
-                        "tablename": "prc_process_outbox"
+                        "tablename": "prc_process_outbox",
+                        "indexname": "prc_process_outbox_published_idx",
+                        "indexdef": "CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)"
                     }
                 ]
             },
@@ -23274,6 +23491,12 @@
                         "indexname": "prc_process_runs_trigger_key_unique",
                         "schemaname": "public",
                         "tablename": "prc_process_runs"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_retention_manual_idx ON public.prc_process_runs USING btree (split_part(trigger_key, ':'::text, 2)) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text) AND (cancel_requested_at IS NULL))",
+                        "indexname": "prc_retention_manual_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_runs"
                     }
                 ]
             },
@@ -23588,752 +23811,758 @@
                 "definition": "CREATE TABLE public.prc_process_work (\n    id uuid NOT NULL,\n    stage text NOT NULL,\n    work_key bytea NOT NULL,\n    work_identity jsonb NOT NULL,\n    work_identity_schema_version smallint NOT NULL,\n    intent_id uuid,\n    input_revision bigint NOT NULL,\n    input_hash bytea NOT NULL,\n    input_payload jsonb NOT NULL,\n    input_schema_version smallint NOT NULL,\n    state text NOT NULL,\n    reason_code text,\n    due_at timestamp with time zone,\n    provider_recovery_due_at timestamp with time zone,\n    priority smallint DEFAULT 100 NOT NULL,\n    platform_id bigint,\n    cohort_key text NOT NULL,\n    origin_run_id uuid,\n    crawl_block_id uuid,\n    procurement_id bigint,\n    document_id bigint,\n    document_version_id bigint,\n    analysis_window_id uuid,\n    analysis_run_id uuid,\n    generation bigint DEFAULT 0 NOT NULL,\n    owner_token uuid,\n    lease_until timestamp with time zone,\n    heartbeat_at timestamp with time zone,\n    dispatch_generation bigint DEFAULT 0 NOT NULL,\n    dispatch_claim_until timestamp with time zone,\n    checkpoint jsonb,\n    checkpoint_schema_version smallint,\n    checkpoint_seq bigint DEFAULT 0 NOT NULL,\n    execution_attempts bigint DEFAULT 0 NOT NULL,\n    transport_attempts bigint DEFAULT 0 NOT NULL,\n    semantic_reasks bigint DEFAULT 0 NOT NULL,\n    item_failures integer DEFAULT 0 NOT NULL,\n    infrastructure_interruptions bigint DEFAULT 0 NOT NULL,\n    transition_seq bigint DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_process_work_admitted_claim_check CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_check CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_version_check CHECK ((checkpoint_schema_version > 0)),\n    CONSTRAINT prc_process_work_checkpoint_seq_check CHECK ((checkpoint_seq >= 0)),\n    CONSTRAINT prc_process_work_deferred_due_check CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_dispatch_generation_check CHECK ((dispatch_generation >= 0)),\n    CONSTRAINT prc_process_work_due_state_check CHECK (((due_at IS NULL) OR (state = 'deferred'::text))),\n    CONSTRAINT prc_process_work_execution_attempts_check CHECK ((execution_attempts >= 0)),\n    CONSTRAINT prc_process_work_generation_check CHECK ((generation >= 0)),\n    CONSTRAINT prc_process_work_infrastructure_interruptions_check CHECK ((infrastructure_interruptions >= 0)),\n    CONSTRAINT prc_process_work_input_hash_check CHECK ((octet_length(input_hash) = 32)),\n    CONSTRAINT prc_process_work_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_process_work_input_schema_version_check CHECK ((input_schema_version > 0)),\n    CONSTRAINT prc_process_work_item_failures_check CHECK (((item_failures >= 0) AND (item_failures <= 3))),\n    CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL)))),\n    CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_reason_check CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL))),\n    CONSTRAINT prc_process_work_running_lease_check CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL)))),\n    CONSTRAINT prc_process_work_semantic_reasks_check CHECK ((semantic_reasks >= 0)),\n    CONSTRAINT prc_process_work_transition_seq_check CHECK ((transition_seq >= 0)),\n    CONSTRAINT prc_process_work_transport_attempts_check CHECK ((transport_attempts >= 0)),\n    CONSTRAINT prc_process_work_work_identity_schema_version_check CHECK ((work_identity_schema_version > 0)),\n    CONSTRAINT prc_process_work_work_key_check CHECK ((octet_length(work_key) = 32))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='500', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
                 "columns": [
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "id",
-                        "data_type": "uuid",
-                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "stage",
-                        "data_type": "text",
-                        "is_nullable": "NO",
                         "ordinal_position": 2,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "text"
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "work_key",
-                        "data_type": "bytea",
-                        "is_nullable": "NO",
                         "ordinal_position": 3,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "bytea"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "work_identity",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
-                        "ordinal_position": 4,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "work_identity_schema_version",
-                        "data_type": "smallint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int2"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "intent_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 6,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "input_revision",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 7,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "input_hash",
                         "data_type": "bytea",
+                        "udt_name": "bytea",
                         "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "work_identity",
+                        "ordinal_position": 4,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "work_identity_schema_version",
+                        "ordinal_position": 5,
+                        "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "intent_id",
+                        "ordinal_position": 6,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "input_revision",
+                        "ordinal_position": 7,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "input_hash",
                         "ordinal_position": 8,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "bytea"
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "input_payload",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
                         "ordinal_position": 9,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "input_schema_version",
-                        "data_type": "smallint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 10,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int2"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "state",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 11,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "reason_code",
-                        "data_type": "text",
-                        "is_nullable": "YES",
-                        "ordinal_position": 12,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "due_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 13,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "provider_recovery_due_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 14,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "100",
-                        "column_name": "priority",
-                        "data_type": "smallint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 15,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int2"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "platform_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
-                        "ordinal_position": 16,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "cohort_key",
-                        "data_type": "text",
-                        "is_nullable": "NO",
-                        "ordinal_position": 17,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "text"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "origin_run_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 18,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "crawl_block_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 19,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "procurement_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
-                        "ordinal_position": 20,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "document_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
-                        "ordinal_position": 21,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "document_version_id",
-                        "data_type": "bigint",
-                        "is_nullable": "YES",
-                        "ordinal_position": 22,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "analysis_window_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 23,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "analysis_run_id",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 24,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": "0",
-                        "column_name": "generation",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 25,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "owner_token",
-                        "data_type": "uuid",
-                        "is_nullable": "YES",
-                        "ordinal_position": 26,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "uuid"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "lease_until",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 27,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "heartbeat_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 28,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": "0",
-                        "column_name": "dispatch_generation",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
-                        "ordinal_position": 29,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "dispatch_claim_until",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "YES",
-                        "ordinal_position": 30,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "checkpoint",
                         "data_type": "jsonb",
-                        "is_nullable": "YES",
-                        "ordinal_position": 31,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "checkpoint_schema_version",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "input_schema_version",
+                        "ordinal_position": 10,
                         "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "state",
+                        "ordinal_position": 11,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "reason_code",
+                        "ordinal_position": 12,
+                        "data_type": "text",
+                        "udt_name": "text",
                         "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "due_at",
+                        "ordinal_position": 13,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "provider_recovery_due_at",
+                        "ordinal_position": 14,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "priority",
+                        "ordinal_position": 15,
+                        "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "NO",
+                        "column_default": "100"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "platform_id",
+                        "ordinal_position": 16,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "cohort_key",
+                        "ordinal_position": 17,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "origin_run_id",
+                        "ordinal_position": 18,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "crawl_block_id",
+                        "ordinal_position": 19,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "procurement_id",
+                        "ordinal_position": 20,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "document_id",
+                        "ordinal_position": 21,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "document_version_id",
+                        "ordinal_position": 22,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "analysis_window_id",
+                        "ordinal_position": 23,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "analysis_run_id",
+                        "ordinal_position": 24,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "generation",
+                        "ordinal_position": 25,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "owner_token",
+                        "ordinal_position": 26,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "lease_until",
+                        "ordinal_position": 27,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "heartbeat_at",
+                        "ordinal_position": 28,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "dispatch_generation",
+                        "ordinal_position": 29,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "dispatch_claim_until",
+                        "ordinal_position": 30,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "checkpoint",
+                        "ordinal_position": 31,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "checkpoint_schema_version",
                         "ordinal_position": 32,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int2"
+                        "data_type": "smallint",
+                        "udt_name": "int2",
+                        "is_nullable": "YES",
+                        "column_default": null
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "checkpoint_seq",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 33,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "execution_attempts",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 34,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "transport_attempts",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 35,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "semantic_reasks",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 36,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "item_failures",
-                        "data_type": "integer",
-                        "is_nullable": "NO",
                         "ordinal_position": 37,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int4"
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": "0",
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "infrastructure_interruptions",
-                        "data_type": "bigint",
-                        "is_nullable": "NO",
                         "ordinal_position": 38,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
-                    },
-                    {
-                        "column_default": "0",
-                        "column_name": "transition_seq",
                         "data_type": "bigint",
+                        "udt_name": "int8",
                         "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "transition_seq",
                         "ordinal_position": 39,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "int8"
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "0"
                     },
                     {
-                        "column_default": null,
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
                         "column_name": "created_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
                         "ordinal_position": 40,
-                        "table_name": "prc_process_work",
-                        "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
                     },
                     {
-                        "column_default": null,
-                        "column_name": "updated_at",
-                        "data_type": "timestamp with time zone",
-                        "is_nullable": "NO",
-                        "ordinal_position": 41,
-                        "table_name": "prc_process_work",
                         "table_schema": "public",
-                        "udt_name": "timestamptz"
+                        "table_name": "prc_process_work",
+                        "column_name": "updated_at",
+                        "ordinal_position": 41,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
                     }
                 ],
                 "constraints": [
                     {
-                        "definition": "CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_admitted_claim_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL)))"
                     },
                     {
-                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_analysis_run_fk",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)"
                     },
                     {
-                        "definition": "FOREIGN KEY (analysis_window_id) REFERENCES prc_analysis_windows(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_analysis_window_fk",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (analysis_window_id) REFERENCES prc_analysis_windows(id)"
                     },
                     {
-                        "definition": "CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_checkpoint_schema_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL)))"
                     },
                     {
-                        "definition": "CHECK ((checkpoint_schema_version > 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_checkpoint_schema_version_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((checkpoint_schema_version > 0))"
                     },
                     {
-                        "definition": "CHECK ((checkpoint_seq >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_checkpoint_seq_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((checkpoint_seq >= 0))"
                     },
                     {
-                        "definition": "FOREIGN KEY (crawl_block_id) REFERENCES prc_crawl_blocks(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_crawl_block_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (crawl_block_id) REFERENCES prc_crawl_blocks(id)"
                     },
                     {
-                        "definition": "CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_deferred_due_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL)))"
                     },
                     {
-                        "definition": "CHECK ((dispatch_generation >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_dispatch_generation_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((dispatch_generation >= 0))"
                     },
                     {
-                        "definition": "FOREIGN KEY (document_id) REFERENCES prc_documents(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_document_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (document_id) REFERENCES prc_documents(id)"
                     },
                     {
-                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_document_version_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)"
                     },
                     {
-                        "definition": "CHECK (((due_at IS NULL) OR (state = 'deferred'::text)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_due_state_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((due_at IS NULL) OR (state = 'deferred'::text)))"
                     },
                     {
-                        "definition": "CHECK ((execution_attempts >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_execution_attempts_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((execution_attempts >= 0))"
                     },
                     {
-                        "definition": "CHECK ((generation >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_generation_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((generation >= 0))"
                     },
                     {
-                        "definition": "CHECK ((infrastructure_interruptions >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_infrastructure_interruptions_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((infrastructure_interruptions >= 0))"
                     },
                     {
-                        "definition": "CHECK ((octet_length(input_hash) = 32))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_input_hash_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((octet_length(input_hash) = 32))"
                     },
                     {
-                        "definition": "CHECK ((input_revision >= 1))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_input_revision_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((input_revision >= 1))"
                     },
                     {
-                        "definition": "CHECK ((input_schema_version > 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_input_schema_version_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((input_schema_version > 0))"
                     },
                     {
-                        "definition": "FOREIGN KEY (intent_id) REFERENCES prc_operation_intents(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_intent_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (intent_id) REFERENCES prc_operation_intents(id)"
                     },
                     {
-                        "definition": "CHECK (((item_failures >= 0) AND (item_failures <= 3)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_item_failures_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((item_failures >= 0) AND (item_failures <= 3)))"
                     },
                     {
-                        "definition": "FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_origin_run_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)"
                     },
                     {
-                        "definition": "CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_owner_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))"
                     },
                     {
-                        "definition": "PRIMARY KEY (id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_pkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "p"
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
                     },
                     {
-                        "definition": "FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_platform_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)"
                     },
                     {
-                        "definition": "FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_procurement_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)"
                     },
                     {
-                        "definition": "CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_provider_recovery_due_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))"
                     },
                     {
-                        "definition": "CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_reason_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL)))"
                     },
                     {
-                        "definition": "CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL))))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_running_lease_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL))))"
                     },
                     {
-                        "definition": "CHECK ((semantic_reasks >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_semantic_reasks_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((semantic_reasks >= 0))"
                     },
                     {
-                        "definition": "CHECK ((transition_seq >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_transition_seq_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((transition_seq >= 0))"
                     },
                     {
-                        "definition": "CHECK ((transport_attempts >= 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_transport_attempts_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((transport_attempts >= 0))"
                     },
                     {
-                        "definition": "CHECK ((work_identity_schema_version > 0))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_work_identity_schema_version_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((work_identity_schema_version > 0))"
                     },
                     {
-                        "definition": "CHECK ((octet_length(work_key) = 32))",
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_work_key_check",
-                        "schema": "public",
-                        "table_name": "prc_process_work",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((octet_length(work_key) = 32))"
                     },
                     {
-                        "definition": "UNIQUE (work_key)",
-                        "name": "prc_process_work_work_key_unique",
                         "schema": "public",
                         "table_name": "prc_process_work",
-                        "type": "u"
+                        "name": "prc_process_work_work_key_unique",
+                        "type": "u",
+                        "definition": "UNIQUE (work_key)"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_analysis_run_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_analysis_window_idx ON public.prc_process_work USING btree (analysis_window_id) WHERE (analysis_window_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_analysis_window_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_analysis_window_idx ON public.prc_process_work USING btree (analysis_window_id) WHERE (analysis_window_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::text)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_claim_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::text)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_crawl_block_idx ON public.prc_process_work USING btree (crawl_block_id) WHERE (crawl_block_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_crawl_block_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_crawl_block_idx ON public.prc_process_work USING btree (crawl_block_id) WHERE (crawl_block_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_detail_latest_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_document_idx ON public.prc_process_work USING btree (document_id) WHERE (document_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_document_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_document_idx ON public.prc_process_work USING btree (document_id) WHERE (document_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_document_version_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_due_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_fairness_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_lease_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_pkey",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_procurement_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_provider_recovery_due_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_run_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_process_work_updated_idx",
-                        "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "indexdef": "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)",
-                        "indexname": "prc_process_work_work_key_unique",
                         "schemaname": "public",
-                        "tablename": "prc_process_work"
+                        "tablename": "prc_process_work",
+                        "indexname": "prc_process_work_work_key_unique",
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
+                        "indexname": "prc_work_intent_retention_idx",
+                        "indexdef": "CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)"
                     }
                 ]
             },
@@ -24410,6 +24639,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_procurement_documents_pkey ON public.prc_procurement_documents USING btree (procurement_id, document_id)",
                         "indexname": "prc_procurement_documents_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_procurement_documents"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_retention_links_idx ON public.prc_procurement_documents USING btree (document_id)",
+                        "indexname": "prc_retention_links_idx",
                         "schemaname": "public",
                         "tablename": "prc_procurement_documents"
                     }
@@ -26509,7 +26744,7 @@
             "prc_storage_reservations": {
                 "owner": "Repositories/Procurement/Document",
                 "retention": "artifacts",
-                "definition": "CREATE TABLE public.prc_storage_reservations (\n    id uuid NOT NULL,\n    domain_id uuid NOT NULL,\n    work_id uuid,\n    attempt_id uuid,\n    operation_id uuid,\n    upload_intent_id uuid NOT NULL,\n    owner_token uuid NOT NULL,\n    generation bigint NOT NULL,\n    byte_upper_bound bigint NOT NULL,\n    phase text NOT NULL,\n    status text NOT NULL,\n    cleanup_verified_at timestamp with time zone,\n    repair_attempt_id uuid,\n    repair_claimed_at timestamp with time zone,\n    disk text NOT NULL,\n    object_key text NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_storage_reservations_byte_upper_bound_check CHECK ((byte_upper_bound > 0)),\n    CONSTRAINT prc_storage_reservations_cleanup_check CHECK (((status = 'cleaned'::text) = (cleanup_verified_at IS NOT NULL))),\n    CONSTRAINT prc_storage_reservations_disk_check CHECK ((length(disk) > 0)),\n    CONSTRAINT prc_storage_reservations_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_storage_reservations_object_key_check CHECK ((length(object_key) > 0)),\n    CONSTRAINT prc_storage_reservations_owner_check CHECK ((((work_id IS NULL) = (attempt_id IS NULL)) AND (NOT ((work_id IS NOT NULL) AND (operation_id IS NOT NULL)))))\n);",
+                "definition": "CREATE TABLE public.prc_storage_reservations (\n    id uuid NOT NULL,\n    domain_id uuid NOT NULL,\n    work_id uuid,\n    attempt_id uuid,\n    operation_id uuid,\n    upload_intent_id uuid NOT NULL,\n    owner_token uuid NOT NULL,\n    generation bigint NOT NULL,\n    byte_upper_bound bigint NOT NULL,\n    phase text NOT NULL,\n    status text NOT NULL,\n    cleanup_verified_at timestamp with time zone,\n    repair_attempt_id uuid,\n    repair_claimed_at timestamp with time zone,\n    disk text NOT NULL,\n    object_key text NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    repair_deletion_generation bigint,\n    repair_restore_work_id uuid,\n    repair_restore_generation bigint,\n    CONSTRAINT prc_storage_reservations_byte_upper_bound_check CHECK ((byte_upper_bound > 0)),\n    CONSTRAINT prc_storage_reservations_cleanup_check CHECK (((status = 'cleaned'::text) = (cleanup_verified_at IS NOT NULL))),\n    CONSTRAINT prc_storage_reservations_disk_check CHECK ((length(disk) > 0)),\n    CONSTRAINT prc_storage_reservations_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_storage_reservations_object_key_check CHECK ((length(object_key) > 0)),\n    CONSTRAINT prc_storage_reservations_owner_check CHECK ((((work_id IS NULL) = (attempt_id IS NULL)) AND (NOT ((work_id IS NOT NULL) AND (operation_id IS NOT NULL))))),\n    CONSTRAINT prc_storage_reservations_repair_deletion_generation_check CHECK ((repair_deletion_generation >= 0)),\n    CONSTRAINT prc_storage_reservations_restore_owner CHECK ((((repair_restore_work_id IS NULL) AND (repair_restore_generation IS NULL)) OR ((repair_restore_work_id IS NOT NULL) AND (repair_restore_generation IS NOT NULL) AND (repair_restore_generation >= 0) AND (status = 'writing'::text) AND (repair_deletion_generation IS NOT NULL))))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -26680,6 +26915,36 @@
                         "table_name": "prc_storage_reservations",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "repair_deletion_generation",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 18,
+                        "table_name": "prc_storage_reservations",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "repair_restore_work_id",
+                        "data_type": "uuid",
+                        "is_nullable": "YES",
+                        "ordinal_position": 19,
+                        "table_name": "prc_storage_reservations",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "repair_restore_generation",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 20,
+                        "table_name": "prc_storage_reservations",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     }
                 ],
                 "constraints": [
@@ -26773,6 +27038,27 @@
                         "schema": "public",
                         "table_name": "prc_storage_reservations",
                         "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((repair_deletion_generation >= 0))",
+                        "name": "prc_storage_reservations_repair_deletion_generation_check",
+                        "schema": "public",
+                        "table_name": "prc_storage_reservations",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (repair_restore_work_id) REFERENCES prc_process_work(id)",
+                        "name": "prc_storage_reservations_repair_restore_work_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_storage_reservations",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((((repair_restore_work_id IS NULL) AND (repair_restore_generation IS NULL)) OR ((repair_restore_work_id IS NOT NULL) AND (repair_restore_generation IS NOT NULL) AND (repair_restore_generation >= 0) AND (status = 'writing'::text) AND (repair_deletion_generation IS NOT NULL))))",
+                        "name": "prc_storage_reservations_restore_owner",
+                        "schema": "public",
+                        "table_name": "prc_storage_reservations",
+                        "type": "c"
                     },
                     {
                         "definition": "UNIQUE (upload_intent_id)",
@@ -35066,7 +35352,7 @@
         "incidents": "Resolved incidents 180 дней; active/acknowledged incidents и pinned evidence сохраняются.",
         "technical": "Technical logs 14 дней; не являются authority.",
         "financial": "Unknown requests и их reservations не удаляются; settlement original period; financial metadata минимум 365 дней.",
-        "artifacts": "Mark + deletion generation под lock, object delete вне tx, CAS finalize. New refs используют общий deletion gate; staged objects живого intent/lease защищены; grace >= max lease + retry horizon.",
+        "artifacts": "Mark + deletion generation под lock, object delete вне tx, CAS finalize. New refs используют общий deletion gate; staged objects живого intent/lease защищены; grace >= max lease + retry horizon. Для исходников документов evicted_at фиксирует подтверждённое удаление байтов с сохранением метаданных. Закреплённые документы и сметы защищены от удаления.",
         "projection": "Receipts обязательных consumers защищают source event; totals не уменьшаются от retention, active generation не удаляется; rebuild после source prune явно unavailable.",
         "runtime": "Кеш/queue/session/runtime TTL по framework policy; это не authority business work.",
         "proxyma": "По правилам Proxyma. Пакетная очистка после 30 дней удаляет только завершённые записи до авторизации, сохраняя факты отправки и результаты с неопределённым исходом."
@@ -35562,7 +35848,8 @@
                 "CHECK (configuration_schema_version > 0)"
             ],
             "indexes": [
-                "CREATE INDEX prc_process_runs_requested_idx ON public.prc_process_runs USING btree (requested_at DESC)"
+                "CREATE INDEX prc_process_runs_requested_idx ON public.prc_process_runs USING btree (requested_at DESC)",
+                "CREATE INDEX prc_retention_manual_idx ON public.prc_process_runs USING btree (split_part(trigger_key, ':'::text, 2)) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text) AND (cancel_requested_at IS NULL))"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -35962,7 +36249,8 @@
             ],
             "indexes": [
                 "CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON prc_operation_intents (stage, subject_kind, subject_id) WHERE state = 'active';",
-                "CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)"
+                "CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)",
+                "CREATE INDEX prc_retention_intents_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id, state) WHERE (stage = ANY (ARRAY['download'::text, 'screening'::text]))"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -36279,7 +36567,8 @@
                 "CREATE INDEX prc_process_work_run_idx       ON prc_process_work (origin_run_id, stage, state);",
                 "CREATE INDEX prc_process_work_provider_recovery_due_idx ON prc_process_work(provider_recovery_due_at,id) WHERE state='blocked' AND reason_code='provider_result_unknown';",
                 "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)",
-                "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))"
+                "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))",
+                "CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -36796,6 +37085,11 @@
                     "type": "text",
                     "nullable": true,
                     "definition": "last_error_code text NULL"
+                },
+                "apply_failures": {
+                    "type": "integer",
+                    "nullable": false,
+                    "definition": "apply_failures integer NOT NULL DEFAULT 0 CHECK (apply_failures >= 0)"
                 }
             },
             "constraints": [
@@ -37871,12 +38165,37 @@
                     "type": "timestamptz",
                     "nullable": false,
                     "definition": "created_at timestamptz NOT NULL"
+                },
+                "repair_deletion_generation": {
+                    "type": "bigint",
+                    "nullable": true,
+                    "definition": "repair_deletion_generation bigint NULL"
+                },
+                "repair_restore_work_id": {
+                    "type": "uuid",
+                    "nullable": true,
+                    "definition": "repair_restore_work_id uuid NULL REFERENCES prc_process_work(id)",
+                    "references": {
+                        "table": "prc_process_work",
+                        "columns": [
+                            "id"
+                        ],
+                        "on_delete": "NO ACTION",
+                        "at": "P3.1"
+                    }
+                },
+                "repair_restore_generation": {
+                    "type": "bigint",
+                    "nullable": true,
+                    "definition": "repair_restore_generation bigint NULL"
                 }
             },
             "constraints": [
                 "CONSTRAINT prc_storage_reservations_owner_check CHECK ((work_id IS NULL)=(attempt_id IS NULL) AND NOT(work_id IS NOT NULL AND operation_id IS NOT NULL))",
                 "CONSTRAINT prc_storage_reservations_cleanup_check CHECK ((status='cleaned')=(cleanup_verified_at IS NOT NULL))",
-                "CONSTRAINT prc_storage_reservations_attempt_work_fk FOREIGN KEY(attempt_id,work_id) REFERENCES prc_process_attempts(id,work_id)"
+                "CONSTRAINT prc_storage_reservations_attempt_work_fk FOREIGN KEY(attempt_id,work_id) REFERENCES prc_process_attempts(id,work_id)",
+                "CHECK (repair_deletion_generation >= 0)",
+                "CONSTRAINT prc_storage_reservations_restore_owner CHECK ((repair_restore_work_id IS NULL AND repair_restore_generation IS NULL) OR (repair_restore_work_id IS NOT NULL AND repair_restore_generation IS NOT NULL AND repair_restore_generation >= 0 AND status='writing' AND repair_deletion_generation IS NOT NULL))"
             ],
             "indexes": [
                 "CREATE INDEX prc_storage_reservations_active_idx ON prc_storage_reservations(domain_id) WHERE status IN ('reserved','writing','staged','cleaning')"
@@ -37941,11 +38260,17 @@
                     "type": "timestamptz",
                     "nullable": true,
                     "definition": "deletion_marked_at timestamptz NULL"
+                },
+                "evicted_at": {
+                    "type": "timestamptz",
+                    "nullable": true,
+                    "definition": "evicted_at timestamptz NULL"
                 }
             },
             "constraints": [
                 "UNIQUE(storage_domain_id,content_hash)",
-                "UNIQUE(disk,object_key)"
+                "UNIQUE(disk,object_key)",
+                "CONSTRAINT prc_document_blobs_eviction_mark CHECK (evicted_at IS NULL OR deletion_marked_at IS NOT NULL)"
             ],
             "indexes": [],
             "contract": "documents-ai#s01,s04,s05,s06,s08,s09,s10"

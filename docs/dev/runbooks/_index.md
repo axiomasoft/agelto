@@ -15,6 +15,8 @@ status: living
 - [Площадка не проходит healthcheck](platform-health-broken.md) — разбор `broken`/`degraded`, витрина истории и эскалация.
 
 - [Изолированный process-core стенд](process-test-rig.md) — identity, install, fixtures и deterministic checks.
+- [Переход с Desktop v1 на BrowseHub](browsehub-legacy-observation.md) — проверка непрерывности наблюдения.
+- [Хранение оригиналов документов](document-retention.md) — защита смет, выбор срока и повторная загрузка.
 - [Приёмка документного контура](document-acceptance.md) — инварианты, тесты и команды проверки.
 - [Обновление окружения](environment-upgrade.md) — PHP 8.6, PostgreSQL 19 (дамп и восстановление, новая раскладка volume), переход с MinIO на Silo.
 

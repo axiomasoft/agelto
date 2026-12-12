@@ -103,7 +103,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | incidents | Resolved incidents 180 дней; active/acknowledged incidents и pinned evidence сохраняются. |
 | technical | Technical logs 14 дней; не являются authority. |
 | financial | Unknown requests и их reservations не удаляются; settlement original period; financial metadata минимум 365 дней. |
-| artifacts | Mark + deletion generation под lock, object delete вне tx, CAS finalize. New refs используют общий deletion gate; staged objects живого intent/lease защищены; grace >= max lease + retry horizon. |
+| artifacts | Mark + deletion generation под lock, object delete вне tx, CAS finalize. New refs используют общий deletion gate; staged objects живого intent/lease защищены; grace >= max lease + retry horizon. Для исходников документов evicted_at фиксирует подтверждённое удаление байтов с сохранением метаданных. Закреплённые документы и сметы защищены от удаления. |
 | projection | Receipts обязательных consumers защищают source event; totals не уменьшаются от retention, active generation не удаляется; rebuild после source prune явно unavailable. |
 | runtime | Кеш/queue/session/runtime TTL по framework policy; это не authority business work. |
 | proxyma | По правилам Proxyma. Пакетная очистка после 30 дней удаляет только завершённые записи до авторизации, сохраняя факты отправки и результаты с неопределённым исходом. |
@@ -213,6 +213,11 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_11_235910_migrate_prc_desktop_to_browsehub.php` | alter | Перенести prc_desktop_* таблицы в контракт axiomasoft/browsehub-core 1.0.0 (bh_workstations, bh_profile_bindings, bh_tasks, bh_control_outbox, prc_browsehub_task_links). |
 | `2026_12_12_000100_align_llm_call_scopes_timestamp_precision.php` | keep | Idempotently align llm_call_scopes timestamp columns to timestamptz(6) for fresh-vs-adopted parity. |
 | `2026_12_12_000110_align_async_operation_kind_default.php` | keep | Align llm_async_operations.operation_kind default with neutral controllm v1.1.0 schema. |
+| `2026_12_12_010000_add_document_blob_retention.php` | keep | Хранение оригиналов документов, отметка удаления, восстановление и индексы проверки ссылок. |
+| `2026_12_12_010100_add_prc_ai_document_axis_checks.php` | keep | Ограничения CHECK для типов документов и этапов анализа в таблицах приложения. |
+| `2026_12_12_010200_add_restore_work_to_storage_reservations.php` | keep | Привязка восстановления оригинала к работе и поколению для защиты от отмены. |
+| `2026_12_12_010300_index_document_retention_ownership.php` | keep | Индексы для повторной сверки задания и использования представления при очистке. |
+| `2026_12_12_010400_add_projection_apply_failures_to_process_outbox.php` | keep | Счётчик ошибок проекции независимо от выдач и переносов. |
 
 ### Legacy tables
 
@@ -314,6 +319,7 @@ Constraints:
 
 Indexes:
 - `CREATE INDEX prc_process_runs_requested_idx ON public.prc_process_runs USING btree (requested_at DESC)`
+- `CREATE INDEX prc_retention_manual_idx ON public.prc_process_runs USING btree (split_part(trigger_key, ':'::text, 2)) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text) AND (cancel_requested_at IS NULL))`
 
 #### prc_process_incidents
 
@@ -439,6 +445,7 @@ Constraints:
 Indexes:
 - `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON prc_operation_intents (stage, subject_kind, subject_id) WHERE state = 'active';`
 - `CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)`
+- `CREATE INDEX prc_retention_intents_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id, state) WHERE (stage = ANY (ARRAY['download'::text, 'screening'::text]))`
 
 #### prc_process_work
 
@@ -518,6 +525,7 @@ Indexes:
 - `CREATE INDEX prc_process_work_provider_recovery_due_idx ON prc_process_work(provider_recovery_due_at,id) WHERE state='blocked' AND reason_code='provider_result_unknown';`
 - `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))`
+- `CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL`
 
 #### prc_process_attempts
 
@@ -668,6 +676,7 @@ Owner: `Repositories/Procurement/Process`; retention: authority.
 | published_at | timestamptz | yes | published_at timestamptz NULL |
 | attempts | bigint | no | attempts bigint NOT NULL DEFAULT 0 CHECK (attempts >= 0) |
 | last_error_code | text | yes | last_error_code text NULL |
+| apply_failures | integer | no | apply_failures integer NOT NULL DEFAULT 0 CHECK (apply_failures >= 0) |
 
 Constraints:
 - `CONSTRAINT prc_process_outbox_dedup_key_unique UNIQUE (dedup_key)`
@@ -1019,11 +1028,16 @@ Owner: `Repositories/Procurement/Document`; retention: artifacts.
 | disk | text | no | disk text NOT NULL |
 | object_key | text | no | object_key text NOT NULL |
 | created_at | timestamptz | no | created_at timestamptz NOT NULL |
+| repair_deletion_generation | bigint | yes | repair_deletion_generation bigint NULL |
+| repair_restore_work_id | uuid | yes | repair_restore_work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
+| repair_restore_generation | bigint | yes | repair_restore_generation bigint NULL |
 
 Constraints:
 - `CONSTRAINT prc_storage_reservations_owner_check CHECK ((work_id IS NULL)=(attempt_id IS NULL) AND NOT(work_id IS NOT NULL AND operation_id IS NOT NULL))`
 - `CONSTRAINT prc_storage_reservations_cleanup_check CHECK ((status='cleaned')=(cleanup_verified_at IS NOT NULL))`
 - `CONSTRAINT prc_storage_reservations_attempt_work_fk FOREIGN KEY(attempt_id,work_id) REFERENCES prc_process_attempts(id,work_id)`
+- `CHECK (repair_deletion_generation >= 0)`
+- `CONSTRAINT prc_storage_reservations_restore_owner CHECK ((repair_restore_work_id IS NULL AND repair_restore_generation IS NULL) OR (repair_restore_work_id IS NOT NULL AND repair_restore_generation IS NOT NULL AND repair_restore_generation >= 0 AND status='writing' AND repair_deletion_generation IS NOT NULL))`
 
 Indexes:
 - `CREATE INDEX prc_storage_reservations_active_idx ON prc_storage_reservations(domain_id) WHERE status IN ('reserved','writing','staged','cleaning')`
@@ -1043,10 +1057,12 @@ Owner: `Repositories/Procurement/Document`; retention: artifacts.
 | verified_at | timestamptz | no | verified_at timestamptz NOT NULL |
 | deletion_generation | bigint | no | deletion_generation bigint NOT NULL DEFAULT 0 CHECK(deletion_generation>=0) |
 | deletion_marked_at | timestamptz | yes | deletion_marked_at timestamptz NULL |
+| evicted_at | timestamptz | yes | evicted_at timestamptz NULL |
 
 Constraints:
 - `UNIQUE(storage_domain_id,content_hash)`
 - `UNIQUE(disk,object_key)`
+- `CONSTRAINT prc_document_blobs_eviction_mark CHECK (evicted_at IS NULL OR deletion_marked_at IS NOT NULL)`
 
 Indexes:
 
@@ -3061,6 +3077,7 @@ Retention: business.
 
 Constraints:
 - `prc_ai_analyses_analysis_run_fk`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)`
+- `prc_ai_analyses_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_analyses_document_version_id_foreign`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_ai_analyses_parent_analysis_id_foreign`: `FOREIGN KEY (parent_analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
 - `prc_ai_analyses_pkey`: `PRIMARY KEY (id)`
@@ -3109,6 +3126,7 @@ Retention: business.
 Constraints:
 - `prc_ai_corrections_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE CASCADE`
 - `prc_ai_corrections_created_by_foreign`: `FOREIGN KEY (created_by) REFERENCES users(id)`
+- `prc_ai_corrections_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_corrections_estimate_id_foreign`: `FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id) ON DELETE SET NULL`
 - `prc_ai_corrections_pkey`: `PRIMARY KEY (id)`
 - `prc_ai_corrections_uuid_unique`: `UNIQUE (uuid)`
@@ -3143,9 +3161,11 @@ Retention: business.
 
 Constraints:
 - `prc_ai_dataset_examples_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
+- `prc_ai_dataset_examples_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_dataset_examples_document_version_id_foreign`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_ai_dataset_examples_fixture_id_foreign`: `FOREIGN KEY (fixture_id) REFERENCES prc_ai_fixtures(id) ON DELETE SET NULL`
 - `prc_ai_dataset_examples_pkey`: `PRIMARY KEY (id)`
+- `prc_ai_dataset_examples_task_check`: `CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))`
 - `prc_ai_dataset_examples_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
 
 Indexes:
@@ -3201,7 +3221,9 @@ Retention: business.
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 
 Constraints:
+- `prc_ai_eval_runs_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))`
 - `prc_ai_eval_runs_pkey`: `PRIMARY KEY (id)`
+- `prc_ai_eval_runs_task_check`: `CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))`
 
 Indexes:
 - `prc_ai_eval_runs_pkey`: `CREATE UNIQUE INDEX prc_ai_eval_runs_pkey ON public.prc_ai_eval_runs USING btree (id)`
@@ -3241,6 +3263,8 @@ Constraints:
 - `prc_ai_fixtures_code_unique`: `UNIQUE (code)`
 - `prc_ai_fixtures_document_id_foreign`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE SET NULL`
 - `prc_ai_fixtures_document_id_unique`: `UNIQUE (document_id)`
+- `prc_ai_fixtures_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
+- `prc_ai_fixtures_owner_document_type_check`: `CHECK ((owner_document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_fixtures_pkey`: `PRIMARY KEY (id)`
 - `prc_ai_fixtures_sha256_unique`: `UNIQUE (sha256)`
 - `prc_ai_fixtures_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
@@ -3698,6 +3722,7 @@ Indexes:
 - `prc_bh_links_active_work_unique`: `CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)`
 - `prc_bh_links_blob_idx`: `CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)`
 - `prc_browsehub_task_links_pkey`: `CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)`
+- `prc_retention_tasks_idx`: `CREATE INDEX prc_retention_tasks_idx ON public.prc_browsehub_task_links USING btree (document_id) WHERE is_active`
 
 #### prc_cancellations
 
@@ -3998,12 +4023,14 @@ Retention: artifacts.
 | verified_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | deletion_generation | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
 | deletion_marked_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| evicted_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 
 Constraints:
 - `prc_document_blobs_content_hash_check`: `CHECK ((octet_length(content_hash) = 32))`
 - `prc_document_blobs_deletion_generation_check`: `CHECK ((deletion_generation >= 0))`
 - `prc_document_blobs_disk_check`: `CHECK ((length(disk) > 0))`
 - `prc_document_blobs_disk_object_key_key`: `UNIQUE (disk, object_key)`
+- `prc_document_blobs_eviction_mark`: `CHECK (((evicted_at IS NULL) OR (deletion_marked_at IS NOT NULL)))`
 - `prc_document_blobs_object_key_check`: `CHECK ((length(object_key) > 0))`
 - `prc_document_blobs_pkey`: `PRIMARY KEY (id)`
 - `prc_document_blobs_size_bytes_check`: `CHECK ((size_bytes >= 0))`
@@ -4056,6 +4083,8 @@ Indexes:
 - `prc_document_representations_document_version_id_index`: `CREATE INDEX prc_document_representations_document_version_id_index ON public.prc_document_representations USING btree (document_version_id)`
 - `prc_document_representations_pkey`: `CREATE UNIQUE INDEX prc_document_representations_pkey ON public.prc_document_representations USING btree (id)`
 - `prc_document_representations_recipe_range_unique`: `CREATE UNIQUE INDEX prc_document_representations_recipe_range_unique ON public.prc_document_representations USING btree (document_version_id, preparation_recipe_hash, kind, range_key)`
+- `prc_repr_blob_idx`: `CREATE INDEX prc_repr_blob_idx ON public.prc_document_representations USING btree (blob_id) WHERE (blob_id IS NOT NULL)`
+- `prc_repr_reuse_retention_idx`: `CREATE INDEX prc_repr_reuse_retention_idx ON public.prc_document_representations USING btree (((meta ->> 'reused_from_representation_id'::text))) WHERE ((meta ->> 'reused_from_representation_id'::text) IS NOT NULL)`
 
 #### prc_document_version_runtime_states
 
@@ -4135,6 +4164,7 @@ Indexes:
 - `prc_document_versions_parent_version_id_index`: `CREATE INDEX prc_document_versions_parent_version_id_index ON public.prc_document_versions USING btree (parent_version_id)`
 - `prc_document_versions_parent_version_id_normalized_entry_path_u`: `CREATE UNIQUE INDEX prc_document_versions_parent_version_id_normalized_entry_path_u ON public.prc_document_versions USING btree (parent_version_id, normalized_entry_path)`
 - `prc_document_versions_pkey`: `CREATE UNIQUE INDEX prc_document_versions_pkey ON public.prc_document_versions USING btree (id)`
+- `prc_versions_blob_idx`: `CREATE INDEX prc_versions_blob_idx ON public.prc_document_versions USING btree (blob_id) WHERE (blob_id IS NOT NULL)`
 
 #### prc_documents
 
@@ -4178,6 +4208,7 @@ Retention: business.
 | archive_depth | smallint / int2 | NO | smallint DEFAULT '0'::smallint NOT NULL |
 | deduplicated_by_document_id | bigint / int8 | YES | bigint |
 | deduplication_reason | text / text | YES | text |
+| retention_pinned_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 
 Constraints:
 - `prc_documents_acquisition_cycle_seq_check`: `CHECK ((acquisition_cycle_seq >= 0))`
@@ -4782,6 +4813,7 @@ Indexes:
 - `prc_operation_intents_one_active_unique`: `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON public.prc_operation_intents USING btree (stage, subject_kind, subject_id) WHERE (state = 'active'::text)`
 - `prc_operation_intents_pkey`: `CREATE UNIQUE INDEX prc_operation_intents_pkey ON public.prc_operation_intents USING btree (id)`
 - `prc_operation_intents_state_due_idx`: `CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)`
+- `prc_retention_intents_idx`: `CREATE INDEX prc_retention_intents_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id, state) WHERE (stage = ANY (ARRAY['download'::text, 'screening'::text]))`
 
 #### prc_outbound_operation_controls
 
@@ -5241,8 +5273,10 @@ Retention: authority.
 | published_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | attempts | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
 | last_error_code | text / text | YES | text |
+| apply_failures | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
 
 Constraints:
+- `prc_process_outbox_apply_failures_check`: `CHECK ((apply_failures >= 0))`
 - `prc_process_outbox_attempts_check`: `CHECK ((attempts >= 0))`
 - `prc_process_outbox_dedup_key_unique`: `UNIQUE (dedup_key)`
 - `prc_process_outbox_payload_schema_version_check`: `CHECK ((payload_schema_version > 0))`
@@ -5382,6 +5416,7 @@ Indexes:
 - `prc_process_runs_pkey`: `CREATE UNIQUE INDEX prc_process_runs_pkey ON public.prc_process_runs USING btree (id)`
 - `prc_process_runs_requested_idx`: `CREATE INDEX prc_process_runs_requested_idx ON public.prc_process_runs USING btree (requested_at DESC)`
 - `prc_process_runs_trigger_key_unique`: `CREATE UNIQUE INDEX prc_process_runs_trigger_key_unique ON public.prc_process_runs USING btree (trigger_key)`
+- `prc_retention_manual_idx`: `CREATE INDEX prc_retention_manual_idx ON public.prc_process_runs USING btree (split_part(trigger_key, ':'::text, 2)) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text) AND (cancel_requested_at IS NULL))`
 
 #### prc_process_transitions
 
@@ -5531,6 +5566,7 @@ Indexes:
 - `prc_process_work_run_idx`: `CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)`
 - `prc_process_work_updated_idx`: `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `prc_process_work_work_key_unique`: `CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)`
+- `prc_work_intent_retention_idx`: `CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)`
 
 #### prc_procurement_documents
 
@@ -5550,6 +5586,7 @@ Constraints:
 
 Indexes:
 - `prc_procurement_documents_pkey`: `CREATE UNIQUE INDEX prc_procurement_documents_pkey ON public.prc_procurement_documents USING btree (procurement_id, document_id)`
+- `prc_retention_links_idx`: `CREATE INDEX prc_retention_links_idx ON public.prc_procurement_documents USING btree (document_id)`
 
 #### prc_procurement_parties
 
@@ -5937,6 +5974,9 @@ Retention: artifacts.
 | disk | text / text | NO | text NOT NULL |
 | object_key | text / text | NO | text NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| repair_deletion_generation | bigint / int8 | YES | bigint |
+| repair_restore_work_id | uuid / uuid | YES | uuid |
+| repair_restore_generation | bigint / int8 | YES | bigint |
 
 Constraints:
 - `prc_storage_reservations_attempt_id_fkey`: `FOREIGN KEY (attempt_id) REFERENCES prc_process_attempts(id)`
@@ -5952,6 +5992,9 @@ Constraints:
 - `prc_storage_reservations_owner_check`: `CHECK ((((work_id IS NULL) = (attempt_id IS NULL)) AND (NOT ((work_id IS NOT NULL) AND (operation_id IS NOT NULL)))))`
 - `prc_storage_reservations_pkey`: `PRIMARY KEY (id)`
 - `prc_storage_reservations_repair_attempt_id_fkey`: `FOREIGN KEY (repair_attempt_id) REFERENCES prc_process_attempts(id)`
+- `prc_storage_reservations_repair_deletion_generation_check`: `CHECK ((repair_deletion_generation >= 0))`
+- `prc_storage_reservations_repair_restore_work_id_fkey`: `FOREIGN KEY (repair_restore_work_id) REFERENCES prc_process_work(id)`
+- `prc_storage_reservations_restore_owner`: `CHECK ((((repair_restore_work_id IS NULL) AND (repair_restore_generation IS NULL)) OR ((repair_restore_work_id IS NOT NULL) AND (repair_restore_generation IS NOT NULL) AND (repair_restore_generation >= 0) AND (status = 'writing'::text) AND (repair_deletion_generation IS NOT NULL))))`
 - `prc_storage_reservations_upload_intent_id_key`: `UNIQUE (upload_intent_id)`
 - `prc_storage_reservations_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
