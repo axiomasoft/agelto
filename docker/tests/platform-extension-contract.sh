@@ -23,8 +23,8 @@ pint_paths=(
     tests/Feature/Procurement/Acquisition/Details/DetailAnalysisProcessorTest.php
     tests/Feature/Procurement/Acquisition/Runtime/BudgetExhaustionTest.php
     tests/Feature/Procurement/Acquisition/Runtime/ProxyBindingResolverTest.php
-    tests/Feature/Procurement/ProcurementFactoryTest.php
-    tests/Feature/Procurement/RevisionTest.php
+    tests/Feature/Procurement/Registry/ProcurementFactoryTest.php
+    tests/Feature/Procurement/History/RevisionTest.php
     tests/Unit/Architecture/DomainLayoutTest.php
     tests/Unit/Architecture/PlatformExtensionContractTest.php
 )
@@ -34,23 +34,23 @@ printf ' - %s\n' "${pint_paths[@]}"
 
 "${testing_app[@]}" php artisan migrate --force
 "${testing_app[@]}" php artisan test --no-tia \
-    tests/Feature/Procurement/ProcurementFactoryTest.php \
+    tests/Feature/Procurement/Registry/ProcurementFactoryTest.php \
     tests/Unit/Procurement/Acquisition/Runtime/PlatformAdapterRegistryTest.php \
     tests/Unit/Architecture/PlatformExtensionContractTest.php \
-    tests/Feature/Procurement/PlatformExtensionContractTest.php \
-    tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php \
-    tests/Feature/Procurement/StatusMappingTest.php \
-    tests/Feature/Procurement/StatusMappingSeederTest.php \
-    tests/Feature/Filament/CrawlerFormTest.php \
-    tests/Feature/Filament/StatusMappingResourceTest.php
+    tests/Feature/Platforms/Contracts/PlatformExtensionContractTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingApplicabilityMigrationTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingSeederTest.php \
+    tests/Feature/Procurement/Acquisition/Schedule/CrawlerFormTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingResourceTest.php
 "${testing_app[@]}" php artisan config:cache
 "${testing_app[@]}" php artisan config:clear
 "${testing_app[@]}" vendor/bin/pint --test "${pint_paths[@]}"
 "${testing_app[@]}" vendor/bin/phpstan analyse \
     database/factories/Procurement/ProcurementFactory.php \
     database/factories/Procurement/Platform/RegistryFactory.php \
-    tests/Feature/Procurement/ProcurementFactoryTest.php \
-    tests/Feature/Procurement/PlatformExtensionContractTest.php \
+    tests/Feature/Procurement/Registry/ProcurementFactoryTest.php \
+    tests/Feature/Platforms/Contracts/PlatformExtensionContractTest.php \
     tests/Unit/Architecture/PlatformExtensionContractTest.php
 "${testing_app[@]}" php artisan test --no-tia
 

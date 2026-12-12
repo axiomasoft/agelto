@@ -142,192 +142,192 @@
   "scenarios": {
     "T01": [
       {
-        "file": "tests/Feature/ProcessCore/Execution/ProcessAuthorityRowsTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php",
         "group": "ledger-authority",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/ProcessLedgerSchemaTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
         "group": "ledger-authority",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/ProcessLedgerStoreTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php",
         "group": "ledger-authority",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/LedgerUniquenessConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php",
         "group": "ledger-authority",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Unit/ProcessCore/SchemaContractTest.php",
+        "file": "tests/Unit/Support/SchemaContractTest.php",
         "group": "ledger-authority",
         "target": "core-test-regression"
       }
     ],
     "T02": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RunLifecycleProducerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php",
         "group": "run-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/AdapterResultsTest.php",
+        "file": "tests/Feature/Platforms/Contracts/AdapterResultsTest.php",
         "group": "run-lifecycle",
         "target": "core-test-regression"
       }
     ],
     "T03": [
       {
-        "file": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php",
+        "file": "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkBudgetDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/FinalizeFenceTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterCallerValidationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterCallerValidationTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "transport-and-work-budget",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -336,7 +336,7 @@
     ],
     "T04": [
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterContractBindingTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterContractBindingTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression"
       },
@@ -346,126 +346,126 @@
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -474,62 +474,62 @@
     ],
     "T05": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AdapterAdmissionConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterAdmissionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterInputBudgetTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterInputBudgetTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
         "group": "network-admission-probes",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -538,770 +538,770 @@
     ],
     "T06": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/WorkAdapterValidationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkControlTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/WorkControlTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/ClaimDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/FinalizeFenceTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/RecoveryReconcilerTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php",
         "group": "work-controls-and-fences",
         "target": "core-test-regression"
       }
     ],
     "T07": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingHandlerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/DetailPartsTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingCoverageTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingExtensionTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
         "group": "listing-coverage",
         "target": "core-test-regression"
       }
     ],
     "T08": [
       {
-        "file": "tests/Feature/ProcessCore/Execution/DaemonReadinessTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/QueueEnvelopeTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/SupplementalDaemonWiringTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkRunnerDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectorDaemonTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/OutboxClaimConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php",
+        "file": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/RelayKillTest.php",
+        "file": "tests/Integration/Procurement/Faults/RelayKillTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
       }
     ],
     "T09": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkMembershipAndAdmissionGuardsTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkBudgetDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkControlTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/WorkControlTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkRunnerDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/ClaimDeliveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/FinalizeFenceTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/InvariantScanTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/RecoveryReconcilerTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/HandlerFaultRecoveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ScreeningRunIdentityTest.php",
+        "file": "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/InvariantScanConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php",
+        "file": "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       }
     ],
     "T10": [
       {
-        "file": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php",
+        "file": "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentAcceptanceTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentFeederTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentFeederTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DownloadPublicationFaultTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/PrepareManifestTest.php",
+        "file": "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+        "file": "tests/Feature/Llm/Routing/AiCutoverTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AnalysisPlanningTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DocumentFeederConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php",
         "group": "document-processing",
         "target": "core-test-regression"
       }
     ],
     "T11": [
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentFeederTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentFeederTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkMembershipAndAdmissionGuardsTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/AdmissionFairnessTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/AdmissionFairnessConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DocumentFeederConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/PauseClaimConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php",
+        "file": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Load/LoadTest.php",
+        "file": "tests/Integration/Procurement/Load/LoadTest.php",
         "group": "admission-fairness",
         "target": "core-test-regression"
       }
     ],
     "T12": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/DetailPartsTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/DocumentReferenceTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RefreshCyclesTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php",
+        "file": "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/DocumentAcceptanceTest.php",
+        "file": "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/CanonicalSchemaTest.php",
+        "file": "tests/Feature/Procurement/Document/Storage/CanonicalSchemaTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/StorageAccountingTest.php",
+        "file": "tests/Feature/Procurement/Document/Storage/StorageAccountingTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/StoredDocumentWriterTest.php",
+        "file": "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/OutputStorageTest.php",
+        "file": "tests/Feature/Llm/Assets/OutputStorageTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php",
         "group": "document-storage-and-references",
         "target": "core-test-regression"
       }
     ],
     "T13": [
       {
-        "file": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+        "file": "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
+        "file": "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageCoverageTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageCoverageTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
+        "file": "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/WindowStitchTest.php",
+        "file": "tests/Feature/Procurement/Extraction/WindowStitchTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+        "file": "tests/Feature/Llm/Routing/AiCutoverTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+        "file": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/TaskManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
         "group": "structured-extraction-contract",
         "target": "core-test-regression"
       }
     ],
     "T14": [
       {
-        "file": "tests/Feature/ProcessCore/Ai/AssetRecoveryGuardTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php",
         "group": "provider-asset-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
         "group": "provider-asset-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "provider-asset-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
         "group": "provider-asset-lifecycle",
         "target": "core-test-regression"
       }
     ],
     "T15": [
       {
-        "file": "tests/Feature/ProcessCore/Ai/AssetRecoveryGuardTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php",
+        "file": "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
+        "file": "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/OutputStorageTest.php",
+        "file": "tests/Feature/Llm/Assets/OutputStorageTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+        "file": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/RelayKillTest.php",
+        "file": "tests/Integration/Procurement/Faults/RelayKillTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
+        "file": "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php",
+        "file": "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/PaidResponseKillTest.php",
+        "file": "tests/Integration/Procurement/Faults/PaidResponseKillTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       }
     ],
     "T16": [
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DocumentFeederConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php",
         "group": "sustained-workload",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php",
+        "file": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
         "group": "sustained-workload",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Load/LoadTest.php",
+        "file": "tests/Integration/Procurement/Load/LoadTest.php",
         "group": "sustained-workload",
         "target": "core-test-regression"
       }
     ],
     "T17": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionDiagnosticTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionEntryPointsTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionProducerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ItemRetryTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingFactsCutoverTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ProducerConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ProfilePreparationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RefreshConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RefreshCyclesTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RunLifecycleProducerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkControlTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/WorkControlTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/HandlerFaultRecoveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/CanonicalUiTest.php",
+        "file": "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ControlScopeRegressionTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/OperatorCommandsTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProcessControlCommandTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/OperatorControlVersioningTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/OperatorControlVersioningTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/RunReducerTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/RunReducerTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
       },
@@ -1313,157 +1313,157 @@
     ],
     "T18": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/DocumentReferenceTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionEntryPointsTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionProducerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ItemRetryTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ProducerConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RunLifecycleProducerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/WorkControlTest.php",
+        "file": "tests/Feature/Procurement/Process/Control/WorkControlTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/RunReducerTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/RunReducerTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionApplyTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php",
+        "file": "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php",
         "group": "run-state-reduction",
         "target": "core-test-regression"
       }
     ],
     "T19": [
       {
-        "file": "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php",
         "group": "safe-telemetry",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/TelemetrySanitizerTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php",
         "group": "safe-telemetry",
         "target": "core-test-regression"
       }
     ],
     "T20": [
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
         "group": "projection-retention",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/RetentionServiceTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
         "group": "projection-retention",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
         "group": "projection-retention",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionRebuildTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
         "group": "projection-retention",
         "target": "core-test-regression"
       }
     ],
     "T21": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "outbound-http-safety",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1472,167 +1472,167 @@
     ],
     "T22": [
       {
-        "file": "tests/Feature/ProcessCore/Ai/AssetRecoveryGuardTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
+        "file": "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageCoverageTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageCoverageTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
+        "file": "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/WindowStitchTest.php",
+        "file": "tests/Feature/Procurement/Extraction/WindowStitchTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php",
+        "file": "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+        "file": "tests/Feature/Llm/Routing/AiCutoverTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AnalysisPlanningTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/CanonicalReadModelTest.php",
+        "file": "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/CanonicalUiTest.php",
+        "file": "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
+        "file": "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/GenerationRoutingTest.php",
+        "file": "tests/Feature/Llm/Routing/GenerationRoutingTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/OutputStorageTest.php",
+        "file": "tests/Feature/Llm/Assets/OutputStorageTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PromptScopePortTest.php",
+        "file": "tests/Feature/Llm/Prompts/PromptScopePortTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php",
+        "file": "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/ScreeningRunIdentityTest.php",
+        "file": "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+        "file": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/TaskManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php",
+        "file": "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Faults/PaidResponseKillTest.php",
+        "file": "tests/Integration/Procurement/Faults/PaidResponseKillTest.php",
         "group": "analysis-execution",
         "target": "core-test-regression"
       },
@@ -1644,63 +1644,63 @@
     ],
     "T23": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "quota-fair-queue",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1709,78 +1709,78 @@
     ],
     "T24": [
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php",
         "group": "pause-claim-fence",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/PauseClaimConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php",
         "group": "pause-claim-fence",
         "target": "core-test-regression"
       }
     ],
     "T25": [
       {
-        "file": "tests/Feature/ProcessCore/Documents/RealToolsTest.php",
+        "file": "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/ExecutionContextTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/ExecutionContextTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "execution-deadlines",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1789,79 +1789,79 @@
     ],
     "T26": [
       {
-        "file": "tests/Feature/ProcessCore/Documents/PrepareManifestTest.php",
+        "file": "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
         "group": "pdf-preparation-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Documents/RealToolsTest.php",
+        "file": "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php",
         "group": "pdf-preparation-coverage",
         "target": "core-test-regression"
       }
     ],
     "T27": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingHandlerTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingFactsCutoverTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingCoverageTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingExtensionTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/AdapterResultsTest.php",
+        "file": "tests/Feature/Platforms/Contracts/AdapterResultsTest.php",
         "group": "listing-partition-coverage",
         "target": "core-test-regression"
       }
     ],
     "T28": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "response-bounds",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "response-bounds",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "response-bounds",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "response-bounds",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "response-bounds",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1870,14 +1870,14 @@
     ],
     "T29": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "route-health",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "route-health",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1886,85 +1886,85 @@
     ],
     "T30": [
       {
-        "file": "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
+        "file": "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+        "file": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
+        "file": "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+        "file": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php",
+        "file": "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
         "group": "provider-financial-ledger",
         "target": "core-test-regression"
       }
     ],
     "T31": [
       {
-        "file": "tests/Feature/ProcessCore/Execution/QueueEnvelopeTest.php",
+        "file": "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Execution/RecoveryReconcilerTest.php",
+        "file": "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/OutboxClaimConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/E2e/MultiProcessPipelineE2eTest.php",
+        "file": "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php",
         "group": "daemon-reconciliation",
         "target": "core-test-regression"
       }
     ],
     "T32": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -1976,7 +1976,7 @@
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/RawRetentionConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression"
       },
@@ -2005,160 +2005,160 @@
     ],
     "T34": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
       },
       {
-        "file": "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php",
+        "file": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Load/LoadTest.php",
+        "file": "tests/Integration/Procurement/Load/LoadTest.php",
         "group": "bounded-network-demand",
         "target": "core-test-regression"
       }
     ],
     "T35": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionDiagnosticTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/AdapterAdmissionConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/WorkAdapterValidationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+        "file": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/GenerationRoutingTest.php",
+        "file": "tests/Feature/Llm/Routing/GenerationRoutingTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+        "file": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/AdapterSendFenceTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
         "group": "provider-send-fencing",
         "target": "core-test-regression"
       }
     ],
     "T36": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
         "group": "status-capacity-quota",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "status-capacity-quota",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -2167,7 +2167,7 @@
     ],
     "T37": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
         "group": "network-demand-recovery",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -2179,14 +2179,14 @@
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
         "group": "network-demand-recovery",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "network-demand-recovery",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
@@ -2195,80 +2195,80 @@
     ],
     "T38": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ProfilePreparationTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php",
         "group": "platform-definition-boot",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/PlatformFactoryTest.php",
+        "file": "tests/Feature/Platforms/Contracts/PlatformFactoryTest.php",
         "group": "platform-definition-boot",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/PlatformUiExtensionTest.php",
+        "file": "tests/Feature/Platforms/Contracts/PlatformUiExtensionTest.php",
         "group": "platform-definition-boot",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/PlatformBootValidationTest.php",
+        "file": "tests/Feature/Platforms/Contracts/PlatformBootValidationTest.php",
         "group": "platform-definition-boot",
         "target": "core-test-regression"
       }
     ],
     "T39": [
       {
-        "file": "tests/Feature/ProcessCore/Platforms/AdapterContractKitTest.php",
+        "file": "tests/Feature/Platforms/Contracts/AdapterContractKitTest.php",
         "group": "adapter-contract-results",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/AdapterResultsTest.php",
+        "file": "tests/Feature/Platforms/Contracts/AdapterResultsTest.php",
         "group": "adapter-contract-results",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/FetchOutcomeBridgeTest.php",
+        "file": "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php",
         "group": "adapter-contract-results",
         "target": "core-test-regression"
       }
     ],
     "T40": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/RefreshConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php",
         "group": "unknown-status-mapping",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/UnknownMappingConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php",
         "group": "unknown-status-mapping",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/UnmappedStatusTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/UnmappedStatusTest.php",
         "group": "unknown-status-mapping",
         "target": "core-test-regression"
       }
     ],
     "T41": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/IdentityPerPlatformTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php",
         "group": "platform-identity-ownership",
         "target": "core-test-regression"
       }
     ],
     "T42": [
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingFactsCutoverTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php",
         "group": "platform-extension-ownership",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ListingExtensionTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php",
         "group": "platform-extension-ownership",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Acquisition/ExtensionSingleWriterTest.php",
+        "file": "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php",
         "group": "platform-extension-ownership",
         "target": "core-test-regression"
       },
@@ -2280,19 +2280,19 @@
     ],
     "T43": [
       {
-        "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+        "file": "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php",
         "group": "eis-access-policy",
         "target": "core-test-regression"
       }
     ],
     "T44": [
       {
-        "file": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+        "file": "tests/Feature/Llm/Routing/AiCutoverTest.php",
         "group": "domain-dependency-boundary",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Llm/CanonicalReadModelTest.php",
+        "file": "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php",
         "group": "domain-dependency-boundary",
         "target": "core-test-regression"
       },
@@ -2309,119 +2309,119 @@
     ],
     "T45": [
       {
-        "file": "tests/Feature/ProcessCore/Network/SourceCatalogSyncTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php",
         "group": "source-catalog-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Platforms/SourceCatalogSyncTest.php",
+        "file": "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php",
         "group": "source-catalog-lifecycle",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php",
+        "file": "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php",
         "group": "source-catalog-lifecycle",
         "target": "core-test-regression"
       }
     ],
     "T46": [
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionApplyTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionConcurrencyTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectionRebuildTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/ProjectorDaemonTest.php",
+        "file": "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php",
         "group": "platform-metrics-projection",
         "target": "core-test-regression"
       }
     ],
     "T47": [
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "response-decoding",
         "target": "core-test-regression",
         "group_mode": "contract_replay",
         "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/ResponseDecoderTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php",
         "group": "response-decoding",
         "target": "core-test-regression"
       }
     ],
     "T48": [
       {
-        "file": "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php",
+        "file": "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php",
         "group": "platform-ui-boundary",
         "target": "core-test-regression"
       },
@@ -2701,355 +2701,355 @@
     "review_route": "D51: final Argon Hi review-and-fix P3.23; P3.20-P3.22 skipped"
   },
   "test_cases": {
-    "tests/Feature/ProcessCore/Acquisition/ListingHandlerTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php": {
       "count": 3,
       "names_sha256": "ea19ebe479faf71c94949681e9b8e5c88289e34d50c997acaf631d6fec46406d"
     },
-    "tests/Feature/ProcessCore/Acquisition/DetailPartsTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php": {
       "count": 10,
       "names_sha256": "61238f9f6a682f2f3eca23add3ee77bdd4b170d9d6c910614464944e4c7e658c"
     },
-    "tests/Feature/ProcessCore/Acquisition/DocumentReferenceTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php": {
       "count": 2,
       "names_sha256": "10132d0d0345c150cd5a2589945fd1cc4d25cdcd8fa416e70beb4a1f917a4f1e"
     },
-    "tests/Feature/ProcessCore/Acquisition/AcquisitionDiagnosticTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php": {
       "count": 8,
       "names_sha256": "c79c0ba08a0a41a2febb9c8a167ec2d4fadf965ca067df58b809f9d48d23bba7"
     },
-    "tests/Feature/ProcessCore/Acquisition/AcquisitionEntryPointsTest.php": {
+    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php": {
       "count": 4,
       "names_sha256": "ee63badfa45b30a6e39607905820f37e09a9f368bcb40d616f310bb5196a0906"
     },
-    "tests/Feature/ProcessCore/Acquisition/AcquisitionProducerTest.php": {
+    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php": {
       "count": 9,
       "names_sha256": "c5d2bc9f008423ca1a4e013b658088b4b3ffb68d7055c14a5ba2cfb1932d82cb"
     },
-    "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php": {
       "count": 1,
       "names_sha256": "64e1a0a721b5bcfceadefedd97703e326aa9047bfab0708f43bdba93ef3ca923"
     },
-    "tests/Feature/ProcessCore/Acquisition/ItemRetryTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php": {
       "count": 1,
       "names_sha256": "7994f212c0616da9387d3b138ec269b982ed193cf863f193e91e58bdb329f4cb"
     },
-    "tests/Feature/ProcessCore/Acquisition/ListingFactsCutoverTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php": {
       "count": 7,
       "names_sha256": "28c583d8d9fe52255f769f05b5fa18c1ce5225ac02925ccdc5099556219796e2"
     },
-    "tests/Feature/ProcessCore/Acquisition/ProducerConcurrencyTest.php": {
+    "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "99161faf661d6045d1f4b9cf701319a822019376ab097ee2d721489dada65193"
     },
-    "tests/Feature/ProcessCore/Acquisition/ProfilePreparationTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php": {
       "count": 3,
       "names_sha256": "9c4d31922eaca8f0231aa7c6921c68fe7c48776fdfad82ea9f2ed3fa68097e6e"
     },
-    "tests/Feature/ProcessCore/Acquisition/RefreshConcurrencyTest.php": {
+    "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php": {
       "count": 3,
       "names_sha256": "72951f88093fc41e270b1bb5d0c6f1c0f4b701337ffc16467887770768cc4f0c"
     },
-    "tests/Feature/ProcessCore/Acquisition/RefreshCyclesTest.php": {
+    "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php": {
       "count": 3,
       "names_sha256": "026f1086f21aaafbd3d9439412666eaa764e4df58b712bb29985ef1e6431de42"
     },
-    "tests/Feature/ProcessCore/Acquisition/RunLifecycleProducerTest.php": {
+    "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php": {
       "count": 6,
       "names_sha256": "3b5c3efa622ecb35d9d1d70ba020fdcd9410d076dcfbf8bf63ff27a52cfa1935"
     },
-    "tests/Feature/ProcessCore/Acquisition/ListingConcurrencyTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "e9b72b104b2a677f3a914e0344d0325f4d148bd7c2b4419810271a79ffaad606"
     },
-    "tests/Feature/ProcessCore/Acquisition/ListingCoverageTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php": {
       "count": 11,
       "names_sha256": "0a8715542b36d748bcf37cc86fe9b58db736a560aee41afdba81771277e2ffa2"
     },
-    "tests/Feature/ProcessCore/Acquisition/ListingExtensionTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php": {
       "count": 2,
       "names_sha256": "17d9869b605ea124a0a3b829f66d46e37be7aafc88dd58e184773e82f79f8a84"
     },
-    "tests/Feature/ProcessCore/Acquisition/AdapterAdmissionConcurrencyTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "d1027f135a165de708690ece9f743766f7a6c14ade8918527d68aee651f3ef79"
     },
-    "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php": {
       "count": 4,
       "names_sha256": "3641a38d18a0b560395e83ec6d08cdd81c325eebec8f4803515ed536ffdc4324"
     },
-    "tests/Feature/ProcessCore/Acquisition/WorkAdapterValidationTest.php": {
+    "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php": {
       "count": 11,
       "names_sha256": "e0d73637c50bba8eac980e242a39ed38750d2fd6bd66b1560cb22e186d93f07f"
     },
-    "tests/Feature/ProcessCore/Acquisition/UnknownMappingConcurrencyTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "6272cd54fae51ecafd14ef20ed9962ddaf9d43b4985c3d48b8409264fbf95112"
     },
-    "tests/Feature/ProcessCore/Acquisition/UnmappedStatusTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/UnmappedStatusTest.php": {
       "count": 2,
       "names_sha256": "990a395ce65b98cdbb0266e0b71118bb9d8bb2999fe079b2fc98c68332a3a5ec"
     },
-    "tests/Feature/ProcessCore/Acquisition/IdentityPerPlatformTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php": {
       "count": 10,
       "names_sha256": "06ede8ed86109abf010ef579423d96a758c78d4a4546b95a53f755b14097202f"
     },
-    "tests/Feature/ProcessCore/Acquisition/ExtensionSingleWriterTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php": {
       "count": 4,
       "names_sha256": "65900f64b14584ae16baf883e4eeab94448c83602ac950cbb465d65f0d581a54"
     },
-    "tests/Feature/ProcessCore/Ai/AssetRecoveryGuardTest.php": {
+    "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php": {
       "count": 2,
       "names_sha256": "358636229d7d42c84db52ff811d2460b3070f06dfc85262adfe0795293cb457a"
     },
-    "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php": {
+    "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php": {
       "count": 20,
       "names_sha256": "718e3e8110ed85b6946f1728965ad49a3db9ea43df9be984c754dd684f4b3605"
     },
-    "tests/Feature/ProcessCore/Documents/DocumentAcceptanceTest.php": {
+    "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php": {
       "count": 9,
       "names_sha256": "357f43b1850bde5bb7c42aead3a5a02df33e9930a4fa787a8f6c2cc57211b4ce"
     },
-    "tests/Feature/ProcessCore/Documents/DocumentFeederTest.php": {
+    "tests/Feature/Procurement/Document/Download/DocumentFeederTest.php": {
       "count": 6,
       "names_sha256": "54a3458ef80896c70e79d0de5e36a2cf3c201372e42006b9a23544e739d058b5"
     },
-    "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php": {
+    "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
       "count": 6,
       "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
     },
-    "tests/Feature/ProcessCore/Documents/DownloadPublicationFaultTest.php": {
+    "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
       "count": 3,
       "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
     },
-    "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php": {
+    "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php": {
       "count": 3,
       "names_sha256": "0c73dab54dcf5daf89845cc284716127063b2c6f01df97d926030ac92c477b22"
     },
-    "tests/Feature/ProcessCore/Documents/CanonicalSchemaTest.php": {
+    "tests/Feature/Procurement/Document/Storage/CanonicalSchemaTest.php": {
       "count": 2,
       "names_sha256": "e02857973ed8e16a2198a15232aed399a43bd190328f40cd069830be304e98ef"
     },
-    "tests/Feature/ProcessCore/Documents/StorageAccountingTest.php": {
+    "tests/Feature/Procurement/Document/Storage/StorageAccountingTest.php": {
       "count": 1,
       "names_sha256": "dcd313a645a4b159bcb0e4bae84b2cc8f882603cfbcc21ee5684d5e2c6a19b4e"
     },
-    "tests/Feature/ProcessCore/Documents/StoredDocumentWriterTest.php": {
+    "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php": {
       "count": 6,
       "names_sha256": "cafbaeca19cea15460057889505d33105b406b67d716d5b6dca5ed24adf394fc"
     },
-    "tests/Feature/ProcessCore/Documents/PrepareManifestTest.php": {
+    "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php": {
       "count": 18,
       "names_sha256": "8606122c85cb18bdd05c89cc4f73df2a6a161d97d055c9c34036113435ea54d4"
     },
-    "tests/Feature/ProcessCore/Documents/RealToolsTest.php": {
+    "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php": {
       "count": 5,
       "names_sha256": "4066c2f3e981d527e03c6ad151f0fa69469f83d1f653a8b498881aa3019de42c"
     },
-    "tests/Feature/ProcessCore/Execution/WorkMembershipAndAdmissionGuardsTest.php": {
+    "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php": {
       "count": 18,
       "names_sha256": "82b4e3eb656897835bbc21ee8d6b2bb4a37083cb8c46208acb7923f3d0b44abf"
     },
-    "tests/Feature/ProcessCore/Execution/ProcessAuthorityRowsTest.php": {
+    "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php": {
       "count": 27,
       "names_sha256": "37beb74626cf3f35f6d9f0358d0236390cda65dfc0271db6455bf18add0962cc"
     },
-    "tests/Feature/ProcessCore/Execution/ProcessLedgerSchemaTest.php": {
+    "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php": {
       "count": 41,
       "names_sha256": "6a6ad041affb4d027d15dffe33a6e601633de85ec67c25b82d6f33e5046503f4"
     },
-    "tests/Feature/ProcessCore/Execution/ProcessLedgerStoreTest.php": {
+    "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php": {
       "count": 11,
       "names_sha256": "163efda187d845d68e09175e1ee47e7f5d1456a222ce53bb4372d3ded2f76fb4"
     },
-    "tests/Feature/ProcessCore/Execution/WorkBudgetDeliveryTest.php": {
+    "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php": {
       "count": 2,
       "names_sha256": "f8025d57260aafd9202618e563cfae188e30296334aab104f48ade8aba926a12"
     },
-    "tests/Feature/ProcessCore/Execution/WorkControlTest.php": {
+    "tests/Feature/Procurement/Process/Control/WorkControlTest.php": {
       "count": 5,
       "names_sha256": "bbc875997260df71f173c769fbd582e7c81884a30f85fab3c5a3b80205b16160"
     },
-    "tests/Feature/ProcessCore/Execution/DaemonReadinessTest.php": {
+    "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php": {
       "count": 17,
       "names_sha256": "bf3b8f0228f0a99fdd7c5f75773be49b0cc8abe03738934fec2138ce00b00f79"
     },
-    "tests/Feature/ProcessCore/Execution/QueueEnvelopeTest.php": {
+    "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php": {
       "count": 14,
       "names_sha256": "c30b24d9e5444b58674950227f8c40a476d6675f60cbd17c63b1d2f715c27d74"
     },
-    "tests/Feature/ProcessCore/Execution/SupplementalDaemonWiringTest.php": {
+    "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php": {
       "count": 2,
       "names_sha256": "11010ed702788aca6e622ee13f9309a4d333bdb08bd185e3da00bca7a227977d"
     },
-    "tests/Feature/ProcessCore/Execution/WorkRunnerDeliveryTest.php": {
+    "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php": {
       "count": 10,
       "names_sha256": "6778ce40f9fba31ee329fe94436aa0b1eaf33d205b326f7afbc138d50439a346"
     },
-    "tests/Feature/ProcessCore/Execution/ClaimDeliveryTest.php": {
+    "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php": {
       "count": 8,
       "names_sha256": "532196e9bb60ec59fc15c45919759de8cff4cd2bd3e180ea1152195dee80454b"
     },
-    "tests/Feature/ProcessCore/Execution/FinalizeFenceTest.php": {
+    "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php": {
       "count": 11,
       "names_sha256": "8067580fbaf74d2fd7ffa5dccc0fd19668fa4809bb50073d497719458ce60935"
     },
-    "tests/Feature/ProcessCore/Execution/InvariantScanTest.php": {
+    "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php": {
       "count": 24,
       "names_sha256": "c2bba0a4bd1da9dc5d42dfd50e0d986b3dfb816e2ea359f2a933b6dede91f94a"
     },
-    "tests/Feature/ProcessCore/Execution/RecoveryReconcilerTest.php": {
+    "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php": {
       "count": 9,
       "names_sha256": "fa7c33ff5e48a3d70b49802ac45d726270cf71503751c2678a4974a55d3290c6"
     },
-    "tests/Feature/ProcessCore/Execution/AdmissionFairnessTest.php": {
+    "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php": {
       "count": 13,
       "names_sha256": "19a694a36bac15f40ddb2d6edfeceedc943ace7e07a0e987340386d9f1269a5e"
     },
-    "tests/Feature/ProcessCore/Execution/HandlerFaultRecoveryTest.php": {
+    "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php": {
       "count": 9,
       "names_sha256": "9a347c67ce973c7ec44fd286362637f20c4d50776e4b98c408024d65a59b92a8"
     },
-    "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php": {
+    "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
       "count": 22,
       "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
     },
-    "tests/Feature/ProcessCore/Execution/ExecutionContextTest.php": {
+    "tests/Feature/Procurement/Process/Execution/ExecutionContextTest.php": {
       "count": 10,
       "names_sha256": "fde888492a88c3115f63affae26504665d38355ea4bed2957d3386608ccce57f"
     },
-    "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php": {
+    "tests/Feature/Procurement/Extraction/CanonicalContractTest.php": {
       "count": 39,
       "names_sha256": "9bc6d1b7df959bd005fbcc8e1750eec3067d20ab5352745e0f06cda5589d935b"
     },
-    "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php": {
+    "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php": {
       "count": 5,
       "names_sha256": "601026d638ee488dca8964d0e79985221014ae45a52304c82d795e949f35235e"
     },
-    "tests/Feature/ProcessCore/Llm/PageCoverageTest.php": {
+    "tests/Feature/Procurement/Extraction/PageCoverageTest.php": {
       "count": 5,
       "names_sha256": "e31d3cf99c8887c4adc3ec0191f4504267f8dcf9cec49ce23002b1ac19dcf110"
     },
-    "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php": {
+    "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php": {
       "count": 16,
       "names_sha256": "c0992542c31fe4e4b645d346c96269887705047f38030fa78f2c202c6d58ab27"
     },
-    "tests/Feature/ProcessCore/Llm/WindowStitchTest.php": {
+    "tests/Feature/Procurement/Extraction/WindowStitchTest.php": {
       "count": 9,
       "names_sha256": "6c29840ea56a836ea1947132066022c9dc774d9f96f6775a3c478c8ede7a74c3"
     },
-    "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php": {
+    "tests/Feature/Llm/Assets/AssetLifecycleTest.php": {
       "count": 24,
       "names_sha256": "b47ad907e701c75365a14a5892f249097da97d19e225959f62f31329ce1e7641"
     },
-    "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php": {
+    "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
       "count": 4,
       "names_sha256": "3de38caa59566f99f556ec95dd10622906a93657065f3528be48b1d0fef16b4d"
     },
-    "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php": {
+    "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "0972f7165164e56bb037c9e0e55c8d972d574e19a657404c4cf4c47ce7d4190e"
     },
-    "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php": {
+    "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php": {
       "count": 4,
       "names_sha256": "83d7785adc83e317ff2c05399febbac39a601c0e1d7815aad1d795d02785e690"
     },
-    "tests/Feature/ProcessCore/Llm/AiCutoverTest.php": {
+    "tests/Feature/Llm/Routing/AiCutoverTest.php": {
       "count": 7,
       "names_sha256": "cc091127c4ee4cbf087672432b3b4507163f10af8a44fa4bb7cc883a8e3840a0"
     },
-    "tests/Feature/ProcessCore/Llm/AnalysisPlanningTest.php": {
+    "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php": {
       "count": 4,
       "names_sha256": "db50c732865e8598e289852c649964f7240be0b50b7de0d22ebfde69142cfb14"
     },
-    "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php": {
+    "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php": {
       "count": 3,
       "names_sha256": "6fc4f94b232c8612d18b5c9707d1a8dbb51f92dd3e60653fa97c5e90466c303c"
     },
-    "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php": {
+    "tests/Feature/Llm/Assets/AssetContinuationTest.php": {
       "count": 7,
       "names_sha256": "ef361b9fee813180f1c1d588b11dc2b269413c3bddf4566130de35c4b36bcb42"
     },
-    "tests/Feature/ProcessCore/Llm/CanonicalReadModelTest.php": {
+    "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php": {
       "count": 1,
       "names_sha256": "e8d5e5354efa0f8c75377b5e207c8b13981756d71f57ced9b5f1762eb1059063"
     },
-    "tests/Feature/ProcessCore/Llm/CanonicalUiTest.php": {
+    "tests/Feature/Procurement/Extraction/CanonicalUiTest.php": {
       "count": 7,
       "names_sha256": "10666c38af0c32964f6967af2c9adedb88cbb01a2da6c13cd96cdee7ab0fe480"
     },
-    "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php": {
+    "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php": {
       "count": 22,
       "names_sha256": "e65bca7fc651c6e62bf0e00d5e0ccbdecf08902e7e6f334696d7c3cfce74a80b"
     },
-    "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php": {
+    "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php": {
       "count": 25,
       "names_sha256": "3a9fc5affc7b65820e563a84d91aaa8acca08bd852127b7eefd5ed13ab83b74a"
     },
-    "tests/Feature/ProcessCore/Llm/GenerationRoutingTest.php": {
+    "tests/Feature/Llm/Routing/GenerationRoutingTest.php": {
       "count": 16,
       "names_sha256": "8e1394f51090d330b8fc57ae33ef03cf75e52a1ea111b0969ab3ecc364a1b6ac"
     },
-    "tests/Feature/ProcessCore/Llm/OutputStorageTest.php": {
+    "tests/Feature/Llm/Assets/OutputStorageTest.php": {
       "count": 7,
       "names_sha256": "737bad8598a65148c28512ace02a9ab85542e416b069c9765cff22fc571fe4bc"
     },
-    "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php": {
+    "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php": {
       "count": 1,
       "names_sha256": "ec7fe69c9c08444ae0e34a3c0bde11adee06268bb9828d0e2f096e537e4c7c0b"
     },
-    "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php": {
+    "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php": {
       "count": 4,
       "names_sha256": "f4fad3b8b8f836fec8001bbe464c448bf5fea0b72bf82a98ecc4e3bb780f966a"
     },
-    "tests/Feature/ProcessCore/Llm/PromptScopePortTest.php": {
+    "tests/Feature/Llm/Prompts/PromptScopePortTest.php": {
       "count": 1,
       "names_sha256": "1377c3598179cd43baec3d3752b0103b41d0c88196743ecbe93ae43f7f861293"
     },
-    "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php": {
+    "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php": {
       "count": 12,
       "names_sha256": "dfc1a0543b7c4991d6db25481a3d6b9b3c0fdc073507b863975d9e3a5fcbfa03"
     },
-    "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php": {
+    "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php": {
       "count": 9,
       "names_sha256": "b642c6be41711e95d156b42de2adc4fa7b82fc48f5b07cec5ed98549b9a7df64"
     },
-    "tests/Feature/ProcessCore/Llm/ScreeningRunIdentityTest.php": {
+    "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php": {
       "count": 1,
       "names_sha256": "a34515d593469ddc25e8686f5317a7031bc901ee7c415cbdd9e89c5b463eb91e"
     },
-    "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php": {
+    "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php": {
       "count": 4,
       "names_sha256": "9ea36ce3a123a84fcbaedcdd6b08ec0cbb86238615d65a7f95a70c4c12b24240"
     },
-    "tests/Feature/ProcessCore/Llm/TaskManifestTest.php": {
+    "tests/Feature/Procurement/Extraction/TaskManifestTest.php": {
       "count": 14,
       "names_sha256": "5ea2ddf1e355acd4c03904b20ef88cb40e98590e7aa2cfaf091e7b36dedd0c9e"
     },
-    "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php": {
+    "tests/Feature/Llm/Accounting/BudgetLedgerTest.php": {
       "count": 9,
       "names_sha256": "0782da4bb4f0aa2b58865b5f1ed4d1b52eed165ff382efe8de3434d76794a6e7"
     },
-    "tests/Feature/ProcessCore/Network/AdapterAdmissionTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php": {
       "count": 2,
       "names_sha256": "0875bf9ee6709a27eedf719c40a9c6ee6dd3e983555f1b0b49739ad15aae0bf3"
     },
-    "tests/Feature/ProcessCore/Network/AdapterCallerValidationTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterCallerValidationTest.php": {
       "count": 6,
       "names_sha256": "9ff81254d531ce5397966e46fe80872d329cdb9c867b0d97e2efcedddd9fa340"
     },
-    "tests/Feature/ProcessCore/Network/AdapterContractBindingTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterContractBindingTest.php": {
       "count": 3,
       "names_sha256": "006a07a1c8df2ba7f2c4295099b6dd632fee7438d02e1d2e6a8a789a27a38d1b"
     },
-    "tests/Feature/ProcessCore/Network/AdapterInputBudgetTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterInputBudgetTest.php": {
       "count": 2,
       "names_sha256": "b8cb744b8220293302ec67b51ee170dcceb4b3ca498be8778ccc66cefc6360b1"
     },
-    "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php": {
       "count": 9,
       "names_sha256": "12fb1c44d44a73f64e397a1358427fec3c15e00d4a895da92d2a39a65f11b9dc"
     },
-    "tests/Feature/ProcessCore/Network/AdapterSendFenceTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php": {
       "count": 3,
       "names_sha256": "d2c0cbdb4e6907506e4714a17e5a64742deb09f28fd16751d7f5a85e27e7806a"
     },
@@ -3117,11 +3117,11 @@
       "count": 6,
       "names_sha256": "3341acd2d1c4c026e58dd4d24b7a0ca78df62c6e75626b365f8d6364c24bc7db"
     },
-    "tests/Feature/ProcessCore/Network/SourceCatalogSyncTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php": {
       "count": 4,
       "names_sha256": "c37524e26d983ca1ebf2138163c7016a6599407a6f5e756412d7e9b0a0904b58"
     },
-    "tests/Feature/ProcessCore/Network/ResponseDecoderTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php": {
       "count": 4,
       "names_sha256": "1fc04aa9baad06ca4490e556fb4388a26bcf3af316966e5b2bf2b5df328f8437"
     },
@@ -3129,43 +3129,43 @@
       "count": 2,
       "names_sha256": "773e5cb60a9c82f0543b55f1cfde00f844a20237762e522e57ba30302e63271a"
     },
-    "tests/Feature/ProcessCore/Observability/ControlScopeRegressionTest.php": {
+    "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php": {
       "count": 33,
       "names_sha256": "3cbc8004978d59b4681d75875399c15af703cfda4fd6c3277fffd59db3162757"
     },
-    "tests/Feature/ProcessCore/Observability/OperatorCommandsTest.php": {
+    "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php": {
       "count": 5,
       "names_sha256": "42c99e28c8e5724730d7c4dc3fa05acec29d24edc2a81561f2ab8aa1269fbaba"
     },
-    "tests/Feature/ProcessCore/Observability/ProcessControlCommandTest.php": {
+    "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php": {
       "count": 1,
       "names_sha256": "c3514728727ae7ed838de6c2c401ad0425b55fe1e15266bda44386f36ed2ae48"
     },
-    "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php": {
+    "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php": {
       "count": 7,
       "names_sha256": "aae63b2c7367a790796c7478ef1a75c4524633df6523afb9f23384de70821d4b"
     },
-    "tests/Feature/ProcessCore/Observability/OperatorControlVersioningTest.php": {
+    "tests/Feature/Procurement/Process/Control/OperatorControlVersioningTest.php": {
       "count": 40,
       "names_sha256": "07c6406957ae3c53eef1ec4decaea62a28f3aa4e9499294930a6f7243f84c7a6"
     },
-    "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php": {
+    "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php": {
       "count": 9,
       "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
     },
-    "tests/Feature/ProcessCore/Observability/RunReducerTest.php": {
+    "tests/Feature/Procurement/Process/Projection/RunReducerTest.php": {
       "count": 25,
       "names_sha256": "38c1acb67b63f6c326c556340843eb2322b803b4cdcfd5fca484b981b35330d4"
     },
-    "tests/Feature/ProcessCore/Observability/TelemetrySanitizerTest.php": {
+    "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php": {
       "count": 14,
       "names_sha256": "ad789ad09765c483d9bc908af265d3a90946b1f4da45d9ad37f3b2670d0e5715"
     },
-    "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php": {
+    "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php": {
       "count": 4,
       "names_sha256": "615586ca0420b567a8191d45a3edf951a0ff7fd11f9d0461ccac0cbb650851e9"
     },
-    "tests/Feature/ProcessCore/Observability/RetentionServiceTest.php": {
+    "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php": {
       "count": 11,
       "names_sha256": "f3ff2ca8a5cc9e7abb6be46a868a7baf950ea0362991adb0f25f7c7c123632df"
     },
@@ -3173,167 +3173,167 @@
       "count": 2,
       "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
     },
-    "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php": {
+    "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
       "count": 7,
       "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
     },
-    "tests/Feature/ProcessCore/Observability/ProjectionApplyTest.php": {
+    "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php": {
       "count": 13,
       "names_sha256": "82e873c3edeac2cec6cbec3d7ff47243f951c3e5dbaffaccc5669a00a8ead320"
     },
-    "tests/Feature/ProcessCore/Observability/ProjectionConcurrencyTest.php": {
+    "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php": {
       "count": 19,
       "names_sha256": "eadc9f7aa606740c78725439efaecb8e1bd2ec8d148ee971a610825cc0ce7f48"
     },
-    "tests/Feature/ProcessCore/Observability/ProjectionRebuildTest.php": {
+    "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php": {
       "count": 13,
       "names_sha256": "5a1f1788da41dbbb85e366db7ff8e89cda2276e49dbdc99707536701d5277850"
     },
-    "tests/Feature/ProcessCore/Observability/ProjectorDaemonTest.php": {
+    "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php": {
       "count": 8,
       "names_sha256": "2910e6d994185ac4ed8948c8eee1bd2d4382bc0977eb839ad8c9331f2000d5f0"
     },
-    "tests/Feature/ProcessCore/Platforms/PlatformFactoryTest.php": {
+    "tests/Feature/Platforms/Contracts/PlatformFactoryTest.php": {
       "count": 1,
       "names_sha256": "6fa47962265b81f9e07b6a8c9e7bf11ea4e31a6c747318f08d88ebc933294c73"
     },
-    "tests/Feature/ProcessCore/Platforms/PlatformUiExtensionTest.php": {
+    "tests/Feature/Platforms/Contracts/PlatformUiExtensionTest.php": {
       "count": 2,
       "names_sha256": "42821a37664bf682f70e27132ff065f318763e91ee0bbe888e80dda95ac33480"
     },
-    "tests/Feature/ProcessCore/Platforms/PlatformBootValidationTest.php": {
+    "tests/Feature/Platforms/Contracts/PlatformBootValidationTest.php": {
       "count": 11,
       "names_sha256": "1f57afd99d36052533c1845cd907ca47add735e7316ee8c33861ffd973f2695b"
     },
-    "tests/Feature/ProcessCore/Platforms/AdapterContractKitTest.php": {
+    "tests/Feature/Platforms/Contracts/AdapterContractKitTest.php": {
       "count": 6,
       "names_sha256": "90283bcb1f7a37de184359c7d583985b590d3673a568c8b3beb3ee3528bb120b"
     },
-    "tests/Feature/ProcessCore/Platforms/AdapterResultsTest.php": {
+    "tests/Feature/Platforms/Contracts/AdapterResultsTest.php": {
       "count": 13,
       "names_sha256": "8ed7f5f91722fd9173cb17da51da64b394ed911d485466f144a6a72dbc8b55b4"
     },
-    "tests/Feature/ProcessCore/Platforms/FetchOutcomeBridgeTest.php": {
+    "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php": {
       "count": 16,
       "names_sha256": "9e56b2a9b9090f5d80ab948959affc2d96451df6d9f4a5f3ecc753719170f9e9"
     },
-    "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php": {
+    "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php": {
       "count": 24,
       "names_sha256": "ac129857a4fe0bf57950034e80b9eaa68b709268e8393841a82f3c6a33c6080f"
     },
-    "tests/Feature/ProcessCore/Platforms/SourceCatalogSyncTest.php": {
+    "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php": {
       "count": 2,
       "names_sha256": "e9d0b2e2b8ba5012821ce52474020e57b229806a40262e1a6a4ed55f08071498"
     },
-    "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php": {
+    "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
       "count": 3,
       "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
     },
-    "tests/Integration/ProcessCore/Concurrency/LedgerUniquenessConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php": {
       "count": 5,
       "names_sha256": "fdd86e83500c381d12127edc00f042b77c0de958754864f6da9369456e18efbb"
     },
-    "tests/Integration/ProcessCore/Concurrency/OutboxClaimConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php": {
       "count": 2,
       "names_sha256": "a9e737a752cdbf436b980fcc977660aada48337c15323ca833e9d64e2642d111"
     },
-    "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
       "count": 7,
       "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
     },
-    "tests/Integration/ProcessCore/Concurrency/InvariantScanConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php": {
       "count": 3,
       "names_sha256": "1d35f07c742ad91c6d47df49883b489651f64f65bd9a2355c7787c97a23ec463"
     },
-    "tests/Integration/ProcessCore/Concurrency/AdmissionFairnessConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
       "count": 2,
       "names_sha256": "25a007d2ef3dbb16b5248c33d60929bc8dc1cf42f28fc0668736db57bed630bb"
     },
-    "tests/Integration/ProcessCore/Concurrency/DocumentFeederConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php": {
       "count": 4,
       "names_sha256": "aff3dffa45cc5a063c8e9592b47256c111fafe0b62b97f9501032bf350285549"
     },
-    "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php": {
+    "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
       "count": 16,
       "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
     },
-    "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php": {
+    "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php": {
       "count": 1,
       "names_sha256": "476597f31554078a5827e29ff59763dbeb19d1126f5349c2c615677051fb4028"
     },
-    "tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php": {
       "count": 3,
       "names_sha256": "a6a9c0d4d6769dd92f65d4a455268f657e063b6ced3244017c3e0078243f5530"
     },
-    "tests/Integration/ProcessCore/Concurrency/PauseClaimConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php": {
       "count": 2,
       "names_sha256": "7b7d236e75e3f9315cbca93e71c0af6d9408a30a8fe1db28988fa4d6b77fe2e8"
     },
-    "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php": {
+    "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
       "count": 2,
       "names_sha256": "0e128667dd3410f84ead39ba2a5100c0f53ba2aae9448ba9a374eb62b216b076"
     },
-    "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php": {
       "count": 3,
       "names_sha256": "e88824fddbe2acecaf037b378a9058bed5106c617d808fa4b67839681f88f3e3"
     },
-    "tests/Integration/ProcessCore/Concurrency/RawRetentionConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php": {
       "count": 2,
       "names_sha256": "4bc47cfdf96373633d47a39ae11d296a52512e9cde1b530ab53d6785f1a89105"
     },
-    "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php": {
+    "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
       "count": 29,
       "names_sha256": "55ea3d2ee4211b44f32a43dcf09810a14a023a2c40d3dbe59836f845ebecf5b6"
     },
-    "tests/Feature/ProcessCore/Documents/DownloadProxyFailoverTest.php": {
+    "tests/Feature/Procurement/Document/Download/DownloadProxyFailoverTest.php": {
       "count": 2,
       "names_sha256": "a523f8422e38438206366a529a49eeed9d925d39ce4bdab87e1535bc0d6e7868"
     },
-    "tests/Integration/ProcessCore/Concurrency/SourceCatalogRetirementTest.php": {
+    "tests/Integration/Procurement/Concurrency/SourceCatalogRetirementTest.php": {
       "count": 1,
       "names_sha256": "61590195289891a8f2f371223cc52fc87fefac4f69f894c8c09c3956dafd69b0"
     },
-    "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php": {
+    "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php": {
       "count": 1,
       "names_sha256": "afe074c4f8c1a9d7bade499496b72eeb03de4b438e72dada2f80437e04220fba"
     },
-    "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php": {
+    "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
       "count": 1,
       "names_sha256": "587f7f7af62ea2faad08b594ce275864c28c08abbc7129414e50c46169e340db"
     },
-    "tests/Integration/ProcessCore/E2e/MultiProcessPipelineE2eTest.php": {
+    "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php": {
       "count": 1,
       "names_sha256": "4d2486b2988e44e330a0a4cdedf48f7bcbf711e36865017a74700a0c828f4863"
     },
-    "tests/Integration/ProcessCore/Faults/RelayKillTest.php": {
+    "tests/Integration/Procurement/Faults/RelayKillTest.php": {
       "count": 2,
       "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
     },
-    "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php": {
+    "tests/Integration/Procurement/Faults/HorizonCrashTest.php": {
       "count": 2,
       "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
     },
-    "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php": {
+    "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php": {
       "count": 2,
       "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
     },
-    "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php": {
+    "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php": {
       "count": 2,
       "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
     },
-    "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php": {
+    "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php": {
       "count": 3,
       "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
     },
-    "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php": {
+    "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php": {
       "count": 1,
       "names_sha256": "103013ec906c11897ea8bc736bc8ef333b1457b5242e54c93d9df42174881ec7"
     },
-    "tests/Integration/ProcessCore/Faults/PaidResponseKillTest.php": {
+    "tests/Integration/Procurement/Faults/PaidResponseKillTest.php": {
       "count": 2,
       "names_sha256": "09d81931093eb627bb6b93d144ff9596eb0123dcee030e216f59477013817b7b"
     },
-    "tests/Integration/ProcessCore/Load/LoadTest.php": {
+    "tests/Integration/Procurement/Load/LoadTest.php": {
       "count": 1,
       "names_sha256": "2fa6d80c570bb52f4d6999313e77e8c8e3df36f5855c02abb27eff17bee6dabb"
     },
@@ -3365,15 +3365,15 @@
       "count": 5,
       "names_sha256": "90ad2c362fa2db0284748dbd07219a49c69b704638887cb842e6fc9bb904b9b9"
     },
-    "tests/Unit/ProcessCore/SchemaContractTest.php": {
+    "tests/Unit/Support/SchemaContractTest.php": {
       "count": 10,
       "names_sha256": "befd652743f71174338db44b58b052836ad65b866679f0c0eac9a6fe81b12ae5"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
       "count": 10,
       "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaCatalogAdapterTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
       "count": 21,
       "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
     },
@@ -3381,7 +3381,7 @@
       "count": 11,
       "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
       "count": 26,
       "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
     },
@@ -3397,95 +3397,95 @@
       "count": 23,
       "names_sha256": "fb0e53f1795a8c83d025a29c889b7947a06580bd88bae5fa192d2047c48ee257"
     },
-    "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
       "count": 17,
       "names_sha256": "8b8c320ebff936eaa9f555d5464998922da301d2817cbed6882667d86122fdcc"
     },
-    "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php": {
       "count": 5,
       "names_sha256": "53810a33d9837b20a21a1ba7915ef03b86109bd62701dfed7d67b336cf923a25"
     },
-    "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php": {
       "count": 9,
       "names_sha256": "ce220a97a342ed038f4a4b31f60a91a9fb70c104dd337ae23bcb458ec38532d1"
     },
-    "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php": {
       "count": 6,
       "names_sha256": "839036c552dd0ba992ded5258a26284acecec4616e937e9297da51c5b11cf76c"
     },
-    "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php": {
       "count": 13,
       "names_sha256": "c223866cb1ac8952d9f50e9524ad8ee60f180c701a974864ba0936a14305769c"
     },
-    "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php": {
       "count": 4,
       "names_sha256": "e6901f5b61ec75f392ed4256eceaa7181ec609897c1107290457a5716f3ba3f8"
     },
-    "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php": {
       "count": 21,
       "names_sha256": "81d86c6a6c1607803d705c836591f453ae6a80eaa4ab2888cc7f649e30546dd4"
     },
-    "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
       "count": 12,
       "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
     },
-    "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php": {
       "count": 33,
       "names_sha256": "3a890aeacfb9e8d9e202683474ad7e60faacb400d28d3c6d962d6c928dfebdae"
     },
-    "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": {
       "count": 5,
       "names_sha256": "8d9835003daeda4752727bc909c928ece576978d67a7acc39171ea5ce7d58d7f"
     },
-    "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php": {
       "count": 5,
       "names_sha256": "596db879406e256de4dfd28a13ec2ee584d0bef2c44cd5f21194aa90561027f3"
     },
-    "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php": {
       "count": 31,
       "names_sha256": "c0aba55ace838ce59ec9459514afcd747dc5eac37792a0a3d11901a4ca1d5ea4"
     },
-    "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": {
       "count": 19,
       "names_sha256": "206240f3e14966043a1882f3ef65f67d0513794724f412cbc1f677060888776c"
     },
-    "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php": {
       "count": 37,
       "names_sha256": "beceaed6a6d8e8dad557eb3aed27934be6938854ea071b8b2ad99b4f1f84a79d"
     },
-    "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php": {
       "count": 15,
       "names_sha256": "2d6a6b18cba7f510d8f74a1d0fea81ca4940f542bde5f281d499f4e5e66a4e98"
     },
-    "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php": {
       "count": 25,
       "names_sha256": "5cb35044845ede1d1cfeafdcaf4a6349b14fce337072a37ea028aaffbaa8c58c"
     },
-    "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
       "count": 14,
       "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
     },
-    "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php": {
       "count": 6,
       "names_sha256": "64865cb709964a62f43e99d44cb195596e80d63a5bbfadeb8ed2cd1ae0e32f8c"
     },
-    "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayRouteSelectionTest.php": {
       "count": 12,
       "names_sha256": "1c622a8f12333811b245168124772ebd7b26d0c092e57d9c980c6eb6cc687c80"
     },
-    "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": {
       "count": 34,
       "names_sha256": "4f3d78025bda6afcc0ec9c1c2a31353e8ee84067f051460dd7fdc58a83ffe9d6"
     },
-    "tests/Feature/ProcessCore/Network/ReplaySecretRotationTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php": {
       "count": 15,
       "names_sha256": "691b6e68d7f0eb4a4e6c0c3db8d62e2aba0a6c00054d28219c9b94c2c7eaec74"
     },
-    "tests/Feature/ProcessCore/Network/ReplaySelectionQueryBudgetTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplaySelectionQueryBudgetTest.php": {
       "count": 3,
       "names_sha256": "2beaadd6a0597b8d758b4d13c1a417b5327f11cb66c1f6be45586d530faa7c26"
     },
-    "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php": {
       "count": 14,
       "names_sha256": "8611ab618f58263040229f3ae230ed784476467cb4b8146aab7594e77e27f72f"
     },
@@ -3496,11 +3496,11 @@
   },
   "gate_cases": {
     "V2": {
-      "tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php": {
+      "tests/Integration/Procurement/E2e/ProcessPipelineE2eTest.php": {
         "count": 3,
         "names_sha256": "6356f7019c4194c3851e234ecaa122d53be3467f6f140307a04331808552c5e2"
       },
-      "tests/Feature/ProcessCore/E2e/OperatorNavigationE2eTest.php": {
+      "tests/Feature/Procurement/Process/Control/OperatorNavigationE2eTest.php": {
         "count": 3,
         "names_sha256": "2986b83c308fce1347512f5a6a766c06829d28880e244cb47468175daf9059d0"
       },
@@ -3508,161 +3508,161 @@
         "count": 2,
         "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
       },
-      "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php": {
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
         "count": 7,
         "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
       },
-      "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php": {
+      "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
         "count": 3,
         "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
       },
-      "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php": {
+      "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
         "count": 1,
         "names_sha256": "587f7f7af62ea2faad08b594ce275864c28c08abbc7129414e50c46169e340db"
       },
-      "tests/Integration/ProcessCore/E2e/MultiProcessPipelineE2eTest.php": {
+      "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php": {
         "count": 1,
         "names_sha256": "4d2486b2988e44e330a0a4cdedf48f7bcbf711e36865017a74700a0c828f4863"
       }
     },
     "V3": {
-      "tests/Feature/ProcessCore/Documents/DownloadPublicationFaultTest.php": {
+      "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
         "count": 3,
         "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
       },
-      "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php": {
+      "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
         "count": 22,
         "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
       },
-      "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php": {
+      "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
         "count": 4,
         "names_sha256": "3de38caa59566f99f556ec95dd10622906a93657065f3528be48b1d0fef16b4d"
       },
-      "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php": {
+      "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php": {
         "count": 1,
         "names_sha256": "0972f7165164e56bb037c9e0e55c8d972d574e19a657404c4cf4c47ce7d4190e"
       },
-      "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php": {
+      "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php": {
         "count": 9,
         "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
       },
-      "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php": {
+      "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php": {
         "count": 4,
         "names_sha256": "615586ca0420b567a8191d45a3edf951a0ff7fd11f9d0461ccac0cbb650851e9"
       },
-      "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php": {
+      "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
         "count": 7,
         "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
       },
-      "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php": {
+      "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
         "count": 16,
         "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
       },
-      "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php": {
+      "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
         "count": 2,
         "names_sha256": "0e128667dd3410f84ead39ba2a5100c0f53ba2aae9448ba9a374eb62b216b076"
       },
-      "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php": {
+      "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
         "count": 29,
         "names_sha256": "55ea3d2ee4211b44f32a43dcf09810a14a023a2c40d3dbe59836f845ebecf5b6"
       },
-      "tests/Integration/ProcessCore/Faults/RelayKillTest.php": {
+      "tests/Integration/Procurement/Faults/RelayKillTest.php": {
         "count": 2,
         "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
       },
-      "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php": {
+      "tests/Integration/Procurement/Faults/HorizonCrashTest.php": {
         "count": 2,
         "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
       },
-      "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php": {
+      "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php": {
         "count": 2,
         "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
       },
-      "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php": {
+      "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php": {
         "count": 2,
         "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
       },
-      "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php": {
+      "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php": {
         "count": 3,
         "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
       },
-      "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php": {
+      "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php": {
         "count": 1,
         "names_sha256": "103013ec906c11897ea8bc736bc8ef333b1457b5242e54c93d9df42174881ec7"
       },
-      "tests/Integration/ProcessCore/Faults/PaidResponseKillTest.php": {
+      "tests/Integration/Procurement/Faults/PaidResponseKillTest.php": {
         "count": 2,
         "names_sha256": "09d81931093eb627bb6b93d144ff9596eb0123dcee030e216f59477013817b7b"
       },
-      "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php": {
         "count": 6,
         "names_sha256": "839036c552dd0ba992ded5258a26284acecec4616e937e9297da51c5b11cf76c"
       },
-      "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
         "count": 12,
         "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
       },
-      "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": {
         "count": 34,
         "names_sha256": "4f3d78025bda6afcc0ec9c1c2a31353e8ee84067f051460dd7fdc58a83ffe9d6"
       },
-      "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
         "count": 14,
         "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
       },
-      "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
         "count": 17,
         "names_sha256": "8b8c320ebff936eaa9f555d5464998922da301d2817cbed6882667d86122fdcc"
       }
     },
     "V4": {
-      "tests/Integration/ProcessCore/Concurrency/AdmissionFairnessConcurrencyTest.php": {
+      "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
         "count": 2,
         "names_sha256": "25a007d2ef3dbb16b5248c33d60929bc8dc1cf42f28fc0668736db57bed630bb"
       },
-      "tests/Integration/ProcessCore/Load/LoadTest.php": {
+      "tests/Integration/Procurement/Load/LoadTest.php": {
         "count": 1,
         "names_sha256": "2fa6d80c570bb52f4d6999313e77e8c8e3df36f5855c02abb27eff17bee6dabb"
       },
-      "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
         "count": 17,
         "names_sha256": "8b8c320ebff936eaa9f555d5464998922da301d2817cbed6882667d86122fdcc"
       },
-      "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php": {
         "count": 4,
         "names_sha256": "e6901f5b61ec75f392ed4256eceaa7181ec609897c1107290457a5716f3ba3f8"
       },
-      "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": {
         "count": 19,
         "names_sha256": "206240f3e14966043a1882f3ef65f67d0513794724f412cbc1f677060888776c"
       },
-      "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": {
         "count": 5,
         "names_sha256": "8d9835003daeda4752727bc909c928ece576978d67a7acc39171ea5ce7d58d7f"
       }
     },
     "V5": {
-      "tests/Integration/ProcessCore/Concurrency/AdmissionFairnessConcurrencyTest.php": {
+      "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
         "count": 2,
         "names_sha256": "25a007d2ef3dbb16b5248c33d60929bc8dc1cf42f28fc0668736db57bed630bb"
       },
-      "tests/Integration/ProcessCore/Load/LoadTest.php": {
+      "tests/Integration/Procurement/Load/LoadTest.php": {
         "count": 1,
         "names_sha256": "2fa6d80c570bb52f4d6999313e77e8c8e3df36f5855c02abb27eff17bee6dabb"
       },
-      "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
         "count": 17,
         "names_sha256": "8b8c320ebff936eaa9f555d5464998922da301d2817cbed6882667d86122fdcc"
       },
-      "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php": {
         "count": 4,
         "names_sha256": "e6901f5b61ec75f392ed4256eceaa7181ec609897c1107290457a5716f3ba3f8"
       },
-      "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": {
         "count": 19,
         "names_sha256": "206240f3e14966043a1882f3ef65f67d0513794724f412cbc1f677060888776c"
       },
-      "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php": {
+      "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": {
         "count": 5,
         "names_sha256": "8d9835003daeda4752727bc909c928ece576978d67a7acc39171ea5ce7d58d7f"
       }
@@ -3734,9 +3734,9 @@
         "transport-and-work-budget"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
-        "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
@@ -3752,9 +3752,9 @@
         "legacy-ownership-cutover"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
@@ -3774,11 +3774,11 @@
         "response-decoding"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
@@ -3796,9 +3796,9 @@
         "response-decoding"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
@@ -3813,9 +3813,9 @@
         "network-route-policy"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
@@ -3829,8 +3829,8 @@
         "transport-and-work-budget"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
@@ -3844,8 +3844,8 @@
         "network-route-policy"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
@@ -3861,8 +3861,8 @@
         "route-health"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
@@ -3877,7 +3877,7 @@
         "work-controls-and-fences"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
@@ -3893,8 +3893,8 @@
         "provider-send-fencing"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
@@ -3909,10 +3909,10 @@
         "bounded-network-demand"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
@@ -3927,9 +3927,9 @@
         "provider-send-fencing"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
-        "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
@@ -3943,8 +3943,8 @@
         "status-capacity-quota"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
@@ -3958,7 +3958,7 @@
         "network-demand-recovery"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php"
       ]
     },
     "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
@@ -3972,21 +3972,21 @@
         "network-demand-recovery"
       ],
       "files": [
-        "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
-        "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php"
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php"
       ]
     }
   },
   "integration_cases": {
-    "tests/Feature/ProcessCore/Network/DownloadSendAccountingTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/DownloadSendAccountingTest.php": {
       "count": 7,
       "names_sha256": "835007b00cc40af45e49920a89716a3e6fed8d1f9bee038f7c62d2bbf0d21dc7"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
       "count": 10,
       "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaCatalogAdapterTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
       "count": 21,
       "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
     },
@@ -3994,7 +3994,7 @@
       "count": 11,
       "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
     },
-    "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
       "count": 26,
       "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
     },
@@ -4014,27 +4014,27 @@
       "count": 12,
       "names_sha256": "d2659387ee587ffbaa370935380155129028fb40e798f6b1d7526bb2d4698c6d"
     },
-    "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php": {
+    "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
       "count": 29,
       "names_sha256": "55ea3d2ee4211b44f32a43dcf09810a14a023a2c40d3dbe59836f845ebecf5b6"
     },
-    "tests/Feature/ProcessCore/Documents/DownloadProxyFailoverTest.php": {
+    "tests/Feature/Procurement/Document/Download/DownloadProxyFailoverTest.php": {
       "count": 2,
       "names_sha256": "a523f8422e38438206366a529a49eeed9d925d39ce4bdab87e1535bc0d6e7868"
     },
-    "tests/Integration/ProcessCore/Concurrency/SourceCatalogRetirementTest.php": {
+    "tests/Integration/Procurement/Concurrency/SourceCatalogRetirementTest.php": {
       "count": 1,
       "names_sha256": "61590195289891a8f2f371223cc52fc87fefac4f69f894c8c09c3956dafd69b0"
     },
-    "tests/Feature/ProcessCore/Network/PackageNetworkFactsTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/PackageNetworkFactsTest.php": {
       "count": 1,
       "names_sha256": "5acc2ec88fbc2331e839fad91df2f576d5efb15789ac9c4ce94dd6613b971e45"
     },
-    "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php": {
+    "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
       "count": 6,
       "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
     },
-    "tests/Unit/ProcessCore/ProxymaOwnershipBoundaryTest.php": {
+    "tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php": {
       "count": 19,
       "names_sha256": "f92ffde646875bf655ec75c0270c29056fa597ea3c662c47acb3e5e378552090"
     }

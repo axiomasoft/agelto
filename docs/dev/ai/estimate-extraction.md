@@ -121,5 +121,5 @@ flowchart LR
 ## Проверки
 
 Схема, семантика, разбиение и склейка, убийство воркера, восстановление платежа, бюджет, совместная отправка и сквозная
-цепочка покрыты тестами `tests/Feature/ProcessCore/Llm/` ([перечень](../runbooks/structured-ai-readiness.md)).
+цепочка покрыты тестами `tests/Feature/Llm/` и `tests/Feature/Procurement/Extraction/` ([перечень](../runbooks/structured-ai-readiness.md)).
 Конкурентность проверяется на настоящих подключениях PostgreSQL. Платная живая оценка в автоматические проверки не входит.

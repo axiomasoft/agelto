@@ -21,21 +21,21 @@ testing_app=("${compose[@]}" exec -T -e APP_ENV=testing -e DB_DATABASE="$test_da
 "${testing_app[@]}" php artisan migrate:status --env=testing --no-interaction | grep -F '100089' | grep -F 'Ran' >/dev/null
 "${testing_app[@]}" php artisan migrate:status --env=testing --no-interaction | grep -F '100090' | grep -F 'Ran' >/dev/null
 "${testing_app[@]}" php artisan test --no-tia \
-    tests/Feature/Procurement/Prepare/GsfxStrategyTest.php \
-    tests/Feature/Procurement/Prepare/ScanStrategyTest.php \
-    tests/Feature/Procurement/Prepare/SpreadsheetStrategyTest.php \
-    tests/Feature/Procurement/ContourTest.php \
-    tests/Feature/Procurement/Prepare/ArchivePipelineTest.php \
-    tests/Feature/Procurement/Prepare/DocumentFormatContractTest.php \
-    tests/Unit/Procurement/Prepare/ArchiveEntryValidatorTest.php
+    tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php \
+    tests/Feature/Procurement/Document/Prepare/ScanStrategyTest.php \
+    tests/Feature/Procurement/Document/Prepare/SpreadsheetStrategyTest.php \
+    tests/Feature/Procurement/Registry/ContourTest.php \
+    tests/Feature/Procurement/Document/Archive/ArchivePipelineTest.php \
+    tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php \
+    tests/Unit/Procurement/Document/Archive/ArchiveEntryValidatorTest.php
 "${testing_app[@]}" php artisan test --no-tia
 "${testing_app[@]}" vendor/bin/pint --test \
     app/Services/Procurement/Prepare/GsfxStrategy.php \
     app/Services/Procurement/Prepare/PreparationStrategy.php \
-    tests/Feature/Procurement/Prepare/GsfxStrategyTest.php \
-    tests/Feature/Procurement/Prepare/ScanStrategyTest.php \
-    tests/Feature/Procurement/Prepare/SpreadsheetStrategyTest.php \
-    tests/Feature/Procurement/ContourTest.php
+    tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php \
+    tests/Feature/Procurement/Document/Prepare/ScanStrategyTest.php \
+    tests/Feature/Procurement/Document/Prepare/SpreadsheetStrategyTest.php \
+    tests/Feature/Procurement/Registry/ContourTest.php
 
 ! rg -n 'ZipArchive::extractTo\(' "$root_dir/app"
 ! rg -n 'indexChild\(|storeRepository|procurementStore' "$root_dir/app/Services/Procurement/Prepare/GsfxStrategy.php"

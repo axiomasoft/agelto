@@ -15,14 +15,14 @@ status: living
 
 | Инвариант | Тесты |
 |:--|:--|
-| Ссылка → скачивание → подготовка → результат фикстуры: локальный HTTP через сетевой журнал, неизменяемые байты, реальный обработчик PDF | `tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php` |
+| Ссылка → скачивание → подготовка → результат фикстуры: локальный HTTP через сетевой журнал, неизменяемые байты, реальный обработчик PDF | `tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php` |
 | Один контракт анализатора после байтов: две когорты площадок и ручной ввод, обработчик читает реальное полное представление | `DocumentAcceptanceTest.php` |
 | Полное покрытие исходника: якорный текст и хеш, число источников, покрытые и пропущенные диапазоны, якоря страниц нативного слоя и OCR | `DocumentAcceptanceTest.php`, `PrepareManifestTest.php`, `RealToolsTest.php` |
 | Голова и атомарность: новая ревизия источника после анализа — ноль публикаций; отказ обязательного журнала откатывает приёмник, состояние и освобождение слота | `DocumentAcceptanceTest.php` |
 | Ссылки и схема: обязательные blob, диск, хеш, рецепт, диапазон, неизменяемые кортежи | `CanonicalSchemaTest.php`, `StoredDocumentWriterTest.php` |
 | Транспорт и повторная проверка: ограниченные сбои без списания с элемента, обновление подписи, циклы, ограждение | `DownloadRevalidationTest.php` |
-| Хранилище: A→B→A — три ревизии и два блоба, CAS головы, сборка мусора | `tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php` |
-| Два feeder и полосы W/C: отдельные процессы PHP и соединения PostgreSQL, W10 и W20, резервы родителя и потомка | `DocumentFeederConcurrencyTest.php`, `tests/Feature/ProcessCore/Documents/DocumentFeederTest.php` |
+| Хранилище: A→B→A — три ревизии и два блоба, CAS головы, сборка мусора | `tests/Integration/Procurement/Concurrency/DocumentStorageTest.php` |
+| Два feeder и полосы W/C: отдельные процессы PHP и соединения PostgreSQL, W10 и W20, резервы родителя и потомка | `DocumentFeederConcurrencyTest.php`, `tests/Feature/Procurement/Document/Download/DocumentFeederTest.php` |
 | Единственные владельцы переходов и направления зависимостей | `tests/Unit/Architecture/DocumentCutoverTest.php`, `ProcessCoreArchTest.php` |
 
 Приёмник фикстуры — временная таблица PostgreSQL, существующая только в тестовом соединении; запись проходит настоящий

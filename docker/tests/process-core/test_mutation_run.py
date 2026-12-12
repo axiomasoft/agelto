@@ -10,7 +10,7 @@ SPEC.loader.exec_module(mutation)
 
 CLASS = 'App\\Services\\Procurement\\Process\\Infrastructure\\DatabaseFailureClassifier'
 SOURCE = 'app/Services/Procurement/Process/Infrastructure/DatabaseFailureClassifier.php'
-PROFILE = mutation.Profile('db', (CLASS,), ('tests/Unit/ProcessCore/DatabaseFailureClassifierTest.php',), 90.0)
+PROFILE = mutation.Profile('db', (CLASS,), ('tests/Unit/Procurement/Process/Recovery/DatabaseFailureClassifierTest.php',), 90.0)
 GOOD = f'RUN {SOURCE}\n  Line 26: IfNegated\nMutations: 2 untested, 36 tested\nScore: 94.74%\n'
 
 

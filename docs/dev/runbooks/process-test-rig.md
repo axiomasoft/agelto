@@ -144,8 +144,9 @@ bootstrap, `TestFilesystemIsolation`, guards и маршрутизация БД.
 - каталог `storage/framework/testing/<token>`. Запущенный тестом процесс (Horizon, демоны) берёт собственный
   `runtime-<pid>`, но сохраняет БД и Redis namespace родителя.
 
-Integration сценарии коммитят и запускают процессы ОС, поэтому не используют `RefreshDatabase`, и Laravel не
-переключал их на worker БД. Trait `RoutesToTokenDatabase` (подключён к `tests/Integration` в `tests/Pest.php`)
+В шардах Integration дочерние процессы должны видеть зафиксированные данные.
+Последовательный `ProcessPipelineE2eTest` сохраняет транзакционную изоляцию только без `TEST_TOKEN`.
+Trait `RoutesToTokenDatabase` (подключён к `tests/Integration` в `tests/Pest.php`)
 создаёт БД worker, если её нет, восстанавливает сохранённый baseline перед сценарием и после него, а при первом
 использовании выполняет `migrate:fresh`. Процессы, запущенные через `tests/Support/ProcessCore/artisan.php`,
 переходят на БД родителя (`TokenDatabase::follow`). Для serial runner trait ничего не делает.
@@ -164,7 +165,7 @@ Integration сценарии коммитят и запускают процес
 Kill-сценарии принимают только смерть дочернего процесса от SIGKILL (`ConcurrentTransactions::executeKilled`),
 любая другая ошибка воркера роняет тест.
 
-Сценарии аварий Horizon разнесены по четырём файлам в `tests/Integration/ProcessCore/Faults` по семействам
+Сценарии аварий Horizon разнесены по четырём файлам в `tests/Integration/Procurement/Faults` по семействам
 границ, потому что Pest делит шарды по файлам: `HorizonCrashTest` (claim и lease: `before-claim`, `after-lease`),
 `HorizonCrashSendTest` (отправка: `before-send`, `sent-intent-before-wire`), `HorizonCrashFinalizeTest`
 (полученные bytes и финализация: `after-bytes`, `finalize-before-commit`) и `HorizonCrashContinuationTest`
@@ -403,7 +404,7 @@ Regression CLI имеет конечный `memory_limit=1G` для Laravel/Fila
 
 ## Проверка отдельного файла
 
-`make core-test-file TEST_FILE=tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php`
+`make core-test-file TEST_FILE=tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php`
 запускает один существующий `*Test.php` из Unit/Feature/Integration через тот же guarded rig.
 Directory, CLI options, absent paths и path escape отвергаются. Target не делает reset;
 требуется готовая isolated schema. Он удерживает общий project lock, останавливает только

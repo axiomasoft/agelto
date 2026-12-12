@@ -145,161 +145,161 @@
     {
       "source": "packages/core/tests/Contract/ExecutorPolicyTest.php",
       "sha256": "a949da5f81b65cd5c3197c605391125f4211c0ca013094f1e3e63467a9e60082",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-      "replay_sha256": "b5474f2b3108720dd379c4da1c2bb071c62ed6e91d30b499f0189aba3e18a0c9",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
+      "replay_sha256": "f6baf0fd17140762ce154b13456076344d36d75de307d711b1dcae45e421fdbf",
       "before_final_acceptance_sha256": "54e878afcee153ca20f5d1440da4647fec6f0eb6c7721074150c191dfaec110f"
     },
     {
       "source": "packages/core/tests/Contract/RedirectPolicyTest.php",
       "sha256": "e234f6af0e0fbb3e1ef183fbc44a72ecdcb9700885ca6f3ef5cf3e53036cfaa2",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
-      "replay_sha256": "79c991ffbb53de262483393d4ca441fb5dc65a9186dc50fd64146aa8b0d1eaf0",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
+      "replay_sha256": "ee750c706f9f810eff605620a3c193a96a894c4e4012d7bce92d510009700f38",
       "before_final_acceptance_sha256": "7100c544d078de501124ecbdec4265c585d8b45a10a2b20c85571df5313a778f"
     },
     {
       "source": "packages/core/tests/Contract/DestinationPolicyTest.php",
       "sha256": "154641da948d978a7799fda411849200066eb32dfdbc58c288877aa07e270403",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
       "replay_sha256": "d3894176dc041de38cc4580d3b9fd43bf4c3a53c73920c14b18b0dd8b4946086"
     },
     {
       "source": "packages/core/tests/Contract/TlsPolicyTest.php",
       "sha256": "4116d4c51c897341305661bcb8816f00a454a5615186b742e861c39992f9f588",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
-      "replay_sha256": "d6c55d5fb2168b0ebe411db26d9f90815bd6e9f1a6a3336dfbf92146093afd84",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
+      "replay_sha256": "7b02e460de72447c76b90bb4683437b8b2cb916cf5e962be8606a07fc6d35a21",
       "before_final_acceptance_sha256": "eb4a5de738b70fa5485fdbf451d615036fa0317d7858ac3366486f93b80fb954"
     },
     {
       "source": "packages/core/tests/Contract/DispatchDeadlineTest.php",
       "sha256": "629d12cdae81e43f496b688964ab25328842fc7b52f3695f7cf8a0b7f5708884",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
-      "replay_sha256": "d33781e25d0235d75632c3271f86e276ce9c640c0f77564d20aa22b4d6689304",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
+      "replay_sha256": "3fea43d5b94daf47239eecd197ca575dbaf9d985f7106e06844c9ebd85e5ff3a",
       "before_final_acceptance_sha256": "56897453975c0bdb7b4a4cd08aac764ed31a73fe4bc433a7d7cdfba433554281"
     },
     {
       "source": "packages/core/tests/Contract/SealedWireTest.php",
       "sha256": "33ccc0129948a8259f90ae75135ebaf071d6b8f50756a820f54afac44ce14be1",
-      "replay": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
-      "replay_sha256": "29f2b02f0fa6d7ff89c8fe93216d73dbbe24eae356c4a8cf3c072dc2740e72a0",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
+      "replay_sha256": "05efe2878a1a3497c9eb7f63e4262b2d5a39d83e58283050fb36bc23600de915",
       "before_final_acceptance_sha256": "93f1a6b82d4ead6a3de7e95a5906403e1ab204a573bb8b48c3d23e8d70387767"
     },
     {
       "source": "packages/core/tests/Contract/BoundedResponseTest.php",
       "sha256": "35a3cc33f59d0783634494ded1a29e4dad4c7fe29fd322192e1bdefa325ea4bc",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
-      "replay_sha256": "96ac397176ae419277b0f443ca4f6885685075bd5d35a1bd614bf3f15ccda4d5",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
+      "replay_sha256": "2f82a58c250ee425c83535567861ecb3461e66977805f463fc6a040a40fe6582",
       "before_final_acceptance_sha256": "525e0482ba5bffaf41c593447338e139948f57cd01a455a41c624442428b66f1"
     },
     {
       "source": "packages/core/tests/Contract/SecretRotationTest.php",
       "sha256": "4569b0e7ed105d4433213bbb2d47c4aca34e8594d71a6548a2eef97cbfc4733a",
-      "replay": "tests/Feature/ProcessCore/Network/ReplaySecretRotationTest.php",
-      "replay_sha256": "3461cd3cf5238967c5435d14b5f819ce576a952623a82b641a20bf368f9e4644",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "replay_sha256": "f29f09d3549b30ec57262311a8c354bf9a33548b4f9891e137c71a77d9ad342d",
       "before_final_acceptance_sha256": "edc346cc18e8fd21c81af96d9390b291106eb86efa35b67b098de02a8fde3178"
     },
     {
       "source": "packages/core/tests/Contract/SelectionQueryBudgetTest.php",
       "sha256": "180bd768987eb40f561e5eaa3e9893cb0cf16f064056c74f7c69ad01fc41c9ca",
-      "replay": "tests/Feature/ProcessCore/Network/ReplaySelectionQueryBudgetTest.php",
-      "replay_sha256": "31b7e4a85f4c1c3dd14832470b742b49b008b6f08532825ff1e1e9cd854c4599",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplaySelectionQueryBudgetTest.php",
+      "replay_sha256": "9e73c2075621fa5f44e27a23837b323a59661c635866962c7e2deb1df19bee23",
       "before_final_acceptance_sha256": "00fdecc33fd8986f823a20843383ea88d2bd186fddcc3de90a319931c7ade38e"
     },
     {
       "source": "packages/core/tests/Contract/PhysicalTransportTest.php",
       "sha256": "a900267a9dfdb59be86f486cb55697d9adfc95d73d533249c70bf0ddc604a1df",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
-      "replay_sha256": "01d9f13808138bdf60636bfcad19a980948dc7db0349f7502ad9dbd8b20b0910",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
+      "replay_sha256": "5ae7c302ca14b387e411db84ca923c29f020c4a01084ac1d5093092208b4b54e",
       "before_final_acceptance_sha256": "aecda1a8974feb35142992bbf8a09d2a65e75f753cc8e8d5c549361700b156ac"
     },
     {
       "source": "packages/core/tests/Integration/MultiScopeReservationTest.php",
       "sha256": "a17db5627f5f594eccce57ac2c36f40bd5d4119ec84eeab16cb060ad56c22737",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
-      "replay_sha256": "52204a3fef0d7b6278c2921776b554aa3bbf43bbe43e71630d12afcc6a1db93c",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
+      "replay_sha256": "6d212cecb1a7f5ade837d102f65c12e3d8f280bd5730b55d7a033a0085477154",
       "before_final_acceptance_sha256": "692ad6afbf8b2c7f6bf40433c405ea1a8eeb2fc7d5d0be1e7871ef50069c4b34"
     },
     {
       "source": "packages/core/tests/Integration/BoundedDemandTest.php",
       "sha256": "6b1b226e431de8a5c97e140386832e20f2fb57c8bfc891b906fdc069e936107d",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
-      "replay_sha256": "c0e883bec00786d6a05a4515dda325ef946901e56c8addac55f95b8621446031",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
+      "replay_sha256": "5d5787273d18f639aa34230829fa132d33f8be8b6829a5186854fd946145b50e",
       "before_final_acceptance_sha256": "24a696e701a4e7288e18f1a89c48c6e5749b0ada2e06ed6d91d5131b6b7b5ff7"
     },
     {
       "source": "packages/core/tests/Integration/QuotaWindowTest.php",
       "sha256": "589a1851317b2c1ebdd03088cb599f0055046af3a87155e0319b457e399b8a4c",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php",
-      "replay_sha256": "c34fad2d265e53b6db4b4451fdeda88abbb3dad4e71a479899f147685648ec53",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
+      "replay_sha256": "e09fea761aa64a8f7116cb9e5b09387fc8aad8e1d2a62fc224c927a96e9a052d",
       "before_final_acceptance_sha256": "02a71ac8a624fac4edbf64f3a5909259529c3056b998e3a2eaccaa3cf4c3c939"
     },
     {
       "source": "packages/core/tests/Integration/RouteSelectionTest.php",
       "sha256": "141d2c91943a8a8d1e1531c8343ba1ef75e4e28dbb588ca69c18efc0e02f8d74",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
-      "replay_sha256": "c730a9c6f815304950357a2b7a18a8f4850ce12100daadd8b8cfe1b565ef0f9d",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayRouteSelectionTest.php",
+      "replay_sha256": "7ff9de6d2bef4848fe2705974da4e1e8dc0ad76bbb25e1925fad1e90065f1518",
       "before_final_acceptance_sha256": "fe39adf230afb45151e233a7ae0f2115a2e3b394c9a8d2af134c68c84bf91678"
     },
     {
       "source": "packages/core/tests/Integration/HealthProjectionTest.php",
       "sha256": "f11151f4ac319896cc0ea3fce64c5bfcd22e55a02f242c772f7c5636597d7b22",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
-      "replay_sha256": "67d4cf1b357b16f1f40469bcf8472254c9f1728e0b9b6e506e34f299d1e61a2b",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
+      "replay_sha256": "9484bae08a507fe8c3b79861c75003a7862036d4cfa7cb6f12e5e1805935421e",
       "before_final_acceptance_sha256": "7da1e702f8014358a7ff862fc1cca7655c950d9320e27a74fd23d5f2cb0e1764"
     },
     {
       "source": "packages/core/tests/Integration/CooldownSnapshotTest.php",
       "sha256": "9c91cdc3ad4d65bed2b259d4e8892dffdbd857932b938c11c69951807ae4573a",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
-      "replay_sha256": "93799eb79ad9dbc02ee553a1629b5f0a2260f9e62854994170cd1927477ed155",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
+      "replay_sha256": "d345b69d8f1c96f6d99bb5d945945ad9676eae5a7f8665ab174d9126dca9b4a9",
       "before_final_acceptance_sha256": "65fd4fd054400445e6bd5dded54dda4f0d816a64ea8b323ad152a32944a0cfbe"
     },
     {
       "source": "packages/core/tests/Integration/CatalogCommandTest.php",
       "sha256": "db52ae535bdcc61b1fab20dc4571cce685d0048dc2e935532ab14ce665fbbcdb",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
-      "replay_sha256": "9e5c2e62a98fab611816e6bd9bf88ec3be212875c7a70910549416fb7dfcf0cd",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "replay_sha256": "4fd2fdf6825c0d0a7ae48187b31c0df1f31bfa83e9794cc3fcde962731d98e16",
       "before_final_acceptance_sha256": "6d8c4c3864e3e77f705121dd4e891ab30791c075d05b8cab1baaca739b21665b"
     },
     {
       "source": "packages/core/tests/Concurrency/GcraReservationTest.php",
       "sha256": "2045b4320c8a32f7299ea10557cc27feaa3255053b5dc32ee219e485b6be5057",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
-      "replay_sha256": "9832346d5ca1bfc9e80aea39e8e7cf78e0328f09fb609b6af3999d1c945fbd7f",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
+      "replay_sha256": "14e88b79cb9d3413b7308a76d051511c60c498e8feccab54eacaaff984d05b60",
       "before_final_acceptance_sha256": "8d087230aafcb51a3f1b1478261f843cdf77dcf1521a7de73f7370cb55b41ec2"
     },
     {
       "source": "packages/core/tests/Concurrency/DemandFifoTest.php",
       "sha256": "46ac176e62e3c3abd3063ba60aaef58004320c62a0939678119abc49de4ace47",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
-      "replay_sha256": "0faa77c4631a972d6b815cadd0cfe67050cacc54370af11ad6408b45bcedddd7",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
+      "replay_sha256": "786420932ebd321e1969869f8ae9ee693586d618e9c8c85feb6ea714d3a3fef9",
       "before_final_acceptance_sha256": "f84d97a1c939a1fcd2b035765b24223f6aa061ed9f0bfbcd6e189f21f96f0195"
     },
     {
       "source": "packages/core/tests/Concurrency/ClaimSendFenceTest.php",
       "sha256": "66a8209c43fc9978197a13cc3685c8baf3477ae48afc398badbb90598442238a",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
-      "replay_sha256": "fb941f85c9e5dee208710145e12e1beca561d5cb1da1e874400270005a182486",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
+      "replay_sha256": "431616f6aa4b7912503a051e3d834b9cbef04433cf47531968b244c0954802a7",
       "before_final_acceptance_sha256": "9217097d2bfacd19b433d72d6f731b2e3d62e021883f2c9e6dcb8d61ac62d758"
     },
     {
       "source": "packages/core/tests/Concurrency/ProbeOwnershipTest.php",
       "sha256": "5b36c105fc56c6271d89ba900a32014d2fb6a0aa972780edfe85f8f9b0d38d33",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php",
-      "replay_sha256": "48387aa4b300258007aa175ebeaf32d38d1d92f3b8605e24e9514369590d3b06",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
+      "replay_sha256": "1621f6f29c77c435eefb560384eb80683f9499859bdeb235ed6ea285a6e569bc",
       "before_final_acceptance_sha256": "7a93368626c261530a57bb98acac0e5d7fca62b68215834cd43f365ff7099a7d"
     },
     {
       "source": "packages/core/tests/Concurrency/HealthCompletionTest.php",
       "sha256": "2c2805256df9cb3a629acd2263a9532bd09c87887403706281cf7787288c7205",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
-      "replay_sha256": "ff10304cd8eb110404071ea1c104e020c8addc323c12e2925f34ead333315a60",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
+      "replay_sha256": "482923565b1939cc5bb6ce2d315cf68617b574eb82440bb48ead797dbb08585c",
       "before_final_acceptance_sha256": "6cf809a15834b31aa96ac6986ccad9c8fbdb562d87c160f665c40bfed3364ec5"
     },
     {
       "source": "packages/core/tests/Integration/RecoveryLifecycleTest.php",
       "sha256": "37b963689edac038e74da9b78d7558b97d2b0e75a5c788909b72b0b769ae9e35",
-      "replay": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
-      "replay_sha256": "8cef5b179d512b8bba17b08df30b1365cc5ff233ae6e274939980ebf2c6ad1e0",
+      "replay": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
+      "replay_sha256": "ffe98a37c4a98eb6e0f953a1fb77330d8ee1e656a01be047110dd765611e91e3",
       "before_final_acceptance_sha256": "b3393ee44bfb3a9f043a2b8fc374a5c04778e6b9855fc46c97bcd7e1268c61c3"
     },
     {

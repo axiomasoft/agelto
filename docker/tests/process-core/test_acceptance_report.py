@@ -25,12 +25,12 @@ class EvidenceFixture:
         self.cases = []
         for n in range(1, 49):
             scenario = f"T{n:02}"
-            path = f"tests/Feature/ProcessCore/{scenario}Test.php"
+            path = f"tests/Feature/Procurement/Process/Execution/{scenario}Test.php"
             self.write_text(self.root / path, "<?php test('case', function () {})->group('" + scenario.lower() + "');")
             self.contract["scenarios"][scenario] = [{"file": path, "group": scenario.lower(),
                                                      "target": "core-test-regression"}]
             self.contract["scenario_group_names"][scenario] = scenario.lower()
-            case = {"class": "Tests.Feature.ProcessCore." + scenario + "Test", "file": path,
+            case = {"class": "Tests.Feature.Procurement.Process.Execution." + scenario + "Test", "file": path,
                     "name": "case", "status": "passed"}
             self.cases.append(case)
             self.contract["test_cases"][path] = report.case_inventory([case])
@@ -207,7 +207,7 @@ class AcceptanceReportTest(unittest.TestCase):
     def test_missing_file_group_and_gate_case_are_rejected(self):
         (self.f.root / self.f.contract["scenarios"]["T09"][0]["file"]).unlink()
         self.f.contract["scenarios"]["T11"][0]["group"] = "absent"
-        self.f.contract["gate_cases"]["V3"] = {"tests/Feature/ProcessCore/T15Test.php": {"count": 2}}
+        self.f.contract["gate_cases"]["V3"] = {"tests/Feature/Procurement/Process/Execution/T15Test.php": {"count": 2}}
         self.f.save_contract()
         ids = {e["id"] for e in self.f.build()["errors"]}
         self.assertTrue({"T09", "T11", "V3"}.issubset(ids))

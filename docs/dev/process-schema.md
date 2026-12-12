@@ -72,7 +72,7 @@ Heartbeat — единственный CAS только по работе. Фи�
 
 | Что проверяется | Чем |
 |:--|:--|
-| Девять `WorkState` и восемь `StageCode` совпадают с CHECK в БД | `tests/Unit/ProcessCore/SchemaContractTest.php` |
+| Девять `WorkState` и восемь `StageCode` совпадают с CHECK в БД | `tests/Unit/Support/SchemaContractTest.php` |
 | Владельцы субъектов по стадиям: `SubjectKind`, колонка владельца, тип и FK | тот же тест |
 | Восемь вариантов входа, каноническое кодирование, идентичность работы, пять вариантов исхода | `ProcessCodecTest` |
 | Конверт восстановления: сочетания режима, назначения и квитанции, отказ при чужом хеше входа | `CheckpointCodecTest` |

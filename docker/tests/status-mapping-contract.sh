@@ -18,16 +18,16 @@ test_database=$(sed -n 's/.*<env name="DB_DATABASE" value="\([a-z0-9_]*\)".*/\1/
 testing_app=("${compose[@]}" exec -T -e APP_ENV=testing -e DB_DATABASE="$test_database" app)
 "${testing_app[@]}" php artisan migrate --force
 "${testing_app[@]}" php artisan test --no-tia \
-    tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php \
-    tests/Feature/Procurement/StatusMappingTest.php \
-    tests/Feature/Procurement/StatusMappingSeederTest.php
+    tests/Feature/Platforms/Contracts/StatusMappingApplicabilityMigrationTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingTest.php \
+    tests/Feature/Platforms/Contracts/StatusMappingSeederTest.php
 "${testing_app[@]}" vendor/bin/pint --test \
     app/Enums/Procurement/StatusMappingApplicability.php \
     app/Models/Procurement/Platform/StatusMapping.php \
     app/Dto/Procurement/StatusResolution.php \
     database/factories/Procurement/Platform/StatusMappingFactory.php \
     database/migrations/2026_07_04_100002_create_prc_status_mappings_table.php \
-    tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php
+    tests/Feature/Platforms/Contracts/StatusMappingApplicabilityMigrationTest.php
 git -C "$root_dir" diff --check
 
 echo 'status mapping contract passed'

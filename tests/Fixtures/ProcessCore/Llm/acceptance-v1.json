@@ -14,37 +14,37 @@
     },
     "scenario_tests": {
         "T13": [
-            "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
-            "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
-            "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
-            "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
-            "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php"
+            "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
+            "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
+            "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
+            "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
+            "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php"
         ],
         "T14": [
-            "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
-            "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php"
+            "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
+            "tests/Feature/Llm/Assets/AssetContinuationTest.php"
         ],
         "T15": [
-            "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
-            "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php",
-            "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
-            "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php"
+            "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
+            "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
+            "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
+            "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php"
         ],
         "T22": [
-            "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
-            "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
-            "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
-            "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
-            "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php"
+            "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+            "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
+            "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
+            "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
+            "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php"
         ],
         "T30": [
-            "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php",
-            "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
-            "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php"
+            "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
+            "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
+            "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php"
         ],
         "T35": [
-            "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
-            "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php"
+            "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
+            "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php"
         ]
     },
     "inputs": [
@@ -455,28 +455,28 @@
             "sha256": "22d2ba25fd3d49b899615ce3b33b59ea14c7d657a2b00abc99f1ea2d18e4bb4d"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+            "path": "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
             "sha256": "3b33ee67042bc577de0669168a26e2b4715dcfdb71a3cb3da469fbf114f9242e",
             "original_path": "tests/Feature/ProcessCore/Llm/T13CanonicalContractTest.php",
             "original_sha256": "e11f477df0c281fe77f25b3b27e20213b9120985b6195e92edad5dbd11d61063",
             "before_polish_sha256": "d6a687d5c084b0619a1f1464c39fa4ad37c9cce6c08e57a1af528d3cd84b8f5b"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
+            "path": "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
             "sha256": "e6d789153a5114100e6ae07ec35c83ebb9257e9c84fe71c432afe1d4517a5f5b",
             "original_path": "tests/Feature/ProcessCore/Llm/T13GenerationReceiptDecoderTest.php",
             "original_sha256": "597d55b8755b1808b04814c8db38239fe727ebb5ccdc5080600ecbd4f06a2452",
             "before_polish_sha256": "940965e5e95650bd0b038e081b1d7910494c082ae890f4cbf4c00488bbc948ee"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
+            "path": "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
             "sha256": "233c649d7275393176ba088e89a2c4cf9d485b03e5c1715fbb7654717edb410a",
             "original_path": "tests/Feature/ProcessCore/Llm/T13ReceiptProvenanceTest.php",
             "original_sha256": "fc3295a4f8ea484f5887c6fbcbb51dc68a07cf1784e7afd05d2b00c4d67cc148",
             "before_polish_sha256": "f0e10ff45f0be497720f3acb12df83cda6712fb814f3757bfc308fa300c49265"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+            "path": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
             "sha256": "212fd6ce43e5bb1ec3a48c9e29ad5ef1f2f7109fde1bb586d54b3f2f781ef63e",
             "original_path": "tests/Feature/ProcessCore/Llm/T14AssetLifecycleTest.php",
             "original_sha256": "7f9f5020f71bca605ea572604ce50caefbfd91042ad09e204fbfdb7c01f62978",
@@ -484,7 +484,7 @@
             "before_proxyma_runtime_removal_sha256": "feb0fd339e66a8fc8f6d73dcc5e3afea1ab5425767ee72db40e54c834c7a58ce"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+            "path": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
             "sha256": "661c1671cfa32057b67372dc23d48268ee502519e9e4369d92c73a2c50705a36",
             "original_path": "tests/Feature/ProcessCore/Llm/T15ExtractionWorkerKillTest.php",
             "original_sha256": "9b19257e0e9f1d4bb1ca9411654a90dad3861c663d35f260cdf9d7f8fc4e88bf",
@@ -492,28 +492,28 @@
             "before_proxyma_runtime_removal_sha256": "548a8a68d398570274be2f5db7b1d10ec16fbcae99eed498fd06d9f17e19f59b"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php",
+            "path": "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
             "sha256": "69e1d6a88d3f54c3d650981ef90771d31d767100e4ca1088db74431ddf49a400",
             "original_path": "tests/Feature/ProcessCore/Llm/T15ProviderRecoveryConcurrencyTest.php",
             "original_sha256": "63bac6381774f4f9400b40956d0bfbdc525e063e9daa717d7fa1b79dbcf899d0",
             "before_polish_sha256": "3a7f960542c50d236d510a5c82489dfb5beac257bde73dad3dd3a015096d1678"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
             "sha256": "2d4405ad915a519a4d779de764e99cb392dadad15835de1fd92dc0599827eef6",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AcceptanceManifestTest.php",
             "original_sha256": "c73d20017806309288a6c887029b8d5bc45ed59bb120292e8a2f9f59e9af385a",
             "before_polish_sha256": "0c3bfc0ef550a21f2a52f5e14cf09ba4e24efc3a92e9cc9da4e2c8ed011e422e"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
             "sha256": "2b70f40d3d26a50457695dc2520d75e6b2df1a2db034d320443f4e8dc6f03a64",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AnalysisRecipeTest.php",
             "original_sha256": "e11353a2d0268cbfc644ea9a14786d2d38220a3f6c7774aa2d0bee27957d0708",
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+            "path": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
             "sha256": "e2c95ea6f02970fbde4002e56a9c715d8328fa000dfce4e130521d9e82fca4dc",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AssetContinuationTest.php",
             "original_sha256": "a7b6702ec1ab72ff04a787cf98aa651bea9227e9c50cebb1cdda755efcdb25a5",
@@ -521,28 +521,28 @@
             "before_proxyma_runtime_removal_sha256": "ed5c6659f0bfeb0f6793f0b24130d80c9b3a135a737dc1157837ab7a43d06847"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
             "sha256": "58219bab7884fba34898c175196f0c5ec45193bdacd6f2ffa2f37ffcb1daabd9",
             "original_path": "tests/Feature/ProcessCore/Llm/T22ExtractionFinalizationTest.php",
             "original_sha256": "7427c8ef9e0ac77dd474b693b800e52fce0e3531f142d071a60aed2a9c067069",
             "before_polish_sha256": "ea260fe6a8aeb088c82b26c85b0108d041af1d708fd1c3377e5b15ac9be8a142"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
+            "path": "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
             "sha256": "4e1257b3d661f2621c8cb479dd32d6b3e307484e34492f2ad3109acaf0269267",
             "original_path": "tests/Feature/ProcessCore/Llm/T22FinancialRecoveryTest.php",
             "original_sha256": "dacf17d6d6bfae508bb965ec846bddc83c8fcac6d9c777be60bb0b0f2578a798",
             "before_polish_sha256": "b078a4ecc36ce3a1fdea0064421b211d0bcd0a8ac4f9739c4c09fdcd3d602b71"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
             "sha256": "8cccac7f30abe19340cbb9ab1b85a7a68f10570bb106f3d9ab172e55de807014",
             "original_path": "tests/Feature/ProcessCore/Llm/T22PageExtractionPublicationTest.php",
             "original_sha256": "663eb8264b341550d087ad05c8cc38eeba333f9118a3f721a9fcdf7c79a1af72",
             "before_polish_sha256": "36125e6a29ea22947578cfdf6d036538543c9ea06d584208be5f9b13b8b5bf2a"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+            "path": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
             "sha256": "4d5510f7e80e4ed8bbf981b7bfe3274e4630fe5cbeada55b4a77d303e35f04d7",
             "original_path": "tests/Feature/ProcessCore/Llm/T22StructuredChainAcceptanceTest.php",
             "original_sha256": "46e77f62c780d331ce490c88dbc34b8abadff23dfbfe0e924f387bd95f4a1be3",
@@ -550,7 +550,7 @@
             "before_proxyma_runtime_removal_sha256": "e99194d7d4e007c53d95a18b2e99082b7a24e443178b65a3e82a56e66bad8bc0"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php",
+            "path": "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
             "sha256": "bbce097c998403287edac3487c5d0517736a4ea05dca1c0bc8d8e6772270cf82",
             "original_path": "tests/Feature/ProcessCore/Llm/T30BudgetLedgerTest.php",
             "original_sha256": "b3b4affc2a8ba0522edcaf9fca7879b4ba50b7f857726df29cbe2a148c536e70",
@@ -573,7 +573,7 @@
             "sha256": "a104d519fdb5bdb69d760e00772e6133e72ac48df3d29c21ea2c525d11558bad"
         },
         {
-            "path": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+            "path": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
             "sha256": "e386a30eb134a6bfde06a71ad94d658fb18f7eb8c01c9c988b4bb26dcfd7b442",
             "original_path": "tests/Integration/ProcessCore/Concurrency/T35ProviderJointSendTest.php",
             "original_sha256": "3985807e1d3087565345db46f99eb544882881b9866ea032a5d214bb41badba6",

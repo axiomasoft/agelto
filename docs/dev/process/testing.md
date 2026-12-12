@@ -12,7 +12,7 @@ status: living
 
 ```bash
 make core-test-up
-make core-test-file TEST_FILE=tests/Feature/Filament/FilamentTableContractTest.php
+make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentTableContractTest.php
 make core-test-observability
 make core-quality
 ```
@@ -34,7 +34,7 @@ make core-quality
 | Перед пушем | наборы `Unit` и `Feature` параллельно | `make core-test-fast` |
 | Только чистые тесты | `tests/Unit` без миграций домена | `CORE_TEST_PARALLEL=4 make core-test-unit` |
 | CI на PR | наборы `Unit`, `Feature`, `Integration` (выбор по умолчанию в `phpunit.xml`) | `SHARD=1/4 make core-test-shard` … `4/4` |
-| Сбои процессов | `tests/Integration/ProcessCore/Faults` и связанные файлы | `make core-test-faults` |
+| Сбои процессов | `tests/Integration/Procurement/Faults` и связанные файлы | `make core-test-faults` |
 | Нагрузка | набор `Load`; в обычный выбор не входит | `make core-test-load` |
 | Полная регрессия | все наборы, включая `Load` на малом корпусе, и сверка исходных сценариев | `make core-test-regression` |
 
@@ -44,10 +44,16 @@ make core-quality
 миграции один раз на процесс, тесты внутри откатываются транзакцией. Тесты replay работают в
 собственной схеме, поэтому общего состояния между процессами нет.
 
+При переносе тестов сверяйте два полных прогона регрессии, включая Load и последовательный проход.
+Команда `python3 docker/tests/process-core/compare_test_moves.py --before before/junit*.xml --after after/junit*.xml`
+читает записи `domain-layout` из `tests/Fixtures/ProcessCore/platforms-move-map.json`. Проверяются все файлы
+партии, полные имена с параметрами, число утверждений и успешное выполнение каждого сценария без дублей.
+
 Набор `Integration` остаётся последовательным: его тесты запускают отдельные ОС-процессы
 (Horizon, демоны, конкурентные транзакции) против базы `agelto_test`. Поэтому в него включён и
-тест `tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php` с дочерним Horizon: из набора `Feature` он
-исключён в `phpunit.xml`. Новый тест, которому нужен процесс с общей базой, добавляйте так же. Тесты `Faults` ждут
+тест `tests/Integration/Procurement/E2e/ProcessPipelineE2eTest.php` с дочерним Horizon.
+Для него `tests/Pest.php` сохраняет `RefreshTestDatabase` при последовательном запуске.
+Новые тесты с отдельными процессами размещайте в `tests/Integration`. Тесты `Faults` ждут
 реальные сроки аренды (около 45 с на сценарий), поэтому весь набор идёт несколько минут.
 
 PostgreSQL стенда уже настроен для тестов: `fsync`, `synchronous_commit` и `full_page_writes`

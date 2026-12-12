@@ -15,7 +15,7 @@ type: runbook
 фикстур модели и HTTP, затронутой реализации и тестов-владельцев. `AcceptanceManifestTest` сверяет актуальные байты
 и опись эталонов оценки.
 
-| Что проверяется | Тесты (`tests/Feature/ProcessCore/Llm/`) |
+| Что проверяется | Тесты (`tests/Feature/Llm/` и `tests/Feature/Procurement/Extraction/`) |
 |:--|:--|
 | схема, decimals, якоря, пустой ответ, отказ, ограниченное переспрашивание, разбиение | `CanonicalContractTest`, `GenerationReceiptDecoderTest`, `ExtractionFinalizationTest` |
 | время жизни и 404 Gemini Files, оплата по идентичности ассета | `AssetLifecycleTest`, `AssetContinuationTest` |
@@ -38,9 +38,9 @@ type: runbook
 Узкая проверка в подготовленном окружении:
 
 ```bash
-php vendor/bin/pest --no-tia tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php
-php vendor/bin/pest --no-tia tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php
-php vendor/bin/pest --no-tia tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php
+php vendor/bin/pest --no-tia tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php
+php vendor/bin/pest --no-tia tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php
+php vendor/bin/pest --no-tia tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php
 ```
 
 Полные прогоны и приёмку собирают через [Process Core acceptance](../process-core-acceptance.md).

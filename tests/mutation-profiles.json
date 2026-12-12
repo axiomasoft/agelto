@@ -9,8 +9,8 @@
                 "App\\Services\\Llm\\ReportMoney"
             ],
             "tests": [
-                "tests/Unit/Llm/CostMathAndPricingSnapshotTest.php",
-                "tests/Unit/Llm/ReportMoneyAndTrackingUsageTest.php"
+                "tests/Unit/Llm/Accounting/CostMathAndPricingSnapshotTest.php",
+                "tests/Unit/Llm/Accounting/ReportMoneyAndTrackingUsageTest.php"
             ],
             "min_score": 68
         },
@@ -19,7 +19,7 @@
                 "App\\Services\\Procurement\\Process\\Infrastructure\\DatabaseFailureClassifier"
             ],
             "tests": [
-                "tests/Unit/ProcessCore/DatabaseFailureClassifierTest.php"
+                "tests/Unit/Procurement/Process/Recovery/DatabaseFailureClassifierTest.php"
             ],
             "min_score": 94
         }

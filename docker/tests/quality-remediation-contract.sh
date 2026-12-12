@@ -15,9 +15,10 @@ make test-preflight
 
 docker compose exec -T app php artisan test \
     tests/Feature/Infra/StorageLifecycleTest.php \
-    tests/Unit/Llm/OpenAiCompatibleProviderTest.php
-make core-test-file TEST_FILE=tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php
-make core-test-file TEST_FILE=tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php
+    tests/Feature/Llm/Routing/OpenAiStructuredChainTest.php \
+    tests/Feature/Llm/Routing/AnalysisConfigurationBoundaryTest.php
+make core-test-file TEST_FILE=tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php
+make core-test-file TEST_FILE=tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php
 
 if [[ "${QUALITY_REMEDIATION_NESTED:-}" != '1' ]]; then
     docker compose exec -T app composer audit --locked --no-interaction

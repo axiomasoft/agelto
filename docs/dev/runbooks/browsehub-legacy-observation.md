@@ -30,7 +30,7 @@ status: living
 
 ## Проверка только в изоляции
 
-1. Выполните `make core-test-file TEST_FILE=tests/Unit/Procurement/LegacyDesktopObservationTest.php` и `make core-test-file TEST_FILE=tests/Feature/Procurement/BrowseHub/LegacyDesktopV1ContractTest.php`. Тесты проверяют входные маршруты, известные HTTP и RPC, непрерывность, смещение границ суток и отказ хранилища.
+1. Выполните `make core-test-file TEST_FILE=tests/Unit/Procurement/BrowseHub/LegacyDesktopObservationTest.php` и `make core-test-file TEST_FILE=tests/Feature/Procurement/BrowseHub/LegacyDesktopV1ContractTest.php`. Тесты проверяют входные маршруты, известные HTTP и RPC, непрерывность, смещение границ суток и отказ хранилища.
 2. В отдельном тестовом окружении с собственным Redis и файловым кешем запишите исходный снимок. Отправьте один GET на `/api/desktop/v1/config` без авторизации. Ожидаются 401 и прирост `config` на 1. Проверьте аутентифицированные RPC из контрактного теста. Вызов `desktop:config` увеличивает только одноимённый счётчик. Вызов `browsehub:config` увеличивает только штатный трафик. Сравните с отчётом из контейнера планировщика.
 3. Только на одноразовом стенде воспроизведите перезапуск Redis, потерю отдельного ключа и пропуск минуты. Проверьте причины `restart`, `reset`, `gap`. При недоступности Redis ожидается `unavailable`, без подстановки нулевого прироста.
 4. Для решения о PR 5.1 сохраните отчёты начала и конца периода и отдельное подтверждение каждой станции, включая Windows. При любом неподтверждённом профиле, разрыве наблюдения или отсутствии штатного трафика оставьте HTTP, RPC и оба пространства имён в работе. Сохраните исходные таблицы и возможность возврата.

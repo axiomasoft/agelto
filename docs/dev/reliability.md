@@ -74,14 +74,14 @@ flowchart TD
 
 | Набор | Где | Что доказывает |
 |---|---|---|
-| Faults | `tests/Integration/ProcessCore/Faults` | Обрыв соединения с БД, падение Horizon, убийство relay, убийство процесса после оплаченного ответа |
-| Load | `tests/Integration/ProcessCore/Load` | Ширина 10 и 20 воркеров без потерь и дублей |
-| E2E | `tests/Integration/ProcessCore/E2e` | Многопроцессный конвейер через Horizon |
-| Concurrency | `tests/Integration/ProcessCore/Concurrency` | Гонки admission, claim, finalize, каталога, хранилища |
+| Faults | `tests/Integration/Procurement/Faults` | Обрыв соединения с БД, падение Horizon, убийство relay, убийство процесса после оплаченного ответа |
+| Load | `tests/Integration/Procurement/Load` | Ширина 10 и 20 воркеров без потерь и дублей |
+| E2E | `tests/Integration/Procurement/E2e` | Многопроцессный конвейер через Horizon |
+| Concurrency | `tests/Integration/Procurement/Concurrency` | Гонки admission, claim, finalize, каталога, хранилища |
 | Правила разбора | `tests/Feature/Procurement/Parsing/ParsingRuleLifecycleScenarioTest.php` | Публикация, повтор, правка, ошибка, откат, отключение; повторное автолечение без дублей |
 | Изоляция сбоев разбора | `tests/Unit/Procurement/Parsing/ParsingFailureIsolationTest.php` | Одна аномальная ячейка или строка журнала не ломает страницу; дрейф виден в журнале |
-| Отказы БД в обработчике | `tests/Feature/ProcessCore/Execution/DatabaseFailureScenarioTest.php` | Четыре дедлока подряд не исчерпывают бюджет и не блокируют работу; обрыв соединения (`HY000`) оставляет работу `running`, recovery возвращает её, повтор завершается |
-| Статусы AgentHub | `tests/Unit/Llm/AsyncOperationStatusTest.php` | Перечисление совпадает с типом БД и индексом опроса |
+| Отказы БД в обработчике | `tests/Feature/Procurement/Process/Recovery/DatabaseFailureScenarioTest.php` | Четыре дедлока подряд не исчерпывают бюджет и не блокируют работу; обрыв соединения (`HY000`) оставляет работу `running`, recovery возвращает её, повтор завершается |
+| Статусы AgentHub | `tests/Unit/Llm/Recovery/AsyncOperationStatusTest.php` | Перечисление совпадает с типом БД и индексом опроса |
 
 Запуск: `make core-test-faults`, `make core-test-load`, `make core-test-e2e`,
 `make core-test-concurrency` — на изолированном стенде, см.

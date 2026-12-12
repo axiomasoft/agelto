@@ -11,17 +11,15 @@
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
-            <exclude>tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php</exclude>
         </testsuite>
         <!-- Integration is the serial suite: its tests start OS processes against the shared agelto_test database. -->
         <testsuite name="Integration">
             <directory>tests/Integration</directory>
-            <exclude>tests/Integration/ProcessCore/Load</exclude>
-            <file>tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php</file>
+            <exclude>tests/Integration/Procurement/Load</exclude>
         </testsuite>
         <!-- Load runs only on request (make core-test-load, core-test-regression), never in the routine suite. -->
         <testsuite name="Load">
-            <directory>tests/Integration/ProcessCore/Load</directory>
+            <directory>tests/Integration/Procurement/Load</directory>
         </testsuite>
     </testsuites>
     <source>

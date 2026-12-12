@@ -440,6 +440,2904 @@
       "old": "tests/Unit/Crawler/SourceTlsTrustTest.php",
       "new": "tests/Unit/Procurement/Acquisition/Runtime/SourceTlsTrustTest.php",
       "before_sha256": "7812f2727418d606a6ba8d3e896999e83f774d91629d9ec974b3b47709175433"
+    },
+    {
+      "old": "tests/Feature/Ai/BenchFormatsTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/BenchFormatsTest.php",
+      "before_sha256": "5347b35f78db150e4a9a9d8c3d19eba2072569ba16a3575ff13a3168ce7ef046",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/CachesTest.php",
+      "new": "tests/Feature/Procurement/Extraction/CachesTest.php",
+      "before_sha256": "72e0b588b504d6bdc0bc8830191b6074d44814cfc2f5cf5dc4728afd1c26c6b4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/ContractDescriptionCoverageTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ContractDescriptionCoverageTest.php",
+      "before_sha256": "5b1816e959a3c531305da4423d7550794b92bb613e4b7246604b2ed4942060b4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/CostReconcileTest.php",
+      "new": "tests/Feature/Llm/Accounting/CostReconcileTest.php",
+      "before_sha256": "898ff0494bd5e8c0e6f4980d3ae59b7ac630fd9a8ac4f815906391d32c05014c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/CostReportTest.php",
+      "new": "tests/Feature/Llm/Accounting/CostReportTest.php",
+      "before_sha256": "c9545f0e3266a65620a57649e959820ff66fd70d44923696cf0a1581fa6136b9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/DatasetExportTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/DatasetExportTest.php",
+      "before_sha256": "23d4a92144e5849bcdf5980f0ca3ddf20c332ba2a5f9d5215c314535036c43c2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/DatasetImportTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/DatasetImportTest.php",
+      "before_sha256": "521f017b205b444f1e0612b3ce82a8b4c3343edad6e0b34c1e8c804c123f77ef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/DocumentTypeAxisTest.php",
+      "new": "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "before_sha256": "c93e73615d4c143b04f56a5dd4cfcef0d0264eb6438a8235b3c37247a66d10ac",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EstimateDiffReportTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EstimateDiffReportTest.php",
+      "before_sha256": "6826ceb6101f87d7fa9a40414e9daba5e4ccc92d6591238b2a3fa86ea7de6079",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EvalCompareTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EvalCompareTest.php",
+      "before_sha256": "1047a828881708cf21d4edcd391dc91985022e9d30b2c53a19076399d1d13508",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EvalDiffTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EvalDiffTest.php",
+      "before_sha256": "898269ae73291b6f4283193c2f12083a063d75e7ba545160d7f78ac0387cd8da",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EvalMetricsTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EvalMetricsTest.php",
+      "before_sha256": "1bfcdc82f0fdbe1e18ece543d21008c3c540a944b1d8e1e7cdcbbbcd5e863b23",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EvalPresenterBoundaryTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EvalPresenterBoundaryTest.php",
+      "before_sha256": "59e9c7ee1e1d2d1a2b57fb9259f83179032387ce038239a488416cda635bab88",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/EvalRunTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/EvalRunTest.php",
+      "before_sha256": "429e8f37710f4837a2ecacef4bad9e93ac5ada60a96fe978dc378c2bfd6d3048",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureImportTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureImportTest.php",
+      "before_sha256": "598e5f017fe7b0c5f1691e706264e107966c7c761aa494a718e6565c36d24ba7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureManifestTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureManifestTest.php",
+      "before_sha256": "dd870f1e21b636a85c0f902a7d9c4af6ab173e930fe9145c4aec53dd7788a402",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureRegistryTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureRegistryTest.php",
+      "before_sha256": "bbd51d55c022f04417b58ce7a83982a005e19ff465c653cb9807777b106fdfc4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureRunTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureRunTest.php",
+      "before_sha256": "35ce8759147b8a1eb4993fee44d8caf34cd54725fb6b472e135859e78605a5b6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureStorageConfigTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureStorageConfigTest.php",
+      "before_sha256": "68501ae68b88fb614d5be20f2eab78348f343c0e565b489a2c6f300a62df644d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureUploadTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureUploadTest.php",
+      "before_sha256": "7e9320fe0d2710313e31853377cf3f61303106dc25186a686696ceee3477bb23",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/FixtureVerifyTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureVerifyTest.php",
+      "before_sha256": "e9b8f26db038cc14e37bd4f1d7e96fc1280a17cee0365d16ae05c4b6104ae4e5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/GoldBuildTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/GoldBuildTest.php",
+      "before_sha256": "cbceb4abcd6cf0ace7faca136e7c3055c249b12e617b2a4cd7e544f4fae2509c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/GoldCommandMemoryTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/GoldCommandMemoryTest.php",
+      "before_sha256": "6d4b74180a0729e3e86abefaefe90c3f95d16cdf2a8399226ddf9e8e96787a69",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/GoldExampleRecorderTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/GoldExampleRecorderTest.php",
+      "before_sha256": "7ae9f6e7c0fb8e3d83b4e5a248c77704a6777891516f20710417233f641ae68f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/GoldImportTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/GoldImportTest.php",
+      "before_sha256": "05e3fb41e77f6f320429bdead46f348ac3caff5b69bb79f526408227ee2ccb96",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/GoldenEvalGateTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/GoldenEvalGateTest.php",
+      "before_sha256": "d178a56c56ca772c9235f6e26c83b5a4fdf4f13de0d59eb5954bf3542314cbff",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+      "new": "tests/Feature/Llm/Routing/LlmCatalogSeederTest.php",
+      "before_sha256": "44ab7febf9e703ddcd059cb9bcb0ad3645b990954e9209478afc1d5a357a3ffc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptApplyTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptApplyTest.php",
+      "before_sha256": "162f6e3d29694a013169b282ecdee2808dbad296a3822d0128750dd61c9d2512",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptCompositionTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptCompositionTest.php",
+      "before_sha256": "526de6bf234b27a2fada451fd5c587ba97266d6d8b391b003d385b77a74035cd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptPolicyTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptPolicyTest.php",
+      "before_sha256": "8a6822104d7462becca26a146f8b37eb14659e7c2bc3bda2988914734264de1d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptRootTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptRootTest.php",
+      "before_sha256": "6e9c3164060556077c54d3eef0a1bee8c12f99cd502e8ab75d0646cd36f9acfe",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptSeederTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "before_sha256": "fec6dd7a7278d7c118b5a88b2dd0a8683dd8c1fee3276f91969e8fc465a75ea2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptSuggestTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptSuggestTest.php",
+      "before_sha256": "c2470b5896772ed22d8d48eaa46463a3470f07c38f49b1a2ddf260831e74a06a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/PromptsSyncTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptsSyncTest.php",
+      "before_sha256": "2c4bb55065875bb699e640dccb77533d168acd9b11ed28bb9ada54cd57088da4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/ScreeningEvalTest.php",
+      "new": "tests/Feature/Procurement/Screening/ScreeningEvalTest.php",
+      "before_sha256": "8f185b0a2f7eff31749c3fc227f456c38782f2072a2e56cfd4435c8e0ed97242",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/ScreeningGoldTest.php",
+      "new": "tests/Feature/Procurement/Screening/ScreeningGoldTest.php",
+      "before_sha256": "e2f03f0f0897b7fdad66f74d9a4624784aea3c82e599a18829ef17e34e43dea9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/StandaloneLlmCallRunnerTest.php",
+      "new": "tests/Feature/Llm/Routing/StandaloneLlmCallRunnerTest.php",
+      "before_sha256": "4065c0f14cb7b60d4a000a208e4a912ba220debb013c9733e35d6978b4aaff69",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/ToolsDoctorTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/ToolsDoctorTest.php",
+      "before_sha256": "77454239feac841d3e1768939d24843d1f94615b2f1b71fc10555d89a6691e45",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/TypeProfileValidationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/TypeProfileValidationTest.php",
+      "before_sha256": "f3859733d7d75db06046e93e02e75a073e834d0cfb9922dae6c15b5f5b2b2c60",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Ai/UsageSourceTest.php",
+      "new": "tests/Feature/Llm/Accounting/UsageSourceTest.php",
+      "before_sha256": "9aa7c5e88fb3c2765caee100de15c8943f0813d1adf4dbb9270efd2c3a10ccf3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/CreateInitialAdminTest.php",
+      "new": "tests/Feature/Admin/CreateInitialAdminTest.php",
+      "before_sha256": "61f40ad12b0db91681e00f75dbc5d13af4166cf62109dde39ea0403657e475f0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/ExportBenchmarkReportCommandTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/ExportBenchmarkReportCommandTest.php",
+      "before_sha256": "4c318a371e3f7255cee0f5a9320fa0146ad2d8d9e95e1955eeb183fccb757e30",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/FetchDetailsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/FetchDetailsTest.php",
+      "before_sha256": "969741e0cba24f8c4627ef429151937fd57e740fd620155ae4c13d6a73f62598",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/FreshCrawlerScheduleTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/FreshCrawlerScheduleTest.php",
+      "before_sha256": "a3cd988ef03f8768cd5c280bfb48e5445cab627fe3fa536f72e3190f410e0096",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/HorizonRoleStatusCommandTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/HorizonRoleStatusCommandTest.php",
+      "before_sha256": "b0ccc1c91a4154ecc27b890805da6c3d7c0ac081555031758843ec54884d67ca",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/MaintainPartitionsTest.php",
+      "new": "tests/Feature/Infra/MaintainPartitionsTest.php",
+      "before_sha256": "a76b14845383e2614a156249cd2fe1b68499929abbdac5b22d4642244a2c0d1f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/P23ScheduleRegistrationTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/P23ScheduleRegistrationTest.php",
+      "before_sha256": "248be719e5ae78435a21e5f8ddab4befc8d185b662d7ce49a500b3b710366493",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/RescanBacklogTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Refresh/RescanBacklogTest.php",
+      "before_sha256": "d8817aa1f602bc5ebfec474cccd3b65d3c27f8d06febd03cb51d4037428e6399",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/ResetAdminPasswordTest.php",
+      "new": "tests/Feature/Admin/ResetAdminPasswordTest.php",
+      "before_sha256": "059632d98832f6972f5f567cead50f64b155e45472b78d558f5725d98867f67e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/RunArchiveCrawlerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/RunArchiveCrawlerTest.php",
+      "before_sha256": "d2fd5f3289e9ceaa1c6839e3c9a8e2e70a9807b65a7f1e2c0cf9ba02286b7155",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/RunDeltaScanTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/RunDeltaScanTest.php",
+      "before_sha256": "7f3695eff4bf0c0cff94f973bca3044e1d4459a6dda23b6a06517c138f47cafc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/RunFreshCrawlerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/RunFreshCrawlerTest.php",
+      "before_sha256": "17b957cfbe937e34f2769e63d8b4387ff9ce123a6f6076380ca8ca2f19eed22f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/SelectHardEstimatesBenchmarkCommandTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/SelectHardEstimatesBenchmarkCommandTest.php",
+      "before_sha256": "641f30d13cfd47e700c4ff8157e261e6430916b6d7efbc9e99ba1cb3858cab46",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/SprintboxBoxesCommandTest.php",
+      "new": "tests/Feature/Integrations/Sprintbox/SprintboxBoxesCommandTest.php",
+      "before_sha256": "7ec02d00c04ae393aee1f28eb4db3d584b46a7e194052f6c8e73d10dc5b32c2a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/VerifyDocumentUidTest.php",
+      "new": "tests/Feature/Procurement/Document/Dedup/VerifyDocumentUidTest.php",
+      "before_sha256": "dba401c71d29008085e4b48b8225c81470858784707357312b56787765a627ef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Console/VerifyFreshBoundaryTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/VerifyFreshBoundaryTest.php",
+      "before_sha256": "5a76bf3e27068aa69d1ade319f0ad200d49249b2daa9b4f7dca9ac93e0173592",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AdminPanelAccessTest.php",
+      "new": "tests/Feature/Admin/Panel/AdminPanelAccessTest.php",
+      "before_sha256": "5df323e15bdb906ad4376db50defebda414cc82bd501755ea50368bfdf24224e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AdminRouteInventoryTest.php",
+      "new": "tests/Feature/Admin/Panel/AdminRouteInventoryTest.php",
+      "before_sha256": "588c6c28b671954982c0be8f869dd6310231f64138f86d5826c6b164ff2497d9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AdminSafetyRegressionTest.php",
+      "new": "tests/Feature/Admin/Panel/AdminSafetyRegressionTest.php",
+      "before_sha256": "71815f820a2cc09a66ca9666d7cbf41110383f040a3fc7040a9d60895ee48e75",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AdminUsabilityTest.php",
+      "new": "tests/Feature/Admin/Panel/AdminUsabilityTest.php",
+      "before_sha256": "d62ea6ef76f7b9507e2fa0907b2383c60fb80e3d8011790f27499ab10d2c26aa",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AnalysisResourceTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "before_sha256": "9bba6489aaf9261b312e4a5a06b2b10256aafcbfbc5a8f7969af68d3bc833499",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/AzGuardAndNPlusOneTest.php",
+      "new": "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "before_sha256": "58f977f6009a289f67a5514f69f39eb288079c4f0b671bb87ada22c456f3e3f6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/BulkActionsTest.php",
+      "new": "tests/Feature/Admin/Panel/BulkActionsTest.php",
+      "before_sha256": "3b7aeaaccbef609879872ba31557469bbdb3bcf25fc187d0834a21c14b890227",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ChildDocumentsRelationManagerTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "before_sha256": "a7c4fec72e965999ac81cfc8ef6e2b67843185ecccfff729e6deb424cb1cff77",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/CrawlerFormTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerFormTest.php",
+      "before_sha256": "2e69396814e87dfb0255cd5221a1168fc2242880a2c173f190ccbe3deaef7316",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/CrawlerRunActionsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunActionsTest.php",
+      "before_sha256": "f96ac38d0c5abb93e8cc6a0b9e29a5bb82a76927fdb0329c5b0541691ea410fd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/CrawlerRunHistoryTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunHistoryTest.php",
+      "before_sha256": "c84684663fdbb79a7b1a60e70441be3016aee8c6d78648bf1bcfe1d85a3a62a5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/DatasetExampleResourceTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/DatasetExampleResourceTest.php",
+      "before_sha256": "a8899256bc2e9e3ce97da0602c75c50dcd3bc34ed0c2949dc8ce6a521c197ad6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/DesktopWorkstationResourceTest.php",
+      "new": "tests/Feature/Procurement/BrowseHub/DesktopWorkstationResourceTest.php",
+      "before_sha256": "8be17e86c877b58887f8f14067273305df4126ee79f9cac5d1bfe0de6e7695d3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/DocumentResourceTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/DocumentResourceTest.php",
+      "before_sha256": "f9972f05bc088cdf04101a720d48298eacd7ed661668e3835e6197f38dd918c2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/EnumPresentationTest.php",
+      "new": "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "before_sha256": "6abb84b986abec6db073cfe9d1702d1407c479a7aeda391781d5121817d1c69b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/EstimatePipelineControlPageTest.php",
+      "new": "tests/Feature/Procurement/Estimate/EstimatePipelineControlPageTest.php",
+      "before_sha256": "d0ed93e24780c90e07811dd7a42dd8e74f62d003b3535618425651531cc560db",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/EstimateResourceTest.php",
+      "new": "tests/Feature/Procurement/Estimate/EstimateResourceTest.php",
+      "before_sha256": "1b579a40e3de86b4711bdedddf479c07c055800880dd00a13449a7a8b9d30ee7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FilamentActionsRegressionTest.php",
+      "new": "tests/Feature/Admin/Panel/FilamentActionsRegressionTest.php",
+      "before_sha256": "d10a90f265ed2cf48fc911a474bfca5d4aee051c6cbe4585928499a725d8228e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FilamentPerformanceAndRerunTest.php",
+      "new": "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "before_sha256": "d484eaa42861d27e580947ebbc63f5ed98fb1d342a4727c7b865ee1fb2d9c9ba",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FilamentSchemaContractTest.php",
+      "new": "tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
+      "before_sha256": "5fb7f359fde718486b0c04e0525db2507a609ef1431e588dd4abc4e5a1d370c5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FilamentTableContractTest.php",
+      "new": "tests/Feature/Admin/Panel/FilamentTableContractTest.php",
+      "before_sha256": "8ac0d9fbfd1ede861fb29c5a0bb9c67a7fcd8b9ef5a0da2f4f84bf54f26da6a9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FixtureGoldPageTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureGoldPageTest.php",
+      "before_sha256": "e9eb3b7d4c8e4193d39d983b0b13b71c0fdaadc70c77799652d76458e2727fb8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FixtureResourceTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureResourceTest.php",
+      "before_sha256": "8e51c03c79e020cff760c808c19ee425fbb1eec82bf4ddd033e1d8519f84bee6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FixtureRunResultTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureRunResultTest.php",
+      "before_sha256": "56a9480b0ca5a7c647236f695eaa7bef02b2bbb3cfeb861a91084422c57f3441",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FixtureRunScreenTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FixtureRunScreenTest.php",
+      "before_sha256": "676e435122c227fa810ec734dea7292fb4a68dffee2c4538ebd2e1ce38848203",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/FormsAndFixturesRegressionTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/FormsAndFixturesRegressionTest.php",
+      "before_sha256": "11b5537e2f93c82616f159e2ffc362673de792cf0458b74a7c587986541a3220",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/LayerNavigationTest.php",
+      "new": "tests/Feature/Admin/Panel/LayerNavigationTest.php",
+      "before_sha256": "79ec0e1cee74904681253e5b33fcc500b80b9f58dd9153439dc613f640b5b5d1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/LlmControlPlaneResourcesTest.php",
+      "new": "tests/Feature/Llm/Routing/LlmControlPlaneResourcesTest.php",
+      "before_sha256": "b0ba786ca6c6266c1db74fb7f520b89a8d6aa6ed0c8ad71a5c95f0ac8f098ed8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/LlmSpendChartWidgetTest.php",
+      "new": "tests/Feature/Llm/Accounting/LlmSpendChartWidgetTest.php",
+      "before_sha256": "6d781d489b16ac9c84bfd6174251db7cdad3917af0bab3277f4167074ad1372e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/NavigationLabelsTest.php",
+      "new": "tests/Feature/Admin/Panel/NavigationLabelsTest.php",
+      "before_sha256": "7ea688eb8f8e0b1d144113d4dbc723441af3ae8a91339003582fb463bb11fdbd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/OperationLogResourceTest.php",
+      "new": "tests/Feature/Admin/Panel/OperationLogResourceTest.php",
+      "before_sha256": "4f6dfc0fdf24b430098f4d12dbd828285cd1eb95379e2f0db112d15977d6472d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/OrganizationFiltersTest.php",
+      "new": "tests/Feature/Organization/OrganizationFiltersTest.php",
+      "before_sha256": "e823118961058ec5461a2813fb62223ab056ad5087c4efa5940f077179e10dc4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/OrganizationResourceTest.php",
+      "new": "tests/Feature/Organization/OrganizationResourceTest.php",
+      "before_sha256": "d112a09a19579808fd565ec9f621a1344d189fd1edf94963df8221e20109147e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ParsingDictionaryResourceTest.php",
+      "new": "tests/Feature/Procurement/Parsing/ParsingDictionaryResourceTest.php",
+      "before_sha256": "700b8237a5b63775080bcf95de9d38472070acc366e135559df4b27c6cbd8e24",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/PlatformCheckResourceTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformCheckResourceTest.php",
+      "before_sha256": "af79ab75ceaed074079e7bc7d73cd6ff8dcc767b912673307392dc0d7624e328",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/PlatformFormTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformFormTest.php",
+      "before_sha256": "9a8a5f729237b5fb32a32277bc32372d206979fd19177f24e4f10d1fd0210ad0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ProcurementHistoryTest.php",
+      "new": "tests/Feature/Procurement/History/ProcurementHistoryTest.php",
+      "before_sha256": "feeca84e8c7f2f8ea2194e76586d094fde4a3cc4a4db6b7fe459d7faec7dd84f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ProcurementOrganizationFilterTest.php",
+      "new": "tests/Feature/Procurement/Registry/ProcurementOrganizationFilterTest.php",
+      "before_sha256": "5f4f4d3df851395caf3c20885c3c8b6e1aba86f78f96a20d4949b1694bba420f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/PromptCompositionPageTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptCompositionPageTest.php",
+      "before_sha256": "f134a4fd3995c0255b0c36bd1184ee88f9f62b16b9645c0164c5c4ccc4441448",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/PromptResourceTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptResourceTest.php",
+      "before_sha256": "1eb3526e6fb784d945abd94b6d1777461c12fdfbb9bea089ce0d12fd707254e6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/PromptSuggestionResourceTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptSuggestionResourceTest.php",
+      "before_sha256": "cb74d8e4387a9fd01ac2bfebd6a33f2f5005d0e115de5490780e77cdf2552e3d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ProviderResourceTest.php",
+      "new": "tests/Feature/Llm/Routing/ProviderResourceTest.php",
+      "before_sha256": "9ef96a6b2f0450310e889e5571dabe8e7f142b7c647c4cbf2dd41a9f846c198e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/SourceControlResourceTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/SourceControlResourceTest.php",
+      "before_sha256": "4159dda53a1040464a0ebeb88acbec1d06a136eaa58511830b1066dfde597cd0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/StatusMappingResourceTest.php",
+      "new": "tests/Feature/Platforms/Contracts/StatusMappingResourceTest.php",
+      "before_sha256": "bf4025adb92ae5dfa8dcc7403a82062ae609c4deb471ba4b5b325dff46143b00",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Filament/ViewProcurementSummaryTest.php",
+      "new": "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "before_sha256": "b0551f8df2eee485dd9c3faf6b528e9b3c714d6162bead94781bfb70435687f2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/HealthCheckTest.php",
+      "new": "tests/Feature/Health/HealthCheckTest.php",
+      "before_sha256": "8fade6ada9f32a727e32eaf630c4cce7283bea85382144d26bf80e9055028cf3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/AgentHubWebhookControllerTest.php",
+      "new": "tests/Feature/Llm/Routing/AgentHubWebhookControllerTest.php",
+      "before_sha256": "9e7437fb775e41338591bca9e6cb44638f31cd4fd536395a316fa54407720f43",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/BillingSyncAndSpendGuardTest.php",
+      "new": "tests/Feature/Llm/Accounting/BillingSyncAndSpendGuardTest.php",
+      "before_sha256": "550de6a516ac06e7fabd25c647b6e5692ffa1d0e701aa522e236247f4d026b4b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/DirectApiTargetProvisioningTest.php",
+      "new": "tests/Feature/Llm/Routing/DirectApiTargetProvisioningTest.php",
+      "before_sha256": "cb13d96218b8ade6328d607f2b9835f4b4965c69561b57d9f2bb9bce0edb6775",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/GeminiBillingAndReceiptPolicyTest.php",
+      "new": "tests/Feature/Llm/Accounting/GeminiBillingAndReceiptPolicyTest.php",
+      "before_sha256": "720bd5896560c92b7d385952756ef6872bbaf2b230db75bc57c6b4046c3d5c59",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/LlmBalanceExhaustionGuardTest.php",
+      "new": "tests/Feature/Llm/Accounting/LlmBalanceExhaustionGuardTest.php",
+      "before_sha256": "57e8e7ebaa65b1180ed34ab45a24e3cef0cabe62012c167aae0affb13525939d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+      "new": "tests/Feature/Llm/Routing/LlmCatalogModelsAndRepositoriesTest.php",
+      "before_sha256": "34eb40a7899c52019364daac63e0d82abfa24f3859e8ce6b5bd81947614a92b9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/LlmLedgerAndReceiptRegressionTest.php",
+      "new": "tests/Feature/Llm/Accounting/LlmLedgerAndReceiptRegressionTest.php",
+      "before_sha256": "d25b52dd99c28a884fa9bd091f38fd7f06c004fce6b5994ab5dfed174bd5e037",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/ParsingDictionaryTest.php",
+      "new": "tests/Feature/Procurement/Parsing/ParsingDictionaryTest.php",
+      "before_sha256": "795d38158f73d0e6081ed5eeaa56336a63c7f9f6d86dee5f646cf14d426ee35c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/PromptComposerTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptComposerTest.php",
+      "before_sha256": "eaa03686650f6a3cb6bf05374c480515d5d302246b7e3d8eeaa526b660fa1ce7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/ReceiptStoreV2Test.php",
+      "new": "tests/Feature/Llm/Accounting/ReceiptStoreV2Test.php",
+      "before_sha256": "06324a0b103d84833f665ca0fa776a1482689fccc766d31502644d15eac47422",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/ReconcileUnknownReservationsTest.php",
+      "new": "tests/Feature/Llm/Recovery/ReconcileUnknownReservationsTest.php",
+      "before_sha256": "a41e21a746bd21f329b4ed400f4cee3af1cf16201c14616c9a1c5116c467f53c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/RegisterAgentHubWebhookCommandTest.php",
+      "new": "tests/Feature/Llm/Routing/RegisterAgentHubWebhookCommandTest.php",
+      "before_sha256": "c26863ee5debcb4f1e6ef3b31ccd85ca557382fa5bb58cdcc789a2bfa01d82ae",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/RoutingGoldenParityTest.php",
+      "new": "tests/Feature/Llm/Routing/RoutingGoldenParityTest.php",
+      "before_sha256": "a6e9db05a92280697e52859ce92c5c78812569d1e4062aafcc8b11c1def21933",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/SmartTargetResolverTest.php",
+      "new": "tests/Feature/Llm/Routing/SmartTargetResolverTest.php",
+      "before_sha256": "eb4b472896bbb3eb4aba8d8b0f9f031acdc469a0b4d4f175de5d1f1e234be75e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Llm/StaleUnknownReservationReleaseTest.php",
+      "new": "tests/Feature/Llm/Recovery/StaleUnknownReservationReleaseTest.php",
+      "before_sha256": "7b56a2e4d077f3d8f0f7ba9f4de4304d441e5b7a4104d30b254513a9aef8677a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AcquisitionDiagnosticTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php",
+      "before_sha256": "a6359cb784d50ec7a1244c2328e81a0edad3f618b85b737d2e2dc462637e25e1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AcquisitionEntryPointsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php",
+      "before_sha256": "171a423afeacea7d2a10f60f3de7399e1523dbc5b5601d1bb5b70ced0f5e8bbc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AcquisitionProducerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php",
+      "before_sha256": "080a467c9415c00f98b1eb8dd2e38ef12e3b5cc939b30ea968954432e737cdf5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AcquisitionRawEvidenceTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRawEvidenceTest.php",
+      "before_sha256": "4ff877e7eeb8f70d61ece9eef6b0a783618dac30cd8e4e9feccbd4a7c0dbc445",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php",
+      "before_sha256": "04bc8f7d4b8b06e5a686b2c28ddbb039967965c820b841213f01f8260793f422",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AdapterAdmissionConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php",
+      "before_sha256": "5291aaede6e51771b09f5df68101197e9a04f7968930f3d414d35f2dcfdac4f1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/AuditAcquisitionRegressionTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AuditAcquisitionRegressionTest.php",
+      "before_sha256": "93e56b7715fe46098bfb9157b1a3a12dafc3ea6f648f6fd30b91242092bd0b2e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/DesktopRejectionEvidenceTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/DesktopRejectionEvidenceTest.php",
+      "before_sha256": "79df3ce85f5fa19ae2a2dbf95967eb70fb9723fbc70fd5b4e2b9d6987738667c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/DetailPartsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
+      "before_sha256": "b65f9dafaae28c6181237c76fb959544f3652323aced648c9771679368de2342",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/DocumentReferenceTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php",
+      "before_sha256": "28b0c55495a8c8e0eb14d885a18c7483ed540d192556b08e9fb7fb14bcba3dd8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/EisDesktopListingTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/EisDesktopListingTest.php",
+      "before_sha256": "e7df367cde094b7299be0e30498addba9492440764b7856527fd8897ef7703e9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ExtensionSingleWriterTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php",
+      "before_sha256": "529eb92609c6357f6cb8c1f393e0cf519936656248963a16c3a8f6c81c1f88fe",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/FreshStreamReadinessTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/FreshStreamReadinessTest.php",
+      "before_sha256": "9dfbbcc20c9d5a5117602aa7b3fae102527871100e90f182d885b4751aed4ff7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/IdentityPerPlatformTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php",
+      "before_sha256": "58ab87a1a86ef10102864e648541cef5dc73594e3a635bb19d671a4be00c8497",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ItemRetryTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php",
+      "before_sha256": "0530a6fd29b8cbdb94a6b427ae5b67d8949b3f81aea1b31af7312e6a3b02c49b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ListingConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php",
+      "before_sha256": "77257904287d4daba9bbc5323e9abf138810e1bb9174f3ccbeaf4a58c87c8161",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ListingCoverageTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
+      "before_sha256": "b27106c51a4753422bff4752fc677321259645e346431dd0885946ee050e1667",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ListingExtensionTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php",
+      "before_sha256": "2afc5d47581fbd0811b7eb9c6ee5f113c14400b56fae5d883bc15b8dac2aad38",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ListingFactsCutoverTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php",
+      "before_sha256": "c1315ed08b6ed2d6041e82ade112d791aa090ecc0e3fff330083f0d77a758061",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ListingHandlerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php",
+      "before_sha256": "cdb513d10d20140287f4f19738dfc1e89262189abf65935dca02bd3e61973d07",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ProducerConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php",
+      "before_sha256": "d21c5e1b37c6fc3f1aa62041561454b703deb13accdaa161bd5d82605ed01537",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ProfilePreparationTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php",
+      "before_sha256": "4e3055979764b98a069905f76ef2976d8fb959dafabc07390d6e607bfb35f147",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/RefreshConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php",
+      "before_sha256": "64100a65b862d29bc31c2517d2bb7028853f4da6b1074764340539ed0e43b1bf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/RefreshCyclesTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
+      "before_sha256": "275f9605407430f0982373d131db44a27e5c3b359c35c63dd5e4e24d8d9c0568",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/RejectedInputEvidenceTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/RejectedInputEvidenceTest.php",
+      "before_sha256": "9f8f39f3696292f60c0bcb298b629ba1515d1797d996c3bf0bebcb5531fa0961",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/RunLifecycleProducerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php",
+      "before_sha256": "5fd960c2589cc990d52da4c5ed120ebeab5b3bd7481618b6e2c9b494b4c32427",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/SourceContractsAndDesktopRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/SourceContractsAndDesktopRecoveryTest.php",
+      "before_sha256": "95fcf5fcd4f39bf2dc3c967f0059595129051df1b187947de95611fe40d968ae",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/UnknownMappingConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php",
+      "before_sha256": "258379497e15be950947c2fa6d21b651996e40911678d681c9c62a5d6870d0a7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/UnmappedStatusTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/UnmappedStatusTest.php",
+      "before_sha256": "b714057fd7c6a33cac8e473e7523ad515ef21f1f57e9c17289b7fe2ef5bc87dc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
+      "before_sha256": "4bbe4da6a107c37f9bedfa9290a88fc48b815e22e7571cfc1d93318ed216a598",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Acquisition/WorkAdapterValidationTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php",
+      "before_sha256": "0c4cf148d4b8fb1ec4cfca96fe87053dfaa0dc12e1cc3dc23c8ff75a0814e98a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Ai/AssetRecoveryGuardTest.php",
+      "new": "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php",
+      "before_sha256": "3ba2c957e1e5e6a70cb0449c2345f7635658e76f181f36f17e7bae1f98d64516",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Cp6AcceptanceTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/Cp6AcceptanceTest.php",
+      "before_sha256": "5d2b6a81b8f391f8e6fda00186ad6826ade71dc273e9b802b27fbff6ee3f3f65",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/DaemonControlFoundationTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/DaemonControlFoundationTest.php",
+      "before_sha256": "7d3dae86f8d802919d1aca10b82d06ec69eb5d5c87fdd384d1b1800f42b5500e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/ArchiveMemberRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/ArchiveMemberRecoveryTest.php",
+      "before_sha256": "560531f11756db8683fd2fe5da1f742b4be453a25a60f6a759c54155d2e55f14",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/AuditDocumentsRegressionTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/AuditDocumentsRegressionTest.php",
+      "before_sha256": "40db0d376dd29710982f0df79adb4f34df764144b6b84320d3deaf5e5ceeb613",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/BlobRetentionGcTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "before_sha256": "cddb1634db74ec56dd693fe5448df299f50dd20fd57f95bbba10c364226198f7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/CanonicalSchemaTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/CanonicalSchemaTest.php",
+      "before_sha256": "23501c1634665ad5ca34d7b0969f91578ac0482d34ca77229ec2d3cd9dd5d23a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DocumentAcceptanceTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php",
+      "before_sha256": "d3cf735f3150cbd1b8ade39e87b55415b2965668cb101165cc5d2e58bf320602",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DocumentFeederTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DocumentFeederTest.php",
+      "before_sha256": "886eb541df87c79829cdd62ceecdca8d4568b4df1a9d0b1e7821d452bd84b259",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php",
+      "before_sha256": "2300f619c9e959c9b9087206ac782743e55dfd6bcfad7cee4704caac5bd81af4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DownloadHandlerTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "before_sha256": "bb41f3f67a994c2c6c86e309a2e0f4baa5ef44d52199a2d08486180daa6d6a9a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DownloadProxyFailoverTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DownloadProxyFailoverTest.php",
+      "before_sha256": "cce5257a2ff9d5ff3f34bd9dd49adf51fd870b4027080092c3ea74b849cd33ad",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DownloadPublicationFaultTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php",
+      "before_sha256": "de0ca76057696d887d1561babfe7a1cc60bf33af84c32a081ac5c8010eb11c7b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php",
+      "new": "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php",
+      "before_sha256": "324885e02efa2b8543f48501c99d7f31ce74476e90f112c8f2795f421966206d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/EvictedBlobRepairTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/EvictedBlobRepairTest.php",
+      "before_sha256": "4d215c0a0f111252bfd65282b91f86388bf45e23a457e1b60a4a8d2ac0ed0bfc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/InitialDownloadPermissionTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/InitialDownloadPermissionTest.php",
+      "before_sha256": "4b89e0daa26a1eba534096560366d3ae22c2677ceb1b52c3a4f557d69e15c91a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/ManualDocumentRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/ManualDocumentRecoveryTest.php",
+      "before_sha256": "1d9fcb5d6fccdb02f1952a744a3f062e4a4ee55f56cd597b7480d3b901c1aed9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/NestedBlobRetentionTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/NestedBlobRetentionTest.php",
+      "before_sha256": "fb9976344845c808859d8e23a12e6ff858f711baf4654ffd0ad89dff68605e1f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/PrepareManifestTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
+      "before_sha256": "96a7e0cda659c9947ddbf759e142200f23d37cec7289b4059d4bc3e3a0f2b3dd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php",
+      "before_sha256": "093865d882268af8ebccc2452bdc21e5dcfb05615ccb26447751523a492f341d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/RealToolsTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php",
+      "before_sha256": "fb2b7862b6657de43cfc0321193bb4233495414dfdf6d7d29930452860bf8c85",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/StorageAccountingTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/StorageAccountingTest.php",
+      "before_sha256": "9c73282bdc626eb0411f0034d7565ef74d04533dcff5964bbb375f58c53df3d6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Documents/StoredDocumentWriterTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
+      "before_sha256": "b5e720a9b52c78208428fa517b8d6d47b7755c0c088e7b03e46f34a98235e9fc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/E2e/OperatorNavigationE2eTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/OperatorNavigationE2eTest.php",
+      "before_sha256": "cb0f40489999e712a3662f79dae6c0f2662d208d0cfd15a5acf44971a2f50fc6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php",
+      "new": "tests/Integration/Procurement/E2e/ProcessPipelineE2eTest.php",
+      "before_sha256": "74796a4111212bbe707d6a477aa12638eb8aa4be8a2fe4b081f962e1f4ad67e1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/AdmissionFairnessTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php",
+      "before_sha256": "b178589b587a638c93a4a57bafcc21dbaad71adc8054752c62b2b995a8e595a8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/AuditPerformanceMigrationTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/AuditPerformanceMigrationTest.php",
+      "before_sha256": "7f838f1bbab40ae529ec7962c55b430bec361afd92c70810e375c1612c1df611",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/AuditProcessRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/AuditProcessRegressionTest.php",
+      "before_sha256": "d0e2e99249281cfe3386971c55fb391c9e41a8cf6e1eabd1b28622dd9ba8f29e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/BlockedProviderRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php",
+      "before_sha256": "f27edcc89a3e8f5263c03c32aa26bf515059043b061f28415276f28f491db536",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/CheckpointAttemptFenceTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/CheckpointAttemptFenceTest.php",
+      "before_sha256": "6b191b8dde26afb8cf75484956185c5a8e2d6eeffe784fb2b3192861e648961d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ClaimDeliveryTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php",
+      "before_sha256": "9c880d66351d085ea5e8a30e245f07e180f3da26b54466508359c6abcbf88a49",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/CoreSchemaConstraintsTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/CoreSchemaConstraintsTest.php",
+      "before_sha256": "d58eb14bf744e2836c73daf9092c24377ec513dfd63d809bcbaf0179d03588df",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/DaemonReadinessTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php",
+      "before_sha256": "f9bbddb29c5ba40913b5cf37d2967a5220cb809b5293ac70d3169a4783df219c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/DaemonResilienceTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/DaemonResilienceTest.php",
+      "before_sha256": "3834c05a4309755bbeee8aa380b3389d13990899b56bb61e3f41414e19bed398",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/DatabaseFailureScenarioTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/DatabaseFailureScenarioTest.php",
+      "before_sha256": "1b0265832cdd53ff016571da155a036a9f75378463a18f402690fcbf2705b220",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ExecutionContextTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ExecutionContextTest.php",
+      "before_sha256": "e1ac90ebb16255970e07c2c34e037499d2482dca81245f220a05b3d772cbea76",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ExecutionSchedulingRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ExecutionSchedulingRegressionTest.php",
+      "before_sha256": "f5761d75a25b0f44e2c5c0e8d564535441c3ead4e8b02a1ceef6ba09efeb644a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ExpiredRunningCursorRetryTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/ExpiredRunningCursorRetryTest.php",
+      "before_sha256": "c72b3cecab94fd668cc477d3fdaf323b64d25e50719dc673fc897cb09e0eddef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/FinalizeFenceTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
+      "before_sha256": "65745c53d47b24de8fd0a2ed86f545f05cf0d99f2976d58f58c02c8d875e0d5a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/HandlerFaultRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php",
+      "before_sha256": "f6f64eeb1ac3a7d4bd9905bf7d317f1dbb13e947082a516e931cfa22c51c953d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/HeartbeatAttemptFenceTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/HeartbeatAttemptFenceTest.php",
+      "before_sha256": "fd1cd2961e62a795cb87e891b1f44f34086f20d9fc5d18ad9e71dc146014fcc9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/InvariantScanTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php",
+      "before_sha256": "3b362eda4b6793782bf8e1e1b6cfc9eba99f6f32b19c04314c8059c557a4105f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/OutboxAndHistoryRetentionTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "before_sha256": "a79b9e842388d74b62b648bdfa351fc3b53615e04288d955c45077506ceca725",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ProcessAuthorityRowsTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php",
+      "before_sha256": "8fafe3b1c45b7ec69e93e813bea4888fb8e26e4eb79fb6b6e77d8745465f0154",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ProcessCoreHotPathTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ProcessCoreHotPathTest.php",
+      "before_sha256": "ad876b651c95dba85bca9a7b08c5498d5ab3eee5eec3760fda1231d0baf5d40a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ProcessLedgerSchemaTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "before_sha256": "eb82ad012792cb84f218b1b06c8f9f614b3a51cae585a0c65f7ab7474215667c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ProcessLedgerStoreTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php",
+      "before_sha256": "42843cb6ec161fdefc710f9ebcc644f88ebe3f18ba053721d629ed88f767d0ec",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/ProcessTablesStorageParametersTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ProcessTablesStorageParametersTest.php",
+      "before_sha256": "936da6d020765c70cf9b1bb66976330efe5599592e0a750a1fcab32774d1fb70",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/QueueEnvelopeTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php",
+      "before_sha256": "bee169701bdaad7e632e8014e596ab03b3b58262dfb8b0f666001a52911ffdcd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/RecoveryReconcilerTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php",
+      "before_sha256": "c5122e0c4e367c51472041e04734c9a120ff289f0da2a098109bb5dafa63efbe",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/SupplementalDaemonWiringTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php",
+      "before_sha256": "0582bc8355908c4428cfbc65da7b3837525179d98414e18836489eab59262db9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/WorkBudgetDeliveryTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php",
+      "before_sha256": "950c6e86d78ac6f675aa1bf7dd1e0fb22262a8ff0065bab98f24746f936fe1e7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/WorkControlTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/WorkControlTest.php",
+      "before_sha256": "7aa7cf12f11253cd90fa6d6f466e4359a1fa569d0d9d296475e8899507f7ebe5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/WorkMembershipAndAdmissionGuardsTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php",
+      "before_sha256": "c5a3061f226b01085888b6906cf1fd30f8fac777050dac3d7a0bd7a5e95704c8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Execution/WorkRunnerDeliveryTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php",
+      "before_sha256": "737471f693cd0feb7d5c865001deb210de6e2850348a090b7e407553451cee95",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "before_sha256": "2d4405ad915a519a4d779de764e99cb392dadad15835de1fd92dc0599827eef6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AgentHubAsyncDialogueExtractionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AgentHubAsyncDialogueExtractionTest.php",
+      "before_sha256": "d1946889ba8dbb24282d03063008caebb487955f185732730ebcfaebb04d8dcd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AgentHubCatalogSyncTest.php",
+      "new": "tests/Feature/Llm/Routing/AgentHubCatalogSyncTest.php",
+      "before_sha256": "851db96f43e387b3472477b1a7c9d11cf5db63d4a530ca0299ebc5810fb82066",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+      "new": "tests/Feature/Llm/Routing/AiCutoverTest.php",
+      "before_sha256": "76279a1391931d98743e371518a33979d23ffa660a23d42884b5913a8a56ccc3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+      "new": "tests/Feature/Llm/Routing/AnalysisConfigurationBoundaryTest.php",
+      "before_sha256": "3bc3c820347b41cabe37903653002b205bb18b0440e7126a8f4e8bde866ebfac",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AnalysisFeederBackoffTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AnalysisFeederBackoffTest.php",
+      "before_sha256": "b71cd64d28683bd30370730d05ce31e2e57167b8216f9ea974b3cb6761141f04",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AnalysisFeederExhaustionVolumeTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AnalysisFeederExhaustionVolumeTest.php",
+      "before_sha256": "bf29551b702fd3e2f78f4c2310b7cd6bba1180f3562ec46c92eecd4d5724fc68",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AnalysisPlanningTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php",
+      "before_sha256": "e928562f7a7096896183ab07b00941f2c8b8203cc5e2642f9faf1a6dc544c8c8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "before_sha256": "2b70f40d3d26a50457695dc2520d75e6b2df1a2db034d320443f4e8dc6f03a64",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AssembledRepairWorkTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AssembledRepairWorkTest.php",
+      "before_sha256": "eae60ff9be561504da6423349a53e7e31453b098f818b99dbc6e1cb15c10b522",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+      "new": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
+      "before_sha256": "e2c95ea6f02970fbde4002e56a9c715d8328fa000dfce4e130521d9e82fca4dc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+      "new": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
+      "before_sha256": "212fd6ce43e5bb1ec3a48c9e29ad5ef1f2f7109fde1bb586d54b3f2f781ef63e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/AuditLlmRegressionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AuditLlmRegressionTest.php",
+      "before_sha256": "c90186ab2d2829ff58162befc901424552f531b57c7d1d627c4ef937ba3b8b5a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/BudgetLedgerTest.php",
+      "new": "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
+      "before_sha256": "bbce097c998403287edac3487c5d0517736a4ea05dca1c0bc8d8e6772270cf82",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/CandidateRunsAndPrimarySelectionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "before_sha256": "a0f5e73c1a1db4cfbde01da45ec3d23dfb1b44a9b125fc690cae6b2194bcc1b5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+      "new": "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
+      "before_sha256": "3b33ee67042bc577de0669168a26e2b4715dcfdb71a3cb3da469fbf114f9242e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/CanonicalReadModelTest.php",
+      "new": "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php",
+      "before_sha256": "b24f058da638189951559b51629658b4878d2aa909cd20d48b5750ffc3447060",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/CanonicalUiTest.php",
+      "new": "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
+      "before_sha256": "a3e6f6dad9eedaa56ebc31cdf0cb30e2e7b6f6a86659baa880c4c29a5c3bd146",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
+      "before_sha256": "58219bab7884fba34898c175196f0c5ec45193bdacd6f2ffa2f37ffcb1daabd9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ExtractionIssueTelemetryTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ExtractionIssueTelemetryTest.php",
+      "before_sha256": "90841d8729ae37c2506fb0059d2a74c1768924c250205927dc16e395c6cb1726",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
+      "before_sha256": "661c1671cfa32057b67372dc23d48268ee502519e9e4369d92c73a2c50705a36",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/FinancialRecoveryTest.php",
+      "new": "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php",
+      "before_sha256": "4e1257b3d661f2621c8cb479dd32d6b3e307484e34492f2ad3109acaf0269267",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
+      "new": "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
+      "before_sha256": "e6d789153a5114100e6ae07ec35c83ebb9257e9c84fe71c432afe1d4517a5f5b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/GenerationRoutingTest.php",
+      "new": "tests/Feature/Llm/Routing/GenerationRoutingTest.php",
+      "before_sha256": "9a3d92982534a49e5bbb17f9f1e84d2e29088b11fda3aaff4ab16a903ecbd600",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+      "new": "tests/Feature/Llm/Routing/OpenAiStructuredChainTest.php",
+      "before_sha256": "65e7dc916747242c3510f63756d4f92724077d4bbb1598b99314657c52ed37c0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/OutputStorageTest.php",
+      "new": "tests/Feature/Llm/Assets/OutputStorageTest.php",
+      "before_sha256": "21dfcf00083a27678847523f6eb6e2c5ace8e9d14637baeb25018173239594c8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PageCoverageTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PageCoverageTest.php",
+      "before_sha256": "d76ae88dc395e4924c1c4443868d0e638111204164e226a086c41d75297d9f95",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
+      "before_sha256": "8cccac7f30abe19340cbb9ab1b85a7a68f10570bb106f3d9ab172e55de807014",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
+      "before_sha256": "48dd7df0bad4a84f24b7481ab83add05bbb4365cbc7722e26ca44ba270ac55ed",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PromptScopePortTest.php",
+      "new": "tests/Feature/Llm/Prompts/PromptScopePortTest.php",
+      "before_sha256": "5084e9493b302eabeebbe0edfa77e225587d442ebf97bdeeabc8484205a04bb1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ProviderRecoveryConcurrencyTest.php",
+      "new": "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
+      "before_sha256": "69e1d6a88d3f54c3d650981ef90771d31d767100e4ca1088db74431ddf49a400",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PublicationBulkInsertTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PublicationBulkInsertTest.php",
+      "before_sha256": "6adfdd34ed0f46401217fd7f10e9c60161e4add85b2d44fbfbbb399910ae07b4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "before_sha256": "cd04ba105189cc608f334372802c0d07cf5c1b9cf6178d29279dd4ee38a698d9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ReceiptProvenanceTest.php",
+      "new": "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php",
+      "before_sha256": "233c649d7275393176ba088e89a2c4cf9d485b03e5c1715fbb7654717edb410a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/RepairCoverageTest.php",
+      "new": "tests/Feature/Procurement/Extraction/RepairCoverageTest.php",
+      "before_sha256": "93a01bd04602d3139e473f579c01fd6cf4649251445dd84a72d55e247f34ffe0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/RepairReservationTest.php",
+      "new": "tests/Feature/Procurement/Extraction/RepairReservationTest.php",
+      "before_sha256": "03cc3b82bae9156fa1003227d908d65b19df55ecb60464f49ead51bf146f52d4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php",
+      "new": "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php",
+      "before_sha256": "295b30f506fb77d9ac48e287a4c5928b3722dfe2106c6d3f15e7fbaeca8c2bc8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ScreeningRetentionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php",
+      "before_sha256": "6b6e1a6a3ffe6621221e37a7981eeb771d895596a402e3325a7c437e8f2c746f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ScreeningRunIdentityTest.php",
+      "new": "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php",
+      "before_sha256": "b698b95116f62d0783688597f63baad98055413906b3da655dc99e6fa3337c6f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/ScreeningSourceManifestTest.php",
+      "new": "tests/Feature/Procurement/Screening/ScreeningSourceManifestTest.php",
+      "before_sha256": "f0f950dbdf60d69cfa8fc3713f8c1d82c1d61329e98a4d0dedb21728ef217230",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+      "new": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
+      "before_sha256": "4d5510f7e80e4ed8bbf981b7bfe3274e4630fe5cbeada55b4a77d303e35f04d7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/TaskManifestTest.php",
+      "new": "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "before_sha256": "8fe1f04b20ba5239649c88463f129ae3dead314867ed638f253b49f8cd5bf96a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Llm/WindowStitchTest.php",
+      "new": "tests/Feature/Procurement/Extraction/WindowStitchTest.php",
+      "before_sha256": "11195860f61c2f2291f5033899bf76b7e6683e2b3ec693ab06a6ea69f8e325ac",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/LlmTransportHardeningTest.php",
+      "new": "tests/Feature/Llm/Routing/LlmTransportHardeningTest.php",
+      "before_sha256": "2c793b98217d60c5a26d8a0fcc7490b55f69e840aaa4bf738505514f6dc549c9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterAdmissionTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php",
+      "before_sha256": "90e9024a98abd0c3fc4a053f67e569d4d5147f4e4afd31fab59bca7ded9f882c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterCallerValidationTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterCallerValidationTest.php",
+      "before_sha256": "2990115c45856b826b7a61ded3937bab5fabaf98368b942c612df5929ec44b57",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterContractBindingTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterContractBindingTest.php",
+      "before_sha256": "2ea61e16ef7059d335892c195ab1712a2cb9ee38cbcfb0f1a0f913197f074b1e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterInputBudgetTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterInputBudgetTest.php",
+      "before_sha256": "4ac3571d87ab1753ca0ae9e061cd55f6a2a57ebad41bf1abc41b1a7780267273",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php",
+      "before_sha256": "9a075b7ef643c2edb5ad18d71c0be5efd91ea0233fce4c216758b69a0715ac8a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/AdapterSendFenceTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php",
+      "before_sha256": "0b4d18bf180653dec1aea58732d93266a44da1c70a363b5314584c353d6ec236",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ArtifactResponseStreamTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ArtifactResponseStreamTest.php",
+      "before_sha256": "a8989ecc9eb106f4981f8d080bbca025169af1fd1a421a97c8541a3197ecedbb",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/DesktopControlProxyTest.php",
+      "new": "tests/Feature/Procurement/BrowseHub/DesktopControlProxyTest.php",
+      "before_sha256": "99d96cefc54af6dfdf3176a021f9c48e27a2797e6b6cfc712b10b4cf095c7a4c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/DesktopDownloadControllerTest.php",
+      "new": "tests/Feature/Procurement/BrowseHub/DesktopDownloadControllerTest.php",
+      "before_sha256": "ebf9018f44f8866ba49b3ebe0f74c56472f3f7d71d01832ee7807bfd5c00be86",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/DesktopWorkstationSyncTest.php",
+      "new": "tests/Feature/Procurement/BrowseHub/DesktopWorkstationSyncTest.php",
+      "before_sha256": "440afa75413b02f0fdbd619a2cbcf69051d45acb37ca2a7ff566fd8f190f7355",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/DownloadSendAccountingTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/DownloadSendAccountingTest.php",
+      "before_sha256": "0a85fa933436a3304de44184245ea7c243f0e0f464cab03d8e3d74d43a3e68a1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/PackageNetworkFactsTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/PackageNetworkFactsTest.php",
+      "before_sha256": "7b4b3093ac5c4b23c5cd3364c89e1a79be06228d625fb4aa2fdf8764407fbef8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php",
+      "before_sha256": "f545c1dcea6e20e6b6b4c44a49adde26b1108e46c9783c3bc0a2a32ed2c7c3e9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ProxymaCatalogAdapterTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php",
+      "before_sha256": "d98c721b07b5c54bf6aeab6e3df525593818d62857c4d8fb5b8135d6157d5e8d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
+      "before_sha256": "8b6bfed0a7194343afc41898450a6de8a7d18109604a276fae22879e63503526",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
+      "before_sha256": "c0e883bec00786d6a05a4515dda325ef946901e56c8addac55f95b8621446031",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
+      "before_sha256": "96ac397176ae419277b0f443ca4f6885685075bd5d35a1bd614bf3f15ccda4d5",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "before_sha256": "9e5c2e62a98fab611816e6bd9bf88ec3be212875c7a70910549416fb7dfcf0cd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
+      "before_sha256": "fb941f85c9e5dee208710145e12e1beca561d5cb1da1e874400270005a182486",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
+      "before_sha256": "93799eb79ad9dbc02ee553a1629b5f0a2260f9e62854994170cd1927477ed155",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
+      "before_sha256": "0faa77c4631a972d6b815cadd0cfe67050cacc54370af11ad6408b45bcedddd7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
+      "before_sha256": "d3894176dc041de38cc4580d3b9fd43bf4c3a53c73920c14b18b0dd8b4946086",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
+      "before_sha256": "d33781e25d0235d75632c3271f86e276ce9c640c0f77564d20aa22b4d6689304",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
+      "before_sha256": "b5474f2b3108720dd379c4da1c2bb071c62ed6e91d30b499f0189aba3e18a0c9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
+      "before_sha256": "9832346d5ca1bfc9e80aea39e8e7cf78e0328f09fb609b6af3999d1c945fbd7f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
+      "before_sha256": "ff10304cd8eb110404071ea1c104e020c8addc323c12e2925f34ead333315a60",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
+      "before_sha256": "67d4cf1b357b16f1f40469bcf8472254c9f1728e0b9b6e506e34f299d1e61a2b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
+      "before_sha256": "52204a3fef0d7b6278c2921776b554aa3bbf43bbe43e71630d12afcc6a1db93c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
+      "before_sha256": "01d9f13808138bdf60636bfcad19a980948dc7db0349f7502ad9dbd8b20b0910",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
+      "before_sha256": "48387aa4b300258007aa175ebeaf32d38d1d92f3b8605e24e9514369590d3b06",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
+      "before_sha256": "c34fad2d265e53b6db4b4451fdeda88abbb3dad4e71a479899f147685648ec53",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
+      "before_sha256": "8cef5b179d512b8bba17b08df30b1365cc5ff233ae6e274939980ebf2c6ad1e0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
+      "before_sha256": "79c991ffbb53de262483393d4ca441fb5dc65a9186dc50fd64146aa8b0d1eaf0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayRouteSelectionTest.php",
+      "before_sha256": "c730a9c6f815304950357a2b7a18a8f4850ce12100daadd8b8cfe1b565ef0f9d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
+      "before_sha256": "29f2b02f0fa6d7ff89c8fe93216d73dbbe24eae356c4a8cf3c072dc2740e72a0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplaySecretRotationTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "before_sha256": "3461cd3cf5238967c5435d14b5f819ce576a952623a82b641a20bf368f9e4644",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplaySelectionQueryBudgetTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplaySelectionQueryBudgetTest.php",
+      "before_sha256": "31b7e4a85f4c1c3dd14832470b742b49b008b6f08532825ff1e1e9cd854c4599",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
+      "before_sha256": "d6c55d5fb2168b0ebe411db26d9f90815bd6e9f1a6a3336dfbf92146093afd84",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/ResponseDecoderTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php",
+      "before_sha256": "41fe3ea26ec28e09c7181e67a03091cf3243c14f3c50b583045c1a5d348ef886",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/SourceCatalogSyncTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php",
+      "before_sha256": "5720fb266bbe1d66f972f623aa97075d3fcf3e168944fed1808a690edfa661bc",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Network/StandaloneOutboundSchemaTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/StandaloneOutboundSchemaTest.php",
+      "before_sha256": "84eed28d39491d11a9075e66ec048bb3bf66d5442c85ccb55d842344f6b69b3c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/AuditObservabilityRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/AuditObservabilityRegressionTest.php",
+      "before_sha256": "c10f12d134fef94604db2ea048a635cde77e669ee23b532604d5ebc5dc18d111",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ControlScopeRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php",
+      "before_sha256": "b6b30ebb8fd6ed6dd512e5b142f70cf34d7e2e5ca3deaae70d866cb2c245846e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/OperatorCommandsTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php",
+      "before_sha256": "1c1a36823fdc05d1b238bb0ffb5c483c38c098572662b194ad2b51a531f5aa95",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/OperatorControlVersioningTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/OperatorControlVersioningTest.php",
+      "before_sha256": "85c18d4ea9f17515b810fadee601c0c482349728305874b4f8887e10225de317",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "before_sha256": "5ef812acf31a0d9d1f6d884cc8731dedb7d7dcde54a592bb4ed93835dabf5eae",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php",
+      "before_sha256": "8a7802305325ecbc60a765259cd59a739a8fa4a0f4378e962b1312c989605232",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProcessControlCommandTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php",
+      "before_sha256": "c67dbf93bfffe708912b70afb9f7a4c39af665c15ab7ddcec8d86c04d03dc2da",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php",
+      "before_sha256": "56c5296b5d3d231727fb7b52a75611ff2d74bb7b40f4400bc077134f3ead8c05",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProcessHealthReportSliTest.php",
+      "new": "tests/Feature/Procurement/Process/Control/ProcessHealthReportSliTest.php",
+      "before_sha256": "c5917e4e76e0c0ff932999cbc7284149c42eb4822adb5c7efdc88721cba03137",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProjectionApplyTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "before_sha256": "b5f9760e8b27df1051901f8db20f185c891acb5c248068629d770df995c5cfef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProjectionConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "before_sha256": "1b22180f609c28504a8f0c03d4acb6b25eeb031a6145dcc7da287eac2e1c51de",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProjectionRebuildTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "before_sha256": "84ad7a5544c5c2dc4c3ff7391a46e495be1297ad79457a6534f2494a5dbb500e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "before_sha256": "d9c2d6b9aab320b3ca68ecf12b6c4f07edb3a137f0c074828e4cd7d782ec93f0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ProjectorDaemonTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php",
+      "before_sha256": "83453c54eaaeb5469d1ed3e16e787e25e9f3632a239b3be80998f938a04acd7c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/ReliabilityAuditRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/ReliabilityAuditRegressionTest.php",
+      "before_sha256": "ac04c138975751e88bc2e8e2812d88bd21f9f0a0781c68e3fdd82d14f2c69581",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/RetentionServiceTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "before_sha256": "0fa86c0b48446a9d5374154eb7348e1c34d0469c5f38734a9daa31ca918b6080",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/RunReducerTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/RunReducerTest.php",
+      "before_sha256": "8f825a65f0a5290a5bd09ad568920959acaf95f2490f406ac53b17a8aca1d5d4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Observability/TelemetrySanitizerTest.php",
+      "new": "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php",
+      "before_sha256": "9ba4af4e0b094a62efd3eed7759f73622a5971451282fc66d34cf24b93ec3c29",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/AdapterContractKitTest.php",
+      "new": "tests/Feature/Platforms/Contracts/AdapterContractKitTest.php",
+      "before_sha256": "659bc6d361ae201e9791da11d6fd7abf6cca408f181d07cc313dbd1b2b64b756",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/AdapterResultsTest.php",
+      "new": "tests/Feature/Platforms/Contracts/AdapterResultsTest.php",
+      "before_sha256": "fc714992e9bd7df5f06eba855dab9f16bc6e8c0ca189448d2aa307c041164049",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+      "new": "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php",
+      "before_sha256": "bd7f36c9229be8511f4f59418c7fab66006bd844da90882736a5849a5df412ec",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/FetchOutcomeBridgeTest.php",
+      "new": "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php",
+      "before_sha256": "f3d1e238fb4860f69e77aaac3724f395f4e87316518d2a45df54e558feed2f6a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/PlatformBootValidationTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformBootValidationTest.php",
+      "before_sha256": "8962a0000c219db9aaafbdb91d569d2b3622fadc3adbdec7f4cf0994a78e79d0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/PlatformChallengeResolverTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformChallengeResolverTest.php",
+      "before_sha256": "96a6b6f5ce0400bf3a777590b88855f29ce3b4e16b5fdd27dbf68ba34ae968b7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/PlatformFactoryTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformFactoryTest.php",
+      "before_sha256": "599807b8bc5e66aa415ee2e4b068f0b9b3d5043c22bc1ea1db5115bb5625bf21",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/PlatformUiExtensionTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformUiExtensionTest.php",
+      "before_sha256": "06c7624d7ffaa66cb8a20ff7f69a02974e002c6921d63d76c17f31a047e4a27d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php",
+      "before_sha256": "510476a3adc518b5d0f6b8677a596f7a4988e56ed8156c5eb1232c832f1330da",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/Platforms/SourceCatalogSyncTest.php",
+      "new": "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php",
+      "before_sha256": "8abca2d3f2ff5d6cfd4981711612931d1a109a80ea71d2ef9914269244626365",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/ResilienceAndSecurityAuditRegressionTest.php",
+      "new": "tests/Feature/Procurement/Process/Execution/ResilienceAndSecurityAuditRegressionTest.php",
+      "before_sha256": "7158cecf0b6ff058d6811e5779c3d5e60dbf824518aa75e10bf5b7d99978701a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/ProcessCore/ToolSandboxAndTransportHardeningTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/ToolSandboxAndTransportHardeningTest.php",
+      "before_sha256": "acf1e204ba8bb12118d4225e3e3c91c8583531d0705da059b95acadcae668cef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Acquisition/ListingStabilityAndPartitionsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ListingStabilityAndPartitionsTest.php",
+      "before_sha256": "65e8ff9f11a261bbba7ac56e8e85d7f828cf2263a5197f6f52d78a3f6fb80295",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/DocumentAnalyzerRegistryTest.php",
+      "new": "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "before_sha256": "b8fdd07a840e913075a9baa9e56855903628159377fcf348d11cc4b481b5b4ab",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/ExtractionAndCacheCleanupTest.php",
+      "new": "tests/Feature/Procurement/Extraction/ExtractionAndCacheCleanupTest.php",
+      "before_sha256": "af4f30af1fc346673cb40f3fad1978879f6155ddb468e54317fb9a7949057d66",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/HoldoutAndReviewIntegrityTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/HoldoutAndReviewIntegrityTest.php",
+      "before_sha256": "b0e9cc012cacc91af37aea694219a7d84e89862be65cefe68f5f0ac8ab3fc300",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/MultimodalExtractionRegressionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/MultimodalExtractionRegressionTest.php",
+      "before_sha256": "31cb790338481e7fb50e07611b9b55746b90b97454ee9a2026f2112992d83251",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/OperatorFeedbackLoopTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/OperatorFeedbackLoopTest.php",
+      "before_sha256": "7d710bd3a612e2498764f4261502d5860effc255a8fc14ae84d922aa4568c8e3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/PipelineRunStateRepositoryTest.php",
+      "new": "tests/Feature/Procurement/Extraction/PipelineRunStateRepositoryTest.php",
+      "before_sha256": "a52c228de1b76def11cfbd5b0f2146fefdc0508fdab1d0ae1d2ba033a78c0f69",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Ai/SecondDocumentTypeTest.php",
+      "new": "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "before_sha256": "230578062464af26ac060d090d6eb69eb85af9901cb4dcb187f5f001d3f22be0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/AiAnalysisTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AiAnalysisTest.php",
+      "before_sha256": "285bcbffd9e53d2769867e05b2f6a4715c2723f5da05fc9d9c3ef2f76e9a00a8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/AiCorrectionTest.php",
+      "new": "tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
+      "before_sha256": "85222c40e0d61a82dbb174dc2b474725e7dd62c1b40029f8e2d881ddac27d9b6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Analyzers/Estimate/EstimateQualityPersistenceTest.php",
+      "new": "tests/Feature/Procurement/Estimate/EstimateQualityPersistenceTest.php",
+      "before_sha256": "13b452f24fd4f4cf4c6ddaa516fcc733eafde37f435524158e6c5c9f810e4ce3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Analyzers/Estimate/EstimateToContractMapperTest.php",
+      "new": "tests/Feature/Procurement/Estimate/EstimateToContractMapperTest.php",
+      "before_sha256": "a3dcafb36a344a45b184af2f680ef73f647edae15e6603e155f0c5f804ded2cf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Analyzers/Estimate/LocalEstimateSourcePreparerTest.php",
+      "new": "tests/Feature/Procurement/Estimate/LocalEstimateSourcePreparerTest.php",
+      "before_sha256": "bd1e6828678580242e909c9681bf3c297bbb964d5b2701b993afab955016e0d4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Analyzers/Estimate/ParseEstimateCommandTest.php",
+      "new": "tests/Feature/Procurement/Estimate/ParseEstimateCommandTest.php",
+      "before_sha256": "36aa101fa47fdfa9681bcc1fe77f2afe732fbe7900d98a0adaf211ab5a8b4613",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Analyzers/Estimate/RequiredFieldsAuditTest.php",
+      "new": "tests/Feature/Procurement/Estimate/RequiredFieldsAuditTest.php",
+      "before_sha256": "81befd8538671f29402361171e526c45f909969a6ec89a84c1cb0e5b626c20cd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/BidNaturalKeyTest.php",
+      "new": "tests/Feature/Procurement/Registry/BidNaturalKeyTest.php",
+      "before_sha256": "5d28ab7843b9a7d8577301972fd033fa336fed7d464b46dd0935b603fdd20256",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ClarificationCancellationTest.php",
+      "new": "tests/Feature/Procurement/Registry/ClarificationCancellationTest.php",
+      "before_sha256": "b7b70bc7a2a6389f6147a5e677a49ae205b3f021bfc203dfde1fb4c09f529f3d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/CommonInfoProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "before_sha256": "dd54d5c6ca377f7d6405e56e3d4e13c5ed04bc06469f26328787bdf056033212",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ContourTest.php",
+      "new": "tests/Feature/Procurement/Registry/ContourTest.php",
+      "before_sha256": "b149a30451e030657ba8fc497e5c792b8026d8754e14cbe4c13a674b92555d82",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/CustomerOrgOwnershipTest.php",
+      "new": "tests/Feature/Procurement/Registry/CustomerOrgOwnershipTest.php",
+      "before_sha256": "9a5317cc1c311acd99a222bf0ce24829b061e15158908c06588927e756115136",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Dedup/DocumentPriorityScorerTest.php",
+      "new": "tests/Feature/Procurement/Document/Dedup/DocumentPriorityScorerTest.php",
+      "before_sha256": "c583a846b4efadf5b350b6ff1803262fba437ab3bab6050d9f7d80bb2eadee12",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Dedup/PrepareAndAnalysisReuseTest.php",
+      "new": "tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "before_sha256": "7f648cf151f825d92f007fea319cfeefd1ab3adb5d9bbfabb6c0cf4f68a904db",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Dedup/ProcurementSiblingDeduplicatorTest.php",
+      "new": "tests/Feature/Procurement/Document/Dedup/ProcurementSiblingDeduplicatorTest.php",
+      "before_sha256": "a48db2e59120a38d4e3b4e91a69e4c6c517ac48580b0dcbe9b375f35004e950d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Detail/ProtocolDocumentVersionResolverTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/ProtocolDocumentVersionResolverTest.php",
+      "before_sha256": "1cf774be86e47ea75f33b9f7dc67d39fb620c438ec107c700e84529b895d597c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/DetailLayerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/DetailLayerTest.php",
+      "before_sha256": "ef88987e8390d18357a6e2bc4fe3fa356e8378e0b9cd361a415e90825b17a363",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/DetailRefetchSelectorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Refresh/DetailRefetchSelectorTest.php",
+      "before_sha256": "9b82e56c856ae57a5cb08815d174f85e78316fae8b460e5e3b24144698762ca3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/DiscoveryTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/DiscoveryTest.php",
+      "before_sha256": "f7c6bf38a6a0471c91918d5af1a2ebccd52fa5503069e74dece55ed16a5e8935",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Document/S3CrashRecoveryTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/S3CrashRecoveryTest.php",
+      "before_sha256": "6fef1eed7e5d284375d964cfa2d3a841c68ac6909ace8bf0098affe18a947bd1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/DocumentVersioningTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/DocumentVersioningTest.php",
+      "before_sha256": "b9ab78bdfb88ccc285393d566bd29f2a06d6f5f8219d07bf730d464f5503b1a9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/EstimateTest.php",
+      "new": "tests/Feature/Procurement/Estimate/EstimateTest.php",
+      "before_sha256": "f3ec04c3998fa98dd65cabc550c3dc7c4bcc0c949ed9b432ae05b9564d12a2e8",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/EventJournalProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/EventJournalProcessorTest.php",
+      "before_sha256": "bed9585a858879f142f76a0e3de5a889e3d5906c3ebebc39a6840940401be18a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Gold/FormProfileReaderTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/Gold/FormProfileReaderTest.php",
+      "before_sha256": "76f6cb6b7f3595d050a9a03731b72ed7af8827af992bad253c3a1394a93b4d1d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Gold/GoldValidatorTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/Gold/GoldValidatorTest.php",
+      "before_sha256": "d8d47f1c45e714cfe19eaccb1bf97e3b6e1ff30ce010f2bf8175c855b61d87c1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Gold/GridRecognitionGateTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/Gold/GridRecognitionGateTest.php",
+      "before_sha256": "6e6c09a399b1e90f9fa0b3e2a3ee318b8384eebf205c167f779d1e8f7aa5a266",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Gold/GsfxGoldMapperTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/Gold/GsfxGoldMapperTest.php",
+      "before_sha256": "cda9081d990ad5557c62324bfa37f6bc2356c871d356344daba4cc43baae8e94",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Gold/SheetGoldMapperTest.php",
+      "new": "tests/Feature/Procurement/Evaluation/Gold/SheetGoldMapperTest.php",
+      "before_sha256": "429b06a95e3b39485c24000084d8f438c94182c9eb89e030067db7e7787f1163",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Network/ProxymaCutoverTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ProxymaCutoverTest.php",
+      "before_sha256": "691301b24ce2137217fffdb93068cd9ac5242a7721be037b2cbd95cce0edd9e6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Network/ProxymaProbingAndGuardTest.php",
+      "new": "tests/Feature/Procurement/Network/Proxyma/ProxymaProbingAndGuardTest.php",
+      "before_sha256": "b55eab56dcc872b2da1352b9fc26f86d9f3f56de47466a5bf6367cde0978826c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Okpd2NodeReadRepositoryTest.php",
+      "new": "tests/Feature/Reference/Okpd2NodeReadRepositoryTest.php",
+      "before_sha256": "7d0428252d61af0e896c0fca7ff7812765776306ed2a4d219f0889687c46c518",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Okpd2NodeSeederTest.php",
+      "new": "tests/Feature/Reference/Okpd2NodeSeederTest.php",
+      "before_sha256": "d2fffe9f73365aafb5ffcc564df52c3d8477b1c57866ec7730daac5094156f2a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/OrganizationRoleTest.php",
+      "new": "tests/Feature/Procurement/Registry/OrganizationRoleTest.php",
+      "before_sha256": "92d0c55a7626ce522506594d7b62d2aa6df0ce496e9a79bd0262a1893d6c47a4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Pipeline/PipelineRetryFailedTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/PipelineRetryFailedTest.php",
+      "before_sha256": "e7b91357b5078ce23b9424690c0b28c3488da085aa65d2205369152278270f9a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Pipeline/QueueTimeoutFaultInjectionTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/QueueTimeoutFaultInjectionTest.php",
+      "before_sha256": "c305790dd77fd2ea3c798966bae1b670f978003026f5cdb12e502d611d109086",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Pipeline/StuckCheckTest.php",
+      "new": "tests/Feature/Procurement/Process/Recovery/StuckCheckTest.php",
+      "before_sha256": "44b0a152dcda5998209f029e937f41b6423fcdffc9f3779ad1a7b2fe3d849b33",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/PlatformExtensionContractTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformExtensionContractTest.php",
+      "before_sha256": "36ce3ae0dada7acb87b8d1939cdfc50e6662e076756fe2a095461411c802dfc3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/PlatformNamespaceResolutionTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformNamespaceResolutionTest.php",
+      "before_sha256": "f00377dc9bbc48256098fb96deaf1bd9a43adc2dd4a89e8bcfcfdccfe6c6dea6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/PlatformOnboardingTest.php",
+      "new": "tests/Feature/Platforms/Contracts/PlatformOnboardingTest.php",
+      "before_sha256": "62e68b5f33e842a72e93f5a2166827a5b452a2fd10c759ce893c33fa82621446",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/ArchivePipelineTest.php",
+      "new": "tests/Feature/Procurement/Document/Archive/ArchivePipelineTest.php",
+      "before_sha256": "8867f0f022d4c95bb7a929fbbf3e25dca624a2779619595664701fdf0c5f9e6d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/ArchiveStorageAndRecursionTest.php",
+      "new": "tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "before_sha256": "20f23532639a0d392931ea7d61b0a71da11a7c83a0836782f7e36225fb8bbf2b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/ArchiveStrategyTest.php",
+      "new": "tests/Feature/Procurement/Document/Archive/ArchiveStrategyTest.php",
+      "before_sha256": "8175d08699593bb652a8151c3f8db9e1d8553fda65c6b6a40a20c91cb9b01987",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/ArchiveStreamingAndCp866Test.php",
+      "new": "tests/Feature/Procurement/Document/Archive/ArchiveStreamingAndCp866Test.php",
+      "before_sha256": "427d1beb0dfd1baf0aa5caec02d5e90fb1e724baecb6b9045e7c00de52203bcd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/DocumentFormatContractTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
+      "before_sha256": "7da16abc227f35c1eda8e972c257c6079b02ba1ea4abc6dc3327bf27212661a2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/DocumentPreparerTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/DocumentPreparerTest.php",
+      "before_sha256": "24f4eafe0e92a6dd872a520b2f56a7539b52944090772de5f9f1d1046df11daf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/GsfxStrategyTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
+      "before_sha256": "a3a2007a3fb26ae0dd2a58e11edefa35c7ce2094f378c6b2ab5d023ac1495574",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/LibreOfficeConverterTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
+      "before_sha256": "e1a9020295e8c188ee3db0cb793675b643c5d461f47dca0fb378bae1b69092aa",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/PrepareSandboxTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "before_sha256": "30f51b3a4d0cad8b287528ededa51310d02338a2a5c0663cc076311140b3246d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/PrepareStageDispatcherTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "before_sha256": "d526d0c85ec7912bf9ce0b78b52b026c608f74faba0af6894dd71fe2d544f66e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/RepresentationContractTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
+      "before_sha256": "6258de0a749569b1ff93a851f7f6224a59153a05d5bf09314a876af9480c6168",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "before_sha256": "7b2e3fd24697a5920f0433828d749ece7c18495ae9f5ecb9f13183c2275e9fd0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/ScanStrategyTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/ScanStrategyTest.php",
+      "before_sha256": "caed80c957ec8e20cb22c3fdf8eb78f7145d3f5a8276b1353facdce4830aa459",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/SpreadsheetStrategyTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/SpreadsheetStrategyTest.php",
+      "before_sha256": "a9e805878c8bd2b7f89b6f4af7e4d3b93a2b38044e775b8baa91740e3c8726e3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/Prepare/TextGridRendererTest.php",
+      "new": "tests/Feature/Procurement/Document/Prepare/TextGridRendererTest.php",
+      "before_sha256": "56c7e10f3de3f1600c8030ddef97200882236277e54a137f6d8b6614afdc678a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ProcurementFactoryTest.php",
+      "new": "tests/Feature/Procurement/Registry/ProcurementFactoryTest.php",
+      "before_sha256": "18b7573ec839ec71b7adedf6ac7e7d65eb650acb3c5e92f8b5a828f52ce3c1ef",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ProcurementIngestConcurrencyTest.php",
+      "new": "tests/Feature/Procurement/Registry/ProcurementIngestConcurrencyTest.php",
+      "before_sha256": "232613f2071951f94ccd6b0ad179ca7793cb3416296ec9461a268d67835efcd7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ProcurementStoreRepositoryTest.php",
+      "new": "tests/Feature/Procurement/Registry/ProcurementStoreRepositoryTest.php",
+      "before_sha256": "f9606788741c7df55d444421c7f95d2ec62f3928645d5edbeee6c19f35fbadec",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ProcurementSucceededEventTest.php",
+      "new": "tests/Feature/Procurement/Registry/ProcurementSucceededEventTest.php",
+      "before_sha256": "5558d4da6626dfdb66e36b351d37edb5cbf1166e30fca2b5ec30c82491330880",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/ProtocolAwardTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
+      "before_sha256": "5eb66e06a30e9ce80575186b6860222c058df45cea0f2f1a7c60a233ff68360a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/RevisionTest.php",
+      "new": "tests/Feature/Procurement/History/RevisionTest.php",
+      "before_sha256": "28ed4d898ec58374b2185cebc54f93bd8d1201316be120397db7f0ff85ef2680",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+      "new": "tests/Feature/Platforms/Contracts/StatusMappingApplicabilityMigrationTest.php",
+      "before_sha256": "a63119102f0688c1e4a3787e044a886076bb5c45e9ab97043b63c6696a1e3ff0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/StatusMappingSeederTest.php",
+      "new": "tests/Feature/Platforms/Contracts/StatusMappingSeederTest.php",
+      "before_sha256": "a2aea1343e957c0658fd7300af48ce5a98c173a056ba3d73aea232033147ab45",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/StatusMappingTest.php",
+      "new": "tests/Feature/Platforms/Contracts/StatusMappingTest.php",
+      "before_sha256": "a611881e2bb818df92d47c812b05ee4c04616f70574d1e7f71a85f30ead2c124",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/SupplierResultsProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
+      "before_sha256": "df40beea9705fb811b01db27aaf2c24b48270030f9881ef78e254c63c282e749",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Feature/Procurement/SyncOkpd2NodesTest.php",
+      "new": "tests/Feature/Reference/SyncOkpd2NodesTest.php",
+      "before_sha256": "186f41f5254c84621539f3466d5b8ca4ae623c6644c85f57921acc0e543a076e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/Llm/LocalLlmRouteSeederTest.php",
+      "new": "tests/Integration/Llm/Routing/LocalLlmRouteSeederTest.php",
+      "before_sha256": "40017d3699e5181cf993ce8b28e57b9adc1966dd049153962f97d981adea5a0f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/Llm/SmartTargetConcurrencyTest.php",
+      "new": "tests/Integration/Llm/Routing/SmartTargetConcurrencyTest.php",
+      "before_sha256": "37a0ac151a8724fb47affb0ecaf0f5d2b3b1fb6612d4e0e365282ca21e176dbf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/AdmissionFairnessConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php",
+      "before_sha256": "18b7e89c6068958de428d0200d5d934ec951535f361619cf64f84c8f3518f25d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php",
+      "before_sha256": "64c276c56cd6e4238d2fac385d8e7688be82cee6debd261099a8dfc9faac6758",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "before_sha256": "6566ed1529bead1d7cddcb837495b0e275a8390eb775a2ce49811cc0026ff967",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php",
+      "before_sha256": "332ffafe946ccbb22b93f17db40467762cbeb17273d8a0cd6b432c374caec96a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/DaemonRedisLossAcceptanceTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php",
+      "before_sha256": "d59ea441c64ab7dec4d12ee77ceac7c37c311392bb2baf810766ecc98fe96f41",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/DocumentFeederConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php",
+      "before_sha256": "05fdfaad40f6e0ad62568a5276e1ff8f0aba6dc376aa167f494ac87a0f5e9e9a",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php",
+      "before_sha256": "7832dcb28a75d98a07cdbde55595512f3f2f495948d89b51134956a59c41810c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/FinalizeFenceConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php",
+      "before_sha256": "bb395b359c97478a42b149cc2fd10315f12735d17dafc8a095842660dd7d1056",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/InvariantScanConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php",
+      "before_sha256": "32671a7f98e862cce6004f3933d78cab07b61ae9c8e869c0f3cb7443bfcb0ecf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/LedgerUniquenessConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php",
+      "before_sha256": "fcb0967e2751eb41a1845830761d57f77635105d412526f2b1e51158931cf289",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/OutboxClaimConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php",
+      "before_sha256": "ba45e0c43994e752cb66fdb878a781ea7f5567993563c172a48504d52653758e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/PauseClaimConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php",
+      "before_sha256": "dc574e9530995d2082bd2128bbcaa5f9f3289582c9d97c08fbd6dea9c5875f01",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
+      "before_sha256": "e386a30eb134a6bfde06a71ad94d658fb18f7eb8c01c9c988b4bb26dcfd7b442",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/RawRetentionConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php",
+      "before_sha256": "cc6c300b098b8a62e1c97fe785ed30cc2e99272c1bac975877834a8a4e3ba65c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/RecoveryReconcileConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php",
+      "before_sha256": "72ee401fcd1fde259da4f4f73aa805f25568d100a6b255bb2da3a9cb4116600b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/SchedulingDeadlockConcurrencyTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/SchedulingDeadlockConcurrencyTest.php",
+      "before_sha256": "a9fcdb8582131fa7707afdd0b25524d5dd3c9e437ff6e0c99ace42f0b60b31e2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/SourceCatalogRetirementTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/SourceCatalogRetirementTest.php",
+      "before_sha256": "1e573f5cd08d68854c3caffea643d8c85384079adbdb6c67115496694c2f6c9b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php",
+      "new": "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php",
+      "before_sha256": "68b9ccfbce30d41d4f5d6d94182e35c441d2321647777cec0411660dc33468b0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Documents/SiloStorageTest.php",
+      "new": "tests/Integration/Procurement/Document/Storage/SiloStorageTest.php",
+      "before_sha256": "a3986df1348f0cd9158e74f22b667109297dd04a7856caec9d0cff2a3295c33f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/E2e/HorizonPipelineTest.php",
+      "new": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
+      "before_sha256": "492642321dd8d7c7cf92fe6e9b8c0df9e10573188a8d243490c686124e0000b9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/E2e/MultiProcessPipelineE2eTest.php",
+      "new": "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php",
+      "before_sha256": "b45bf05e9668a6e59963a38b0a35c839249bb92aa393c827071f7b0829666619",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php",
+      "new": "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php",
+      "before_sha256": "5098e4b876ef9853b0e317786f5bd39ff3b1c328dd294fe76b9ee231f0c96b31",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
+      "new": "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php",
+      "before_sha256": "21a5fc44304ea91fa80aafe3a55b13a747543d0369011644bcd5a624a862021c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+      "new": "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php",
+      "before_sha256": "bad56c17261120bf67a31b9658981f7a3961e796d929eaddce4e24e10b70051b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+      "new": "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php",
+      "before_sha256": "c77044abeb80ee2cf284cb267272c6c4eec7e0d5d7a176a6ef574b442e189132",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+      "new": "tests/Integration/Procurement/Faults/HorizonCrashTest.php",
+      "before_sha256": "d527917f25e044a20a68b5c42e3d6e7c0ae4d755268815c916e625b5c8b6c2a1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/PaidResponseKillTest.php",
+      "new": "tests/Integration/Procurement/Faults/PaidResponseKillTest.php",
+      "before_sha256": "e3a7b46b980ae616e07a187d8a17c824856baf69745c39f4ebf78d010ffc4393",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Faults/RelayKillTest.php",
+      "new": "tests/Integration/Procurement/Faults/RelayKillTest.php",
+      "before_sha256": "6d0fdecccd0c1826a5f474fcc42e840ad10e96c92a949c5a73a66ad574bcbaba",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Integration/ProcessCore/Load/LoadTest.php",
+      "new": "tests/Integration/Procurement/Load/LoadTest.php",
+      "before_sha256": "071532c0a9932d6680f06c0968dfc12de0d618bd604747158c17792dd60b069f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/AgentHubDocumentReadTest.php",
+      "new": "tests/Unit/Llm/Assets/AgentHubDocumentReadTest.php",
+      "before_sha256": "754b737a3442b350dd569e06e57790534770a5c083aadb8bfdfdfca17f770daa",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/AgentHubWireCodecTest.php",
+      "new": "tests/Unit/Llm/Routing/AgentHubWireCodecTest.php",
+      "before_sha256": "09d6fa6a709db7208f462ea67f0077995b14d855caed7f51ce1acda2345dbb29",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/AsyncOperationStatusTest.php",
+      "new": "tests/Unit/Llm/Recovery/AsyncOperationStatusTest.php",
+      "before_sha256": "e9656e21b8cdd46dc7be8bf22e37806cc419918ac4e3f93b6bab5f6e18b95e5e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/ContractAttributeReaderTest.php",
+      "new": "tests/Unit/Llm/Prompts/ContractAttributeReaderTest.php",
+      "before_sha256": "3081a0acca4cb2f8a85fec4623ead4dbfef3a07e59ab30099982e4e9f565a6ea",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/CostMathAndPricingSnapshotTest.php",
+      "new": "tests/Unit/Llm/Accounting/CostMathAndPricingSnapshotTest.php",
+      "before_sha256": "023bf06c95797d1d8413fb37c77ad2a3652c62048833f2a9ebe09ddca690d3b9",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/DocumentTypeScopeTest.php",
+      "new": "tests/Unit/Llm/Prompts/DocumentTypeScopeTest.php",
+      "before_sha256": "664b2f9a8f74789f4143208b7b744a2f8b20576087832374396c9f4ed20072ad",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/GeminiV1AndInteractionsClientTest.php",
+      "new": "tests/Unit/Llm/Routing/GeminiV1AndInteractionsClientTest.php",
+      "before_sha256": "27631b0978e98f8e79be8d7c7a709b73daaa55698dc3d30dbfbae17fa8be52da",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/JsonSchemaGeneratorTest.php",
+      "new": "tests/Unit/Llm/Prompts/JsonSchemaGeneratorTest.php",
+      "before_sha256": "e9b5a9eab1118baa12b2462e996b016421df87f875877d87911459320b4d0b6c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/OpenAiChatCompletionsClientTest.php",
+      "new": "tests/Unit/Llm/Routing/OpenAiChatCompletionsClientTest.php",
+      "before_sha256": "03e198c17ad2649f445fe98822e1c0f1c9d7bf08e652ccfc4785d5d7d4874d3c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/OpenAiFileAndCostsClientTest.php",
+      "new": "tests/Unit/Llm/Assets/OpenAiFileAndCostsClientTest.php",
+      "before_sha256": "ceed3a40210d5652bf068c18687ac612874a287775f909cf7fe51d49a05187c1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/OpenAiReceiptPolicyTest.php",
+      "new": "tests/Unit/Llm/Accounting/OpenAiReceiptPolicyTest.php",
+      "before_sha256": "9ef932a5996119093410552a5ae7e1050f7f0005a4f043ac84356dd567c5addf",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/OpenAiResponsesClientTest.php",
+      "new": "tests/Unit/Llm/Routing/OpenAiResponsesClientTest.php",
+      "before_sha256": "39f5732fdfc1b5115aea9bfd4c4df2134ccc6ef8b3cfb4f6f97f59bce5ab83ea",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/OpenAiStrictSchemaCompilerTest.php",
+      "new": "tests/Unit/Llm/Prompts/OpenAiStrictSchemaCompilerTest.php",
+      "before_sha256": "3481429b2823022700ca3e8a8a6cff811a64614061d0142fd047402e00af811e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/PromptContextGeneratorTest.php",
+      "new": "tests/Unit/Llm/Prompts/PromptContextGeneratorTest.php",
+      "before_sha256": "86047011c41ac8aabfd80267d2d06045f803372b08a2db299e0454c7222a7cbd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/ProviderReceiptPoliciesV2Test.php",
+      "new": "tests/Unit/Llm/Accounting/ProviderReceiptPoliciesV2Test.php",
+      "before_sha256": "638ac62a27c9b5f4ea1dd2ea4d07e326d926eecac608f14001f2c298ad82405c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/ReportMoneyAndTrackingUsageTest.php",
+      "new": "tests/Unit/Llm/Accounting/ReportMoneyAndTrackingUsageTest.php",
+      "before_sha256": "b03fb824d68ec43ec75a19bcf03567727dde6da6bb3314982bc43016af0a19bd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Llm/SchemaUtilities2026Test.php",
+      "new": "tests/Unit/Llm/Prompts/SchemaUtilities2026Test.php",
+      "before_sha256": "29997afd58063092d34b41849b683defd4cc2b89233b40a4eb358c8c833a9480",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/AuthoritySnapshotTest.php",
+      "new": "tests/Unit/Procurement/Process/Execution/AuthoritySnapshotTest.php",
+      "before_sha256": "bc61008a2b3e19980e158bfdcafb14bb82c8e1ab124d1b0e550835bd34ed6588",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/BaselineEntrypointTest.php",
+      "new": "tests/Unit/Support/BaselineEntrypointTest.php",
+      "before_sha256": "a0673869073c29b6841d613337897bf39000490efe67c7f6649cd07fcb4b04f2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/CheckpointCodecTest.php",
+      "new": "tests/Unit/Procurement/Process/Execution/CheckpointCodecTest.php",
+      "before_sha256": "84b4bbca98f82dae97d388675b7a48b33839d256d2b1efacd02003ee15cf65a1",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/DatabaseFailureClassifierTest.php",
+      "new": "tests/Unit/Procurement/Process/Recovery/DatabaseFailureClassifierTest.php",
+      "before_sha256": "26f8591b786fc4b3a985f6dd0d64d3dc08cb109e1854e0459954b299c5a37fa6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/ProcessCodecTest.php",
+      "new": "tests/Unit/Procurement/Process/Execution/ProcessCodecTest.php",
+      "before_sha256": "d8b10459b99f39b1115a9121e5adbdef8cc11e86645791a1274c156f3c8ea0d7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/ProxymaOwnershipBoundaryTest.php",
+      "new": "tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php",
+      "before_sha256": "910a6d53f7a0bf9f0c74dea84d8174634b939a79a2687a4a48731d0902eb834f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/ScenarioTransfersInventoryTest.php",
+      "new": "tests/Unit/Support/ScenarioTransfersInventoryTest.php",
+      "before_sha256": "a8c57bae18c35db40963fe375146e40b9795eaf69dad29884ba8b542813ab76d",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/SchemaContractTest.php",
+      "new": "tests/Unit/Support/SchemaContractTest.php",
+      "before_sha256": "709c8f78017f2c9c7defb6d7adb15b5f0930fba11d8bccc1422524585df9a723",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/ProcessCore/SchemaInventoryRenderTest.php",
+      "new": "tests/Unit/Support/SchemaInventoryRenderTest.php",
+      "before_sha256": "a705079fa9e56710cb8e9e1b6902493b95d1796fbfa8db9ff6e98e723b1b8e65",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Ai/ColumnMapperOutputV2Test.php",
+      "new": "tests/Unit/Procurement/Estimate/ColumnMapperOutputV2Test.php",
+      "before_sha256": "0052729c2edffa2f2c743b2df6fffcad779262443bc745bdb1a7c28ec106caba",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+      "new": "tests/Unit/Procurement/Estimate/EstimateContractsTest.php",
+      "before_sha256": "dbd990681a3ce15432b59b714cfc73f8fee2d0c45bd86d761b8f5da3da4ad509",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Ai/ScreeningResultTest.php",
+      "new": "tests/Unit/Procurement/Screening/ScreeningResultTest.php",
+      "before_sha256": "3be1ef9ce22a151477a3e63bf34ac4d31593145d4061921de40992cf98f365c3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Ai/StoredScreeningResultTest.php",
+      "new": "tests/Unit/Procurement/Screening/StoredScreeningResultTest.php",
+      "before_sha256": "d4a3c9ee99aadc31a1350b84b75b2dcb29dac4acad41399027607b4a76d44aac",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Analyzers/Estimate/DecimalNormalizerAndValidatorTest.php",
+      "new": "tests/Unit/Procurement/Estimate/DecimalNormalizerAndValidatorTest.php",
+      "before_sha256": "093331fbc2f0dab00e5aeab7c975646805f8fbaa7795fa8f271782f2a5d8aa37",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Analyzers/Estimate/EstimateStitcherTest.php",
+      "new": "tests/Unit/Procurement/Estimate/EstimateStitcherTest.php",
+      "before_sha256": "7459f7021e979d76b2ac2266191a2e6092cadc3414c889d6ec965fa2b560e591",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Analyzers/Estimate/EstimateValidatorTest.php",
+      "new": "tests/Unit/Procurement/Estimate/EstimateValidatorTest.php",
+      "before_sha256": "ca70d9052c4613bb8b0e3e7ab9232497b54d043c72ed544cd456e182ec0243f0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Analyzers/Estimate/RowQualityTest.php",
+      "new": "tests/Unit/Procurement/Estimate/RowQualityTest.php",
+      "before_sha256": "2d8a0d2662dab820b6e79d7bdcaa6a1b2f6b79dcc4de245cd934c9c37aef8b5b",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Analyzers/TechSpecAnalyzerSummaryTest.php",
+      "new": "tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php",
+      "before_sha256": "2ff06f8f4a4fcd31080325999c53c01b0268eb04a8fbea73866ddafb377941ab",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Crawler/ListingCursorPersistenceTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Listing/ListingCursorPersistenceTest.php",
+      "before_sha256": "49ff8b407ea8bf14016f1240c8b4f2e21294666ac2701222fc7da1aa871ce449",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Document/BlobRetentionPolicyTest.php",
+      "new": "tests/Unit/Procurement/Document/Storage/BlobRetentionPolicyTest.php",
+      "before_sha256": "708e94a8b3da59c4645c2563c3b3e058f05bf67dd2aeef9111d0165881f83f00",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Document/DesktopTaskErrorTest.php",
+      "new": "tests/Unit/Procurement/BrowseHub/DesktopTaskErrorTest.php",
+      "before_sha256": "d7e18fd329e9fa6a16091b11bcc763b3bae7a73c787d339478bd965aa4f5641f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Document/RepresentationEstimateSignalsTest.php",
+      "new": "tests/Unit/Procurement/Document/Storage/RepresentationEstimateSignalsTest.php",
+      "before_sha256": "77d361ac9dd3ae1d7c2287b042cf3900fc2dee00a42e2b5168a076aea32db77c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/EvalRowAlignmentTest.php",
+      "new": "tests/Unit/Procurement/Registry/EvalRowAlignmentTest.php",
+      "before_sha256": "ad8f813dbb380e5fc9a94e809f896c675bafe51fde3ecf67be58a45b4d3929b7",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Gold/GoldDocumentReaderTest.php",
+      "new": "tests/Unit/Procurement/Evaluation/Gold/GoldDocumentReaderTest.php",
+      "before_sha256": "0f87c379298b48e747df769dd0e2e34f87be259c8ea581764c6d5e59ed059f2c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/LegacyDesktopObservationTest.php",
+      "new": "tests/Unit/Procurement/BrowseHub/LegacyDesktopObservationTest.php",
+      "before_sha256": "ec3b9cd9a1d49471135dc0980a0003b4c45e0f3f91a369929576a5c5484869d4",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Platforms/Eis/EisCrawlerProxySeederTest.php",
+      "new": "tests/Unit/Platforms/Eis/Listing/EisCrawlerProxySeederTest.php",
+      "before_sha256": "258cef0310e54e07011ee68d729de50756839f029c08df68b3cbffa3e94b396e",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/ArchiveEntryValidatorTest.php",
+      "new": "tests/Unit/Procurement/Document/Archive/ArchiveEntryValidatorTest.php",
+      "before_sha256": "affa43f0a3f1c90b0baff93acc4e5c1178ff43e7a4f9d643e3eeae49e15666f2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/Arps110ParserTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/Arps110ParserTest.php",
+      "before_sha256": "bdc88f7386c4a09db24cc475a49c00706e5d2b0c89a785e13106ea81571f5a25",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/Column10SwapInspectorTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/Column10SwapInspectorTest.php",
+      "before_sha256": "3ca266c44a7fd5eeb285e59c42efdcb22c21ad7da894c273884b9463ac2a573c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/DeterministicSpreadsheetEstimateParserTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/DeterministicSpreadsheetEstimateParserTest.php",
+      "before_sha256": "cb62c12913e768552210869fd1981de3cd2ea582d9689a0b6107e4dad3f5b867",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/DocKitRunnerFailureTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/DocKitRunnerFailureTest.php",
+      "before_sha256": "3b8d5f8daf47cf3eb4a407ff958bb0c4a4835a7e5d7241bee96f04950068b0c0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/GgeXmlParserAndDetectorTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/GgeXmlParserAndDetectorTest.php",
+      "before_sha256": "bca374cd81cb4310037de29beb591faf657012c3f5b0ab047305df49963bc4b2",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/GsfxAndWordStrategyTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/GsfxAndWordStrategyTest.php",
+      "before_sha256": "a0f8f2fa3b191ad1d71ac9cbece1ff5e58f2cae4a52902a65c35c694aa9affb6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/IsolatedPhpRunnerAndSheetHeadersTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/IsolatedPhpRunnerAndSheetHeadersTest.php",
+      "before_sha256": "b646d059639641a2a51d355f4c079a1316f59b38d687dbbbe220ae4d90b7dcfd",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/NativeParsersRegressionTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/NativeParsersRegressionTest.php",
+      "before_sha256": "dd5f967c96fc19d13c52fb25bc658a633992a4aa38e96220c74febeb3a31c919",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/PreparePolicyTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/PreparePolicyTest.php",
+      "before_sha256": "e5cd4a0fbaa14ac77fd68c77de1a9029ec3d3e863ddf074bf6730a84bc31c9f6",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/SpreadsheetSheetHeaderReaderTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/SpreadsheetSheetHeaderReaderTest.php",
+      "before_sha256": "7ba76d44933a57b20a498aaa4762db38ae60135a5890febf8450719cc1b78451",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/XlsxResourceGuardSecurityTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/XlsxResourceGuardSecurityTest.php",
+      "before_sha256": "d5e040f66a6c37deb3ef3bd069e4f20f1ee1fa42f837559253f5c19cd51a2823",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Prepare/XlsxResourceGuardTest.php",
+      "new": "tests/Unit/Procurement/Document/Prepare/XlsxResourceGuardTest.php",
+      "before_sha256": "5e888dbcc2db2921e8e073b00236c19c20f40b5001234369d7e6d1b510a11f7f",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Process/DaemonLoopHygieneTest.php",
+      "new": "tests/Unit/Procurement/Process/Execution/DaemonLoopHygieneTest.php",
+      "before_sha256": "3e6c30239ddc8b74b4fbacd5d9b202107ea1db3fb2070b992cddad6e073f372c",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/ProcurementStatusTest.php",
+      "new": "tests/Unit/Procurement/Registry/ProcurementStatusTest.php",
+      "before_sha256": "0ccf6e22a061246842b3277ffcec6f5d732ddf7d345ede4cdaaa4ce4d89e9cc0",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/SourceTargetValidatorTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Runtime/SourceTargetValidatorTest.php",
+      "before_sha256": "970fa58ca421af684753baa0520407feec2fb73d81e526a4947ff345527cff65",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Procurement/Tuning/EvalGateEvaluatorTest.php",
+      "new": "tests/Unit/Procurement/Evaluation/EvalGateEvaluatorTest.php",
+      "before_sha256": "a32c9ef6b90b0d799c9432e2369d9a39cee24142fd451206844f238d906296e3",
+      "batch": "domain-layout"
+    },
+    {
+      "old": "tests/Unit/Services/Procurement/Document/DocumentExtensionDetectorTest.php",
+      "new": "tests/Unit/Procurement/Document/Download/DocumentExtensionDetectorTest.php",
+      "before_sha256": "98e4823ebebcbb03471003b358c82b662d04d728a0807405b18a4a28c81344cc",
+      "batch": "domain-layout"
     }
   ],
   "retained_tests": [

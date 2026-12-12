@@ -204,7 +204,7 @@ class RigGuardsTest(unittest.TestCase):
             self.assertEqual({p.name for p in (folder / "tia-baseline").iterdir()}, {"graph.json", "coverage.bin.gz"})
 
     def test_single_file_selection_rejects_directories_options_and_path_escape(self):
-        valid = "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php"
+        valid = "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php"
         with patch.dict(os.environ, {"TEST_FILE": valid}):
             self.assertEqual(rig.single_test_path(), valid)
         for value in ["", "tests/Feature", "--testsuite=Feature", "tests/../artisan", "tests/Feature/AbsentTest.php"]:
@@ -509,7 +509,9 @@ class RigGuardsTest(unittest.TestCase):
     def test_concurrency_suite_runs_after_clean_reset_and_only_multi_process_paths(self):
         self.assertNotIn("concurrency", rig.FUTURE)
         self.assertIn("concurrency", rig.IMPLEMENTED)
-        self.assertEqual(rig.SUITE_PATHS["concurrency"], ["tests/Integration/ProcessCore/Concurrency"])
+        self.assertEqual(rig.SUITE_PATHS["concurrency"], [
+            "tests/Integration/Procurement/Concurrency",
+        ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(rig, "acceptance_runtime", return_value={"fixture": True}), \
@@ -526,11 +528,11 @@ class RigGuardsTest(unittest.TestCase):
         self.assertIn("documents", rig.IMPLEMENTED)
         self.assertNotIn("documents", rig.FUTURE)
         self.assertEqual(rig.SUITE_PATHS["documents"], [
-            "tests/Feature/ProcessCore/Documents",
-            "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php",
-            "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
-            "tests/Feature/Procurement/Prepare",
             "tests/Feature/Procurement/Document",
+            "tests/Unit/Procurement/Document",
+            "tests/Integration/Procurement/Document",
+            "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php",
+            "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php",
         ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \
@@ -547,11 +549,11 @@ class RigGuardsTest(unittest.TestCase):
         self.assertIn("network", rig.IMPLEMENTED)
         self.assertEqual(rig.FUTURE, set())
         self.assertEqual(rig.SUITE_PATHS["network"], [
-            "tests/Feature/ProcessCore/Network",
+            "tests/Feature/Procurement/Network/Proxyma",
             "tests/Feature/Procurement/BrowseHub",
-            "tests/Feature/Procurement/Network/ProxymaCutoverTest.php",
-            "tests/Feature/Procurement/Network/ProxymaProbingAndGuardTest.php",
-            "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php",
+            "tests/Unit/Procurement/Network/Proxyma",
+            "tests/Unit/Procurement/BrowseHub",
+            "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php",
         ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \
@@ -568,7 +570,8 @@ class RigGuardsTest(unittest.TestCase):
         self.assertIn("platforms", rig.IMPLEMENTED)
         self.assertNotIn("platforms", rig.FUTURE)
         self.assertEqual(rig.SUITE_PATHS["platforms"], [
-            "tests/Feature/ProcessCore/Platforms",
+            "tests/Feature/Platforms",
+            "tests/Unit/Platforms",
             "tests/Unit/Architecture/PlatformsDomainLayoutTest.php",
             "tests/Unit/Architecture/PlatformExtensionContractTest.php",
         ])
@@ -587,7 +590,6 @@ class RigGuardsTest(unittest.TestCase):
         self.assertIn("acquisition", rig.IMPLEMENTED)
         self.assertNotIn("acquisition", rig.FUTURE)
         self.assertEqual(rig.SUITE_PATHS["acquisition"], [
-            "tests/Feature/ProcessCore/Acquisition",
             "tests/Feature/Procurement/Acquisition",
             "tests/Unit/Procurement/Acquisition",
             "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php",
@@ -605,22 +607,28 @@ class RigGuardsTest(unittest.TestCase):
 
     def test_domain_suite_selections_reference_existing_files_or_directories(self):
         for suite, paths in rig.SUITE_PATHS.items():
+            selected = set()
             for path in paths:
                 if path.startswith("tests/"):
                     with self.subTest(suite=suite, path=path):
-                        self.assertTrue((rig.ROOT / path).exists(), path)
+                        target = rig.ROOT / path
+                        self.assertTrue(target.exists(), path)
+                        files = {target} if target.is_file() else set(target.rglob("*Test.php"))
+                        self.assertTrue(files, path)
+                        self.assertFalse(selected & files, selected & files)
+                        selected.update(files)
 
     def test_e2e_suite_runs_owned_contracts_after_guarded_clean_reset(self):
         self.assertIn("e2e", rig.IMPLEMENTED)
         self.assertNotIn("e2e", rig.FUTURE)
         self.assertEqual(rig.SUITE_PATHS["e2e"], [
-            "tests/Feature/ProcessCore/E2e",
-            "tests/Integration/ProcessCore/E2e",
-            "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php",
-            "tests/Feature/Console/P23ScheduleRegistrationTest.php",
+            "tests/Feature/Procurement/Process/Control/OperatorNavigationE2eTest.php",
+            "tests/Integration/Procurement/E2e",
+            "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php",
+            "tests/Feature/Procurement/Process/Control/P23ScheduleRegistrationTest.php",
             "tests/Feature/Health/ApplicationReadinessTest.php",
-            "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
-            "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php",
+            "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+            "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php",
         ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \

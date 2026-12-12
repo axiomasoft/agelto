@@ -32,7 +32,7 @@
                 "T46",
                 "T48"
             ],
-            "sha256": "e3559e780bd23b465130f41dfbc38d9981aca81060c32cc55a2250c4af3d89e4",
+            "sha256": "c4c66d262e1052b51d09799aefd09dd31c34585ed99517735b9ed147e412236a",
             "original_path": "tests/Fixtures/ProcessCore/acceptance-report-v1.json",
             "original_sha256": "e9cc93686f6b58cbbc5d2df8902d916ac16abb7e844edd878ad2baaff7c1c5f7",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained.",
@@ -61,7 +61,7 @@
                 "T22",
                 "T34"
             ],
-            "sha256": "966346691c4101a2807fadd9bc4a1a5d5c3713095648f29b8df7f7a8f3c74c4f",
+            "sha256": "b62b3c9bdc24dc215b28793b617c7db10849bd9425c336d339875b83f15d8138",
             "original_path": "tests/Fixtures/ProcessCore/p318-acceptance-v1.json",
             "original_sha256": "df0d7c221bf913b7a756eac939263a7c8c2bcb1059507b7993de73a85531fef8",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained."
@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
             "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
-            "sha256": "19e1fb087368e069028a55ec298fc248ea53496de452c7373e02f17f5a8efc85",
+            "sha256": "00e6f08c3457e2b9e07c3b1840001eacbf0cd8239e2bc227394523f32a4a142d",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "c93954100b376d791807c50a286fea1e581c2c11e0251efa4ed529a07edbd39b",
+            "sha256": "41b9975c91214a6f25010942cdebdd1bd9c95c6f93e4052b788071b7e57dd234",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -589,7 +589,7 @@
             "before_polish_sha256": "39f6719cf2983e3e23a8d88784c91e8651bddd2f2bed8881c93028dac9524a1c"
         },
         {
-            "path": "tests/Feature/Ai/BenchFormatsTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/BenchFormatsTest.php",
             "scenarios": [
                 "сухой прогон не делает ни одного LLM-вызова и заполняет predicted",
                 "ячейка с несуществующим вариантом — not_applicable, прогон не падает",
@@ -603,29 +603,32 @@
             "original_sha256": "14a5231f460dd5f38b5e2cd175ec1086ed4712d8ca48bc8620bb04cdf928abce",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "cef0ca57e17e35df483580532e2a110b63c0d0361da146d2ca8183cd5446eccb"
+            "before_polish_sha256": "cef0ca57e17e35df483580532e2a110b63c0d0361da146d2ca8183cd5446eccb",
+            "original_path": "tests/Feature/Ai/BenchFormatsTest.php"
         },
         {
-            "path": "tests/Feature/Ai/CachesTest.php",
+            "path": "tests/Feature/Procurement/Extraction/CachesTest.php",
             "scenarios": [
                 "cache CLI lists canonical assets and known usage without a model API call",
                 "cache CLI rejects unowned remote prune and invalid action without new financial effects"
             ],
             "original_sha256": "2b74f716193e58ff65e6403f8d871616a293379d8801130106fc093890e24e1d",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Ai/CachesTest.php"
         },
         {
-            "path": "tests/Feature/Ai/ContractDescriptionCoverageTest.php",
+            "path": "tests/Feature/Procurement/Extraction/ContractDescriptionCoverageTest.php",
             "scenarios": [
                 "каждое свойство каждого Data-контракта, достижимого от обёртки ответа шага, несёт #[Description] либо поимённое исключение с причиной",
                 "каждое исключение покрытия несёт непустую однострочную причину"
             ],
             "original_sha256": "27b923d850b055a9ba9816b67d735924f2bc854b3bc2883b2632b328c3923612",
-            "before_polish_sha256": "27b923d850b055a9ba9816b67d735924f2bc854b3bc2883b2632b328c3923612"
+            "before_polish_sha256": "27b923d850b055a9ba9816b67d735924f2bc854b3bc2883b2632b328c3923612",
+            "original_path": "tests/Feature/Ai/ContractDescriptionCoverageTest.php"
         },
         {
-            "path": "tests/Feature/Ai/CostReconcileTest.php",
+            "path": "tests/Feature/Llm/Accounting/CostReconcileTest.php",
             "scenarios": [
                 "дельта НИЖЕ порога — превышение не объявлено",
                 "дельта ВЫШЕ порога — объявлена с процентом и разбивкой по дням",
@@ -638,10 +641,11 @@
             ],
             "original_sha256": "ad11bffb8aa5159bfc7e1d63aa2258aaea87373d00426d17bd5f81a737d1852e",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Ai/CostReconcileTest.php"
         },
         {
-            "path": "tests/Feature/Ai/CostReportTest.php",
+            "path": "tests/Feature/Llm/Accounting/CostReportTest.php",
             "scenarios": [
                 "отчёт группирует расход по (provider, model, purpose) и считает итого за окно",
                 "пустое окно — сообщение без падения и без таблицы",
@@ -650,10 +654,11 @@
             ],
             "original_sha256": "0981729ced6634dc41358a49bbc56dc9943f067ada0d9c5162ef9a20197261fe",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Ai/CostReportTest.php"
         },
         {
-            "path": "tests/Feature/Ai/DatasetExportTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/DatasetExportTest.php",
             "scenarios": [
                 "SFT-строка несёт ТЕКСТ представления, а не ссылку на документ",
                 "запись без текстового представления пропущена с причиной no_textual_representation",
@@ -669,10 +674,11 @@
             "original_sha256": "3e063320337fd782d4bd65a2eba7424b825074a5b1113539ae2e02736a7312cc",
             "accepted_change_item": "P3.5",
             "change_reason": "Canonical schema/writer cutover; distinct behavioral assertions and explicitly historical test-only compatibility coverage.",
-            "before_polish_sha256": "e1fec51e9b34d47084a84caa6cf3af2af8c33833d263ec98732b608fd382d0fd"
+            "before_polish_sha256": "e1fec51e9b34d47084a84caa6cf3af2af8c33833d263ec98732b608fd382d0fd",
+            "original_path": "tests/Feature/Ai/DatasetExportTest.php"
         },
         {
-            "path": "tests/Feature/Ai/DatasetImportTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/DatasetImportTest.php",
             "scenarios": [
                 "импорт валидной пары создаёт Document/DocumentVersion вне закупки и DatasetExample с gold",
                 "повторный импорт той же пары идемпотентен — обновляет gold, не плодит Document/DatasetExample",
@@ -699,7 +705,7 @@
             "before_polish_sha256": "427d3276f41d538a9abb6816243b071dad194a2eca75309f5dc7bc028f453729"
         },
         {
-            "path": "tests/Feature/Ai/DocumentTypeAxisTest.php",
+            "path": "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
             "scenarios": [
                 "битый document_type отвергается БД на prc_ai_analyses",
                 "битый document_type отвергается БД на prc_ai_corrections",
@@ -715,10 +721,11 @@
                 "дубль кросс-документного маршрута — единый ключ (document_type, purpose, priority, shadow) отвергает повтор"
             ],
             "original_sha256": "ea02fb653a7e7a0337579a4212c96234f4d9971496103c76a60cf552055c1fb9",
-            "before_polish_sha256": "ea02fb653a7e7a0337579a4212c96234f4d9971496103c76a60cf552055c1fb9"
+            "before_polish_sha256": "ea02fb653a7e7a0337579a4212c96234f4d9971496103c76a60cf552055c1fb9",
+            "original_path": "tests/Feature/Ai/DocumentTypeAxisTest.php"
         },
         {
-            "path": "tests/Feature/Ai/EstimateDiffReportTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/EstimateDiffReportTest.php",
             "scenarios": [
                 "идентичные gold и предсказание дают пустые списки расхождений и verdict «расхождений нет»",
                 "пропущенная строка предсказания даёт запись missing с обоими адресами",
@@ -755,7 +762,7 @@
             "before_polish_sha256": "04a540fd293c0dc5bbf447a4ba223c689ab80bebfc2a90cb9e1e2aeaae06a825"
         },
         {
-            "path": "tests/Feature/Ai/EvalCompareTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/EvalCompareTest.php",
             "scenarios": [
                 "прогон с разъехавшимися версиями промтов (prompt_version_set=null) не сравнивается — явная ошибка",
                 "критерий даёт accept на росте tune без падения holdout",
@@ -773,20 +780,22 @@
                 "no-regression на тех же данных, что noise-aware тесты, даёт прежний вердикт (защита от регрессии)"
             ],
             "original_sha256": "c4ed8f929fa1540c25ed85c8fcac17e8bc3da3697aef2c40a70bbb3a6e8fbbf7",
-            "before_polish_sha256": "c4ed8f929fa1540c25ed85c8fcac17e8bc3da3697aef2c40a70bbb3a6e8fbbf7"
+            "before_polish_sha256": "c4ed8f929fa1540c25ed85c8fcac17e8bc3da3697aef2c40a70bbb3a6e8fbbf7",
+            "original_path": "tests/Feature/Ai/EvalCompareTest.php"
         },
         {
-            "path": "tests/Feature/Ai/EvalDiffTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/EvalDiffTest.php",
             "scenarios": [
                 "artisan(estimate:eval:diff) по --code печатает JSON-отчёт и вердикт",
                 "artisan(estimate:eval:diff) без --code и --analysis падает с понятной ошибкой",
                 "artisan(estimate:eval:diff) по неизвестному коду эталона падает с сообщением резолвера"
             ],
             "original_sha256": "04f25df7436ebcabf30949117d18ee6a775ca730ce2912e79c4b37472a669a35",
-            "before_polish_sha256": "04f25df7436ebcabf30949117d18ee6a775ca730ce2912e79c4b37472a669a35"
+            "before_polish_sha256": "04f25df7436ebcabf30949117d18ee6a775ca730ce2912e79c4b37472a669a35",
+            "original_path": "tests/Feature/Ai/EvalDiffTest.php"
         },
         {
-            "path": "tests/Feature/Ai/EvalMetricsTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/EvalMetricsTest.php",
             "scenarios": [
                 "идентичное предсказание даёт precision=recall=f1=1.0 и полное row_coverage",
                 "пропущенная строка предсказания снижает recall и row_coverage, но не трогает precision совпавших полей",
@@ -851,7 +860,7 @@
             "before_polish_sha256": "d4168e839ce7ecc49251ddec57949361495fe6934665f3bd006fe2104a2ccf46"
         },
         {
-            "path": "tests/Feature/Ai/EvalRunTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/EvalRunTest.php",
             "scenarios": [
                 "пустой датасет без --dry-run пишет EvalRun-заглушку без единого LLM-вызова",
                 "--dry-run пропускает реальные LLM-вызовы даже с непустым датасетом",
@@ -861,10 +870,11 @@
             "original_sha256": "f406b80671e0bb497f9e5ee3fd9852466468ef835f41f6fa6ca04c8b93091e3f",
             "accepted_change_item": "P3.13",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "795648b94d7aa9d9fa2fcd78410677c37a30f6afe3389a2d755ef975efaf1c6f"
+            "before_polish_sha256": "795648b94d7aa9d9fa2fcd78410677c37a30f6afe3389a2d755ef975efaf1c6f",
+            "original_path": "tests/Feature/Ai/EvalRunTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureImportTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureImportTest.php",
             "scenarios": [
                 "валидный манифест импортирует файл и запись реестра",
                 "повторный импорт идемпотентен — не плодит файл и не плодит запись",
@@ -874,10 +884,11 @@
                 "--dry-run ничего не пишет ни на диск, ни в БД"
             ],
             "original_sha256": "e8a2f9e4ca40a57443911687962dd994a94bd6ebac9635bb34f9cb063ed3740e",
-            "before_polish_sha256": "e8a2f9e4ca40a57443911687962dd994a94bd6ebac9635bb34f9cb063ed3740e"
+            "before_polish_sha256": "e8a2f9e4ca40a57443911687962dd994a94bd6ebac9635bb34f9cb063ed3740e",
+            "original_path": "tests/Feature/Ai/FixtureImportTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureManifestTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureManifestTest.php",
             "scenarios": [
                 "генератор строит валидный манифест из шорт-листа",
                 "генератор оставляет gold_path = null даже при gold_source = deterministic",
@@ -885,10 +896,11 @@
                 "ручная правка существующей записи не затирается без --force"
             ],
             "original_sha256": "aec3017a8bb0d81f1a2b939eced39b9d1e638bced238b1ee5a439e0e45554c77",
-            "before_polish_sha256": "aec3017a8bb0d81f1a2b939eced39b9d1e638bced238b1ee5a439e0e45554c77"
+            "before_polish_sha256": "aec3017a8bb0d81f1a2b939eced39b9d1e638bced238b1ee5a439e0e45554c77",
+            "original_path": "tests/Feature/Ai/FixtureManifestTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureRegistryTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureRegistryTest.php",
             "scenarios": [
                 "сохраняет и читает все типизированные поля эталона",
                 "код эталона уникален",
@@ -897,10 +909,11 @@
                 "storagePathFor строит путь исходного файла эталона",
                 "derivedPathFor строит путь производного представления эталона",
                 "связь DatasetExample->fixture резолвится"
-            ]
+            ],
+            "original_path": "tests/Feature/Ai/FixtureRegistryTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureRunTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureRunTest.php",
             "scenarios": [
                 "fixture request создаёт canonical рабочую копию и manual run с инициатором",
                 "prepare producer сохраняет auto без инициатора и manual с инициатором в durable run",
@@ -910,26 +923,29 @@
             "original_sha256": "95b552ee9c151767c2e5746f632225b0fe3273c65b14b39d4ab79e232bde53f2",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "e59de99eefe1cca2301a7c627e6f0ea3c63c5900f6eedd5c9848689b3711f62a"
+            "before_polish_sha256": "e59de99eefe1cca2301a7c627e6f0ea3c63c5900f6eedd5c9848689b3711f62a",
+            "original_path": "tests/Feature/Ai/FixtureRunTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureStorageConfigTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureStorageConfigTest.php",
             "scenarios": [
                 "оба диска эталонов резолвятся конфигом",
                 "ключи ai.fixtures непусты",
                 "дефолтный диск эталонов в тестовом окружении не s3"
-            ]
+            ],
+            "original_path": "tests/Feature/Ai/FixtureStorageConfigTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureUploadTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureUploadTest.php",
             "scenarios": [
                 "файл лёг по конвенции и запись создана",
                 "повторная загрузка того же файла отклонена и записи не создала",
                 "код инкрементируется в пределах тройки класс/формат/форма и матчит CODE_PATTERN"
-            ]
+            ],
+            "original_path": "tests/Feature/Ai/FixtureUploadTest.php"
         },
         {
-            "path": "tests/Feature/Ai/FixtureVerifyTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureVerifyTest.php",
             "scenarios": [
                 "verify зелёный на согласованном комплекте",
                 "verify красный при подменённом файле на диске",
@@ -938,10 +954,11 @@
                 "verify красный при orphan-записи реестра"
             ],
             "original_sha256": "536db497fee148e8e6eb020be7cbc4503c897688a134f88f3c177526cdea050d",
-            "before_polish_sha256": "536db497fee148e8e6eb020be7cbc4503c897688a134f88f3c177526cdea050d"
+            "before_polish_sha256": "536db497fee148e8e6eb020be7cbc4503c897688a134f88f3c177526cdea050d",
+            "original_path": "tests/Feature/Ai/FixtureVerifyTest.php"
         },
         {
-            "path": "tests/Feature/Ai/GoldBuildTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/GoldBuildTest.php",
             "scenarios": [
                 "gsfx-эталон → файл gold на месте и валиден",
                 "табличный эталон с downgrade → gold не создан, строка понижения в отчёте",
@@ -951,10 +968,11 @@
                 "невалидный gold отклонён индивидуально, остальные построены"
             ],
             "original_sha256": "1b056da7cc04d1b02d985513a1da7e7a2f0f6e1164b822e46e380bb10e56dd65",
-            "before_polish_sha256": "1b056da7cc04d1b02d985513a1da7e7a2f0f6e1164b822e46e380bb10e56dd65"
+            "before_polish_sha256": "1b056da7cc04d1b02d985513a1da7e7a2f0f6e1164b822e46e380bb10e56dd65",
+            "original_path": "tests/Feature/Ai/GoldBuildTest.php"
         },
         {
-            "path": "tests/Feature/Ai/GoldExampleRecorderTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/GoldExampleRecorderTest.php",
             "scenarios": [
                 "approve обычного анализа без коррекций создаёт gold версии 1 с source=llm",
                 "approve без персистированных смет — no-op (нечего фиксировать)",
@@ -962,10 +980,11 @@
                 "approve после re-run с применённой коррекцией предшественника даёт версию 2 source=corrected, версия 1 не мутируется"
             ],
             "original_sha256": "a7d7857cc373252a0561bfc75ff61ffaf9952db69082b07b1b3fd6c155000035",
-            "before_polish_sha256": "a7d7857cc373252a0561bfc75ff61ffaf9952db69082b07b1b3fd6c155000035"
+            "before_polish_sha256": "a7d7857cc373252a0561bfc75ff61ffaf9952db69082b07b1b3fd6c155000035",
+            "original_path": "tests/Feature/Ai/GoldExampleRecorderTest.php"
         },
         {
-            "path": "tests/Feature/Ai/GoldImportTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/GoldImportTest.php",
             "scenarios": [
                 "эталон с extraction-gold → документ, версия и запись task=extraction с fixture_id и source=deterministic",
                 "эталон со screening-gold → вторая запись task=screening",
@@ -978,10 +997,11 @@
             "original_sha256": "ffe9ddfc2e43d194515a31462a660a3b92ac1f05fb3d5d69ceee1a107110f711",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "33876dda853715c902cc4ed92bb420fba19366799b461f9cc2f53f0ba5cc3bc7"
+            "before_polish_sha256": "33876dda853715c902cc4ed92bb420fba19366799b461f9cc2f53f0ba5cc3bc7",
+            "original_path": "tests/Feature/Ai/GoldImportTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptApplyTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptApplyTest.php",
             "scenarios": [
                 "apply на pending отказывается и не трогает файл",
                 "apply на approved (prompt_patch) поднимает версию, сохраняет поля, ai:prompts:sync --check зелёный",
@@ -990,10 +1010,11 @@
                 "apply --dry-run на approved показывает план и не меняет ни файл, ни статус"
             ],
             "original_sha256": "73318c84a1aece76ebaa555467404a61aa3491beefffd3a39f03191302eef042",
-            "before_polish_sha256": "73318c84a1aece76ebaa555467404a61aa3491beefffd3a39f03191302eef042"
+            "before_polish_sha256": "73318c84a1aece76ebaa555467404a61aa3491beefffd3a39f03191302eef042",
+            "original_path": "tests/Feature/Ai/PromptApplyTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptCompositionTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptCompositionTest.php",
             "scenarios": [
                 "композиция каждого шага непуста, а шаги, читающие документ, несут блок безопасности",
                 "часть правил каждого шага не превышает бюджет 12000 символов",
@@ -1009,38 +1030,42 @@
                 "печатный «№ п/п» не живёт в текстах промтов — словари живут в БД (llm_parsing_dictionaries)"
             ],
             "original_sha256": "abb089c5419e12b296532be2d65cc0d0d2f5138082881b2487784a240eae20d4",
-            "before_polish_sha256": "abb089c5419e12b296532be2d65cc0d0d2f5138082881b2487784a240eae20d4"
+            "before_polish_sha256": "abb089c5419e12b296532be2d65cc0d0d2f5138082881b2487784a240eae20d4",
+            "original_path": "tests/Feature/Ai/PromptCompositionTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptPolicyTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptPolicyTest.php",
             "scenarios": [
                 "оператор редактирует и удаляет операторский (не-protected) промт",
                 "оператор не может редактировать и удалять канонический (protected) промт несмотря на право",
                 "пользователь без права на промты не может редактировать даже операторский промт"
-            ]
+            ],
+            "original_path": "tests/Feature/Ai/PromptPolicyTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptRootTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptRootTest.php",
             "scenarios": [
                 "файл сметной группы (document_type=estimate) в корне ядра ломает чтение канона",
                 "кросс-документный файл (document_type=any) в доменном корне ломает чтение канона",
                 "файл на своём корне не ломает чтение канона — гейт не ложно-положительный"
             ],
             "original_sha256": "0efa6d46e2b21a26e0b974bf1ddc1697ef316ce2c40bff78c2563260dda0e500",
-            "before_polish_sha256": "0efa6d46e2b21a26e0b974bf1ddc1697ef316ce2c40bff78c2563260dda0e500"
+            "before_polish_sha256": "0efa6d46e2b21a26e0b974bf1ddc1697ef316ce2c40bff78c2563260dda0e500",
+            "original_path": "tests/Feature/Ai/PromptRootTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptSeederTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptSeederTest.php",
             "scenarios": [
                 "сидер создаёт по одной активной protected-записи на каждое значение PromptStep",
                 "сидер идемпотентен — повторный запуск не плодит записей",
                 "деактивация исчезнувшего файла — is_active=false, не delete",
                 "поднятая версия деактивирует старую версию того же key, не удаляя её",
                 "сидер не трогает операторские (не-protected) записи"
-            ]
+            ],
+            "original_path": "tests/Feature/Ai/PromptSeederTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptSuggestTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptSuggestTest.php",
             "scenarios": [
                 "битое значение document_type отвергается БД",
                 "битое значение analysis_step отвергается БД",
@@ -1049,10 +1074,11 @@
             "original_sha256": "e534aa3b51e5039270b9e3cce4fddba597f2f12294633f5449cb7a95b3fb234b",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "dffbb5902b5b4359d99d73dbcb320edc3a9544e519e409072c71f222e3c6c0ca"
+            "before_polish_sha256": "dffbb5902b5b4359d99d73dbcb320edc3a9544e519e409072c71f222e3c6c0ca",
+            "original_path": "tests/Feature/Ai/PromptSuggestTest.php"
         },
         {
-            "path": "tests/Feature/Ai/PromptsSyncTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptsSyncTest.php",
             "scenarios": [
                 "без --check синхронизирует канон и печатает подтверждение",
                 "--check на актуальном каноне — дрейф не обнаружен, ничего не пишет",
@@ -1061,10 +1087,11 @@
                 "--check находит protected-запись, исчезнувшую из файлов"
             ],
             "original_sha256": "807f4d3bf8923053a73474940c6bf9c60e7067f4f9d138ba5196f1b6839d4dd4",
-            "before_polish_sha256": "807f4d3bf8923053a73474940c6bf9c60e7067f4f9d138ba5196f1b6839d4dd4"
+            "before_polish_sha256": "807f4d3bf8923053a73474940c6bf9c60e7067f4f9d138ba5196f1b6839d4dd4",
+            "original_path": "tests/Feature/Ai/PromptsSyncTest.php"
         },
         {
-            "path": "tests/Feature/Ai/ScreeningEvalTest.php",
+            "path": "tests/Feature/Procurement/Screening/ScreeningEvalTest.php",
             "scenarios": [
                 "негатив, правильно классифицированный → accuracy 1.0 и FP 0",
                 "негатив, помеченный estimate → FP 1.0 и запись в перечне расхождений с кодом эталона",
@@ -1076,10 +1103,11 @@
             "original_sha256": "6adb57d0b6359801838c9e5004c339d2dcd8466dc8c7b44e569571949e68f346",
             "accepted_change_item": "P3.13",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "b3b6313f316a9bb3e7a72a960d23ca0ad8bc3cdd90d7b1843a392a0c715fe539"
+            "before_polish_sha256": "b3b6313f316a9bb3e7a72a960d23ca0ad8bc3cdd90d7b1843a392a0c715fe539",
+            "original_path": "tests/Feature/Ai/ScreeningEvalTest.php"
         },
         {
-            "path": "tests/Feature/Ai/ScreeningGoldTest.php",
+            "path": "tests/Feature/Procurement/Screening/ScreeningGoldTest.php",
             "scenarios": [
                 "негатив с document_type → файл с этим вердиктом и неавторитетной classification note",
                 "эталон-смета → вердикт estimate, single cardinality и пустые tags",
@@ -1088,20 +1116,22 @@
                 "файл проходит ScreeningResult::validateAndCreate()"
             ],
             "original_sha256": "a8ab37c5285cb449e2a28df538921cdeb280cddfd3edb5a5831235cebb5dc13d",
-            "before_polish_sha256": "a8ab37c5285cb449e2a28df538921cdeb280cddfd3edb5a5831235cebb5dc13d"
+            "before_polish_sha256": "a8ab37c5285cb449e2a28df538921cdeb280cddfd3edb5a5831235cebb5dc13d",
+            "original_path": "tests/Feature/Ai/ScreeningGoldTest.php"
         },
         {
-            "path": "tests/Feature/Ai/ToolsDoctorTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/ToolsDoctorTest.php",
             "scenarios": [
                 "doctor зелёный, когда все бинари на месте",
                 "doctor красный и называет бинарь, если его нет",
                 "doctor --json печатает машинный объект с версией и вердиктом"
             ],
             "original_sha256": "a18f94c52a893ce6a7829186082e128726528035122871f44567006093dcb006",
-            "before_polish_sha256": "a18f94c52a893ce6a7829186082e128726528035122871f44567006093dcb006"
+            "before_polish_sha256": "a18f94c52a893ce6a7829186082e128726528035122871f44567006093dcb006",
+            "original_path": "tests/Feature/Ai/ToolsDoctorTest.php"
         },
         {
-            "path": "tests/Feature/Ai/TypeProfileValidationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/TypeProfileValidationTest.php",
             "scenarios": [
                 "валидный профиль пяти полей даёт пустой массив",
                 "профиль без class и с чужим gold_source даёт сообщения обоих полей за один вызов",
@@ -1109,10 +1139,11 @@
                 "анализатор без реализации интерфейса не блокирует запись — форма сохраняет профиль как есть"
             ],
             "original_sha256": "abfc7c9f62662dff65f3cb0b32bec92e16e5d2d8d184301ef837978c15007c49",
-            "before_polish_sha256": "abfc7c9f62662dff65f3cb0b32bec92e16e5d2d8d184301ef837978c15007c49"
+            "before_polish_sha256": "abfc7c9f62662dff65f3cb0b32bec92e16e5d2d8d184301ef837978c15007c49",
+            "original_path": "tests/Feature/Ai/TypeProfileValidationTest.php"
         },
         {
-            "path": "tests/Feature/Ai/UsageSourceTest.php",
+            "path": "tests/Feature/Llm/Accounting/UsageSourceTest.php",
             "scenarios": [
                 "дневная ось режет расход по календарным суткам, а не по скользящему окну",
                 "два вызова в ОДНИ сутки дают одну дневную строку",
@@ -1126,7 +1157,8 @@
             ],
             "original_sha256": "8088b7625eb5facafc54e5a1de9da5b52c9bf273ccf508c4d15cc41e518aa9b7",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Ai/UsageSourceTest.php"
         },
         {
             "path": "tests/Feature/Architecture/TrainingUiIndependenceTest.php",
@@ -1139,13 +1171,14 @@
             "before_polish_sha256": "33a0fc0e25c9e379b936f8878777c8f8a9bda26be7fc98895d8bb3f869eff2ee"
         },
         {
-            "path": "tests/Feature/Console/CreateInitialAdminTest.php",
+            "path": "tests/Feature/Admin/CreateInitialAdminTest.php",
             "scenarios": [
                 "создаёт initial SuperAdmin только из файла пароля"
-            ]
+            ],
+            "original_path": "tests/Feature/Console/CreateInitialAdminTest.php"
         },
         {
-            "path": "tests/Feature/Console/FetchDetailsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/FetchDetailsTest.php",
             "scenarios": [
                 "manual detail retry targets exact Process work and preserves the exhausted source history",
                 "an explicit missing Process work returns not-found without allocation",
@@ -1161,7 +1194,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Console/FreshCrawlerScheduleTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/FreshCrawlerScheduleTest.php",
             "scenarios": [
                 "активный fresh-профиль регистрируется по своему cron",
                 "пустое расписание не запускает профиль по cron, как обещает форма краулера",
@@ -1171,18 +1204,20 @@
             ],
             "original_sha256": "8149301fb43b09a5a79069f93695c4cc559ab7ada81286279ea10f66c84e0928",
             "accepted_change_item": "P2.18",
-            "change_reason": "P2.18 checks.1 correction: current cutover tests/fixture hashes; original provenance and D18 scenario baseline preserved."
+            "change_reason": "P2.18 checks.1 correction: current cutover tests/fixture hashes; original provenance and D18 scenario baseline preserved.",
+            "original_path": "tests/Feature/Console/FreshCrawlerScheduleTest.php"
         },
         {
-            "path": "tests/Feature/Console/MaintainPartitionsTest.php",
+            "path": "tests/Feature/Infra/MaintainPartitionsTest.php",
             "scenarios": [
                 "команда partitions:maintain успешна через pg_partman (расширение установлено миграцией)",
                 "fallback-путь создаёт недостающие партиции сырым SQL идемпотентно, когда pg_partman недоступен",
                 "команда partitions:maintain пропускает выполнение без ошибки, когда транзакционный advisory lock занят другим процессом"
-            ]
+            ],
+            "original_path": "tests/Feature/Console/MaintainPartitionsTest.php"
         },
         {
-            "path": "tests/Feature/Console/RescanBacklogTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Refresh/RescanBacklogTest.php",
             "scenarios": [
                 "Process recovery replaces backlog command with idempotent durable continuation allocation",
                 "Process recovery without coverage debt allocates nothing"
@@ -1193,14 +1228,15 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Console/ResetAdminPasswordTest.php",
+            "path": "tests/Feature/Admin/ResetAdminPasswordTest.php",
             "scenarios": [
                 "сбрасывает пароль администратора только с явным --force",
                 "не принимает неинтерактивный reset без файла пароля"
-            ]
+            ],
+            "original_path": "tests/Feature/Console/ResetAdminPasswordTest.php"
         },
         {
-            "path": "tests/Feature/Console/RunArchiveCrawlerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/RunArchiveCrawlerTest.php",
             "scenarios": [
                 "process run allocates archive day roots for explicit bounds without direct dispatch",
                 "archive launch with a sync queue cannot report success before work publication",
@@ -1225,7 +1261,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Console/RunDeltaScanTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/RunDeltaScanTest.php",
             "scenarios": [
                 "repeated delta command preserves an active Process owner and its update partition"
             ],
@@ -1234,10 +1270,11 @@
             "change_reason": "P2.18 Process caller cutover and lossless ListingFacts publication; original provenance retained and renamed cases tracked by scenario-transfers.json.",
             "original_scenarios": [
                 "отдельно сообщает busy, когда delta-run уже исполняется другим owner"
-            ]
+            ],
+            "original_path": "tests/Feature/Console/RunDeltaScanTest.php"
         },
         {
-            "path": "tests/Feature/Console/RunFreshCrawlerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/RunFreshCrawlerTest.php",
             "scenarios": [
                 "process run resolves a numeric profile and commits required fresh work without dispatch",
                 "process run with a sync queue leaves discovery collecting until the durable executor finishes",
@@ -1264,7 +1301,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Console/VerifyDocumentUidTest.php",
+            "path": "tests/Feature/Procurement/Document/Dedup/VerifyDocumentUidTest.php",
             "scenarios": [
                 "live B2 command records current uid evidence without bodies and fails closed on absent pairs"
             ],
@@ -1273,7 +1310,7 @@
             "change_reason": "P2.6 canonical owner/caller cutover; original provenance and executed scenario identities retained."
         },
         {
-            "path": "tests/Feature/Console/VerifyFreshBoundaryTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/VerifyFreshBoundaryTest.php",
             "scenarios": [
                 "Process boundary diagnostic uses two bounded reads and stores sanitized evidence only",
                 "Process boundary diagnostic stops on invalid CSV without false empty pages or blind parser retries"
@@ -2080,7 +2117,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Filament/AdminPanelAccessTest.php",
+            "path": "tests/Feature/Admin/Panel/AdminPanelAccessTest.php",
             "scenarios": [
                 "суперадмин проходит на admin-панель, пользователь без ролей — нет",
                 "оператор имеет CRUD на конфигурации, управляет прогонами, но не трогает реестр и роли",
@@ -2101,7 +2138,7 @@
             "before_polish_sha256": "d12cdd9e4c00cecf936da7548d90d045bedee742632dd9f7ffcfaeb3bb3e2e75"
         },
         {
-            "path": "tests/Feature/Filament/AdminRouteInventoryTest.php",
+            "path": "tests/Feature/Admin/Panel/AdminRouteInventoryTest.php",
             "scenarios": [
                 "runtime admin routes exactly match committed resource and role matrix"
             ],
@@ -2112,7 +2149,7 @@
             "before_polish_sha256": "6d0ee98cce110316557481d5daecc0b295c42333b498aeacf6e82fc01f39db9c"
         },
         {
-            "path": "tests/Feature/Filament/AnalysisResourceTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
             "scenarios": [
                 "оператор видит v2 классификацию и backend-решение на списке и карточке",
                 "точный тег-якорь и поиск summary/tag не захватывают неактивные прогоны",
@@ -2122,10 +2159,11 @@
                 "список analyses не получает N+1 при росте числа v2 строк",
                 "пользователь без analysis.view_any не открывает список или карточку",
                 "оператор атомарно проверяет и отклоняет screening без gold, аналитик не может отправить эти действия"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/AnalysisResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/CrawlerFormTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerFormTest.php",
             "scenarios": [
                 "сохранение профиля формой даёт типизированный фильтр и acquisition kind",
                 "execution lanes and source fallback are owned by Process and cannot be changed by a profile",
@@ -2162,7 +2200,7 @@
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
         },
         {
-            "path": "tests/Feature/Filament/CrawlerRunActionsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunActionsTest.php",
             "scenarios": [
                 "Process launch remains visible with active work and distinct commands create independent runs",
                 "Process launch gateway enforces actor and profile version without a second execution owner",
@@ -2178,7 +2216,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Filament/CrawlerRunHistoryTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunHistoryTest.php",
             "scenarios": [
                 "таблица показывает статус и агрегаты собранных блоков",
                 "прогон без блоков показывает нулевые агрегаты, а не падает",
@@ -2193,23 +2231,25 @@
             "original_path": "tests/Feature/Filament/CrawlerRunHistoryTest.php"
         },
         {
-            "path": "tests/Feature/Filament/DatasetExampleResourceTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/DatasetExampleResourceTest.php",
             "scenarios": [
                 "список показывает связи, задачу и источник эталонного ответа",
                 "оператор фильтрует примеры по наличию эталон-фикстуры",
                 "страница просмотра показывает структурированное содержимое gold-снапшота",
                 "страница честно объясняет внешнее хранение тела снимка",
                 "ресурс не регистрирует маршруты и действия мутации"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/DatasetExampleResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/EnumPresentationTest.php",
+            "path": "tests/Feature/Admin/Panel/EnumPresentationTest.php",
             "scenarios": [
                 "показывает разрешённые enum и LLM значения понятными русскими labels"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/EnumPresentationTest.php"
         },
         {
-            "path": "tests/Feature/Filament/EstimateResourceTest.php",
+            "path": "tests/Feature/Procurement/Estimate/EstimateResourceTest.php",
             "scenarios": [
                 "список смет открывается и показывает счётчик помеченных позиций",
                 "просмотр сметы доступен оператору по прямой ссылке",
@@ -2217,33 +2257,37 @@
                 "фильтр причины пометки отбирает позиции validator-а",
                 "число запросов списка не растёт с числом позиций сметы",
                 "без права на index — 403"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/EstimateResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FilamentSchemaContractTest.php",
+            "path": "tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
             "scenarios": [
                 "все application schemas имеют операторскую Section",
                 "все поля application schemas имеют явную операторскую метку"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/FilamentSchemaContractTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FilamentTableContractTest.php",
+            "path": "tests/Feature/Admin/Panel/FilamentTableContractTest.php",
             "scenarios": [
                 "каждая витрина таблицы имеет mobile-правило для вторичных данных",
                 "технические идентификаторы не занимают surface по умолчанию",
                 "длинные значения не обрезаются без полного доступа",
                 "скрытая страница финального промта показывает boolean нативной колонкой"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/FilamentTableContractTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FixtureGoldPageTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureGoldPageTest.php",
             "scenarios": [
                 "страница показывает паспорт и позиции gold-файла",
                 "страница объясняет расхождение манифеста и файла"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/FixtureGoldPageTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FixtureResourceTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureResourceTest.php",
             "scenarios": [
                 "форма создаёт запись со всеми обязательными полями — title и обе оси",
                 "форма отказывает без обязательного title",
@@ -2252,33 +2296,37 @@
                 "без права на index и create — 403",
                 "аналитик видит реестр, но не может создавать эталоны",
                 "карточка эталона доступна оператору по прямой ссылке"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/FixtureResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FixtureRunResultTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureRunResultTest.php",
             "scenarios": [
                 "generic-рендер сводки печатает заголовок, пары «подпись → значение» и факт обрезания",
                 "generic-рендер сводки показывает честное сообщение вместо пустого блока"
             ],
             "original_sha256": "e319ef9a0101015b7d805449c00ae95ff25c52daac3abdba93f878498640b4f0",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Filament/FixtureRunResultTest.php"
         },
         {
-            "path": "tests/Feature/Filament/FixtureRunScreenTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/FixtureRunScreenTest.php",
             "scenarios": [
                 "оператор видит действие «Прогнать» на карточке эталона",
                 "без analysis.create действие «Прогнать» не видно, а прямой вызов получает отказ"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/FixtureRunScreenTest.php"
         },
         {
-            "path": "tests/Feature/Filament/LayerNavigationTest.php",
+            "path": "tests/Feature/Admin/Panel/LayerNavigationTest.php",
             "scenarios": [
                 "переходы сметы открывают закупку и анализ",
                 "переходы анализа открывают его смету и эталон",
                 "переходы эталонного ответа открывают эталон и анализ",
                 "отсутствующие связи не создают маршрут для просмотра"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/LayerNavigationTest.php"
         },
         {
             "path": "tests/Feature/Filament/LlmRouteResourceTest.php",
@@ -2289,7 +2337,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Filament/LlmSpendChartWidgetTest.php",
+            "path": "tests/Feature/Llm/Accounting/LlmSpendChartWidgetTest.php",
             "scenarios": [
                 "виджет расхода зарегистрирован в составе admin-панели",
                 "дневной разрез: два вызова в одни сутки — одна точка оси X",
@@ -2304,10 +2352,11 @@
             "accepted_change_item": "P3.13",
             "accepted_change_decision": "D30",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "22332ca2f051e36697de78bed5ce21f06a6da156a8ba7bf56dfb4a31064ec570"
+            "before_polish_sha256": "22332ca2f051e36697de78bed5ce21f06a6da156a8ba7bf56dfb4a31064ec570",
+            "original_path": "tests/Feature/Filament/LlmSpendChartWidgetTest.php"
         },
         {
-            "path": "tests/Feature/Filament/NavigationLabelsTest.php",
+            "path": "tests/Feature/Admin/Panel/NavigationLabelsTest.php",
             "scenarios": [
                 "назначает всем обнаруженным ресурсам осмысленные русские navigation labels",
                 "фиксирует точный порядок групп и application pages"
@@ -2318,59 +2367,65 @@
             "accepted_change_item": "P3.17"
         },
         {
-            "path": "tests/Feature/Filament/OperationLogResourceTest.php",
+            "path": "tests/Feature/Admin/Panel/OperationLogResourceTest.php",
             "scenarios": [
                 "оператор читает причину ошибки и объект в журнале процессов без права изменения",
                 "аналитик не получает доступ к техническому журналу по прямому URL"
             ],
             "original_sha256": "9675a55179aa69656e7a3a18ed57d0742e8fd892bf9f81d88ada529c87f655ba",
             "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and historical provenance retained."
+            "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and historical provenance retained.",
+            "original_path": "tests/Feature/Filament/OperationLogResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/PlatformCheckResourceTest.php",
+            "path": "tests/Feature/Platforms/Contracts/PlatformCheckResourceTest.php",
             "scenarios": [
                 "оператор открывает список проверок площадок",
                 "оператор фильтрует проверки по вердикту",
                 "оператор открывает просмотр проверки площадки",
                 "ресурс проверок не регистрирует маршруты создания и редактирования"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/PlatformCheckResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/PlatformFormTest.php",
+            "path": "tests/Feature/Platforms/Contracts/PlatformFormTest.php",
             "scenarios": [
                 "форма площадки сохраняет настройки обхода"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/PlatformFormTest.php"
         },
         {
-            "path": "tests/Feature/Filament/ProcurementHistoryTest.php",
+            "path": "tests/Feature/Procurement/History/ProcurementHistoryTest.php",
             "scenarios": [
                 "вкладка событий показывает записи закупки в окне по умолчанию",
                 "вкладка редакций показывает записи закупки",
                 "сравнение с предыдущей редакцией показывает изменённые поля",
                 "карточка закупки без истории рендерится без ошибки",
                 "витрина истории не содержит действий мутации"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/ProcurementHistoryTest.php"
         },
         {
-            "path": "tests/Feature/Filament/PromptCompositionPageTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptCompositionPageTest.php",
             "scenarios": [
                 "экран композиции берёт шаги из реестра и показывает цепочку правила и версии",
                 "экран композиции явно отличает правила от финального промта прогона",
                 "без права просмотра промтов прямой URL композиции закрыт",
                 "подмена step на недопустимое значение для типа документа откатывается к дефолтному шагу"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/PromptCompositionPageTest.php"
         },
         {
-            "path": "tests/Feature/Filament/PromptResourceTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptResourceTest.php",
             "scenarios": [
                 "список промтов показывает идентифицирующие колонки",
                 "список промтов фильтруется по ключу шагу типу и признакам",
                 "карточка показывает полное тело и все версии одной пары"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/PromptResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/PromptSuggestionResourceTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptSuggestionResourceTest.php",
             "scenarios": [
                 "список по умолчанию показывает только нерешённые предложения",
                 "список фильтруется по типу документа и стадии предмета",
@@ -2386,10 +2441,11 @@
                 "без права на очередь — 403 по прямому URL"
             ],
             "original_sha256": "8c93d8132b840e1351b90f027ccc9217fe1e8575aad3d5d525a3a75e8844acd9",
-            "before_polish_sha256": "8c93d8132b840e1351b90f027ccc9217fe1e8575aad3d5d525a3a75e8844acd9"
+            "before_polish_sha256": "8c93d8132b840e1351b90f027ccc9217fe1e8575aad3d5d525a3a75e8844acd9",
+            "original_path": "tests/Feature/Filament/PromptSuggestionResourceTest.php"
         },
         {
-            "path": "tests/Feature/Filament/SourceControlResourceTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/SourceControlResourceTest.php",
             "scenarios": [
                 "оператор ставит источник на паузу из админки: инцидент с автором",
                 "«Возобновить сейчас» снимает ожидание и ставит приостановленные прогоны в очередь без ожидания",
@@ -2408,7 +2464,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Filament/StatusMappingResourceTest.php",
+            "path": "tests/Feature/Platforms/Contracts/StatusMappingResourceTest.php",
             "scenarios": [
                 "оператор открывает список маппингов статусов",
                 "оператор открывает страницу правки маппинга статуса",
@@ -2417,7 +2473,8 @@
                 "фильтр только unknown скрывает известные маппинги",
                 "таблица предоставляет все фильтры applicability",
                 "оператор меняет только канонический статус"
-            ]
+            ],
+            "original_path": "tests/Feature/Filament/StatusMappingResourceTest.php"
         },
         {
             "path": "tests/Feature/Health/ApplicationReadinessTest.php",
@@ -2576,10 +2633,11 @@
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema."
         },
         {
-            "path": "tests/Feature/HealthCheckTest.php",
+            "path": "tests/Feature/Health/HealthCheckTest.php",
             "scenarios": [
                 "healthcheck-эндпоинт /up отвечает успехом"
-            ]
+            ],
+            "original_path": "tests/Feature/HealthCheckTest.php"
         },
         {
             "path": "tests/Feature/Infra/DbObservabilityTest.php",
@@ -2673,7 +2731,7 @@
             "before_polish_sha256": "70ff181c21479a08c07132d0b8671c3fd8c31e42ebec0e58d64a179dfee94322"
         },
         {
-            "path": "tests/Feature/Llm/PromptComposerTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptComposerTest.php",
             "scenarios": [
                 "compose() склеивает global → step-global → step в порядке priority ASC",
                 "compose() внутри одного шага сортирует по priority ASC",
@@ -2683,7 +2741,8 @@
                 "шаг без словарей не добавляет пустого разделителя к правилам",
                 "compose() без правил и без схем возвращает пустую системную часть с детерминированным rules_hash",
                 "compose() детерминирован между вызовами (база rules_hash/implicit-cache)"
-            ]
+            ],
+            "original_path": "tests/Feature/Llm/PromptComposerTest.php"
         },
         {
             "path": "tests/Feature/Llm/ReaskPolicyTest.php",
@@ -2778,7 +2837,7 @@
             ]
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/DocumentReferenceTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php",
             "original_sha256": "bcdc52b938e1021cdff97408d329f214ac947bdf6d5393b143f6f9a6665228b1",
             "accepted_change_item": "P2.18",
             "scenarios": [
@@ -2796,7 +2855,7 @@
             "before_polish_sha256": "0287259898b4250f14497dc715504a00ccb08909f18b5b196b55d859ef329d40"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AcquisitionDiagnosticTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php",
             "scenarios": [
                 "standalone adapter canary validates through the new owner without domain publication",
                 "registered diagnostic runner prepares two bounded reads and keeps canonical state untouched",
@@ -2817,7 +2876,7 @@
             "before_proxyma_runtime_removal_sha256": "1af7e02e0cd9b25531d7eade8224b05b49b79f4f2b77ef9d2c0a2d46c158ea58"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AcquisitionEntryPointsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php",
             "scenarios": [
                 "real minute producer allocates all acquisition kinds once without dispatching old jobs",
                 "empty and invalid cron do not launch while another profile progresses",
@@ -2832,7 +2891,7 @@
             "before_polish_sha256": "be79b2419bb16335b609945b4407e4d0cfa46b63171d3f18b5400c75fe2b12d6"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AcquisitionProducerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php",
             "scenarios": [
                 "одна scheduled тройка создаёт один run, разные acquisition kinds создают разные runs",
                 "manual command UUID сохраняется при повторе, закрытый пустой discovery завершён явно",
@@ -2863,7 +2922,7 @@
             "before_polish_sha256": "5174e570b27758f3e0a2431595154fdbf0dcee187180bf24c1bb412dcc146982"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php",
             "scenarios": [
                 "real EIS producer work runs through registry composition local HTTP canary and fenced publication"
             ],
@@ -2880,7 +2939,7 @@
             "before_proxyma_runtime_removal_sha256": "1be05741f18e32fddf962fce7999d05b409e6f3d184d731265dc0f13cb899049"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/ItemRetryTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php",
             "scenarios": [
                 "item retry is audited deduplicated and preserves failures and cancelled shared-run provenance"
             ],
@@ -2895,7 +2954,7 @@
             "before_polish_sha256": "b914ebe67614fbd7a8cbf8288c5efe837477bc042ada1e831554fbed2b41930e"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/ProducerConcurrencyTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php",
             "scenarios": [
                 "two due producers serialize on the schedule and allocate one required graph"
             ],
@@ -2911,7 +2970,7 @@
             "before_polish_sha256": "54aa841bccc3eef9aaec74393b64b20693096f7d2a1319e5ddff759eebeff62b"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/ProfilePreparationTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php",
             "scenarios": [
                 "registered profile preparation pins scope price sort route and bounded archive continuation",
                 "unresolved reference and absent archive range cannot silently widen a profile",
@@ -2930,7 +2989,7 @@
             "before_polish_sha256": "13ce8b0fb5c52bd12084aa8d9dd20497e7771d4000d12bb6e83b40cf40c2d664"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/RefreshCyclesTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
             "scenarios": [
                 "unchanged status allocates two distinct cycles and fetches twice with closed required runs",
                 "status received before a newer head is history only and requests reconciliation",
@@ -2944,7 +3003,7 @@
             "before_polish_sha256": "3a8df1c42d51e94e90d40c570506fd3d7e975df9d5fb369b3bd0020d9e4e5467"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AdapterAdmissionConcurrencyTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php",
             "scenarios": [
                 "work and standalone validation owners serialize on one adapter capacity"
             ],
@@ -2956,7 +3015,7 @@
             "before_polish_sha256": "62ecf4a16c86eafe322d7af4685daad7460ea4671513c9657bb16c050ff1ca73"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/ValidatedPublicationTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
             "scenarios": [
                 "acquisition publishes only a current complete validation receipt and uses a separate bounded canary"
             ],
@@ -2973,7 +3032,7 @@
             "before_proxyma_runtime_removal_sha256": "d9f628a4cf1777975246980bba451c07ea9357399bd1a19238187602f8c4ce09"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/WorkAdapterValidationTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php",
             "previous_accepted_sha256": "60fb6670ea56baca4eec8a85c95a09446fed7195cfbe41e2cdf445313baacb57",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
             "scenarios": [
@@ -2996,7 +3055,7 @@
             "before_proxyma_runtime_removal_sha256": "d7989ed6b616f0df593368f94802ea8d15f937a4bb58367eb2611724b724fe7e"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/ExtensionSingleWriterTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php",
             "scenarios": [
                 "complete empty extension clears prior common fields while listing metadata stays",
                 "actual listing ingestor propagates extension failure and rolls back the whole block",
@@ -3018,7 +3077,7 @@
             "before_polish_sha256": "5222c8791a0145351237f436047236deb87171096a3d0a3340a5555196975d40"
         },
         {
-            "path": "tests/Feature/Procurement/Ai/DocumentAnalyzerRegistryTest.php",
+            "path": "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
             "scenarios": [
                 "одна строка конфига регистрирует анализатор типа",
                 "тип без анализатора отдаёт null — реестр решений не принимает",
@@ -3035,39 +3094,43 @@
             "original_sha256": "3666c7523d5bdbfc0e3ce308b75957da8b6af408637c634741f355f50f9d9559",
             "accepted_change_item": "P3.13",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "32f90fd3f892506146bac3d8c59b28f45036bab0cde6b528393135df4640d636"
+            "before_polish_sha256": "32f90fd3f892506146bac3d8c59b28f45036bab0cde6b528393135df4640d636",
+            "original_path": "tests/Feature/Procurement/Ai/DocumentAnalyzerRegistryTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Ai/OperatorFeedbackLoopTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/OperatorFeedbackLoopTest.php",
             "scenarios": [
                 "оператор авторизован на действия карточки анализа (update-право), аналитик — только на чтение"
             ],
             "original_sha256": "5c82329e4d4c8e793ce48de202bca0d7e7011e1cd4bedfb47fe33e397f847f0a",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Procurement/Ai/OperatorFeedbackLoopTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Ai/SecondDocumentTypeTest.php",
+            "path": "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
             "scenarios": [
                 "сводка результата второго типа получается через реестр, без обращения к сметным таблицам",
                 "фиктивный второй тип НЕ реализует SupportsResultComparison — реестр даёт штатный null анализатору без способности"
             ],
             "original_sha256": "e85e7a8ccb2efee5b20e483ecdd9196e4aa308d9b8cfa94e3d9cba6e7e40a20f",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Procurement/Ai/SecondDocumentTypeTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/AiAnalysisTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AiAnalysisTest.php",
             "scenarios": [
                 "обучение локальной LLM опирается на ai_dataset_examples (gold) + est_estimates.raw_result (сырьё) + ai_eval_runs (метрики)"
             ],
             "original_sha256": "952256097b563618be3eaadeb2a902b97736ff16bf26dc6e7438aeb7caff20e0",
             "accepted_change_item": "P3.13",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "31d8522a679df5f10a61f6f16a6a51d1527e0a23d101aff8350189c6b7191b6f"
+            "before_polish_sha256": "31d8522a679df5f10a61f6f16a6a51d1527e0a23d101aff8350189c6b7191b6f",
+            "original_path": "tests/Feature/Procurement/AiAnalysisTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/AiCorrectionTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
             "scenarios": [
                 "боевой анализ по умолчанию unreviewed и не имеет истории перепрогонов",
                 "второй активный анализ на ту же версию документа и шаг запрещён partial unique индексом",
@@ -3080,28 +3143,31 @@
                 "удаление сметы обнуляет привязку коррекции к смете, но саму коррекцию не удаляет"
             ],
             "original_sha256": "f9926bdbb8f6f9cfd7625cf89feec4e704f4d64588ebed00a49e6b1cf59040ac",
-            "before_polish_sha256": "f9926bdbb8f6f9cfd7625cf89feec4e704f4d64588ebed00a49e6b1cf59040ac"
+            "before_polish_sha256": "f9926bdbb8f6f9cfd7625cf89feec4e704f4d64588ebed00a49e6b1cf59040ac",
+            "original_path": "tests/Feature/Procurement/AiCorrectionTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Analyzers/Estimate/EstimateQualityPersistenceTest.php",
+            "path": "tests/Feature/Procurement/Estimate/EstimateQualityPersistenceTest.php",
             "scenarios": [
                 "canonical publication preserves model uncertainty on exactly its source anchored item",
                 "canonical publication writes SQL NULL for clean quality so the marked filter remains exact"
             ],
             "original_sha256": "72cdeea74c32045f98a5bc7f2e92252bd1e60f6a259e78cf412dfe296dd99a4e",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Procurement/Analyzers/Estimate/EstimateQualityPersistenceTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Analyzers/Estimate/EstimateToContractMapperTest.php",
+            "path": "tests/Feature/Procurement/Estimate/EstimateToContractMapperTest.php",
             "scenarios": [
                 "маппер восстанавливает паспорт/итоги/иерархию строк из нормализованных таблиц"
             ],
             "original_sha256": "35bb7cba8efac8bd0e1068aec3699a3da0d752903036732f103b20ac39c10c22",
-            "before_polish_sha256": "35bb7cba8efac8bd0e1068aec3699a3da0d752903036732f103b20ac39c10c22"
+            "before_polish_sha256": "35bb7cba8efac8bd0e1068aec3699a3da0d752903036732f103b20ac39c10c22",
+            "original_path": "tests/Feature/Procurement/Analyzers/Estimate/EstimateToContractMapperTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Analyzers/Estimate/RequiredFieldsAuditTest.php",
+            "path": "tests/Feature/Procurement/Estimate/RequiredFieldsAuditTest.php",
             "scenarios": [
                 "ревизия gold-корпуса печатает машинное дерево заполненности",
                 "ревизия database читает позиции без записи в БД",
@@ -3116,26 +3182,29 @@
                 "ревизия отклоняет неизвестный источник",
                 "gold-корпус не опускается ниже зафиксированного замера P7.4 от 2026-08-08"
             ],
-            "before_polish_sha256": "21dcbf144602e034d3c6c565d70d3505f67f60472bfb4571dde24feef1a6128b"
+            "before_polish_sha256": "21dcbf144602e034d3c6c565d70d3505f67f60472bfb4571dde24feef1a6128b",
+            "original_path": "tests/Feature/Procurement/Analyzers/Estimate/RequiredFieldsAuditTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/BidNaturalKeyTest.php",
+            "path": "tests/Feature/Procurement/Registry/BidNaturalKeyTest.php",
             "scenarios": [
                 "два резолвленных участника одного протокола с разными organization_id уживаются",
                 "вставка второй заявки с тем же procurement_id, protocol_id, organization_id кидает исключение",
                 "два анонимных участника с разными participant_ordinal уживаются, с одинаковым падают",
                 "заявка без протокола ловится дублем через NULLS NOT DISTINCT"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/BidNaturalKeyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ClarificationCancellationTest.php",
+            "path": "tests/Feature/Procurement/Registry/ClarificationCancellationTest.php",
             "scenarios": [
                 "разъяснение документации фиксируется отдельной строкой без сдвига ревизии закупки",
                 "отмена процедуры и последующая отмена отмены фиксируются через reverted_at"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/ClarificationCancellationTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/CommonInfoProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
             "scenarios": [
                 "неполная январская проекция сторон сохраняет существующие организации и роли",
                 "process создаёт eis_details/financing/items из разобранных данных вкладки (реальная вкладка common-info)",
@@ -3173,7 +3242,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Procurement/ContourTest.php",
+            "path": "tests/Feature/Procurement/Registry/ContourTest.php",
             "scenarios": [
                 "документ без platform_id не создаётся (NOT NULL)",
                 "выборка витрины не содержит смету и документ площадки «Обучалка»",
@@ -3183,20 +3252,22 @@
             "original_sha256": "ee66a326efeca3e6b8e9da7c6486ab76d9db62d0cbd5a5001ed7aa55dea0caad",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "4ca1a4caf7bb6bddc80b91dcb745329ab70de2dd00785d24f6e59ad7ba601a44"
+            "before_polish_sha256": "4ca1a4caf7bb6bddc80b91dcb745329ab70de2dd00785d24f6e59ad7ba601a44",
+            "original_path": "tests/Feature/Procurement/ContourTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/CustomerOrgOwnershipTest.php",
+            "path": "tests/Feature/Procurement/Registry/CustomerOrgOwnershipTest.php",
             "scenarios": [
                 "заказчик, проставленный detail-слоем, переживает новую ревизию листинга"
             ],
             "original_sha256": "81fc688f3beb222bbf9b3a782e3f5c1a76d971831e23b52361c144ee8136f416",
             "accepted_change_item": "P2.14",
             "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
-            "before_polish_sha256": "8b7a0273fe48a41ea60cc50abcf31917da19ac7fb169b75d43f499fe484595c8"
+            "before_polish_sha256": "8b7a0273fe48a41ea60cc50abcf31917da19ac7fb169b75d43f499fe484595c8",
+            "original_path": "tests/Feature/Procurement/CustomerOrgOwnershipTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/DetailLayerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/DetailLayerTest.php",
             "scenarios": [
                 "Process detail publication records successful snapshot and preserves items financing extension and parties relations",
                 "Process detail failure retains retry evidence and budget exhaustion without a successful snapshot"
@@ -3207,7 +3278,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Procurement/DetailRefetchSelectorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Refresh/DetailRefetchSelectorTest.php",
             "scenarios": [
                 "listing discovery allocates initial detail work without a polling selector",
                 "a newly published source head retains a detail obligation for the new generation",
@@ -3229,27 +3300,30 @@
                 "due не отбирает закупки с исчерпанными ретраями (detail_failed)",
                 "due не обходит будущий detail backoff через другие триггеры",
                 "due выдаёт ни разу не снятые закупки раньше ранее снятых и соблюдает лимит"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/DetailRefetchSelectorTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/DiscoveryTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/DiscoveryTest.php",
             "scenarios": [
                 "новая закупка находит insert prc_procurements + первую ревизию + initial status",
                 "редакция без изменений ядра трогает только last_seen_at, без новой ревизии"
             ],
             "original_sha256": "1cbf2e9765d76c80533b8edf491275dc580f85db8fb0f1c371d1cc3ee2d70b34",
             "accepted_change_item": "P2.14",
-            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios."
+            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
+            "original_path": "tests/Feature/Procurement/DiscoveryTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/DocumentVersioningTest.php",
+            "path": "tests/Feature/Procurement/Document/Storage/DocumentVersioningTest.php",
             "scenarios": [
                 "документ заменяется новой версией по тому же external_id, анализы старой версии остаются",
                 "архив документа распаковывается в новые doc_documents со связью через parent_version_id"
             ],
             "original_sha256": "fbec9ee6681b0f9dd4941be087bd935679b0168b55f190012daf2bd7dc57e1d2",
             "accepted_change_item": "P3.5",
-            "change_reason": "Canonical schema/writer cutover; distinct behavioral assertions and explicitly historical test-only compatibility coverage."
+            "change_reason": "Canonical schema/writer cutover; distinct behavioral assertions and explicitly historical test-only compatibility coverage.",
+            "original_path": "tests/Feature/Procurement/DocumentVersioningTest.php"
         },
         {
             "path": "tests/Feature/Procurement/Estimate/EstimateSchemaTest.php",
@@ -3280,14 +3354,15 @@
             "before_polish_sha256": "b7e3c26080bf946cf42f091f1d04ffeff4dea2ae3657f22e281e11bf2b223f8b"
         },
         {
-            "path": "tests/Feature/Procurement/EstimateTest.php",
+            "path": "tests/Feature/Procurement/Estimate/EstimateTest.php",
             "scenarios": [
                 "unique (document_version_id, step) не даёт дублей повторного анализа той же версии документа",
                 "смета уникальна по analysis_id — повторный парсинг той же сессии анализа не плодит дублей"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/EstimateTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/EventJournalProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/EventJournalProcessorTest.php",
             "scenarios": [
                 "process создаёт prc_events из распознанных строк журнала и пропускает нераспознанные",
                 "повторный process идемпотентен — события не задваиваются",
@@ -3299,7 +3374,7 @@
             "before_polish_sha256": "e3aa467c5546d04dea35d74334e7e15a7836cbeefb5e0ba9442eb6d04b9bc1b9"
         },
         {
-            "path": "tests/Feature/Procurement/Gold/FormProfileReaderTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/Gold/FormProfileReaderTest.php",
             "scenarios": [
                 "валидный профиль читается без ошибок",
                 "неизвестный ключ верхнего уровня отклоняется",
@@ -3315,10 +3390,11 @@
                 "role вне enum (RowType ∪ ignored) — отклонено"
             ],
             "original_sha256": "90166cc0638265d9a26dbf5352b189683e6f608b55b2508a2105d3a420425f85",
-            "before_polish_sha256": "90166cc0638265d9a26dbf5352b189683e6f608b55b2508a2105d3a420425f85"
+            "before_polish_sha256": "90166cc0638265d9a26dbf5352b189683e6f608b55b2508a2105d3a420425f85",
+            "original_path": "tests/Feature/Procurement/Gold/FormProfileReaderTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Gold/GoldValidatorTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/Gold/GoldValidatorTest.php",
             "scenarios": [
                 "валидный gold проходит без ошибок",
                 "верхний уровень без estimates отклоняется с сообщением из §8.2",
@@ -3328,10 +3404,11 @@
                 "assertValid бросает ValidationException с ключом gold на битом payload",
                 "assertValid молчит на валидном payload",
                 "каждый пересобранный эталон корпуса проходит GoldValidator без ошибок"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/Gold/GoldValidatorTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Gold/GridRecognitionGateTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/Gold/GridRecognitionGateTest.php",
             "scenarios": [
                 "сценарий A проходит все четыре условия гейта",
                 "цитата, не совпадающая с текстом по адресу, — условие (а) НЕ пройдено",
@@ -3342,10 +3419,11 @@
                 "справочная доля арифметической сходимости посчитана и НЕ влияет на вердикт"
             ],
             "original_sha256": "279ca953c406667f68cc45da418ae95dc65c911599e85f9160f62b52a1381885",
-            "before_polish_sha256": "279ca953c406667f68cc45da418ae95dc65c911599e85f9160f62b52a1381885"
+            "before_polish_sha256": "279ca953c406667f68cc45da418ae95dc65c911599e85f9160f62b52a1381885",
+            "original_path": "tests/Feature/Procurement/Gold/GridRecognitionGateTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Gold/GsfxGoldMapperTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/Gold/GsfxGoldMapperTest.php",
             "scenarios": [
                 "позиция с прямой ценой каталога несёт обе цены и не теряет точность",
                 "ресурсы привязаны к своей позиции и получают тип по словарю §2.2",
@@ -3365,10 +3443,11 @@
                 "маппер валидирует смету из синтетического GSFX и сохраняет обе позиции"
             ],
             "original_sha256": "78ceaacc0835166e1f2017c02e9396d876a10284b1e09df92b4e0fd89f298ed3",
-            "before_polish_sha256": "78ceaacc0835166e1f2017c02e9396d876a10284b1e09df92b4e0fd89f298ed3"
+            "before_polish_sha256": "78ceaacc0835166e1f2017c02e9396d876a10284b1e09df92b4e0fd89f298ed3",
+            "original_path": "tests/Feature/Procurement/Gold/GsfxGoldMapperTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Gold/SheetGoldMapperTest.php",
+            "path": "tests/Feature/Procurement/Evaluation/Gold/SheetGoldMapperTest.php",
             "scenarios": [
                 "собранный gold проходит GoldValidator",
                 "строка-маркер группы ресурсов в gold не попадает и переключает resource_type последующих",
@@ -3378,7 +3457,8 @@
                 "профиль КС-3 кладёт три разреза в attributes.amount_* строки summary_row"
             ],
             "original_sha256": "c3e32efdf69b846bdf109f59945eaf8d0051f332760575ecfb5c54c30f0ebc28",
-            "before_polish_sha256": "c3e32efdf69b846bdf109f59945eaf8d0051f332760575ecfb5c54c30f0ebc28"
+            "before_polish_sha256": "c3e32efdf69b846bdf109f59945eaf8d0051f332760575ecfb5c54c30f0ebc28",
+            "original_path": "tests/Feature/Procurement/Gold/SheetGoldMapperTest.php"
         },
         {
             "path": "tests/Feature/Procurement/History/ProcurementTimelineBuilderTest.php",
@@ -3405,17 +3485,18 @@
             ]
         },
         {
-            "path": "tests/Feature/Procurement/Okpd2NodeReadRepositoryTest.php",
+            "path": "tests/Feature/Reference/Okpd2NodeReadRepositoryTest.php",
             "scenarios": [
                 "externalIds возвращает только запрошенные коды",
                 "externalIds не находит несуществующий код и не бросает исключение",
                 "selectableNodes отдаёт узлы одной площадки и не видит чужую"
             ],
             "original_sha256": "b40e00a0ad48d30424aa1512ba7a433377b7a164ec2cc0201986d25b3e25b812",
-            "before_polish_sha256": "b40e00a0ad48d30424aa1512ba7a433377b7a164ec2cc0201986d25b3e25b812"
+            "before_polish_sha256": "b40e00a0ad48d30424aa1512ba7a433377b7a164ec2cc0201986d25b3e25b812",
+            "original_path": "tests/Feature/Procurement/Okpd2NodeReadRepositoryTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Okpd2NodeSeederTest.php",
+            "path": "tests/Feature/Reference/Okpd2NodeSeederTest.php",
             "scenarios": [
                 "сид наполняет карту узлов площадки eis из датафайла",
                 "повторный прогон сидера идемпотентен — число строк не меняется",
@@ -3423,36 +3504,40 @@
                 "без площадки eis сид бросает исключение"
             ],
             "original_sha256": "3b624569428fef62eccc8bdd8b35e23adfdbc4e1cf952b41257e4fc9c8d56f54",
-            "before_polish_sha256": "3b624569428fef62eccc8bdd8b35e23adfdbc4e1cf952b41257e4fc9c8d56f54"
+            "before_polish_sha256": "3b624569428fef62eccc8bdd8b35e23adfdbc4e1cf952b41257e4fc9c8d56f54",
+            "original_path": "tests/Feature/Procurement/Okpd2NodeSeederTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/OrganizationRoleTest.php",
+            "path": "tests/Feature/Procurement/Registry/OrganizationRoleTest.php",
             "scenarios": [
                 "одна организация резолвится по ИНН и участвует в закупке сразу в нескольких ролях",
                 "одна и та же роль организации в закупке не дублируется (unique procurement_id+organization_id+role)"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/OrganizationRoleTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Pipeline/PipelineRetryFailedTest.php",
+            "path": "tests/Feature/Procurement/Process/Recovery/PipelineRetryFailedTest.php",
             "scenarios": [
                 "document retry принадлежит durable due и не имеет отдельной retry команды"
             ],
             "original_sha256": "e0fe9b4ad118e10e52c0205c731f86e98431bc3e03c9bdcddf59c7021724b5ac",
             "accepted_change_item": "P3.13",
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "c0e7814c5a97960a6358dbd66fbf448a3b98e84749fa367f40aa2768faf70ba2"
+            "before_polish_sha256": "c0e7814c5a97960a6358dbd66fbf448a3b98e84749fa367f40aa2768faf70ba2",
+            "original_path": "tests/Feature/Procurement/Pipeline/PipelineRetryFailedTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Pipeline/QueueTimeoutFaultInjectionTest.php",
+            "path": "tests/Feature/Procurement/Process/Recovery/QueueTimeoutFaultInjectionTest.php",
             "scenarios": [
                 "AI and preparation delivery bounds come from the same boot validated StageQueueMap"
             ],
             "original_sha256": "4ab9e3ae9f2d896f6a71988371ffa01e08782f6d8bc0cf7eb311416e0c4bb419",
             "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
+            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
+            "original_path": "tests/Feature/Procurement/Pipeline/QueueTimeoutFaultInjectionTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Pipeline/StuckCheckTest.php",
+            "path": "tests/Feature/Procurement/Process/Recovery/StuckCheckTest.php",
             "scenarios": [
                 "без аномалий команда завершается тихо, без Telegram-алерта",
                 "зависший screening-анализ (running, лиз истёк, старше порога) — алерт",
@@ -3475,10 +3560,11 @@
             "original_sha256": "89087cd53f9a9ea904777bc270a3d828b8826635710a9b0e6052bf573f0bcd84",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and original provenance retained.",
-            "before_polish_sha256": "8d3e468eab9a17443ea64eadcdd98100a9ede3bfd843d39ba98ed42b1f51360a"
+            "before_polish_sha256": "8d3e468eab9a17443ea64eadcdd98100a9ede3bfd843d39ba98ed42b1f51360a",
+            "original_path": "tests/Feature/Procurement/Pipeline/StuckCheckTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/PlatformExtensionContractTest.php",
+            "path": "tests/Feature/Platforms/Contracts/PlatformExtensionContractTest.php",
             "scenarios": [
                 "две площадки с совпадающим registry code получают независимые capability",
                 "удалённая capability завершается explicit fail-closed ошибкой"
@@ -3489,17 +3575,18 @@
             "change_reason": "P2.18 acquisition cutover: preserved scenario names and original hashes; current bytes include Process callers and fenced publication/schema assertions. Executed checks are separate evidence."
         },
         {
-            "path": "tests/Feature/Procurement/PlatformOnboardingTest.php",
+            "path": "tests/Feature/Platforms/Contracts/PlatformOnboardingTest.php",
             "scenarios": [
                 "новая площадка заводится вставкой prc_platforms/prc_registries/prc_status_mappings, ядро не меняется",
                 "коммерческая площадка без ИКЗ сохраняет закупку с ikz = null в ядре"
             ],
             "original_sha256": "74c02fc175b23fa16fbfadfe63c64397cfa99feec663e3d67b5a1171da77a9c5",
             "accepted_change_item": "P2.14",
-            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios."
+            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
+            "original_path": "tests/Feature/Procurement/PlatformOnboardingTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/ArchivePipelineTest.php",
+            "path": "tests/Feature/Procurement/Document/Archive/ArchivePipelineTest.php",
             "scenarios": [
                 "format corpus: архив создаёт children, каждый проходит обычную подготовку, а parent не скрининг",
                 "format corpus: retry архива сохраняет одну logical child на parent и path",
@@ -3514,7 +3601,7 @@
             "accepted_change_item": "P3.17"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/ArchiveStrategyTest.php",
+            "path": "tests/Feature/Procurement/Document/Archive/ArchiveStrategyTest.php",
             "scenarios": [
                 "ZIP metadata проходит CHECKCONS и entry извлекается потоком",
                 "7z → дочерние документы созданы",
@@ -3530,10 +3617,11 @@
             "original_sha256": "20eff8855dabce3ae9c833dcdbeb8897cc4deeab28e401f9fd0a8380a1e4782b",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "f694577850e2805cc9ab5c11675e8bd4c6a43af7ef7fca867856b46428f999b5"
+            "before_polish_sha256": "f694577850e2805cc9ab5c11675e8bd4c6a43af7ef7fca867856b46428f999b5",
+            "original_path": "tests/Feature/Procurement/Prepare/ArchiveStrategyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/DocumentFormatContractTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
             "scenarios": [
                 "contract dataset supplies valid and terminal mismatch evidence for every format",
                 "known extension with incompatible bytes is terminal format_mismatch",
@@ -3541,10 +3629,11 @@
             ],
             "original_sha256": "e79ae761d17a2f03a48a536ff502beb0902f2379eb2dc261c4bc9247e2f7f390",
             "accepted_change_item": "P3.5",
-            "change_reason": "Strict canonical metadata/writers and distinct assertions; historical AI harness remains test-only."
+            "change_reason": "Strict canonical metadata/writers and distinct assertions; historical AI harness remains test-only.",
+            "original_path": "tests/Feature/Procurement/Prepare/DocumentFormatContractTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/DocumentPreparerTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/DocumentPreparerTest.php",
             "scenarios": [
                 "format corpus: подготовка PDF — PassthroughStrategy, документ переходит в prepared без планирования AI",
                 "format corpus: подготовка PNG — ImageStrategy без конвертации, документ переходит в prepared",
@@ -3585,10 +3674,11 @@
                 "format corpus: format probe успешной подготовки не планирует AI",
                 "format corpus: unprocessable format probe не планирует AI"
             ],
-            "before_polish_sha256": "3355e94b7daa4187f9911c65bf61539c6b3f0850fea1aeca720e4b2cc3e853ca"
+            "before_polish_sha256": "3355e94b7daa4187f9911c65bf61539c6b3f0850fea1aeca720e4b2cc3e853ca",
+            "original_path": "tests/Feature/Procurement/Prepare/DocumentPreparerTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/GsfxStrategyTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
             "scenarios": [
                 "паспорт разобран из cp1251 без мусора",
                 "позиция несёт обе цены",
@@ -3620,10 +3710,11 @@
             "original_sha256": "25c32defbf1ce43dd2f9af3539c066991c58114e8b8dd170190f873d67d74a74",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "158a2ab884d6c93753a27881fea58e2f08734b61efe719ea4e9d316c19407575"
+            "before_polish_sha256": "158a2ab884d6c93753a27881fea58e2f08734b61efe719ea4e9d316c19407575",
+            "original_path": "tests/Feature/Procurement/Prepare/GsfxStrategyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/LibreOfficeConverterTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
             "scenarios": [
                 "состав аргументов несёт headless, изолированный профиль и путь на выход",
                 "успешная конвертация возвращает путь к PDF в outputDir",
@@ -3636,10 +3727,11 @@
             "original_sha256": "38f8ceb44ee68e268aa8d7f2494e0eded18c724dc59698842aebff383f70dbbd",
             "accepted_change_item": "P3.5",
             "change_reason": "Strict canonical metadata/writers and distinct assertions; historical AI harness remains test-only.",
-            "before_polish_sha256": "db70f55446f74cea7c8ad0680fa0a02e01960868fb07eaa9801748494c24fad1"
+            "before_polish_sha256": "db70f55446f74cea7c8ad0680fa0a02e01960868fb07eaa9801748494c24fad1",
+            "original_path": "tests/Feature/Procurement/Prepare/LibreOfficeConverterTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/RepresentationContractTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
             "scenarios": [
                 "повторный storeOrUpdate идемпотентен по recipe kind range и отвергает изменение immutable bytes",
                 "tuple version recipe kind range уникален на уровне схемы — повтор отбивается БД",
@@ -3663,7 +3755,8 @@
                 "резолвер отдаёт диск представления, если тот записан явно (производные эталонов P6)",
                 "registry закрывает known extensions и не даёт catch-all для неизвестного формата"
             ],
-            "before_polish_sha256": "586e29de68fcb71133c31f8cdd4fcac43fcff10e41388c2477bd850470422680"
+            "before_polish_sha256": "586e29de68fcb71133c31f8cdd4fcac43fcff10e41388c2477bd850470422680",
+            "original_path": "tests/Feature/Procurement/Prepare/RepresentationContractTest.php"
         },
         {
             "path": "tests/Feature/Procurement/Prepare/RepresentationPolicyTest.php",
@@ -3680,7 +3773,7 @@
             "before_polish_sha256": "307f0860b0d74717d999a4437527d715652341dd774aef644874b146821032d3"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/RepresentationStorageFaultInjectionTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
             "scenarios": [
                 "false object write does not finalize any prepared representation",
                 "storage exception does not finalize a representation",
@@ -3690,10 +3783,11 @@
             ],
             "original_sha256": "2cad60e70a6547efdd8d71b021a60500a8e71674e265afb260aea8c2167365df",
             "accepted_change_item": "P3.5",
-            "change_reason": "Strict canonical schema/writer cutover and distinct behavioral assertions; semantic dispositions are not equivalence claims."
+            "change_reason": "Strict canonical schema/writer cutover and distinct behavioral assertions; semantic dispositions are not equivalence claims.",
+            "original_path": "tests/Feature/Procurement/Prepare/RepresentationStorageFaultInjectionTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/ScanStrategyTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/ScanStrategyTest.php",
             "scenarios": [
                 "registry направляет PDF в typed scan handler",
                 "PDF с текстовым слоем — стратегия вернула false, OCR не запускался",
@@ -3712,10 +3806,11 @@
             "original_sha256": "829707a3abccb9a32453d3eefbf4753770695fd7946ebd8afd111588906e0e12",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and original provenance retained.",
-            "before_polish_sha256": "32057faf0c0c617c51d97f8f3af93b1af1dc0eee79ca7f042dda4ad26430228b"
+            "before_polish_sha256": "32057faf0c0c617c51d97f8f3af93b1af1dc0eee79ca7f042dda4ad26430228b",
+            "original_path": "tests/Feature/Procurement/Prepare/ScanStrategyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/SpreadsheetStrategyTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/SpreadsheetStrategyTest.php",
             "scenarios": [
                 "registry направляет текстовые документы в typed Word handler",
                 "docx → представление pdf с meta.tool=libreoffice, документ не терминален",
@@ -3733,10 +3828,11 @@
             "original_sha256": "01cfd32bd45929cb02cc026f33bf2bf48d8e98e01098d0cb4524fc017d7291b5",
             "accepted_change_item": "P3.17",
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "82b1b36bb90b8a91442b22adeb4e47a3d7f210b2ff69fb0ed22787ed73de60f1"
+            "before_polish_sha256": "82b1b36bb90b8a91442b22adeb4e47a3d7f210b2ff69fb0ed22787ed73de60f1",
+            "original_path": "tests/Feature/Procurement/Prepare/SpreadsheetStrategyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/TextGridRendererTest.php",
+            "path": "tests/Feature/Procurement/Document/Prepare/TextGridRendererTest.php",
             "scenarios": [
                 "горизонтальный merge развёрнут в повтор значения по всем ячейкам диапазона",
                 "полностью пустая строка опущена, row_index следующей строки не сдвинулся",
@@ -3752,17 +3848,19 @@
             "original_sha256": "e8ad67fa4d7400d786142117d1d11c30eeb832b1cc07a5ddba9607345f6f74ed",
             "accepted_change_item": "P3.5",
             "change_reason": "Strict canonical metadata/writers and distinct assertions; historical AI harness remains test-only.",
-            "before_polish_sha256": "33dd835a5d87b1208b131fd6994070a8f1640117c5a54eac42865e17f2b4417a"
+            "before_polish_sha256": "33dd835a5d87b1208b131fd6994070a8f1640117c5a54eac42865e17f2b4417a",
+            "original_path": "tests/Feature/Procurement/Prepare/TextGridRendererTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ProcurementFactoryTest.php",
+            "path": "tests/Feature/Procurement/Registry/ProcurementFactoryTest.php",
             "scenarios": [
                 "дефолтные закупки используют канонический EIS-реестр",
                 "явный EIS fixture сохраняет разные реестры одной площадки"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/ProcurementFactoryTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ProcurementIngestConcurrencyTest.php",
+            "path": "tests/Feature/Procurement/Registry/ProcurementIngestConcurrencyTest.php",
             "scenarios": [
                 "два PostgreSQL worker с одинаковым снимком создают одну логическую ревизию",
                 "два PostgreSQL worker с разными снимками создают монотонную историю и canonical head",
@@ -3770,10 +3868,11 @@
             ],
             "original_sha256": "8b57bc9a6b2ac75d9483aef8533c867bfe612c2e551b91532280bc332a5ce82b",
             "accepted_change_item": "P2.14",
-            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios."
+            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
+            "original_path": "tests/Feature/Procurement/ProcurementIngestConcurrencyTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ProcurementStoreRepositoryTest.php",
+            "path": "tests/Feature/Procurement/Registry/ProcurementStoreRepositoryTest.php",
             "scenarios": [
                 "etp_number сохраняется через storeProcurement, когда передан снапшотом",
                 "etp_number остаётся null по умолчанию и не роняет запись"
@@ -3781,10 +3880,11 @@
             "original_sha256": "5b8920d78c52de6a4ffd8cc5e21db0755712b9112550b25ca417865e5638f532",
             "accepted_change_item": "P2.14",
             "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
-            "before_polish_sha256": "cdb940c8a1495f9d414c8149e01616124880f38a2658c59932ddd0cec68d0744"
+            "before_polish_sha256": "cdb940c8a1495f9d414c8149e01616124880f38a2658c59932ddd0cec68d0744",
+            "original_path": "tests/Feature/Procurement/ProcurementStoreRepositoryTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ProcurementSucceededEventTest.php",
+            "path": "tests/Feature/Procurement/Registry/ProcurementSucceededEventTest.php",
             "scenarios": [
                 "переход в completed рождает событие успешной закупки",
                 "award с идентифицированным победителем рождает событие без смены статуса",
@@ -3795,18 +3895,20 @@
             ],
             "original_sha256": "561ca2478fad31d46aef40e9477864802a1bfecac4150fb9149abca53ef77de7",
             "accepted_change_item": "P2.14",
-            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios."
+            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
+            "original_path": "tests/Feature/Procurement/ProcurementSucceededEventTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/ProtocolAwardTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
             "scenarios": [
                 "размещение протокола и определение победителя фиксируются протоколом, заявками, итогом и ролью winner",
                 "пересмотр итогов снимает роль winner со старой организации и оставляет её у новой",
                 "снятие роли winner не задевает другие роли той же организации"
-            ]
+            ],
+            "original_path": "tests/Feature/Procurement/ProtocolAwardTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/RevisionTest.php",
+            "path": "tests/Feature/Procurement/History/RevisionTest.php",
             "scenarios": [
                 "изменение цены и статуса создаёт новую ревизию и события price_changed/status_changed",
                 "повторный инжест идентичного CSV-снапшота ЕИС не создаёт вторую ревизию и событие (Д-1)",
@@ -3835,7 +3937,7 @@
             "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance."
         },
         {
-            "path": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+            "path": "tests/Feature/Platforms/Contracts/StatusMappingApplicabilityMigrationTest.php",
             "scenarios": [
                 "чистая схема хранит точный маппинг реестра с типом области Registry",
                 "database enforces one applicability and independent partial unique keys",
@@ -3850,10 +3952,11 @@
                 "status resolution carries matched applicability as a typed value",
                 "rollback refuses before schema mutation when platform applicability exists"
             ],
-            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance."
+            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance.",
+            "original_path": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/StatusMappingSeederTest.php",
+            "path": "tests/Feature/Platforms/Contracts/StatusMappingSeederTest.php",
             "scenarios": [
                 "сид заводит ровно 5 маппингов для реестра fz44",
                 "повторный прогон сидера идемпотентен — число строк не меняется",
@@ -3864,10 +3967,11 @@
                 "сид не выбирает fz44 другой платформы"
             ],
             "original_sha256": "bdecd4eba0cbbe4b111fe7da343627a626bc29098142027842e18e0e3527077a",
-            "before_polish_sha256": "bdecd4eba0cbbe4b111fe7da343627a626bc29098142027842e18e0e3527077a"
+            "before_polish_sha256": "bdecd4eba0cbbe4b111fe7da343627a626bc29098142027842e18e0e3527077a",
+            "original_path": "tests/Feature/Procurement/StatusMappingSeederTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/StatusMappingTest.php",
+            "path": "tests/Feature/Platforms/Contracts/StatusMappingTest.php",
             "scenarios": [
                 "незнакомый сырой статус резолвится в unknown и заводит строку маппинга для оператора",
                 "повторный резолв уже заведённого статуса не считается новым маппингом",
@@ -3878,10 +3982,11 @@
             ],
             "original_sha256": "27341156ca87a9b59012aac13f684105eb6a344973f176b5fbde9d61c0450870",
             "accepted_change_item": "P2.14",
-            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios."
+            "change_reason": "Atomic canonical identity/extension reader-writer cutover; preserve original provenance and existing scenarios.",
+            "original_path": "tests/Feature/Procurement/StatusMappingTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/SupplierResultsProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
             "scenarios": [
                 "process сохраняет протокол, анонимную заявку и award из живой success-фикстуры",
                 "повторный process живой success-фикстуры не задваивает данные и события",
@@ -3894,7 +3999,7 @@
             "change_reason": "P4.2 mechanical namespace/import/fixture path move; scenario names and assertions preserved."
         },
         {
-            "path": "tests/Feature/Procurement/SyncOkpd2NodesTest.php",
+            "path": "tests/Feature/Reference/SyncOkpd2NodesTest.php",
             "scenarios": [
                 "обход собирает узлы поддерева и пишет их в карту с synced_at",
                 "сменившийся external_id кода активного профиля даёт ненулевой код возврата",
@@ -4382,20 +4487,22 @@
             ]
         },
         {
-            "path": "tests/Unit/Llm/ContractAttributeReaderTest.php",
+            "path": "tests/Unit/Llm/Prompts/ContractAttributeReaderTest.php",
             "scenarios": [
                 "отдаёт описание для свойства с атрибутом Description",
                 "свойство без атрибутов не несёт ключа — не пустую строку и не исключение",
                 "вложенный контракт читается тем же ридером независимо от корня"
-            ]
+            ],
+            "original_path": "tests/Unit/Llm/ContractAttributeReaderTest.php"
         },
         {
-            "path": "tests/Unit/Llm/DocumentTypeScopeTest.php",
+            "path": "tests/Unit/Llm/Prompts/DocumentTypeScopeTest.php",
             "scenarios": [
                 "сентинел кросс-документного назначения не совпадает ни с одним типом документа"
             ],
             "original_sha256": "1b9585af51822f2688c33a066d85315ef9b7be353cc7be38e88227b416868be4",
-            "before_polish_sha256": "1b9585af51822f2688c33a066d85315ef9b7be353cc7be38e88227b416868be4"
+            "before_polish_sha256": "1b9585af51822f2688c33a066d85315ef9b7be353cc7be38e88227b416868be4",
+            "original_path": "tests/Unit/Llm/DocumentTypeScopeTest.php"
         },
         {
             "path": "tests/Unit/Llm/FakeLlmProviderTest.php",
@@ -4409,7 +4516,7 @@
             ]
         },
         {
-            "path": "tests/Unit/Llm/JsonSchemaGeneratorTest.php",
+            "path": "tests/Unit/Llm/Prompts/JsonSchemaGeneratorTest.php",
             "scenarios": [
                 "description доезжает до корня, вложенного объекта, элемента массива и nullable-свойства",
                 "порядок свойств и required — порядок конструктора, не алфавит",
@@ -4436,7 +4543,8 @@
                 "генерация детерминирована между запусками",
                 "схемы Response-классов всех шагов извлечения и скрининга совпадают с golden-фикстурой"
             ],
-            "before_polish_sha256": "cdd1a64a09a46f8af43886be76e7458e184147f61a199f60bfb9d4f70d09224e"
+            "before_polish_sha256": "cdd1a64a09a46f8af43886be76e7458e184147f61a199f60bfb9d4f70d09224e",
+            "original_path": "tests/Unit/Llm/JsonSchemaGeneratorTest.php"
         },
         {
             "path": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
@@ -4452,7 +4560,7 @@
             "change_reason": "P2.6 atomic caller/schema cutover; original provenance and scenario identities retained."
         },
         {
-            "path": "tests/Unit/Llm/PromptContextGeneratorTest.php",
+            "path": "tests/Unit/Llm/Prompts/PromptContextGeneratorTest.php",
             "scenarios": [
                 "блок не несёт PHP-синтаксиса контрактов — словари приходят из БД",
                 "синонимы БД-словарей шага строк доезжают до блока в каноническом формате",
@@ -4462,7 +4570,8 @@
                 "rulesHash — стабильный sha1 системной части, чувствительный к содержимому"
             ],
             "original_sha256": "48b4275c5e0d4cb435e7a4820c22296135092cc7c19ce0708345e62465d9cfa0",
-            "before_polish_sha256": "48b4275c5e0d4cb435e7a4820c22296135092cc7c19ce0708345e62465d9cfa0"
+            "before_polish_sha256": "48b4275c5e0d4cb435e7a4820c22296135092cc7c19ce0708345e62465d9cfa0",
+            "original_path": "tests/Unit/Llm/PromptContextGeneratorTest.php"
         },
         {
             "path": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
@@ -4610,7 +4719,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+            "path": "tests/Unit/Procurement/Estimate/EstimateContractsTest.php",
             "scenarios": [
                 "гидрирует паспорт сметы из спеки 08 §1.1",
                 "гидрирует паспортный блок нормативной базы",
@@ -4639,29 +4748,32 @@
                 "гидрирует ответ extract_totals (спека 08 §3.3)",
                 "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)"
             ],
-            "before_polish_sha256": "06f4c3f02b2d074c1fb043c716d54221c58ea216fc20f868978c24ae348b09ef"
+            "before_polish_sha256": "06f4c3f02b2d074c1fb043c716d54221c58ea216fc20f868978c24ae348b09ef",
+            "original_path": "tests/Unit/Procurement/Ai/EstimateContractsTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Ai/ScreeningResultTest.php",
+            "path": "tests/Unit/Procurement/Screening/ScreeningResultTest.php",
             "scenarios": [
                 "гидрирует и нормализует полный v2 JSON-ответ скрининга",
                 "summary, tags и cardinality обязательны, а legacy description отклоняется",
                 "отклоняет пустое или слишком длинное summary и confidence вне диапазона",
                 "отклоняет невалидную пару document type и estimate cardinality",
                 "отклоняет пустые, повторные и чрезмерные tags"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Ai/ScreeningResultTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Ai/StoredScreeningResultTest.php",
+            "path": "tests/Unit/Procurement/Screening/StoredScreeningResultTest.php",
             "scenarios": [
                 "читает typed screening v2 envelope",
                 "детерминированно переносит flat unknown result и восстанавливает его",
                 "отклоняет legacy result без точного decision carrier",
                 "отклоняет invalid cardinality envelope"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Ai/StoredScreeningResultTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Analyzers/Estimate/EstimateStitcherTest.php",
+            "path": "tests/Unit/Procurement/Estimate/EstimateStitcherTest.php",
             "scenarios": [
                 "stitch отбрасывает точный дубль row_index, оставляя первое вхождение",
                 "stitch сохраняет одинаковые соседние позиции с разными индексами без доказательства overlap",
@@ -4674,10 +4786,11 @@
                 "stitch сохраняет порядок по row_index даже если чанки пришли не по порядку"
             ],
             "original_sha256": "5901fa3343f541b7f9247b24e6e1c3ec1803b0aac90c18a1a553a3634710dbf0",
-            "before_polish_sha256": "5901fa3343f541b7f9247b24e6e1c3ec1803b0aac90c18a1a553a3634710dbf0"
+            "before_polish_sha256": "5901fa3343f541b7f9247b24e6e1c3ec1803b0aac90c18a1a553a3634710dbf0",
+            "original_path": "tests/Unit/Procurement/Analyzers/Estimate/EstimateStitcherTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Analyzers/Estimate/EstimateValidatorTest.php",
+            "path": "tests/Unit/Procurement/Estimate/EstimateValidatorTest.php",
             "scenarios": [
                 "validate возвращает valid когда полнота и арифметика совпадают",
                 "validate помечает suspicious при небольшом расхождении rows_expected/извлечено (≤10%)",
@@ -4691,10 +4804,11 @@
                 "validate не проверяет обязательные поля у непозиционных строк",
                 "причина незаполненного обязательного поля остаётся validator-origin",
                 "validate флагирует расхождение с итоговой строкой footer как suspicious"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Analyzers/Estimate/EstimateValidatorTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Analyzers/Estimate/RowQualityTest.php",
+            "path": "tests/Unit/Procurement/Estimate/RowQualityTest.php",
             "scenarios": [
                 "строка с валидной пометкой quality проходит валидацию",
                 "неизвестный ключ внутри quality отклоняется",
@@ -4706,7 +4820,8 @@
                 "каждая строка шести существующих gold-эталонов проходит EstimateRow::validateAndCreate() без quality"
             ],
             "original_sha256": "23a574a511b285e1ae795d9df471865cfaf15ec7b8bf656738796ed23e4b542a",
-            "before_polish_sha256": "23a574a511b285e1ae795d9df471865cfaf15ec7b8bf656738796ed23e4b542a"
+            "before_polish_sha256": "23a574a511b285e1ae795d9df471865cfaf15ec7b8bf656738796ed23e4b542a",
+            "original_path": "tests/Unit/Procurement/Analyzers/Estimate/RowQualityTest.php"
         },
         {
             "path": "tests/Unit/Procurement/Estimate/EstimateRowContractTest.php",
@@ -4721,16 +4836,17 @@
             "before_polish_sha256": "e2adb9238ff5cb68690b8667e29271c48d02462c6772c313ff971a9316949b11"
         },
         {
-            "path": "tests/Unit/Procurement/Gold/GoldDocumentReaderTest.php",
+            "path": "tests/Unit/Procurement/Evaluation/Gold/GoldDocumentReaderTest.php",
             "scenarios": [
                 "читает gold через контрактные DTO",
                 "отсутствующее золото возвращает без исключения",
                 "небезопасный код отказывается читать",
                 "неконтрактный gold объясняет ошибку чтения"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Gold/GoldDocumentReaderTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Prepare/ArchiveEntryValidatorTest.php",
+            "path": "tests/Unit/Procurement/Document/Archive/ArchiveEntryValidatorTest.php",
             "scenarios": [
                 "нормализует допустимый путь",
                 "отклоняет hostile пути, коллизии и special entry",
@@ -4742,22 +4858,25 @@
                 "просроченный archive deadline не запускает новый внешний процесс",
                 "solid 7z member без собственного Packed Size не считается zero-byte metadata",
                 "реальные solid 7z, non-solid 7z и zip проходят listing, validation и bounded extraction"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Prepare/ArchiveEntryValidatorTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/Prepare/XlsxResourceGuardTest.php",
+            "path": "tests/Unit/Procurement/Document/Prepare/XlsxResourceGuardTest.php",
             "scenarios": [
                 "xlsx guard отклоняет compressed decoded-byte bomb до PhpSpreadsheet",
                 "xlsx guard считает cell nodes потоково до metadata и full load",
                 "xlsx guard не теряет cell tag на границе streaming chunk",
                 "xlsx guard отклоняет DOCTYPE и ENTITY объявления в xml и rels записях в UTF-8 и UTF-16"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/Prepare/XlsxResourceGuardTest.php"
         },
         {
-            "path": "tests/Unit/Procurement/ProcurementStatusTest.php",
+            "path": "tests/Unit/Procurement/Registry/ProcurementStatusTest.php",
             "scenarios": [
                 "положительный терминальный исход определён для всех канонических статусов"
-            ]
+            ],
+            "original_path": "tests/Unit/Procurement/ProcurementStatusTest.php"
         },
         {
             "path": "tests/Unit/Procurement/Screening/PdfPageSlicerTest.php",
@@ -4798,14 +4917,15 @@
             "change_reason": "P2.6 canonical owner/caller cutover; original provenance and executed scenario identities retained."
         },
         {
-            "path": "tests/Unit/Procurement/SourceTargetValidatorTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Runtime/SourceTargetValidatorTest.php",
             "scenarios": [
                 "trusted EIS document target принимается",
                 "unsafe document target отклоняется до транспорта"
             ],
             "original_sha256": "661a6a4c428d656024786c911cdf629126a455c34c9be481a358c6dc16b3b17c",
             "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema."
+            "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
+            "original_path": "tests/Unit/Procurement/SourceTargetValidatorTest.php"
         },
         {
             "path": "tests/Unit/Support/PipelineTemporaryFileTest.php",
@@ -4823,7 +4943,7 @@
             "historical_sha256": "7632503a56f874595293ff5662f1c2ec782ebee06bf09d556ffe8fb73f21fcb3"
         },
         {
-            "path": "tests/Feature/ProcessCore/Documents/DocumentAcceptanceTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php",
             "scenarios": [
                 "подготовленные bytes двух площадок и manual проходят fixture publication с общими head run coverage guards"
             ],
@@ -4836,7 +4956,7 @@
             "before_proxyma_runtime_removal_sha256": "039d60c05e1ed38d72b16f95de8c911076a7e7cbb4010a2afb4513475b5f47e3"
         },
         {
-            "path": "tests/Feature/ProcessCore/Documents/DocumentFeederTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/DocumentFeederTest.php",
             "scenarios": [
                 "отключённые sources не мешают prepare verified bytes и оставляют real AI явно pending",
                 "manual и две площадки получают одинаковый fixture анализ при paused acquisition",
@@ -4854,7 +4974,7 @@
             "before_proxyma_runtime_removal_sha256": "abe6607f092df3c57d1254f5ac87782d9cea10fd27614516637ec6daf72cf4af"
         },
         {
-            "path": "tests/Feature/ProcessCore/Documents/DocumentRuntimeTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php",
             "scenarios": [
                 "потеря source object при prepare даёт storage wait без item failure и handler fault",
                 "registered runtime проводит reference download prepare через sole Process job затем явно держит real AI",
@@ -4871,7 +4991,7 @@
             "before_proxyma_runtime_removal_sha256": "6bf535e6b7ad0babc1b18ec0aae50c1dad6ddc92083e0e4b502f8dc4c449f90f"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/GenerationReceiptDecoderTest.php",
+            "path": "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php",
             "scenarios": [
                 "successful assets and verified errors never enter the generation model decoder"
             ],
@@ -4883,7 +5003,7 @@
             "before_polish_sha256": "940965e5e95650bd0b038e081b1d7910494c082ae890f4cbf4c00488bbc948ee"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PageCoverageTest.php",
+            "path": "tests/Feature/Procurement/Extraction/PageCoverageTest.php",
             "scenarios": [
                 "page coverage не выдаёт число страниц за число строк и отвергает gap и чужой anchor",
                 "empty page extraction требует независимый blank proof",
@@ -4899,7 +5019,7 @@
             "before_polish_sha256": "c04f7309fdd0021756425f720eb4fb074a8666c5dcd724686030e5718422467c"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/WindowStitchTest.php",
+            "path": "tests/Feature/Procurement/Extraction/WindowStitchTest.php",
             "scenarios": [
                 "window IDs and exact half-open source coverage are pinned to the immutable run",
                 "stitching deduplicates matching overlap by estimate and anchor and preserves depth five totals and chunk provenance",
@@ -4915,7 +5035,7 @@
             "before_polish_sha256": "30c636ea4729f7e868c4ba53716953117fa3b6cc6cc5a65a0759103ec02b42b7"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AssetLifecycleTest.php",
+            "path": "tests/Feature/Llm/Assets/AssetLifecycleTest.php",
             "scenarios": [
                 "файл загружается настоящим multipart HTTP с сохранёнными bytes MIME TTL и отдельным нулевым учётом",
                 "кэш создаётся одним HTTP с полным TTL reserve и точным system file prefix без tools",
@@ -4946,7 +5066,7 @@
             "before_proxyma_runtime_removal_sha256": "feb0fd339e66a8fc8f6d73dcc5e3afea1ab5425767ee72db40e54c834c7a58ce"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
+            "path": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
             "scenarios": [
                 "an unclaimed denied send preserves a known-safe retry directive and is never misclassified as paid unknown",
                 "SIGKILL of the real extraction runner resumes the same work with zero additional HTTP or financial reservations",
@@ -4961,7 +5081,7 @@
             "before_proxyma_runtime_removal_sha256": "548a8a68d398570274be2f5db7b1d10ec16fbcae99eed498fd06d9f17e19f59b"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+            "path": "tests/Feature/Llm/Routing/AiCutoverTest.php",
             "scenarios": [
                 "production container registers all real analysis handlers without configuration IO or provider calls",
                 "manual reanalysis creates one new intent and immutable recipe while duplicate command never resets accepted history",
@@ -4979,7 +5099,7 @@
             "before_polish_sha256": "4648cfd550fc55d93be9ceabaeff5a38dda2aeec24752f92d3317de7355d8d3b"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AnalysisPlanningTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php",
             "scenarios": [
                 "prepared backlog создаёт один pinned analysis без acquisition и без платного запроса",
                 "нет выбранного account profile означает отсутствие guessed recipe и provider intent",
@@ -4994,7 +5114,7 @@
             "before_polish_sha256": "97e8f3734b15fdd98d0218fe485577ad4f4e3ea2929fd63dc1a3df1c5ee8c805"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
             "scenarios": [
                 "recipe roundtrip не читает изменившиеся prompt model account options и coverage config",
                 "half-open typed ranges checkpoint codecs и hashes сохраняют input identity без rows accumulator",
@@ -5008,7 +5128,7 @@
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
+            "path": "tests/Feature/Llm/Assets/AssetContinuationTest.php",
             "scenarios": [
                 "asset raw recovery сохраняет metadata progress и directive consumption атомарно без повторного HTTP",
                 "lookup recovery продолжает declared generation с отдельной identity и одним новым HTTP",
@@ -5023,7 +5143,7 @@
             "before_proxyma_runtime_removal_sha256": "ed5c6659f0bfeb0f6793f0b24130d80c9b3a135a737dc1157837ab7a43d06847"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/CanonicalReadModelTest.php",
+            "path": "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php",
             "scenarios": [
                 "canonical read models derive execution and money while result reviews remain bigint projections"
             ],
@@ -5035,7 +5155,7 @@
             "before_polish_sha256": "e74a63c131b7da429083f54460fbffd9be6d12953a78376ca5e048d0369f2b9e"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/CanonicalUiTest.php",
+            "path": "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
             "scenarios": [
                 "canonical history renders derived status money and unknown token evidence from the original provider ledger",
                 "canonical history renders known token breakdown and active Running work state when extraction is queued",
@@ -5053,7 +5173,7 @@
             "before_polish_sha256": "deee0e43eb7cf7b105defb4bee84948aecd4fc7582ddfe3bd935ccb3f81b08a5"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
             "scenarios": [
                 "durable raw recovery parses only the pinned receipt and atomically accepts chunk coverage and directive",
                 "ordinary partial progress preserves the pinned directive",
@@ -5074,7 +5194,7 @@
             "before_polish_sha256": "ea260fe6a8aeb088c82b26c85b0108d041af1d708fd1c3377e5b15ac9be8a142"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/GenerationRoutingTest.php",
+            "path": "tests/Feature/Llm/Routing/GenerationRoutingTest.php",
             "previous_accepted_sha256": "d28d23caea69c79280e84a5760bfd5d99a9f5b6dcabfdb12f8430d07ac29f071",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
             "scenarios": [
@@ -5093,7 +5213,7 @@
             "before_proxyma_runtime_removal_sha256": "d826729319f80290b02ff2420e1da41f3e5a776fc3b031d9902d5d29f1fc8a03"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/OutputStorageTest.php",
+            "path": "tests/Feature/Llm/Assets/OutputStorageTest.php",
             "scenarios": [
                 "output accounting rejects a foreign artifact owner before writing",
                 "output accounting rejects a non-extraction lease before reserving capacity",
@@ -5111,7 +5231,7 @@
             "before_polish_sha256": "962730c2ed4e5e1bc123f8be058e19f7846b0a5191f9e6199a37d44ab276d350"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PageExtractionPublicationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
             "scenarios": [
                 "page split сохраняет переменное число строк и публикует две сметы одним current commit"
             ],
@@ -5123,7 +5243,7 @@
             "before_polish_sha256": "36125e6a29ea22947578cfdf6d036538543c9ea06d584208be5f9b13b8b5bf2a"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PageSourceFinalizationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
             "scenarios": [
                 "database отклоняет page codec без source manifest ещё до первого provider call",
                 "pinned discovery split и raw recovery создают окна всех смет без второго send",
@@ -5138,7 +5258,7 @@
             "before_polish_sha256": "06adeab27bed57a7c71daafbd570d10b18440da073f9970b9bdb324097e961bd"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PromptScopePortTest.php",
+            "path": "tests/Feature/Llm/Prompts/PromptScopePortTest.php",
             "scenarios": [
                 "generic prompt port принимает registered scope и запрещает подмену consumer enum"
             ],
@@ -5150,7 +5270,7 @@
             "before_polish_sha256": "dbb68407b9ee4882f5bd2d621da9c7a8be656622b17f05e040f207842fe54970"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/PublicationFinalizationTest.php",
+            "path": "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
             "scenarios": [
                 "MAX_TOKENS checkpoints the split and both exact halves produce one complete business publication",
                 "complete accepted chunks publish normalized estimates and all depth five flat totals with immutable provenance once",
@@ -5170,7 +5290,7 @@
             "before_polish_sha256": "820193e03921f7c4313eef595a3ba833f69743aaa7001e39dbaa170cd1ff3960"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ScreeningFinalizationTest.php",
+            "path": "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php",
             "scenarios": [
                 "screening raw recovery preserves its directive through partial progress and accepts without another paid call",
                 "screening bounded schema and semantic reasks survive deliveries and leave item failures untouched",
@@ -5187,7 +5307,7 @@
             "before_polish_sha256": "197b8ddc443138025b1f0c9e87400cc179ba8c43836c1597a78be6883d79a3ae"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/ScreeningRunIdentityTest.php",
+            "path": "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php",
             "scenarios": [
                 "replacement analysis with identical recipe cannot consume the previous screening work checkpoint"
             ],
@@ -5199,7 +5319,7 @@
             "before_polish_sha256": "a49c0aa7dbc03e2a9d49b041d20af2ecf92cdde29bcc516450b70305b4f7a8c1"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/TaskManifestTest.php",
+            "path": "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
             "scenarios": [
                 "recipe v2 seals complete purpose snapshots and rejects old or tampered codecs",
                 "semantic task purpose changes both typed subrange input and sealed wire fingerprint",
@@ -5217,7 +5337,7 @@
             "before_polish_sha256": "103897434e87c9dd0e05bb24593022522d3ad5d7532c784cbb80f7d57ffdbcd9"
         },
         {
-            "path": "tests/Integration/ProcessCore/Concurrency/AnalysisPlanningConcurrencyTest.php",
+            "path": "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php",
             "scenarios": [
                 "два producer после одного pre-read сериализуют version и создают ровно один analysis",
                 "concurrent manual commands serialize the current analysis and deduplicate only the same command"
@@ -5230,7 +5350,7 @@
             "before_polish_sha256": "43c5019b2c29ac8c2a543b0bbf4adb4f8650927025616d9f98a6912bb260cdda"
         },
         {
-            "path": "tests/Integration/ProcessCore/Concurrency/ProviderJointSendTest.php",
+            "path": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
             "scenarios": [
                 "два PHP процесса получают одну capability и отправляют ровно один физический запрос",
                 "SIGKILL после joint claim до wire остаётся honest unknown и удерживает budget",
@@ -5257,7 +5377,7 @@
             "before_proxyma_runtime_removal_sha256": "d8de427ff143cab96d651868ea7e2340179fca0e28c8e9013c6bf51d38f3faba"
         },
         {
-            "path": "tests/Integration/ProcessCore/Concurrency/SourceCatalogRetirementTest.php",
+            "path": "tests/Integration/Procurement/Concurrency/SourceCatalogRetirementTest.php",
             "scenarios": [
                 "retirement реального Definition отклоняет reserved и новый consumer request, а JSON остаётся доступен"
             ],
@@ -5289,7 +5409,7 @@
             "change_reason": "Actual canonical AI assertions; no paid/live calls or skipped scenarios."
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+            "path": "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
             "scenarios": [
                 "canonical schema проверяется до hydration, decimal precision и flat totals depth5 сохраняются при roundtrip",
                 "full canonical constraints отвергают model JSON до принятого chunk и публикации",
@@ -5322,7 +5442,7 @@
             "current_change_reason": "Inactive package adapters preserve Agelto process/adapter/TLS ownership; historical executed scenarios unchanged."
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
             "accepted_change_item": "Proxyma:P9.2",
             "current_change_reason": "Inactive package adapters preserve Agelto process/adapter/TLS ownership; historical executed scenarios unchanged.",
             "scenarios": [
@@ -5335,10 +5455,11 @@
                 "parent attempt standalone probe требует живой полный prefix и immutable control closure",
                 "owner snapshot отвергает чужой tenant реконструкцию и provider вне AI stages",
                 "provider owner требует control провайдера перед network prefix"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/ProxymaOwnerAdapterTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaCatalogAdapterTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php",
             "accepted_change_item": "Proxyma:P9.5",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
             "scenarios": [
@@ -5355,7 +5476,8 @@
                 "profile binding owner и journal mappings не принимают повтор identity"
             ],
             "before_proxyma_review_sha256": "35eac8d238776448106931a9bd4175d57300e68f9a5568f79df2eb9bcc4b47c8",
-            "before_proxyma_runtime_removal_sha256": "f876807cc476735c5fa8b7ef34759ff9dffacce65de6333e53c132b144338df7"
+            "before_proxyma_runtime_removal_sha256": "f876807cc476735c5fa8b7ef34759ff9dffacce65de6333e53c132b144338df7",
+            "original_path": "tests/Feature/ProcessCore/Network/ProxymaCatalogAdapterTest.php"
         },
         {
             "path": "tests/Support/ProcessCore/ProxymaFixtures.php",
@@ -5402,7 +5524,7 @@
             "before_proxyma_runtime_removal_sha256": "e44953347d2684199254ab453c6b679deceb165be630358b9086a416eeab72ab"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php",
             "accepted_change_item": "Proxyma:P9.4",
             "scenarios": [
                 "package CSV caller сохраняет win1251 partial и не публикует неполную строку",
@@ -5417,10 +5539,11 @@
                 "устаревшее health evidence до авторизации откладывает read-only caller и заново валидирует следующую работу"
             ],
             "before_proxyma_runtime_removal_sha256": "aadb13bc15e4c6f9c5d7f9618f6d264a1d358e154931fca39969967936c4df27",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay; P10.4 cancels only a deferred no-permit physical demand through the public package API."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay; P10.4 cancels only a deferred no-permit physical demand through the public package API.",
+            "original_path": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/DownloadSendAccountingTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/DownloadSendAccountingTest.php",
             "accepted_change_item": "Proxyma:P9.5",
             "scenarios": [
                 "download и один signed refresh входят в тот же package physical ceiling",
@@ -5432,7 +5555,8 @@
             "before_proxyma_download_ancestry_sha256": "ba8032e4fc1d8a8c2f216abfc9848c5f53637d6f3fedeb7d0f324f24d957b1f8",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
             "before_proxyma_loop_membership_sha256": "776e7e909482dc012eaad794cc34bb462a2cff1d9b777cd4af33e06c0da3f8a8",
-            "before_proxyma_runtime_removal_sha256": "4b4f9bfd03c6e41a8ee1bf903933c28e6076c85a02100ad471a0a72f5c24afb5"
+            "before_proxyma_runtime_removal_sha256": "4b4f9bfd03c6e41a8ee1bf903933c28e6076c85a02100ad471a0a72f5c24afb5",
+            "original_path": "tests/Feature/ProcessCore/Network/DownloadSendAccountingTest.php"
         },
         {
             "path": "app/Dto/Procurement/Crawler/PlatformThrottleSettings.php",
@@ -5647,7 +5771,7 @@
             ]
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AcquisitionRawEvidenceTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRawEvidenceTest.php",
             "scenarios": [
                 "actual acquisition retains the last invalid CSV response bytes under its physical identity",
                 "an intermediate HTTP error followed by success retains only final decoded input evidence",
@@ -5660,10 +5784,11 @@
                 "actual EIS card timeout retains numeric HTTP and byte phases without a raw exception or canonical mutation"
             ],
             "before_proxyma_runtime_removal_sha256": "f6da934337ee5d9738261d8c4e1d91486a4f7c252808cc3b1baf37693891556d",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Acquisition/AcquisitionRawEvidenceTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Acquisition/AuditAcquisitionRegressionTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AuditAcquisitionRegressionTest.php",
             "scenarios": [
                 "EisSearchFilter отвергает priceTo меньше priceFrom и принимает равные границы цены",
                 "ListingCoverageRepository не отмечает окно observed при исходах только pass/split без observed/complete",
@@ -5676,10 +5801,11 @@
                 "команда process:diagnose с флагом --proxy-budgets выводит бюджеты профили стадий и статистику запросов 403/429 по каждому прокси"
             ],
             "before_proxyma_runtime_removal_sha256": "9cca059692cfdecc0376cd81aeb6af4066d7e6202919f75336d0181d0cc5cd2e",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Acquisition/AuditAcquisitionRegressionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php",
+            "path": "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php",
             "scenarios": [
                 "два connection failures и success дают три физических request и ноль item failures",
                 "truncated response и исчерпание retries откладывают work без версии и item failures",
@@ -5696,20 +5822,22 @@
                 "GC mark-before-delete во время finalize переводит work в deferred storage_unavailable без item failure до завершения удаления"
             ],
             "before_proxyma_runtime_removal_sha256": "c77cbc17ecc1dee76bf397b1c6293eb2f45490007a1a055681de1db823c3ee10",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Documents/DownloadRevalidationTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php",
             "scenarios": [
                 "document producer LIMIT50 стоит на входной выборке и terminal history не заслоняет missing prepare",
                 "document без source reference и bytes не создаёт intents work или outbound effects",
                 "общий recovery после expired document attempt освобождает parent child без нового logical work"
             ],
             "before_proxyma_runtime_removal_sha256": "060a3702a2a757702ba5b677f86b61973f6df61e4cbbb1fc9d0eccf73bf6efa8",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Documents/ProducerRecoveryCoverageTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php",
+            "path": "tests/Integration/Procurement/E2e/ProcessPipelineE2eTest.php",
             "scenarios": [
                 "полный E2E конвейер проходит от планировщика обхода через Redis очереди, HTTP/TLS, OCR и fake Gemini до публикации сметы и проекции метрик",
                 "все реальные стадии EIS download OCR screening extraction publication и status выполняются дочерними Horizon workers",
@@ -5717,10 +5845,11 @@
                 "завершённый process attempt не оставляет eligible active package demand, блокирующий FIFO следующей generation"
             ],
             "before_proxyma_runtime_removal_sha256": "dfa9b84a16f3e7ed52c3f1b6c6bb07658b82e1e004770e101fd5c3721ea70b01",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/E2e/ProcessPipelineE2eTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/AuditLlmRegressionTest.php",
+            "path": "tests/Feature/Procurement/Extraction/AuditLlmRegressionTest.php",
             "scenarios": [
                 "ScreeningFinalizer переводит активный screening intent версии документа в terminal при публикации результата",
                 "BillingReconciler считает микродоллары через bcmath без float-дрейфа и отвергает отрицательные или нечисловые суммы",
@@ -5734,10 +5863,11 @@
                 "ReceiptStore проверяет атомарный контракт локального хранилища квитанций вне транзакции и общую топологию тома app_storage"
             ],
             "before_proxyma_runtime_removal_sha256": "97f3cdd25806850c6c954be6c6eb98eb94f2d300fa8792276f7074102ca12f4c",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Llm/AuditLlmRegressionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+            "path": "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php",
             "scenarios": [
                 "обработчик сохраняет квитанцию и публикует результат после расчёта фактической стоимости",
                 "durable actual HTTP receipt после потерянного chunk commit восстанавливается общим periodic tick без второго send",
@@ -5745,19 +5875,21 @@
                 "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
             ],
             "before_proxyma_runtime_removal_sha256": "ce0c1f326894c7b02ae911c98ce37a5a812e1d0d4d5b836cac8c2f891e99d5f8",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/AdapterAdmissionTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php",
             "scenarios": [
                 "validating adapter допускает ровно одного owner всей проверки и не создаёт HTTP попыток",
                 "ordinary owner не обходит initial validation claim и catalog version binding"
             ],
             "before_proxyma_runtime_removal_sha256": "ac64a271fd4e9e4d0ea0a02f63a83981c9743fc693ae5e97995336e5a12c1c28",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/AdapterAdmissionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php",
             "scenarios": [
                 "полная canary проверка двух вкладок имеет одного owner и один итоговый факт с реальными request IDs",
                 "повторы одного input не закрывают адаптер а три разных input с общей сигнатурой требуют audited reset",
@@ -5769,20 +5901,22 @@
                 "reaper мёртвого canary отзывает поздний owner но сохраняет уже применённые contract failures"
             ],
             "before_proxyma_runtime_removal_sha256": "c797a8139361597ac943b8c1d13b2bfb29b4033e4525c67223479d5b4eb6c4e4",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/AdapterOutcomeTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/AdapterSendFenceTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php",
             "scenarios": [
                 "bound target отвергает пропущенный validator claim до demand и physical attempt",
                 "hold адаптера после выдачи owner claim запрещает новый send intent",
                 "adapter-only canary использует permit но HTTP 200 не объявляет parser healthy"
             ],
             "before_proxyma_runtime_removal_sha256": "d1aec591a44a755fbedd8d6df7f1eeb09ada766e32bb8ee9bb4a4524e7f3a64d",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/AdapterSendFenceTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
             "scenarios": [
                 "сохраняет generic parent correlation и idempotent operation без продления срока",
                 "повторяет один immutable ticket и отклоняет другой fingerprint с тем же physical id",
@@ -5801,20 +5935,22 @@
                 "мигрирует legacy demand без потери sequence или correlation"
             ],
             "before_proxyma_runtime_removal_sha256": "b5e8ce2085e0e7924ca8f24048309443cd95edcf34a9601c496a98adf1ac0229",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayBoundedDemandTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
             "scenarios": [
                 "ограничивает wire и распакованное тело независимо",
                 "собирает разбитый gzip и учитывает каждый предел",
                 "binary artifact содержит распакованные bytes и hash без смешения с wire accounting",
                 "binary ceiling допускает конечный Agelto download profile без расширения text buffering",
                 "декодирует BOM, header, HTML meta и CSV default без подмены bytes"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayBoundedResponseTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
             "scenarios": [
                 "не пишет без явного Authorizer и без обязательных revision/idempotency metadata",
                 "expected revision конфликт не меняет каталог, audit, membership или budget",
@@ -5827,10 +5963,11 @@
                 "bootstrap не делает SQL, миграция имеет один autoload путь, ORM не мутирует authority"
             ],
             "before_proxyma_runtime_removal_sha256": "83d1dd52382c5eab1bd6dca4a30ffb274f71667d091a816644f8f9aaa23033af",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
             "scenarios": [
                 "два независимых workers выдают не более одного authorization и одного fake send",
                 "claim наблюдает credential rotation, membership edit и owner cancel после SQL lock wait",
@@ -5838,10 +5975,11 @@
                 "worker после commit ждёт за latestStart и не отправляет bytes или refund"
             ],
             "before_proxyma_runtime_removal_sha256": "68df32fe0719d3b1acd86fdbe3a99e4732e8d18e73ed5440c9a5905d7acc17d3",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayClaimSendFenceTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
             "scenarios": [
                 "late 429 использует исходные origin и shared egress после edit и retirement, без foreign route inference",
                 "Retry-After ограничен DB-time потолком и max никогда не сокращает существующий cooldown",
@@ -5851,10 +5989,11 @@
                 "scope retention сохраняет исходные бюджеты и unresolved receipts за horizon без resurrection"
             ],
             "before_proxyma_runtime_removal_sha256": "61460cfb27dcb39ec9e27c38812a2fe081477b602e4c2d49271466f7fa8e3a98",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayCooldownSnapshotTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
             "scenarios": [
                 "два независимых workers не превышают bounded queue на общем budget",
                 "конкурирующие takes не обгоняют eligible FIFO даже при более раннем старте младшего worker",
@@ -5862,10 +6001,11 @@
                 "просроченный во время budget lock ticket не получает admission"
             ],
             "before_proxyma_runtime_removal_sha256": "199f5ec57d5370c63d617face2d566bce6d703a47626f2adca1787c85dab425e",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayDemandFifoTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
             "scenarios": [
                 "закрепляет публичные адреса и пересчитывает DNS при редиректе",
                 "отклоняет любой запрещённый адрес в DNS ответе",
@@ -5873,10 +6013,11 @@
                 "отклоняет неоднозначные URL",
                 "нормализует IDNA и проверяет разрешённый порт",
                 "принимает только проверенный descriptor для direct и proxy"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayDestinationPolicyTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
             "scenarios": [
                 "latestStart после authorization запрещает activation или physical start с нулём socket bytes",
                 "истекший срок запрещает отправку и освобождает ресурсы transport",
@@ -5890,10 +6031,11 @@
                 "поздний actual socket result после inflight expiry сохраняется без второго release и quota refund"
             ],
             "before_proxyma_runtime_removal_sha256": "98fe997706dae39c5a370e4e688522ebc5a27745e577345707d251fcfd9b7046",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayDispatchDeadlineTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
             "scenarios": [
                 "ограничивает повторы по maxAttempts, maxDistinctRoutes и sendLimit с новым permit на каждую попытку",
                 "проверяет remainingSlice и deadline до DNS и admission без лишнего permit или сетевого вызова",
@@ -5917,10 +6059,11 @@
                 "F2 сохраняет credential hold после 407 при NULL initial credential version"
             ],
             "before_proxyma_runtime_removal_sha256": "6428aac5284cd39f63e3ddc2067cdf8d50c83f344110618b46a5a2c4bbe23287",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
             "scenarios": [
                 "два workers не oversubscribe ни один из трёх scopes и не оставляют subset spend",
                 "duplicate reserve из независимых процессов сохраняет один permit и один набор lease refs",
@@ -5928,20 +6071,22 @@
                 "reserve держит ранний catalog или policy lock до завершения budget transaction"
             ],
             "before_proxyma_runtime_removal_sha256": "05643564b63eebad2d616d66204415915183ed0e9c710319a17682180e522b01",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayGcraReservationTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
             "scenarios": [
                 "completion и reaper сериализуют late receipt, cooldown и release в обоих порядках",
                 "две completion connection дают одну observation и три независимые projection",
                 "completion ждёт catalog mutation после root и сохраняет receipt при rotation или retirement"
             ],
             "before_proxyma_runtime_removal_sha256": "38dd6cd0d626b2c370487dfdfbe864afe10cb15aeafc0018b8feaf55ef48e3e2",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayHealthCompletionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
             "scenarios": [
                 "сигналы разделяют route, pair и target без parser inference",
                 "pure reducer применяет thresholds, ratio, corroboration и bounded backoff",
@@ -5960,10 +6105,11 @@
                 "две pinned independence groups подтверждают target outage без global alternative-route inference"
             ],
             "before_proxyma_runtime_removal_sha256": "61a1cfb1511c34811684708292274dbeaef88f41c05957acee8504ec669ed174",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
             "scenarios": [
                 "резервирует origin route egress probe и system scopes одним immutable permit",
                 "при одном заполненном scope не меняет ни один budget demand или permit",
@@ -5982,10 +6128,11 @@
                 "supplied owner state не обходит live operation root при composable reserve"
             ],
             "before_proxyma_runtime_removal_sha256": "a00b08bec4579d12849f080a46382db4b145c5864bfd4720d734bb3c124f8fde",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayMultiScopeReservationTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
             "scenarios": [
                 "реальный dispatch сохраняет pinned IP, Host, SNI, body и headers для каждого протокола",
                 "отклоняет плохой CA, hostname и expired certificate до origin bytes",
@@ -6000,10 +6147,11 @@
                 "сохраняет sealed path и query без скрытой нормализации cURL"
             ],
             "before_proxyma_runtime_removal_sha256": "d94821486a554a0cca214616a06ea839e5c5f3a4ef182cac79e5a29c5bb05d12",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayPhysicalTransportTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
             "scenarios": [
                 "два независимых PostgreSQL процесса получают ровно одного владельца всего compound set",
                 "claim требует непустые typed epochs, конечный lease и purpose, отказ второго scope атомарен",
@@ -6016,10 +6164,11 @@
                 "финальный send CAS проверяет probe lease свежим DB clock и откатывает consume при expiry"
             ],
             "before_proxyma_runtime_removal_sha256": "b65d3d36a9c078533de6a870d8dbe68eb46fead6a787236c663f59553c10078b",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayProbeOwnershipTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
             "scenarios": [
                 "резервирует hour/day вместе и переводит consume/cancel ровно один раз",
                 "нулевая квота запрещает, отсутствие optional квоты сохраняет rate/concurrency",
@@ -6045,10 +6194,11 @@
                 "traffic share отвергает некорректную конфигурацию до SQL"
             ],
             "before_proxyma_runtime_removal_sha256": "66c5c081c3d4d667189c8c56cbeb3e4c8ed0e9f86716d01202d781255631f175",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayQuotaWindowTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
             "scenarios": [
                 "reserved expiry освобождает hour/day и inflight один раз, не отматывая debt",
                 "authorized expiry становится unknown, сохраняя consumed и запрещая повторный claim",
@@ -6066,10 +6216,11 @@
                 "recovery сохраняет tenant isolation и policy locks для tenant key с двоеточием"
             ],
             "before_proxyma_runtime_removal_sha256": "e4b84963f7d96d001299530c92e2dfe6d79c5bf8b097b82d6b7aa2bfa5455c60",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayRecoveryLifecycleTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
             "scenarios": [
                 "выдаёт новый permit, новый claim и заново запечатывает wire descriptor на каждом шаге редиректа (включая реальный loopback сокет)",
                 "соблюдает правила 303 (переход в GET без тела) и 307/308 (сохранение метода и только воспроизводимого тела)",
@@ -6079,10 +6230,11 @@
                 "не создаёт отсутствующий бюджет разрешённого redirect origin и не отправляет второй hop"
             ],
             "before_proxyma_runtime_removal_sha256": "5fe783b79a718670267114ca236013e17498980ec80e84402d461352e5119012",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayRedirectPolicyTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayRouteSelectionTest.php",
             "scenarios": [
                 "запрещает пустой профиль и direct без явного разрешения",
                 "объясняет отказ для каждого кандидата при несовпадении origin запроса",
@@ -6096,10 +6248,11 @@
                 "предпочитает готовый budget и сохраняет версии без выдачи permit",
                 "отклоняет выбор strategy вне approved snapshot даже при поддельном route с тем же ID",
                 "показывает что отключение или удаление выбранного route требует повторной authoritative проверки"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
             "scenarios": [
                 "создаёт inert candidate, затем после outer commit выдаёт единственную immutable capability",
                 "отклоняет изменение sealed HTTP intent без bytes или нового send debt",
@@ -6118,10 +6271,11 @@
                 "избыточный policy snapshot даёт bounded configuration hold"
             ],
             "before_proxyma_runtime_removal_sha256": "edbb82a35f4b7371643031302846e528d8f83792e72347f991f497c56c91f566",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplaySecretRotationTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
             "scenarios": [
                 "encrypted store migration изолирована и обратима вместе с package schema",
                 "по умолчанию сохраняет только ciphertext и opaque reference, атомарно продвигает authority и audit",
@@ -6138,18 +6292,20 @@
                 "secret scanning исключений, log context, diagnostics и serialized request не находит sentinels"
             ],
             "before_proxyma_runtime_removal_sha256": "7cba2f4475352404b0ba2c2db06a2dd32415b9b0803b34c31753dd32720bb169",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplaySecretRotationTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplaySelectionQueryBudgetTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplaySelectionQueryBudgetTest.php",
             "scenarios": [
                 "читает 1, 10 и 100 маршрутов одинаковым ограниченным числом SQL запросов",
                 "выбирает least-recent со стабильным UUID tie-break и random через injected RNG",
                 "last authorization использует фактические permits, а не порядок membership"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/ReplaySelectionQueryBudgetTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
             "scenarios": [
                 "default policy использует system roots с обязательной проверкой hostname и peer",
                 "verify=false невозможно для origin и proxy",
@@ -6162,14 +6318,16 @@
                 "connection reuse identity разделяет tenant и credential generations"
             ],
             "before_proxyma_runtime_removal_sha256": "defb62a4f25d2c54b62a011bb25de3dd0cd2a3abeeaf154a0dec07048d8a4609",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Feature/ProcessCore/Network/ReplayTlsPolicyTest.php"
         },
         {
-            "path": "tests/Feature/ProcessCore/Platforms/SourceCatalogSyncTest.php",
+            "path": "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php",
             "scenarios": [
                 "actual Definitions drive CLI sync and preserve target identities adapter bindings and idempotency",
                 "platform catalogs cannot fall back to the obsolete outbound provider registration"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Platforms/SourceCatalogSyncTest.php"
         },
         {
             "path": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__Crawler__AuditRemediationTest.php.txt"
@@ -6459,7 +6617,7 @@
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
         },
         {
-            "path": "tests/Unit/ProcessCore/ProxymaOwnershipBoundaryTest.php",
+            "path": "tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php",
             "scenarios": [
                 "production tree не содержит старых engine классов и нарушений ownership",
                 "исторический Proxy остаётся только носителем таблицы без factory casts и relations",
@@ -6474,7 +6632,8 @@
                 "неоднозначный POST не повторяется после transport failure и не следует redirect"
             ],
             "before_proxyma_runtime_removal_sha256": "11d6170a28336b8692949949578af32cb04519acca86c119b2d701ff46b178d7",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "original_path": "tests/Unit/ProcessCore/ProxymaOwnershipBoundaryTest.php"
         },
         {
             "path": "tests/Fixtures/ProcessCore/ProxymaReplay/Http/certificates/ca.pem"
@@ -6529,18 +6688,20 @@
             ]
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/PackageNetworkFactsTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/PackageNetworkFactsTest.php",
             "scenarios": [
                 "до установки package read projections возвращают типизированный пустой результат"
-            ]
+            ],
+            "original_path": "tests/Feature/ProcessCore/Network/PackageNetworkFactsTest.php"
         },
         {
-            "path": "tests/Integration/ProcessCore/Load/LoadTest.php",
+            "path": "tests/Integration/Procurement/Load/LoadTest.php",
             "accepted_change_item": "Proxyma:P10.4",
             "current_change_reason": "P10.4 сохраняет isolated fixture evidence для совместной нагрузки без заявления о production throughput.",
             "scenarios": [
                 "совместная нагрузка сохраняет W C immutable age и FIFO двух платформ при fresh ingress и repeated faults"
-            ]
+            ],
+            "original_path": "tests/Integration/ProcessCore/Load/LoadTest.php"
         }
     ],
     "migrations": [

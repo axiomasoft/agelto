@@ -6,6 +6,7 @@ use ControLlm\Application\Execution\ProviderCodecs;
 use ControLlm\Application\Providers\GeminiWireCodec;
 use Tests\Support\RefreshTestDatabase;
 use Tests\Support\RoutesToTokenDatabase;
+use Tests\Support\TestIdentity;
 use Tests\TestCase;
 
 /*
@@ -30,6 +31,12 @@ pest()->extend(TestCase::class)
 pest()->extend(TestCase::class)
     ->use(RoutesToTokenDatabase::class)
     ->in('Integration');
+
+// Keep the original transaction wrapper for the serial pipeline. Shards use their token database.
+if (! TestIdentity::fromEnvironment()->isParallel()) {
+    pest()->use(RefreshTestDatabase::class)
+        ->in('Integration/Procurement/E2e/ProcessPipelineE2eTest.php');
+}
 
 pest()->beforeEach(function (): void {
     app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
