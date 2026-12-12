@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Extraction\Publication;
+
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Dto\Procurement\Process\Inputs\WorkInput;
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Services\Procurement\Process\Contracts\StageHandler;
+
+final readonly class EstimatePublicationHandler implements StageHandler
+{
+    public function __construct(private EstimatePublisher $publisher) {}
+
+    public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
+    {
+        if (! $input instanceof PublicationInput) {
+            throw new \InvalidArgumentException('Publication input required.');
+        }
+        $execution->tick();
+        try {
+            $result = $this->publisher->result($input);
+
+            return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $this->publisher));
+        } catch (PublicationBlocked $blocked) {
+            return new StageBlocked($blocked->reason);
+        }
+    }
+}

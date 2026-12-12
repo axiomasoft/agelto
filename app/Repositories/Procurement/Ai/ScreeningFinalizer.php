@@ -198,7 +198,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             || CanonicalJson::encode($accepted->result->toArray()) !== $canonical) {
             throw new \LogicException('Screening completion must reference its committed accepted progress.');
         }
-        $decision = $this->policy->decide($screening, $run->recipe->screening);
+        $decision = $this->policy->decideForRun($screening, $run->recipe->screening);
         $metrics = $this->loadRoutingMetrics($run->representationId);
         $guard = ($screening instanceof ScreeningOutputV2 || $screening instanceof ScreeningResult)
             ? ($this->complexityGuard ?? new ComplexityGuard)->evaluate(
@@ -225,7 +225,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
 
         $successors = [];
         if ($decision->disposition === ScreeningDisposition::Extract) {
-            if ($isTrack1Native) {
+            if (! $this->policy->pipeline($screening->document_type)?->usesWindowPlan()) {
+                $successors[] = new DocumentExtractionInput($run->id, $run->recipe->hash);
+            } elseif ($isTrack1Native) {
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
             } elseif ($isTrack2aHybrid) {
                 $storedHybrid = $this->mapping->hybridExcelResult($run->id);

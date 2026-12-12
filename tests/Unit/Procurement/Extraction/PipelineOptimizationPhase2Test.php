@@ -136,6 +136,7 @@ test('screening policy supports configurable tech spec analyzer', function (): v
 
     config()->set('ai.tech_spec_extraction_enabled', true);
     self::assertSame(ScreeningDisposition::Extract, $policy->decide($screening, $snapshot)->disposition);
+    self::assertSame(ScreeningDisposition::Retain, $policy->decideForRun($screening, $snapshot)->disposition);
 });
 
 test('reask policy v2 triages rounding and digital author errors at zero cost', function (): void {

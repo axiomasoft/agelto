@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Document\DocumentStatus;
@@ -491,6 +492,16 @@ final class AnalysisRepository
         $raw = LedgerRow::one('SELECT reused_from_run_id FROM prc_analysis_runs WHERE id=?', [$id->value])?->nullableString('reused_from_run_id');
 
         return $raw === null ? null : new ProcessUuid($raw);
+    }
+
+    public function screenedType(ProcessUuid $run, ContentHash $recipe): AiDocumentType
+    {
+        $row = LedgerRow::one("SELECT CASE
+            WHEN screening_result IS NULL AND recipe_json->>'analyzer_version' LIKE 'estimate-%' THEN 'estimate'
+            WHEN screening_disposition='extract' THEN screening_result->>'document_type'
+            END AS document_type FROM prc_analysis_runs WHERE id=? AND recipe_hash=decode(?, 'hex')", [$run->value, $recipe->hex]);
+
+        return AiDocumentType::tryFrom($row?->nullableString('document_type') ?? '') ?? AiDocumentType::Unknown;
     }
 
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot

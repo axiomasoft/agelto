@@ -16,9 +16,8 @@ use ControLlm\Errors\UnsupportedConsumer;
 
 /**
  * Плагин анализатора технических заданий (`tech_spec`).
- * Демонстрирует и закрепляет мульти-документную архитектуру Agelto:
- * по умолчанию работает в режиме `retain` (`hasExtraction() = false`), включается
- * через `AI_TECH_SPEC_EXTRACTION_ENABLED=true` без правки ядра конвейера.
+ * Флаг объявляет намерение извлекать данные. Process Core сохраняет retain до подключения
+ * исполнителя и фиксации результата через SupportsAnalysisPipeline.
  */
 final readonly class TechSpecAnalyzer implements DocumentAnalyzer
 {

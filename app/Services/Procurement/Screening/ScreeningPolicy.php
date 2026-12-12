@@ -14,6 +14,7 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
+use App\Services\Procurement\Contracts\SupportsAnalysisPipeline;
 
 /** Model confidence never declares an estimate verified; no route/model escalation on resume. */
 final readonly class ScreeningPolicy
@@ -36,6 +37,22 @@ final readonly class ScreeningPolicy
         };
 
         return new ScreeningDecision($disposition, $reason, $disposition === ScreeningDisposition::Extract);
+    }
+
+    /** Учитывает доступность исполнителя и фиксации результата в Process Core. */
+    public function decideForRun(ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result, ScreeningPolicySnapshot $policy): ScreeningDecision
+    {
+        $decision = $this->decide($result, $policy);
+        if ($decision->disposition === ScreeningDisposition::Extract && $this->pipeline($result->document_type) === null) {
+            return new ScreeningDecision(ScreeningDisposition::Retain, ScreeningDecisionReason::KnownTypeNoAnalyzer, false);
+        }
+
+        return $decision;
+    }
+
+    public function pipeline(AiDocumentType $type): ?SupportsAnalysisPipeline
+    {
+        return ($this->analyzers ?? app(DocumentAnalyzerRegistry::class))->pipeline($type);
     }
 
     private function hasExtractionAnalyzer(AiDocumentType $type): bool

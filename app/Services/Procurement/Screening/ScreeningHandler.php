@@ -108,7 +108,8 @@ final readonly class ScreeningHandler implements StageHandler
                 ));
             }
             if (! $progress->deterministicNative
-                && $this->policy->decide($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract) {
+                && $this->policy->pipeline($progress->result->document_type)?->usesWindowPlan()
+                && $this->policy->decideForRun($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract) {
                 if (! $progress->hybridExcelEscalated) {
                     $hybridTrack = $this->hybridTrack ?? new HybridExcelTrack(
                         representation: $this->representation,

@@ -4,21 +4,36 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Core;
 
+use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
+use App\Repositories\Procurement\Ai\PublicationRepository;
 use App\Repositories\Procurement\Estimate\EstimateDetailRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
-use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
 use App\Services\Procurement\Contracts\Dto\SummaryMetric;
+use App\Services\Procurement\Contracts\SupportsAnalysisPipeline;
 use App\Services\Procurement\Contracts\SupportsResultComparison;
 use App\Services\Procurement\Contracts\SupportsTypeProfileValidation;
+use App\Services\Procurement\Extraction\Orchestration\EstimateExtractionHandler;
+use App\Services\Procurement\Extraction\Pipeline\ChunkCommitter;
+use App\Services\Procurement\Extraction\Publication\EstimatePublicationHandler;
+use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Contracts\StageResultRepository;
+use Closure;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Contracts\Prompts\LlmPurpose;
 use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Errors\UnsupportedConsumer;
 
 /**
@@ -28,12 +43,62 @@ use ControLlm\Errors\UnsupportedConsumer;
  * разбор `estimates` остаётся в анализаторе. `SupportsTypeProfileValidation` проверяет
  * пять полей профиля: анализатор возвращает ошибки, а витрина выбирает способ их показа.
  */
-final readonly class EstimateAnalyzer implements DocumentAnalyzer, SupportsResultComparison, SupportsTypeProfileValidation
+final readonly class EstimateAnalyzer implements SupportsAnalysisPipeline, SupportsResultComparison, SupportsTypeProfileValidation
 {
     public function __construct(
         private EvalMetrics $metrics,
         private EstimateDetailRepository $details = new EstimateDetailRepository,
     ) {}
+
+    public function usesWindowPlan(): bool
+    {
+        return true;
+    }
+
+    public function handler(StageCode $stage): StageHandler
+    {
+        return match ($stage) {
+            StageCode::Extraction => app(EstimateExtractionHandler::class),
+            StageCode::Publication => app(EstimatePublicationHandler::class),
+            default => throw new \InvalidArgumentException('Unsupported estimate stage.'),
+        };
+    }
+
+    public function results(StageCode $stage): StageResultRepository
+    {
+        return match ($stage) {
+            StageCode::Extraction => app(ChunkCommitter::class),
+            StageCode::Publication => app(PublicationRepository::class),
+            default => throw new \InvalidArgumentException('Unsupported estimate stage.'),
+        };
+    }
+
+    public function tasks(Closure $prompt): array
+    {
+        $schemas = new JsonSchemaGenerator;
+        $discovery = new TaskSnapshot(
+            TaskPurpose::Discovery,
+            $prompt('extraction:discovery'),
+            new CanonicalSchema($schemas->generate(PageDiscoveryOutput::class, canonical: true)),
+        );
+        $rows = new TaskSnapshot(
+            TaskPurpose::Rows,
+            $prompt('extraction:rows'),
+            new CanonicalSchema($schemas->generate(PageExtractionOutputV2::class, canonical: true)),
+        );
+        $columnMapper = new TaskSnapshot(
+            TaskPurpose::ColumnMapper,
+            $prompt('extraction:column_mapper'),
+            new CanonicalSchema($schemas->generate(ColumnMapperOutput::class, canonical: true)),
+        );
+        $repair = new TaskSnapshot(
+            TaskPurpose::Repair,
+            $prompt('extraction:repair'),
+            new CanonicalSchema($schemas->generate(PageExtractionOutputV2::class, canonical: true)),
+        );
+
+        return [$discovery, $rows, $columnMapper, $repair];
+    }
 
     public function hasExtraction(): bool
     {

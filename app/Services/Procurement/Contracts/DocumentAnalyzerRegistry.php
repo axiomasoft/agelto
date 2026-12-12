@@ -92,6 +92,13 @@ final readonly class DocumentAnalyzerRegistry implements PromptScopeRegistry
         return $this->analyzers[$documentType->value] ?? null;
     }
 
+    public function pipeline(AiDocumentType $type): ?SupportsAnalysisPipeline
+    {
+        $analyzer = $this->for($type);
+
+        return $analyzer instanceof SupportsAnalysisPipeline && $analyzer->hasExtraction() ? $analyzer : null;
+    }
+
     /**
      * Допустимые шаги композиции для типа: ядерные ∪ собственные (для `DocumentTypeScope::Any`
      * или типа без анализатора — только ядерные).

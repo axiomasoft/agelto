@@ -9,24 +9,21 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
-use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisStageRouter;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 
 final readonly class PublicationHandler implements StageHandler
 {
-    public function __construct(private EstimatePublisher $publisher) {}
+    public function __construct(private AnalysisStageRouter $router) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
         if (! $input instanceof PublicationInput) {
-            throw new \InvalidArgumentException('Publication input required.');
+            throw new \InvalidArgumentException('Invalid analysis stage input.');
         }
-        $execution->tick();
         try {
-            $result = $this->publisher->result($input);
-
-            return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $this->publisher));
+            return $this->router->pipeline($input)->handler($input->stage())->execute($input, $execution);
         } catch (PublicationBlocked $blocked) {
             return new StageBlocked($blocked->reason);
         }
