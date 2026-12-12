@@ -270,3 +270,20 @@ test('сверка исправляет inflight, сохраняя активн�
         ->and($this->quotaCounts())->toBe($spent)
         ->and($this->reconciler->run($this->tenant)->changed)->toBe(0);
 });
+
+test('сверка восстанавливает inflight по живым разрешениям без повторного списания', function (): void {
+    $this->authorized();
+    $spent = $this->quotaCounts();
+    $held = $this->accounting();
+    $this->table('budgets')->where('tenant_key', $this->tenant->value)->update(['inflight' => 50]);
+    expect($this->reconciler->run($this->tenant)->changed)->toBeGreaterThan(0)
+        ->and($this->accounting())->toBe($held)
+        ->and($this->quotaCounts())->toBe($spent);
+    $this->moveSqlClock('2030-06-01T10:12:00Z');
+    $this->reconciler->run($this->tenant);
+    $this->table('budgets')->where('tenant_key', $this->tenant->value)->update(['inflight' => 50]);
+    expect($this->reconciler->run($this->tenant)->changed)->toBeGreaterThan(0)
+        ->and((int) $this->table('budgets')->sum('inflight'))->toBe(0)
+        ->and($this->quotaCounts())->toBe($spent)
+        ->and($this->reconciler->run($this->tenant)->changed)->toBe(0);
+});

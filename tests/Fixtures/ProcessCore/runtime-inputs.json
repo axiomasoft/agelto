@@ -306,9 +306,9 @@
             }
         },
         "controllm": {
-            "commit": "08f88fe841132ece8867d2a9c75530358227fd89",
+            "commit": "42b98a971cca1892e3d0b88bfd562791394770f7",
             "packages": {
-                "packages/core": "986fd39d76902f7349ce99782ed2f761214d3a89470b56a65b77517a10f53fa5",
+                "packages/core": "3b6ac519bdd093b6bfb61a649023b07fa24e62a8cd4a117b8d5fef6ddc7060a1",
                 "packages/filament": "aaff904ca4dde62cfa06f819a587e3c8a7c6221a2df244f5b75ae0a92a847cf6",
                 "packages/proxyma-bridge": "3d43b0fce78170f54feb45b60db1c9b4656b1331a4f1c472866cb4b60873c1d5"
             }
@@ -324,9 +324,9 @@
             }
         },
         "proxyma": {
-            "commit": "e3b7e026ba7b963b346635000f711cb2d0e7ec61",
+            "commit": "8bd830d94b0037f509188bdfcd73bbf4a82dde38",
             "packages": {
-                "packages/core": "d357d2b7883d55ee0822c66a57459c6e98e8b2c3b5e094242af0cbdc879e1b34",
+                "packages/core": "757cc82ddc57aff01b20b094249c2134b0fa60957d8f3c593cd218d88d37adab",
                 "packages/filament": "0526565f126f16769d76dd8755f4c2f7be8cabc201bb3ec83ec2d25137531b97"
             }
         }

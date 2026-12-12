@@ -27,7 +27,7 @@
         "host": "github.com",
         "path": "axiomasoft/proxyma"
       },
-      "commit": "e3b7e026ba7b963b346635000f711cb2d0e7ec61",
+      "commit": "8bd830d94b0037f509188bdfcd73bbf4a82dde38",
       "packages": [
         {
           "name": "axiomasoft/proxyma-core",
@@ -82,7 +82,7 @@
         "host": "github.com",
         "path": "axiomasoft/controllm"
       },
-      "commit": "08f88fe841132ece8867d2a9c75530358227fd89",
+      "commit": "42b98a971cca1892e3d0b88bfd562791394770f7",
       "packages": [
         {
           "name": "axiomasoft/controllm-core",

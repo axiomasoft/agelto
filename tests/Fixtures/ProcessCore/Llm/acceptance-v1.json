@@ -307,7 +307,7 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionHandler.php",
-            "sha256": "86250863a20403ec18160514827f064c5dc915686415042ac5e289dab5aeb714",
+            "sha256": "24769816569d965fd7c2c7d780da5e22eb07de01f3788f420bc9cec08d7738fd",
             "original_sha256": "be4478b13121bf76b3795f3a7da75c392eb0ec7e811e18003afe6f1d7f8136ee"
         },
         {
