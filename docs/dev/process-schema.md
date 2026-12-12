@@ -220,6 +220,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_010400_add_projection_apply_failures_to_process_outbox.php` | keep | Счётчик ошибок проекции независимо от выдач и переносов. |
 | `2026_12_12_020000_add_process_failure_diagnostics.php` | keep | Диагностика попыток, карантин и ожидание прокси. |
 | `2026_12_12_020100_create_prc_estimate_patches.php` | keep | Версии исправлений смет. |
+| `2026_12_12_020200_archive_expired_document_representations.php` | keep | Архив метаданных заменённых представлений. |
 
 ### Legacy tables
 
@@ -7457,5 +7458,22 @@ Constraints:
 
 Indexes:
 - `prc_estimate_patches_pkey`: `CREATE UNIQUE INDEX prc_estimate_patches_pkey ON public.prc_estimate_patches USING btree (estimate_id, revision)`
+
+#### prc_document_representation_retirements
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
+| retired_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_document_representation_retirements_check`: `CHECK (((jsonb_typeof(snapshot) = 'object'::text) AND (((snapshot ->> 'id'::text))::bigint = id)))`
+- `prc_document_representation_retirements_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_document_representation_retirements_pkey`: `CREATE UNIQUE INDEX prc_document_representation_retirements_pkey ON public.prc_document_representation_retirements USING btree (id)`
 
 <!-- schema-inventory:end -->

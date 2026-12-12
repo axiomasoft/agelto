@@ -1118,6 +1118,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Версии исправлений смет."
+        },
+        {
+            "path": "database/migrations/2026_12_12_020200_archive_expired_document_representations.php",
+            "sha256": "2e4da7112c05daa22683251e4a80e8c19d6db1308aa03382230f72d9ce25f18e",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Архив метаданных заменённых представлений."
         }
     ],
     "baseline": {
@@ -35678,6 +35685,67 @@
                         "tablename": "prc_estimate_patches",
                         "indexname": "prc_estimate_patches_pkey",
                         "indexdef": "CREATE UNIQUE INDEX prc_estimate_patches_pkey ON public.prc_estimate_patches USING btree (estimate_id, revision)"
+                    }
+                ]
+            },
+            "prc_document_representation_retirements": {
+                "owner": "Procurement",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_document_representation_retirements (\n    id bigint NOT NULL,\n    snapshot jsonb NOT NULL,\n    retired_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_document_representation_retirements_check CHECK (((jsonb_typeof(snapshot) = 'object'::text) AND (((snapshot ->> 'id'::text))::bigint = id)))\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representation_retirements",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representation_retirements",
+                        "column_name": "snapshot",
+                        "ordinal_position": 2,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_document_representation_retirements",
+                        "column_name": "retired_at",
+                        "ordinal_position": 3,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "prc_document_representation_retirements",
+                        "name": "prc_document_representation_retirements_check",
+                        "type": "c",
+                        "definition": "CHECK (((jsonb_typeof(snapshot) = 'object'::text) AND (((snapshot ->> 'id'::text))::bigint = id)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_document_representation_retirements",
+                        "name": "prc_document_representation_retirements_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_document_representation_retirements",
+                        "indexname": "prc_document_representation_retirements_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_document_representation_retirements_pkey ON public.prc_document_representation_retirements USING btree (id)"
                     }
                 ]
             }

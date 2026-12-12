@@ -68,6 +68,11 @@ Schedule::command('process:retention --batches=20')
     ->hourly()
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::command('documents:representations:gc --apply --limit=100')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->when(static fn (): bool => Config::boolean('documents.retention.representations_enabled'));
 Schedule::command('documents:blobs:gc --apply --limit=100')
     ->everyMinute()
     ->withoutOverlapping(30)
