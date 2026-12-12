@@ -16,8 +16,8 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -26,7 +26,7 @@ use Illuminate\Support\Str;
 /** Pure HTTP descriptor resolution; a signed-reference adapter may replace this narrow port. */
 final readonly class CatalogDocumentAccess implements DocumentAccessResolver
 {
-    public function __construct(
+    public function __construct(private DocumentAccessReadRepository $reads,
         private SourceCatalogRepository $catalog,
         private ?PlatformRegistry $platforms = null,
     ) {}
@@ -38,18 +38,7 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
 
     public function resolveDescriptor(DownloadInput $input, bool $refresh = false): DocumentFetchPlan|FetchBlocked
     {
-        $row = LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,
-            p.detail_url AS procurement_detail_url,
-            p.source_identity_value AS procurement_identity_value,
-            p.procedure_type AS procurement_procedure_type,
-            p.procedure_type_raw AS procurement_procedure_type_raw,
-            pl.code AS platform_code,
-            encode(i.access_policy_hash,'hex') AS access_hash FROM prc_documents d
-            LEFT JOIN prc_procurements p ON p.id=d.procurement_id
-            LEFT JOIN prc_platforms pl ON pl.id=d.platform_id
-            JOIN prc_operation_intents i ON i.id=?
-            WHERE d.id=? AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text AND i.stage='download'",
-            [$input->acquisitionIntentId->value, $input->documentId]);
+        $row = $this->reads->descriptor($input);
         if ($row === null || $row->int('access_schema_version') !== 1 || $row->string('access_hash') !== $input->accessPolicyHash->hex) {
             throw new \LogicException('Document descriptor/input binding mismatch.');
         }
@@ -116,6 +105,7 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
             $row->string('title'),
             refererUrl: $refererUrl,
             platform: $platformCode !== null && $platformCode !== '' ? new PlatformCode($platformCode) : null,
+            accessDescriptorVersion: $row->int('access_descriptor_version'),
         );
     }
 

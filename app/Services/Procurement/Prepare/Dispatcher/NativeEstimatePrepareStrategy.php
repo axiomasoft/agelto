@@ -28,6 +28,7 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
@@ -74,7 +75,9 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
         $budget = null;
         $gsfxContext = null;
         if ($evidence->format === DocumentFormat::Gsfx) {
-            $version = DocumentVersion::query()->with('document')->find($source->head->versionId);
+            $version = app(DocumentActionRepository::class)->versionWithDocument(
+                $source->head->versionId ?? throw new \LogicException('GSFX source version missing.'),
+            );
             if (! $version instanceof DocumentVersion || ! $version->document instanceof Document) {
                 throw new \LogicException('GSFX source version missing.');
             }

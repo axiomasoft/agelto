@@ -14,12 +14,15 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\ExecutorPlatformOutbound;
@@ -36,15 +39,18 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
 /** Each operation gets its own transfer counters and the sole recorded physical-send gate. */
 final readonly class RuntimeDownloadHandler implements StageHandler
 {
-    public function __construct(private ProfileResolver $routes, private PlatformRegistry $platforms, private DownloadPolicy $policy, private ?UrlPolicy $urls = null) {}
+    public function __construct(private ProfileResolver $routes, private PlatformRegistry $platforms, private DownloadPolicy $policy, private ?UrlPolicy $urls = null, private DocumentAccessReadRepository $reads = new DocumentAccessReadRepository) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
         if (! $input instanceof DownloadInput) {
             throw new \InvalidArgumentException('Download input required.');
         }
-        $platform = LedgerRow::one('SELECT p.id, p.code FROM prc_documents d JOIN prc_platforms p ON p.id=d.platform_id WHERE d.id=?', [$input->documentId])
-            ?? throw new \LogicException('Missing document platform.');
+        if (! $this->reads->permitsDownload($execution->lease()->workId->value->value,
+            $input->documentId, app(AutomaticDownloadPolicy::class)->enabled())) {
+            return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($execution->dbNow()->value->modify('+60 seconds')));
+        }
+        $platform = $this->reads->platform($input->documentId);
         $platformCode = $platform->string('code');
         $profileKey = $this->resolveDownloadRouteProfileKey($platformCode);
         try {

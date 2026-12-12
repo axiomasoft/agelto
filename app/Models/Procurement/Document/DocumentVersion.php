@@ -27,7 +27,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $current_analysis_run_id
  * @property string|null $published_analysis_run_id
  * @property int $document_id
- * @property int|null $blob_id
+ * @property string|null $blob_id
  * @property string $content_hash
  * @property int $size_bytes
  * @property string $filename

@@ -11,6 +11,7 @@ use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use ControLlm\Errors\OperationDenied;
 use Filament\Actions\Action;
@@ -86,7 +87,7 @@ final class ViewDocument extends ViewRecord
         $document = $this->getRecord();
         abort_unless($actor instanceof User && $actor->hasPermission(AnalysisPermission::Create, panelId: 'admin')
             && DocumentResource::canView($document)
-            && Document::query()->procurementCatalog()->whereKey($document->id)->exists(), 403);
+            && app(DocumentActionRepository::class)->inCatalog($document->id), 403);
 
         $command = $data['command'] ?? null;
         try {

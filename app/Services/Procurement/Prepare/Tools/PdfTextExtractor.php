@@ -69,8 +69,9 @@ final readonly class PdfTextExtractor
         }
 
         if ($needsOcrFallback !== [] && $allowOcrFallback) {
-            $ocrPages = $this->ocrFallbackPages($pdfPath, $pageCount, $pdftotextBin, $workspaceDir, $execution, $deadline, $maxOutputBytes);
-            foreach ($needsOcrFallback as $index => $pageNumber) {
+            $selected = array_slice($needsOcrFallback, 0, $this->policy->maxPages, true);
+            $ocrPages = $this->ocrFallbackPages($pdfPath, implode(',', $selected), $pageCount, $pdftotextBin, $workspaceDir, $execution, $deadline, $maxOutputBytes);
+            foreach ($selected as $index => $pageNumber) {
                 $ocrText = $ocrPages[$index] ?? '';
                 if ($this->nonWhitespaceLength($ocrText) >= 3) {
                     $pages[$index] = $ocrText;
@@ -141,6 +142,7 @@ final readonly class PdfTextExtractor
     /** @return list<string> */
     private function ocrFallbackPages(
         string $pdfPath,
+        string $selectedPages,
         int $pageCount,
         string $pdftotextBin,
         string $workspaceDir,
@@ -153,7 +155,7 @@ final readonly class PdfTextExtractor
             $this->process->run(
                 [
                     TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin', 'ocrmypdf'),
-                    '--skip-text',
+                    '--skip-text', '--pages', $selectedPages,
                     '--jobs', '1',
                     '--max-image-mpixels', '250',
                     '--output-type', 'pdf',

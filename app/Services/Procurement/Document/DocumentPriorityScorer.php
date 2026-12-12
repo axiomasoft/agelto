@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 
 /**
  * Deterministic queue priority scorer for `prc_process_work.priority` (smaller = higher priority).
@@ -58,7 +58,7 @@ final readonly class DocumentPriorityScorer
         'техническое задание', 'техзадание', 'тех. задание', 'тех задание',
     ];
 
-    public function __construct(private ?ParsingDictionaryRepository $dictionaries = null) {}
+    public function __construct(private ?ParsingDictionaryRepository $dictionaries = null, private DocumentAccessReadRepository $reads = new DocumentAccessReadRepository) {}
 
     /** @return array{0: list<string>, 1: list<string>} */
     public function priorityTokens(): array
@@ -183,10 +183,7 @@ final readonly class DocumentPriorityScorer
     private function loadOcrRatio(int $representationId): ?float
     {
         try {
-            $row = LedgerRow::one(
-                "SELECT meta->>'ocr_page_ratio' AS ocr_page_ratio FROM prc_document_representations WHERE id = ?",
-                [$representationId],
-            );
+            $row = $this->reads->ocrRatio($representationId);
             $raw = $row?->nullableString('ocr_page_ratio');
 
             return $raw !== null && is_numeric($raw) ? (float) $raw : null;

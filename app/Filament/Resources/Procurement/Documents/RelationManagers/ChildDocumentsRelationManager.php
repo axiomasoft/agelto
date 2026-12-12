@@ -10,6 +10,7 @@ use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use ControLlm\Domain\Enums\ComplexityTier;
 use Filament\Actions\Action;
@@ -48,32 +49,7 @@ final class ChildDocumentsRelationManager extends RelationManager
         return $table
             ->modifyQueryUsing(static function (Builder $query): Builder {
                 /** @var Builder<Document> $query */
-                $visibleChildCounts = self::visibleChildrenScope(Document::query())
-                    ->selectRaw('parent_document_id, count(*) AS cnt')
-                    ->whereNotNull('parent_document_id')
-                    ->groupBy('parent_document_id');
-
-                return self::visibleChildrenScope($query)
-                    ->with([
-                        'parentDocument',
-                        'deduplicatedByDocument',
-                        'latestVersion',
-                        'currentVersion.currentAnalysisRun',
-                    ])
-                    ->leftJoinSub(
-                        $visibleChildCounts,
-                        'visible_child_counts',
-                        'visible_child_counts.parent_document_id',
-                        '=',
-                        'prc_documents.id',
-                    )
-                    ->select('prc_documents.*')
-                    ->selectRaw('COALESCE(visible_child_counts.cnt, 0) AS child_documents_count')
-                    ->selectRaw("EXISTS (SELECT 1 FROM prc_document_representations r WHERE r.document_version_id = prc_documents.current_version_id AND r.meta->>'reused_from_representation_id' IS NOT NULL) AS has_reused_prepare")
-                    ->withCasts([
-                        'child_documents_count' => 'integer',
-                        'has_reused_prepare' => 'boolean',
-                    ]);
+                return app(DocumentTableRepository::class)->withChildren(self::visibleChildrenScope($query), self::visibleChildrenScope(app(DocumentTableRepository::class)->children()));
             })
             ->recordTitleAttribute('title')
             ->columns([

@@ -11,14 +11,10 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Support\Database\TransactionGuard;
 use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Filesystem\AwsS3V3Adapter;
-use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 
 final readonly class ArtifactGarbageCollector
 {
-    private const int MAX_RECONCILE_S3_TIMEOUT_SECONDS = 10;
-
     public function __construct(private ArtifactGcRepository $artifacts) {}
 
     /**
@@ -36,7 +32,7 @@ final readonly class ArtifactGarbageCollector
             return $state === ArtifactDeletionState::Deleted;
         }
         $blob = $deletion->blob;
-        $disk = $this->boundedDisk($blob->disk);
+        $disk = GarbageCollectionDisk::for($blob->disk);
         $heartbeat?->__invoke();
         try {
             $deleted = $disk->delete($blob->objectKey);
@@ -84,7 +80,7 @@ final readonly class ArtifactGarbageCollector
         if (! $this->artifacts->beginCleanup($reservation)) {
             return false;
         }
-        $disk = $this->boundedDisk($reservation->disk);
+        $disk = GarbageCollectionDisk::for($reservation->disk);
         $local = $disk->getAdapter() instanceof LocalFilesystemAdapter;
         if ($local && $reservation->phase === StoragePhase::Prepare) {
             $parent = dirname($disk->path($reservation->objectKey()));
@@ -154,36 +150,5 @@ final readonly class ArtifactGarbageCollector
         $this->artifacts->finishCleanup($reservation);
 
         return true;
-    }
-
-    /** Bounds uninterrupted S3 GC HTTP calls strictly below daemon liveness TTL with zero SDK retries. */
-    private function boundedDisk(string $diskName): Filesystem
-    {
-        $disk = Storage::disk($diskName);
-        if (! $disk instanceof AwsS3V3Adapter) {
-            return $disk;
-        }
-        $config = $disk->getConfig();
-        $rawLive = config('process.daemons.live_seconds', 30);
-        $liveSeconds = is_numeric($rawLive) ? max(1, (int) $rawLive) : 30;
-        $rawHeartbeat = config('process.daemons.heartbeat_seconds', 10);
-        $heartbeatSeconds = is_numeric($rawHeartbeat) ? max(1, (int) $rawHeartbeat) : 10;
-        $remainingBudget = max(1, $liveSeconds - $heartbeatSeconds - 1);
-        $halfBudget = max(2, intdiv(max(2, $liveSeconds - $heartbeatSeconds), 2));
-        $maxTimeout = max(1, min(self::MAX_RECONCILE_S3_TIMEOUT_SECONDS, $remainingBudget, $halfBudget));
-        $http = is_array($config['http'] ?? null) ? $config['http'] : [];
-        $currentTimeout = $http['timeout'] ?? null;
-        $timeout = is_numeric($currentTimeout) && (float) $currentTimeout > 0
-            ? min((float) $currentTimeout, (float) $maxTimeout)
-            : (float) $maxTimeout;
-        $connectTimeout = is_numeric($http['connect_timeout'] ?? null) && (float) $http['connect_timeout'] > 0
-            ? min((float) $http['connect_timeout'], $timeout)
-            : min(5.0, $timeout);
-
-        return Storage::build([
-            ...$config,
-            'http' => [...$http, 'connect_timeout' => $connectTimeout, 'timeout' => $timeout],
-            'retries' => 0,
-        ]);
     }
 }

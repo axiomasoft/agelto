@@ -180,3 +180,51 @@ test('idempotent storage provisioning не маскирует иной id и п�
         ->and(DB::table('prc_storage_domains')->where('id', $domain->value)->value('accounted_durable_bytes'))->toBe(40)
         ->and((int) DB::table('prc_storage_reservations')->where('domain_id', $domain->value)->whereIn('status', ['writing', 'staged', 'cleaning'])->sum('byte_upper_bound'))->toBe(15);
 });
+
+test('повторный импорт с другого диска проверяет хеш, сохраняет историю и не меняет соседнюю версию', function (): void {
+    $writer = app(StoredDocumentWriter::class);
+    $prior = [];
+    foreach (['earlier.pdf', 'resumed.pdf'] as $path) {
+        $bytes = '%PDF-'.$path;
+        Storage::disk('local')->put($path, $bytes);
+        $prior[] = $writer->version([
+            'document_id' => Document::factory()->create()->id, 'filename' => $path,
+            'mime' => 'application/pdf', 'disk' => 'local', 'storage_path' => $path,
+        ]);
+    }
+
+    [$first, $second] = $prior;
+    $target = Storage::disk('s3');
+    $attrs = [
+        'document_id' => $second->document_id, 'filename' => $second->filename,
+        'mime' => $second->mime, 'disk' => 's3', 'storage_path' => $second->storage_path,
+        'content_hash' => $second->content_hash, 'size_bytes' => $second->size_bytes,
+    ];
+    $target->put($second->storage_path, str_repeat('x', $second->size_bytes));
+    expect(fn () => $writer->version($attrs))->toThrow(ArtifactUnavailable::class, 'hash or size mismatch')
+        ->and($second->document->current_version_id)->toBe($second->id)
+        ->and($target->get($second->storage_path))->toBe(str_repeat('x', $second->size_bytes));
+
+    $stream = Storage::disk('local')->readStream($second->storage_path);
+    try {
+        expect($target->writeStream($second->storage_path, $stream))->toBeTrue();
+    } finally {
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+    }
+
+    $published = $writer->version($attrs);
+    $repeated = $writer->version($attrs);
+    expect($published->id)->not->toBe($second->id)
+        ->and($published->disk)->toBe('s3')
+        ->and($published->content_hash)->toBe($second->content_hash)
+        ->and($repeated->id)->toBe($published->id)
+        ->and($second->document->refresh()->current_version_id)->toBe($published->id)
+        ->and($second->refresh()->disk)->toBe('local')
+        ->and($first->document->current_version_id)->toBe($first->id)
+        ->and($first->refresh()->disk)->toBe('local')
+        ->and(DocumentVersion::query()->count())->toBe(3);
+    $target->assertMissing($first->storage_path);
+    Storage::disk('local')->assertExists([$first->storage_path, $second->storage_path]);
+});

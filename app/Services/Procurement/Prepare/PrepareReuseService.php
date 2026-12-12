@@ -13,7 +13,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Document\Storage\PrepareReuseRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
@@ -22,7 +22,6 @@ use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Settings\EstimateParsingSettings;
 use ControLlm\Application\Schema\CanonicalJson;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -45,6 +44,7 @@ final readonly class PrepareReuseService
     public function __construct(
         private ?EstimateParsingSettings $settings = null,
         private ?PreparePolicy $policy = null,
+        private PrepareReuseRepository $records = new PrepareReuseRepository,
     ) {}
 
     public function isEnabled(): bool
@@ -55,35 +55,33 @@ final readonly class PrepareReuseService
             return $settings->enable_content_hash_reuse;
         } catch (MissingSettings) {
             return true;
-        } catch (QueryException $failure) {
-            throw new PolicyUnavailableException('Unable to read prepare reuse policy from database.', previous: $failure);
+        } catch (\Exception $failure) {
+            throw new PolicyUnavailableException('Unable to read prepare reuse policy.', previous: $failure);
         }
     }
 
-    public static function computeEffectiveRulesHash(?SpreadsheetSheetFilter $sheetFilter = null): string
+    public static function computeEffectiveRulesHash(?SpreadsheetSheetFilter $sheetFilter = null, ?PreparePolicy $policy = null): string
     {
         $skipExtensions = self::DEFAULT_SKIP_EXTENSIONS;
         $skipPatterns = self::DEFAULT_SKIP_PATTERNS;
+        $policy ??= app(PreparePolicy::class);
+        if ($policy->settingsUnavailable) {
+            throw new PolicyUnavailableException('Unable to resolve effective OCR settings.');
+        }
         $acquisitionRules = [
-            'prepare_max_ocr_pages' => null,
-            'prepare_ocr_languages' => null,
-            'prepare_artifact_max_bytes' => null,
-            'prepare_quality_threshold' => null,
+            'prepare_max_ocr_pages' => $policy->maxPages,
+            'prepare_ocr_languages' => $policy->languages,
+            'prepare_artifact_max_bytes' => PreparedArtifactPublisher::resolveArtifactMaxBytes($policy),
+            'prepare_quality_threshold' => $policy->qualityThreshold,
         ];
 
         try {
             $acq = app(DocumentAcquisitionSettings::class);
             $skipExtensions = $acq->skip_extensions;
             $skipPatterns = $acq->skip_filename_patterns;
-            $acquisitionRules = [
-                'prepare_max_ocr_pages' => $acq->prepare_max_ocr_pages,
-                'prepare_ocr_languages' => $acq->prepare_ocr_languages,
-                'prepare_artifact_max_bytes' => $acq->prepare_artifact_max_bytes,
-                'prepare_quality_threshold' => $acq->prepare_quality_threshold,
-            ];
         } catch (MissingSettings) {
-        } catch (QueryException $failure) {
-            throw new PolicyUnavailableException('Unable to read document acquisition policy from database.', previous: $failure);
+        } catch (\Exception $failure) {
+            throw new PolicyUnavailableException('Unable to read document acquisition policy.', previous: $failure);
         }
 
         $normExt = array_values(array_filter(array_map(
@@ -101,7 +99,8 @@ final readonly class PrepareReuseService
         $sheetRules = ($sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
 
         $payload = [
-            'rules_schema_version' => 1,
+            'rules_schema_version' => 2,
+            'pdf_ocr' => 'selected-pages/3',
             'skip_extensions' => $normExt,
             'skip_filename_patterns' => $normPatterns,
             'acquisition' => $acquisitionRules,
@@ -119,8 +118,8 @@ final readonly class PrepareReuseService
                 'inspection_max_bytes' => config('documents.inspection_max_bytes'),
                 'signature_bytes' => config('documents.signature_bytes'),
                 'tools_version' => config('documents.prepare.tools_version'),
-                'languages' => config('documents.prepare.languages'),
-                'quality_threshold' => config('documents.prepare.quality_threshold'),
+                'languages' => $policy->languages,
+                'quality_threshold' => $policy->qualityThreshold,
                 'allow_degraded' => config('documents.prepare.allow_degraded_representation'),
             ],
         ];
@@ -130,7 +129,7 @@ final readonly class PrepareReuseService
 
     public function effectiveRulesHash(): string
     {
-        return self::computeEffectiveRulesHash();
+        return self::computeEffectiveRulesHash(policy: $this->policy);
     }
 
     public function findReusable(
@@ -153,53 +152,7 @@ final readonly class PrepareReuseService
             return null;
         }
 
-        $candidates = LedgerRow::all(
-            "SELECT r.id, r.kind, r.blob_id, b.storage_domain_id, sd.domain_key,
-                    encode(r.content_hash, 'hex') AS repr_hash,
-                    encode(b.content_hash, 'hex') AS blob_hash,
-                    r.range_key, r.tool_version, r.coverage_manifest::text AS coverage_manifest,
-                    r.coverage_manifest_schema_version, r.storage_path, r.disk,
-                    r.size_bytes, b.size_bytes AS blob_size_bytes,
-                    r.page_count, r.token_estimate, r.mime, r.meta::text AS meta_json
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             JOIN prc_document_blobs b ON b.id = r.blob_id
-             JOIN prc_storage_domains sd ON sd.id = b.storage_domain_id
-             WHERE v.content_hash = decode(?, 'hex')
-               AND r.preparation_recipe_hash = decode(?, 'hex')
-               AND r.range_key = 'complete'
-               AND r.document_version_id <> ?
-               AND r.coverage_manifest_schema_version = 1
-               AND b.deletion_marked_at IS NULL
-               AND sd.domain_key = ?
-               AND b.disk = ?
-               AND r.disk = b.disk
-               AND r.storage_path = b.object_key
-               AND r.size_bytes = b.size_bytes
-               AND r.content_hash = b.content_hash
-               AND r.meta->>'rules_hash' = ?
-               AND NOT EXISTS (
-                   SELECT 1 FROM prc_document_versions cv
-                   WHERE cv.parent_version_id = v.id
-               )
-               AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete') = 'boolean'
-                        THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
-             ORDER BY CASE r.kind
-                 WHEN 'structured_xml' THEN 1
-                 WHEN 'text_grid' THEN 2
-                 WHEN 'text' THEN 3
-                 ELSE 4
-             END, r.id DESC
-             LIMIT 5",
-            [
-                $source->blob->hash->hex,
-                $preparationRecipeHash->hex,
-                $source->head->versionId,
-                $effectivePolicy->durableDomain,
-                $effectivePolicy->disk,
-                $resolvedRulesHash,
-            ],
-        );
+        $candidates = $this->records->candidates($source, $preparationRecipeHash, $effectivePolicy, $resolvedRulesHash);
 
         foreach ($candidates as $row) {
             $kind = RepresentationKind::tryFrom($row->string('kind'));
@@ -372,7 +325,7 @@ final readonly class PrepareReuseService
 
     private function isGsfxSourceVersion(int $versionId): bool
     {
-        $version = DocumentVersion::query()->find($versionId);
+        $version = $this->records->version($versionId);
         if (! $version instanceof DocumentVersion) {
             return false;
         }
@@ -384,7 +337,7 @@ final readonly class PrepareReuseService
     private function shouldSkipGsfxForArchiveBudget(int $versionId): bool
     {
         try {
-            $version = DocumentVersion::query()->with('document')->find($versionId);
+            $version = $this->records->withDocument($versionId);
             if (! $version instanceof DocumentVersion || ! $version->document instanceof Document) {
                 return true;
             }

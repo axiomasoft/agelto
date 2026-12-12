@@ -74,6 +74,7 @@ use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\AiUiFixtures;
+use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -385,6 +386,15 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
             'procurement_id' => $procurement->id,
             'platform_id' => $procurement->platform_id,
             'status' => DocumentStatus::Discovered,
+            'source_document_key' => 'src-auto-resume',
+            'source_key_version' => 1,
+            'access_schema_version' => 1,
+            'access_descriptor_version' => 1,
+            'reference_observed_at' => now(),
+            'access_descriptor' => '{"url":"https://example.test/auto-resume.pdf","expires_at":null}',
+        ]);
+        DB::table('prc_procurement_documents')->insert([
+            'procurement_id' => $procurement->id, 'document_id' => $dlDoc->id, 'observed_at' => now(),
         ]);
         $dlIntent = LedgerFixtures::uuid();
         app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeIntent(
@@ -435,8 +445,10 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
         expect($toggle->setAutoDownload($resumeOnly, true))->toBeTrue()
             ->and($toggle->setAutoAnalysis($resumeOnly, true))->toBeTrue();
 
-        // Now DocumentFeeder activates the pending download!
-        expect(app(DocumentFeeder::class)->reconcile())->toBeGreaterThanOrEqual(1)
+        // A resumed pipeline still waits for analysis demand on the reference.
+        expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
+            ->and(DB::table('prc_operation_intents')->where('id', $dlIntent->value)->value('state'))->toBe('pending')
+            ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1)
             ->and(DB::table('prc_operation_intents')->where('id', $dlIntent->value)->value('state'))->toBe('active');
     } finally {
         $settings->auto_download_enabled = $origDl;
@@ -961,6 +973,9 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
             'reference_observed_at' => now(),
             'access_descriptor' => '{"url":"https://example.test/doc-auto.pdf","expires_at":null}',
         ]);
+        DB::table('prc_procurement_documents')->insert([
+            'procurement_id' => $procurement->id, 'document_id' => $autoPendingDoc->id, 'observed_at' => now(),
+        ]);
         $autoPendingIntent = LedgerFixtures::uuid();
         app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeIntent(
             $autoPendingIntent,
@@ -984,6 +999,9 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
             'access_descriptor_version' => 1,
             'reference_observed_at' => now(),
             'access_descriptor' => '{"url":"https://example.test/doc-manual.pdf","expires_at":null}',
+        ]);
+        DB::table('prc_procurement_documents')->insert([
+            'procurement_id' => $procurement->id, 'document_id' => $manualPendingDoc->id, 'observed_at' => now(),
         ]);
         $manualPendingIntent = LedgerFixtures::uuid();
         app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeIntent(

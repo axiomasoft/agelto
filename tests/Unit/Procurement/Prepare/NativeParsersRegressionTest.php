@@ -1041,3 +1041,39 @@ test('NativeEstimateFormatDetector обрезает неполную UTF-8 по�
         File::deleteDirectory($dir);
     }
 });
+
+test('PageBatchOcr различает короткий заголовок с растровой таблицей и обычную подпись', function (): void {
+    $dir = storage_path('app/testing/mixed-page-'.bin2hex(random_bytes(4)));
+    mkdir($dir, 0700, true);
+    $pdf = tempRegressionFile('%PDF-1.4', 'pdf');
+    try {
+        $tools = FakePrepareTools::instance();
+        $tools->configure(key: 'qpdf_bin', code: 'Path(args[-1]).write_bytes(b"%PDF-1.4")');
+        $tools->configure(key: 'pdftotext_bin', code: <<<'PY'
+print("ЛСР\nИтого 125000 рублей\fПодпись\f" if args[-2].endswith("-ocr.pdf") else "ЛСР\fПодпись\f", end="")
+PY);
+        $tools->configure(key: 'pdftoppm_bin', code: <<<'PY'
+page = args[args.index("-f") + 1]
+pixels = bytearray(b"\xff" * 40000)
+for y in range(10, 160 if page == "1" else 20):
+    if y % 10 < 4:
+        pixels[y*200+30:y*200+60] = b"\x00" * 30
+Path(args[-1] + ".pgm").write_bytes(b"P5\n200 200\n255\n" + pixels)
+PY);
+        $tools->configure(key: 'ocrmypdf_bin', code: 'assert args[args.index("--pages") + 1] == "1"');
+        $ocr = app(PageBatchOcr::class);
+        $ctx = ToolContext::make();
+        $deadline = hrtime(true) / 1e9 + 30;
+        $batch = $ocr->batch($pdf, $dir, new PrepareRange(0, 2), $ctx, $deadline);
+        expect($batch->anchoredText)->toContain('Итого 125000 рублей', 'Подпись')
+            ->and($batch->pages[0]->status)->toBe(PageTextStatus::OcrText)
+            ->and($batch->pages[1]->status)->toBe(PageTextStatus::NativeText);
+        $limited = $ocr->batch($pdf, $dir, new PrepareRange(0, 2, ocrBudget: 0), $ctx, $deadline);
+        expect($limited->pages[0]->status)->toBe(PageTextStatus::NotAttempted)
+            ->and($limited->pages[1]->status)->toBe(PageTextStatus::NativeText)
+            ->and($tools->calls('ocrmypdf_bin'))->toHaveCount(1);
+    } finally {
+        @unlink($pdf);
+        File::deleteDirectory($dir);
+    }
+});

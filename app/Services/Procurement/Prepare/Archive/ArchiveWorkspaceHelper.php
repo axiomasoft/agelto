@@ -7,10 +7,9 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Document\Storage\ArchiveEntryRepository;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\AwsS3V3Adapter;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -127,7 +126,7 @@ final readonly class ArchiveWorkspaceHelper
             $visitedAncestors[$parentId] = true;
             $depth++;
             $rootVersionId = $parentId;
-            $parent = DocumentVersion::query()->find($parentId);
+            $parent = ArchiveEntryRepository::parent($parentId);
             $parentId = $parent?->parent_version_id;
         }
 
@@ -141,9 +140,7 @@ final readonly class ArchiveWorkspaceHelper
         $visited = [$rootVersionId => true];
 
         while ($frontier !== []) {
-            $children = DocumentVersion::query()
-                ->whereIn('parent_version_id', $frontier)
-                ->get(['id', 'size_bytes']);
+            $children = ArchiveEntryRepository::children($frontier);
             $frontier = [];
 
             foreach ($children as $child) {
@@ -176,7 +173,7 @@ final readonly class ArchiveWorkspaceHelper
             }
             $visited[$parentId] = true;
             $currentId = $parentId;
-            $parent = DocumentVersion::query()->find($parentId, ['id', 'parent_version_id']);
+            $parent = ArchiveEntryRepository::ancestor($parentId);
             $parentId = $parent?->parent_version_id;
         }
 
@@ -191,36 +188,7 @@ final readonly class ArchiveWorkspaceHelper
      */
     public static function treeUsage(int $rootVersionId): array
     {
-        $row = LedgerRow::one(
-            <<<'SQL'
-            WITH RECURSIVE descendants AS (
-                SELECT id, parent_version_id, normalized_entry_path, size_bytes
-                FROM prc_document_versions
-                WHERE parent_version_id = ?
-                UNION
-                SELECT v.id, v.parent_version_id, v.normalized_entry_path, v.size_bytes
-                FROM prc_document_versions v
-                JOIN descendants d ON v.parent_version_id = d.id
-            ),
-            combined AS (
-                SELECT parent_version_id, normalized_entry_path AS member_key, size_bytes::bigint AS bytes
-                FROM descendants
-                UNION ALL
-                SELECT r.parent_version_id, r.member_key, r.reserved_bytes::bigint AS bytes
-                FROM prc_archive_entry_reservations r
-                WHERE r.root_version_id = ?
-                  AND NOT EXISTS (
-                      SELECT 1 FROM descendants d
-                      WHERE d.parent_version_id = r.parent_version_id
-                        AND r.is_directory = false
-                        AND d.normalized_entry_path = r.member_key
-                  )
-            )
-            SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(bytes), 0)::bigint AS bytes
-            FROM combined
-            SQL,
-            [$rootVersionId, $rootVersionId],
-        );
+        $row = ArchiveEntryRepository::treeUsage($rootVersionId);
 
         return [$row?->int('cnt') ?? 0, $row?->int('bytes') ?? 0];
     }
@@ -240,10 +208,10 @@ final readonly class ArchiveWorkspaceHelper
         if ($members === []) {
             return;
         }
-        DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$rootVersionId]);
+        ArchiveEntryRepository::lockRoot($rootVersionId);
 
         $committed = [];
-        foreach (LedgerRow::all('SELECT normalized_entry_path FROM prc_document_versions WHERE parent_version_id=?', [$parentVersionId]) as $row) {
+        foreach (ArchiveEntryRepository::committed($parentVersionId) as $row) {
             $path = $row->nullableString('normalized_entry_path');
             if ($path !== null) {
                 $committed[$path] = true;
@@ -251,7 +219,7 @@ final readonly class ArchiveWorkspaceHelper
         }
 
         $existing = [0 => [], 1 => []];
-        foreach (LedgerRow::all('SELECT is_directory, member_key, reserved_bytes FROM prc_archive_entry_reservations WHERE parent_version_id=?', [$parentVersionId]) as $row) {
+        foreach (ArchiveEntryRepository::reserved($parentVersionId) as $row) {
             $existing[$row->bool('is_directory') ? 1 : 0][$row->string('member_key')] = $row->int('reserved_bytes');
         }
 
@@ -274,10 +242,7 @@ final readonly class ArchiveWorkspaceHelper
                     throw new ArchiveValidationException('превышен суммарный размер архива');
                 }
                 if ($deltaBytes > 0) {
-                    DB::update(
-                        'UPDATE prc_archive_entry_reservations SET reserved_bytes=? WHERE parent_version_id=? AND is_directory=? AND member_key=?',
-                        [$bytes, $parentVersionId, $isDirectory, $key],
-                    );
+                    ArchiveEntryRepository::increase($parentVersionId, $isDirectory, $key, $bytes);
                     $existing[$dirFlag][$key] = $bytes;
                     $usedBytes += $deltaBytes;
                 }
@@ -292,10 +257,7 @@ final readonly class ArchiveWorkspaceHelper
                 throw new ArchiveValidationException('превышен суммарный размер архива');
             }
 
-            DB::insert(
-                'INSERT INTO prc_archive_entry_reservations(root_version_id, parent_version_id, is_directory, member_key, reserved_bytes) VALUES (?, ?, ?, ?, ?)',
-                [$rootVersionId, $parentVersionId, $isDirectory, $key, $bytes],
-            );
+            ArchiveEntryRepository::reserve($rootVersionId, $parentVersionId, $isDirectory, $key, $bytes);
             $existing[$dirFlag][$key] = $bytes;
             $usedEntries++;
             $usedBytes += $bytes;

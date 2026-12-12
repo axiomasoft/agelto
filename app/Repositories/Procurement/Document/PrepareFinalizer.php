@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Prepare\RestoredArchiveMember;
 use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Document\Storage\BlobReference;
@@ -18,6 +19,7 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
@@ -25,22 +27,34 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
+use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
+use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
 use Illuminate\Support\Facades\DB;
 
-final readonly class PrepareFinalizer implements StagePublicationRepository
+final readonly class PrepareFinalizer implements StagePublicationPreparation, StagePublicationRepository
 {
     public function __construct(
         private DocumentRepresentationRepository $representations,
         private PreparePolicy $policy,
         private DocumentWorkRepository $documentWorks,
+        private ProcessClock $clock,
     ) {}
+
+    public function preparePublication(ValidatedStageResult $result): void
+    {
+        if ($this->policy->settingsUnavailable) {
+            throw new PublicationDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+        }
+    }
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
@@ -48,7 +62,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             return new DownloadCapacityLocks([$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
         }
 
-        if ($result instanceof ExpandedArchiveResult || $result instanceof UnprocessableDocumentResult) {
+        if ($result instanceof RestoredArchiveMember || $result instanceof ExpandedArchiveResult || $result instanceof UnprocessableDocumentResult) {
             return new DownloadCapacityLocks([]);
         }
 
@@ -71,6 +85,15 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
         CallerTransaction::require('Fenced preparation publication');
         if (! $input instanceof PrepareInput || $input->preparationRecipeHash != $this->policy->hash) {
             throw new \InvalidArgumentException('Incomplete or unbound preparation.');
+        }
+
+        if ($result instanceof RestoredArchiveMember) {
+            if ($input->documentVersionId !== $result->parentVersionId) {
+                throw new \InvalidArgumentException('Archive restore version mismatch.');
+            }
+
+            // The canonical bytes have already been repaired. Do not republish the tree.
+            return [];
         }
 
         if ($result instanceof ExpandedArchiveResult) {
@@ -104,6 +127,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             $meta['rules_hash'] = null;
         }
 
+        $representationRecipe = PreparePolicy::representationRecipe($input->preparationRecipeHash, $result->kind, $meta);
         if ($result->coverageTotal === null && $result->kind === RepresentationKind::Text && $result->coverageUnit === CoverageUnit::Page) {
             foreach ($result->manifest->batches as $batch) {
                 if ($batch->artifact->reservation->workId != $owner->workId) {
@@ -127,7 +151,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             $this->representations->storeLocked(
                 head: $result->head,
                 artifact: $result->text,
-                recipe: $input->preparationRecipeHash,
+                recipe: $representationRecipe,
                 kind: RepresentationKind::Text,
                 rangeKey: 'complete',
                 toolVersion: $toolVersion,
@@ -149,7 +173,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             $this->representations->storeLocked(
                 head: $result->head,
                 artifact: $result->text,
-                recipe: $input->preparationRecipeHash,
+                recipe: $representationRecipe,
                 kind: $result->kind,
                 rangeKey: 'complete',
                 toolVersion: $toolVersion,
@@ -174,13 +198,13 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             );
         }
 
-        $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$input->preparationRecipeHash->hex.':'.$result->text->hash->hex);
+        $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$representationRecipe->hex.':'.$result->text->hash->hex);
         $id = ProcessUuid::derived('screening-intent:'.$key->hex);
         if (LedgerRow::one('SELECT id FROM prc_operation_intents WHERE id=?', [$id->value]) === null) {
             app(WorkStoreRepository::class)->storeIntent($id, $key,
                 StageCode::Screening,
                 new SubjectKey(SubjectKind::DocumentVersion, $input->documentVersionId),
-                $input->preparationRecipeHash, $result->text->hash, 1, $result->head->generation,
+                $representationRecipe, $result->text->hash, 1, $result->head->generation,
                 IntentState::Pending);
         }
 
@@ -209,10 +233,11 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             sizeBytes: $result->sizeBytes,
         );
 
+        $representationRecipe = PreparePolicy::representationRecipe($input->preparationRecipeHash, $result->kind, $result->meta);
         $this->representations->storeReusedLocked(
             head: $result->head,
             blob: $blob,
-            recipe: $input->preparationRecipeHash,
+            recipe: $representationRecipe,
             kind: $result->kind,
             rangeKey: $result->rangeKey,
             toolVersion: $result->toolVersion,
@@ -223,7 +248,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             tokenEstimate: $result->tokenEstimate,
         );
 
-        $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$input->preparationRecipeHash->hex.':'.$result->representationHash->hex);
+        $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$representationRecipe->hex.':'.$result->representationHash->hex);
         $id = ProcessUuid::derived('screening-intent:'.$key->hex);
         if (LedgerRow::one('SELECT id FROM prc_operation_intents WHERE id=?', [$id->value]) === null) {
             app(WorkStoreRepository::class)->storeIntent(
@@ -231,7 +256,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                 $key,
                 StageCode::Screening,
                 new SubjectKey(SubjectKind::DocumentVersion, $input->documentVersionId),
-                $input->preparationRecipeHash,
+                $representationRecipe,
                 $result->representationHash,
                 1,
                 $result->head->generation,
@@ -344,6 +369,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                 versionId: $child->int('current_version_id'),
                 generation: $child->int('head_generation'),
                 platformId: $child->int('platform_id'),
+                recipe: $this->policy->hash,
             );
         }
     }

@@ -13,12 +13,14 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
@@ -26,6 +28,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRevalidator;
@@ -47,6 +50,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -133,11 +137,13 @@ test('registered runtime проводит reference download prepare через 
         // A temporary settings outage must not turn a pending reference into automatic work.
         $settings = app(PipelineConcurrencySettings::class);
         $producer = app(DocumentFeeder::class);
+        $analysisProducer = DocumentFeederFixtures::sourceProducer();
         app()->bind(PipelineConcurrencySettings::class, static fn (): never => throw new QueryException(
             'testing', 'select settings', [], new RuntimeException('fixture settings unavailable'),
         ));
         try {
             expect($producer->reconcile())->toBe(0)
+                ->and($analysisProducer->reconcile())->toBe(0)
                 ->and(app(DocumentRevalidator::class)->recoverPreparationSources())->toBe(0)
                 ->and(DB::table('prc_process_work')->where('stage', 'download')->count())->toBe(0)
                 ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(1);
@@ -145,11 +151,18 @@ test('registered runtime проводит reference download prepare через 
             app()->instance(PipelineConcurrencySettings::class, $settings);
         }
 
-        expect($producer->reconcile())->toBe(1);
+        expect($producer->reconcile())->toBe(0)
+            ->and($analysisProducer->reconcile())->toBe(1);
         $work = DB::table('prc_process_work')->where('stage', 'download')->sole();
         expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
         (new ExecuteWorkJob($work->id, 1, LedgerFixtures::uuid()->value))->handle(app(WorkRunner::class));
         expect(DB::table('prc_process_work')->where('id', $work->id)->value('state'))->toBe('succeeded');
+        // A completed transfer still occupies its slot while preparation and screening are pending.
+        $next = new DocumentReference($ref->procurement, 'next', 'next.pdf', $wire->url('/next'), new SourceDocumentKey('fixture:next', 1));
+        DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $next, ContentHash::of('access')));
+        $demand = app(DocumentWorkRepository::class);
+        expect($demand->hasInitialDemandCapacity(1))->toBeFalse()
+            ->and($demand->hasInitialDemandCapacity(2))->toBeTrue();
         $prepare = DB::table('prc_process_work')->where('stage', 'prepare')->sole();
         expect($prepare->input_revision)->toBe(2)->and($prepare->origin_run_id)->not->toBe($work->origin_run_id);
         ExecutionFixtures::setMode('acquisition', ControlMode::Paused);
@@ -165,6 +178,8 @@ test('registered runtime проводит reference download prepare через 
             ->and(DB::table('prc_process_reservations')->count())->toBe(0)
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
             ->and(DB::table('prc_outbound_operations')->where('kind', 'standalone')->count())->toBe(0);
+
+        expect($demand->hasInitialDemandCapacity(1))->toBeFalse();
 
         // Extend the actual reference→HTTP→prepare chain into a test-only transactional sink.
         // The real screening intent is deliberately not activated or consumed by this fixture.
@@ -192,6 +207,7 @@ test('registered runtime проводит reference download prepare через 
             eventId: LedgerFixtures::uuid(),
             projectionMessageId: LedgerFixtures::uuid(),
         )));
+        expect($demand->hasInitialDemandCapacity(1))->toBeFalse();
         app(WorkFeeder::class)->tick('analysis');
         $job = new ExecuteWorkJob(workId: $screening->value->value, dispatchGeneration: ExecutionFixtures::delivery($screening)->value,
             messageId: LedgerFixtures::uuid()->value);
@@ -200,6 +216,7 @@ test('registered runtime проводит reference download prepare через 
         $publication = DB::table('p36_fixture_publications')->sole();
         expect([$publication->version_id, $publication->content_hash])->toBe([$representation->document_version_id, $representation->content_hash])
             ->and(ExecutionFixtures::work($screening)->state)->toBe('succeeded')
+            ->and($demand->hasInitialDemandCapacity(1))->toBeTrue()
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
             ->and(DB::table('prc_process_reservations')->count())->toBe(0)
             ->and(DB::table('prc_operation_intents')->where('stage', 'screening')->value('pending_reason'))->toBeNull()
@@ -332,7 +349,8 @@ test('runtime download открывает canary probe когда target health 
             new SourceIdentifierValue($procurement->source_identity_value)), 'fixture', 'canary.pdf', $wire->url('/document'), new SourceDocumentKey('fixture:canary', 1));
         DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $ref, ContentHash::of('access')));
         $wire->respond('/document', "%PDF-1.4\ncanary\n%%EOF", headers: ['Content-Type' => 'application/pdf']);
-        expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+        expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
+            ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
         $work = DB::table('prc_process_work')->where('stage', 'download')->sole();
         expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
         (new ExecuteWorkJob($work->id, 1, LedgerFixtures::uuid()->value))->handle(app(WorkRunner::class));
@@ -368,7 +386,8 @@ test('runtime download использует имя файла и расшире�
             'Content-Type' => 'application/download',
             'Content-Disposition' => "attachment; filename=\"{$encodedName}\"",
         ]);
-        expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+        expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
+            ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
         $work = DB::table('prc_process_work')->where('stage', 'download')->sole();
         expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
         (new ExecuteWorkJob($work->id, 1, LedgerFixtures::uuid()->value))->handle(app(WorkRunner::class));
@@ -376,6 +395,33 @@ test('runtime download использует имя файла и расшире�
         expect(DB::table('prc_process_work')->where('id', $work->id)->value('state'))->toBe('succeeded')
             ->and($version->filename)->toBe('Электронный документ, полученный из внешней системы.doc')
             ->and($version->extension)->toBe('doc');
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
+    }
+});
+
+test('analysis pause after claim defers an automatic download before reserving storage or sending HTTP', function (): void {
+    PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $wire = new WireFixture;
+    try {
+        $fixture = new DownloadFixtures($wire);
+        [$input, $work, $context] = $fixture->running();
+        ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Paused);
+        try {
+            $result = app(RuntimeDownloadHandler::class)->execute($input, $context);
+        } finally {
+            ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Enabled);
+        }
+        expect($result)->toBeInstanceOf(StageDeferred::class)
+            ->and($result->reason)->toBe(DeferralReason::DependencyUnavailable)
+            ->and($wire->receipts())->toBeEmpty()
+            ->and(DB::table('prc_storage_reservations')->count())->toBe(0);
+        app(WorkFinalizer::class)->finish($context->lease(), $result);
+        expect(ExecutionFixtures::work($work)->state)->toBe('deferred')
+            ->and((int) DB::table('prc_process_work')->where('id', $work->value->value)->value('item_failures'))->toBe(0);
     } finally {
         $wire->stop();
         PermitFixtures::clean();

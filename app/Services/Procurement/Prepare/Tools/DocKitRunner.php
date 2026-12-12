@@ -18,6 +18,8 @@ use Symfony\Component\Process\Process;
  */
 final readonly class DocKitRunner
 {
+    public const int DEFAULT_REFERENCE_BYTES = 2_097_152;
+
     /** Код выхода `validate-estimate`, когда отчёт сформирован, но смета невалидна. */
     private const int VALIDATION_FAILED_EXIT = 2;
 
@@ -68,9 +70,9 @@ final readonly class DocKitRunner
     public function prepareReferenceBundle(
         string $filePath,
         ?string $pages = null,
-        int $maxBytes = 2_097_152,
+        int $maxBytes = self::DEFAULT_REFERENCE_BYTES,
     ): string|DocKitFailure {
-        $args = ['prepare-reference', $filePath, '--max-bytes', (string) max(65_536, $maxBytes)];
+        $args = ['prepare-reference', $filePath, '--max-bytes', (string) $maxBytes];
         if ($pages !== null && trim($pages) !== '') {
             $args[] = '--pages';
             $args[] = trim($pages);
@@ -86,7 +88,7 @@ final readonly class DocKitRunner
 
         $output = $process->getOutput();
 
-        return trim($output) !== '' ? $output : DocKitFailure::MalformedOutput;
+        return strlen($output) <= $maxBytes && trim($output) !== '' ? $output : DocKitFailure::MalformedOutput;
     }
 
     /** @return array<string, mixed>|DocKitFailure */

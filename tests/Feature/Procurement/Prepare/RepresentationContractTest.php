@@ -6,6 +6,7 @@ use App\Actions\Procurement\Document\FinalizeRepresentationAction;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
 use App\Services\Procurement\Document\StoredDocumentWriter;
 use App\Services\Procurement\Prepare\DocumentFormatRegistry;
@@ -93,4 +94,32 @@ test('surviving kind reader выбирает latest complete recipe и не пр
     $current = DocumentRepresentation::factory()->create(['document_version_id' => $version->id, 'kind' => RepresentationKind::Pdf, 'storage_path' => 'complete-new.pdf', 'preparation_recipe_hash' => hash('sha256', 'new recipe')]);
     DocumentRepresentation::factory()->create(['document_version_id' => $version->id, 'kind' => RepresentationKind::Pdf, 'storage_path' => 'latest-batch.pdf', 'range_key' => 'pages:0:1']);
     expect(app(RepresentationStoreRepository::class)->find($version, RepresentationKind::Pdf)->id)->toBe($current->id);
+});
+
+test('выбор входа сохраняет адрес оригинала и требует полное представление текущей версии', function (): void {
+    $version = DocumentVersion::factory()->create(['extension' => 'xlsx']);
+    $store = app(RepresentationStoreRepository::class);
+    $analysis = app(AnalysisRepository::class);
+    $locations = app(FileLocationResolver::class);
+    expect($locations->forDocumentVersion($version)->path)->toBe($version->storage_path)
+        ->and($store->find($version, RepresentationKind::Pdf))->toBeNull()
+        ->and($analysis->preparedCandidate($version->id))->toBeNull();
+
+    $pdf = DocumentRepresentation::factory()->create(['document_version_id' => $version->id, 'kind' => RepresentationKind::Pdf]);
+    expect($locations->forRepresentation($store->find($version, RepresentationKind::Pdf))->path)->toBe($pdf->storage_path)
+        ->and($store->find($version, RepresentationKind::PdfAlt))->toBeNull()
+        ->and($analysis->preparedCandidate($version->id))->toBeNull();
+
+    $complete = '{"unit":"page","source_units":1,"covered":[[0,1]],"missing":[],"complete":true}';
+    foreach ([RepresentationKind::Text, RepresentationKind::TextGrid, RepresentationKind::StructuredXml] as $kind) {
+        $representation = DocumentRepresentation::factory()->create([
+            'document_version_id' => $version->id, 'kind' => $kind, 'coverage_manifest' => $complete,
+        ]);
+        $candidate = $analysis->preparedCandidate($version->id);
+        expect($candidate->representationId)->toBe($representation->id)
+            ->and($candidate->representationHash->hex)->toBe($representation->content_hash)
+            ->and($candidate->fileDisk)->toBe($version->disk)
+            ->and($candidate->fileKey)->toBe($version->storage_path);
+    }
+    expect($store->find($version, RepresentationKind::Pdf)->id)->toBe($pdf->id);
 });

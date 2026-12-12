@@ -11,7 +11,6 @@ use App\Dto\Procurement\Document\Storage\VerifiedStoredArtifact;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
@@ -21,8 +20,8 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
+use App\Repositories\Procurement\Document\Storage\StoredDocumentRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -34,7 +33,7 @@ use Illuminate\Support\Str;
 /** Manual imports and retained format tools publish verified immutable metadata through the same blob gate. */
 final readonly class StoredDocumentWriter
 {
-    public function __construct(
+    public function __construct(private StoredDocumentRepository $records,
         private StorageCapacityRepository $capacity,
         private ArtifactRepository $artifacts,
         private DocumentVersionRepository $versions,
@@ -69,7 +68,7 @@ final readonly class StoredDocumentWriter
         /** @var array{int,BlobReference} $committed */
         $committed = $this->transactions->run(function () use ($blob, $verified, $documentId, $metadata): array {
             $this->capacity->lockDomains([$blob->domainId]);
-            DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$documentId]);
+            $this->records->lockDocument($documentId);
             $stored = $this->artifacts->adoptStoredLocked($verified);
 
             return [$this->versions->observeBlobLocked($this->versions->head($documentId), $stored, $metadata)->id, $stored];
@@ -77,7 +76,7 @@ final readonly class StoredDocumentWriter
         [$id, $stored] = $committed;
         $this->cleanupUnreferencedDuplicate($inputDisk, $inputPath, $stored);
 
-        return DocumentVersion::query()->findOrFail($id);
+        return $this->records->version($id);
     }
 
     /** @param array<string,mixed> $attributes */
@@ -117,28 +116,19 @@ final readonly class StoredDocumentWriter
         $committed = $this->transactions->run(function () use ($parent, $parentVersion, $entryPath, $verified, $metadata, $domain, $duplicate, $detectedExtension, $filename, $rootBudget, $rootVersionId, $entrySizeBytes): array {
             $this->capacity->lockDomains([$domain]);
             if ($rootVersionId !== null) {
-                DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$rootVersionId]);
+                $this->records->lockVersion($rootVersionId);
             }
-            $parentRow = LedgerRow::one(
-                'SELECT id, procurement_id, platform_id, current_version_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE',
-                [$parent->id],
-            );
+            $parentRow = $this->records->lockParent($parent->id);
             if ($parentRow === null
                 || $parentRow->nullableString('removed_at') !== null
                 || $parentRow->nullableInt('current_version_id') !== $parentVersion->id
-                || ! DB::table('prc_document_versions')->where('id', $parentVersion->id)->where('document_id', $parent->id)->exists()) {
+                || ! $this->records->ownsVersion($parent->id, $parentVersion->id)) {
                 throw new DocumentHeadChanged('Archive parent mapping changed.');
             }
             if ($rootVersionId !== null) {
-                $alreadyCommitted = LedgerRow::one(
-                    'SELECT id FROM prc_document_versions WHERE parent_version_id=? AND normalized_entry_path=?',
-                    [$parentVersion->id, $entryPath],
-                ) !== null;
+                $alreadyCommitted = $this->records->hasEntry($parentVersion->id, $entryPath);
                 if (! $alreadyCommitted) {
-                    $reservedRow = LedgerRow::one(
-                        'SELECT reserved_bytes FROM prc_archive_entry_reservations WHERE parent_version_id=? AND is_directory=false AND member_key=?',
-                        [$parentVersion->id, $entryPath],
-                    );
+                    $reservedRow = $this->records->reservation($parentVersion->id, $entryPath);
                     [$usedEntries, $usedBytes] = ArchiveWorkspaceHelper::treeUsage($rootVersionId);
                     $deltaEntries = $reservedRow !== null ? 0 : 1;
                     $deltaBytes = $reservedRow !== null ? max(0, $entrySizeBytes - $reservedRow->int('reserved_bytes')) : $entrySizeBytes;
@@ -150,52 +140,10 @@ final readonly class StoredDocumentWriter
                     }
                 }
             }
-            $childDepth = $parent->archive_depth + 1;
-            $child = Document::query()->firstOrCreate([
-                'procurement_id' => $parentRow->nullableInt('procurement_id'),
-                'external_id' => $parentVersion->id.':'.$entryPath,
-            ], [
-                'platform_id' => $parentRow->int('platform_id'),
-                'parent_document_id' => $parent->id,
-                'archive_depth' => $childDepth,
-                'title' => basename($entryPath),
-                'extension' => $detectedExtension ?? DocumentExtensionDetector::fromName($filename, $entryPath),
-                'status' => DocumentStatus::Downloaded,
-            ]);
-            // Parent lock serializes the identity even for NULL procurement_id; child+version commit together.
-            $childRow = LedgerRow::one('SELECT id, parent_document_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE', [$child->id])
-                ?? throw new \LogicException('Missing archive child document.');
-            if ($childRow->nullableInt('parent_document_id') === null) {
-                DB::update(
-                    'UPDATE prc_documents SET parent_document_id=?, archive_depth=? WHERE id=?',
-                    [$parent->id, $childDepth, $child->id],
-                );
-            }
-            $membershipRows = LedgerRow::all(
-                'SELECT procurement_id, removed_at FROM prc_procurement_documents WHERE document_id = ? ORDER BY procurement_id FOR SHARE',
-                [$parent->id],
+            $child = $this->records->attachChildLocked(
+                $parent, $parentRow, $parentVersion->id, $entryPath,
+                $detectedExtension ?? DocumentExtensionDetector::fromName($filename, $entryPath),
             );
-            $activeProcurementIds = [];
-            foreach ($membershipRows as $membership) {
-                if ($membership->nullableString('removed_at') === null) {
-                    $activeProcurementIds[] = $membership->int('procurement_id');
-                }
-            }
-            if ($membershipRows === [] && $parentRow->nullableInt('procurement_id') !== null) {
-                $activeProcurementIds[] = $parentRow->int('procurement_id');
-            }
-            if ($childRow->nullableString('removed_at') === null) {
-                foreach ($activeProcurementIds as $procurementId) {
-                    DB::insert(
-                        'INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
-                         VALUES (?, ?, clock_timestamp(), NULL)
-                         ON CONFLICT (procurement_id, document_id)
-                         DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
-                         WHERE prc_procurement_documents.removed_at IS NOT NULL',
-                        [$procurementId, $child->id],
-                    );
-                }
-            }
             if ($verified instanceof VerifiedArtifact) {
                 $this->capacity->assertStoredUploadLease($verified->reservation);
                 $stored = $this->artifacts->acquireLocked($verified);
@@ -213,7 +161,7 @@ final readonly class StoredDocumentWriter
             $this->cleanupUnreferencedDuplicate($inputDisk, $inputPath, $stored);
         }
 
-        return DocumentVersion::query()->findOrFail($id);
+        return $this->records->version($id);
     }
 
     private function verifiedArchiveDuplicate(VerifiedArtifact $upload): ?BlobReference
@@ -260,8 +208,8 @@ final readonly class StoredDocumentWriter
         /** @var array{int,BlobReference} $committed */
         $committed = $this->transactions->run(function () use ($version, $kind, $metadata, $domain, $verified, $duplicate, $recipe, $toolVersion, $pages): array {
             $this->capacity->lockDomains([$domain]);
-            DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$version->document_id]);
-            DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$version->id]);
+            $this->records->lockDocument($version->document_id);
+            $this->records->lockVersion($version->id);
             if ($verified instanceof VerifiedArtifact) {
                 $this->capacity->assertStoredUploadLease($verified->reservation);
                 $stored = $this->artifacts->acquireLocked($verified);
@@ -288,7 +236,7 @@ final readonly class StoredDocumentWriter
             $this->cleanupUnreferencedDuplicate($inputDisk, $inputPath, $stored);
         }
 
-        return DocumentRepresentation::query()->findOrFail($id);
+        return $this->records->representation($id);
     }
 
     /** @param array<string,mixed> $attributes */

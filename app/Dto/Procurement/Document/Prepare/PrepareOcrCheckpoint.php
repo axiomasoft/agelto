@@ -97,6 +97,20 @@ final readonly class PrepareOcrCheckpoint implements StageCheckpoint
         return StageCode::Prepare;
     }
 
+    /** Older manifests limited the source range before checking for native text. */
+    public function withFullPageRange(): self
+    {
+        if (! $this->truncated()) {
+            return $this;
+        }
+
+        return new self(
+            $this->sourceHash, $this->recipeHash, $this->originalPages, $this->originalPages,
+            [...$this->pending, new PrepareRange($this->pageLimit, $this->originalPages)],
+            $this->batches, $this->failed, $this->nextBatchSize, resourceFailures: $this->resourceFailures,
+        );
+    }
+
     public function truncated(): bool
     {
         return $this->originalPages > $this->pageLimit;

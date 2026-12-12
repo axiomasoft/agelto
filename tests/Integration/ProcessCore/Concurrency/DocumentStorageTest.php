@@ -243,6 +243,48 @@ test('GC между проверкой duplicate metadata и bytes не воск
         ->and($disk->exists($duplicate->reservation->objectKey()))->toBeTrue();
 });
 
+test('локальный ремонт не меняет оригинал при ошибке чтения или подмене staging', function (string $mode): void {
+    $domain = Fx::domain();
+    $bytes = 'canonical bytes';
+    $original = Fx::upload($bytes, $domain);
+    $blob = app(ProcessTransaction::class)->run(function () use ($domain, $original) {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(ArtifactRepository::class)->acquireLocked($original);
+    });
+    $duplicate = Fx::upload($bytes, $domain);
+    $disk = Storage::disk($blob->disk);
+    $mock = Mockery::mock($disk)->makePartial();
+    $mock->shouldNotReceive('move');
+    $mock->shouldNotReceive('put');
+    $unreadable = $mode === 'read_error';
+    if ($unreadable) {
+        $mock->shouldReceive('readStream')->once()->with($blob->objectKey)->andReturnFalse();
+    } else {
+        $disk->put($blob->objectKey, 'previous object');
+    }
+    $disk->put($duplicate->reservation->objectKey(), match ($mode) {
+        'short' => 'partial',
+        'overflow' => $bytes.'extra',
+        default => str_repeat('x', strlen($bytes)),
+    });
+    Storage::set($blob->disk, $mock);
+    try {
+        expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))->toThrow(ArtifactUnavailable::class);
+    } finally {
+        Storage::set($blob->disk, $disk);
+    }
+    expect($disk->get($blob->objectKey))->toBe($unreadable ? $bytes : 'previous object')
+        ->and($disk->exists($blob->objectKey.'.repair-part'))->toBeFalse()
+        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))
+        ->toBe($unreadable ? 'transferred' : 'writing');
+
+    if (! $unreadable) {
+        app(BlobStore::class)->verifyExisting(Fx::upload($bytes, $domain));
+        expect($disk->get($blob->objectKey))->toBe($bytes);
+    }
+})->with(['read_error', 'short', 'same_length', 'overflow']);
+
 test('durable repair pin запрещает concurrent GC и повторный repair до подтверждённого окончания записи', function (bool $confirmed): void {
     $domain = Fx::domain();
     $original = Fx::upload('repairable immutable bytes', $domain);
@@ -256,9 +298,11 @@ test('durable repair pin запрещает concurrent GC и повторный 
     $disk = Storage::disk($blob->disk);
     $disk->put($blob->objectKey, 'corrupt');
     $mock = Mockery::mock($disk)->makePartial();
-    $mock->shouldReceive('put')->once()->with($blob->objectKey, Mockery::type('resource'))
-        ->andReturnUsing(function (string $key, $source) use ($blob, $disk, $confirmed): bool {
-            expect(DB::transactionLevel())->toBe(0);
+    $mock->shouldReceive('move')->once()->with($blob->objectKey.'.repair-part', $blob->objectKey)
+        ->andReturnUsing(function (string $part, string $key) use ($blob, $disk, $confirmed): bool {
+            expect(DB::transactionLevel())->toBe(0)
+                ->and($disk->get($part))->toBe('repairable immutable bytes')
+                ->and($disk->get($key))->toBe('corrupt');
             $payload = base64_encode(serialize($blob));
             $result = ConcurrentTransactions::execute('$blob=unserialize(base64_decode('.var_export($payload, true).'));'
                 .'$repairs=app(\\App\\Repositories\\Procurement\\Document\\ArtifactRepairRepository::class);'
@@ -269,7 +313,7 @@ test('durable repair pin запрещает concurrent GC и повторный 
             expect($result['pinned'])->toBeTrue()->and($result['busy'])->toBeTrue()
                 ->and($result['pid'])->not->toBe(DB::selectOne('SELECT pg_backend_pid() AS id')->id);
 
-            return $confirmed && $disk->put($key, $source);
+            return $confirmed && $disk->move($part, $key);
         });
     Storage::partialMock()->shouldReceive('disk')->with($blob->disk)->andReturn($mock);
 
@@ -313,7 +357,7 @@ test('repair без свободной capacity не начинает перез
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->where('status', 'writing')->exists())->toBeFalse();
 })->with(['reservation', 'capacity']);
 
-test('сбой read-back verification после put оставляет repair pinned до подтверждённого recoverStoppedRepair', function (): void {
+test('сбой read-back verification после атомарной замены оставляет repair pinned до подтверждённого recoverStoppedRepair', function (): void {
     $domain = Fx::domain();
     $original = Fx::upload('same bytes', $domain);
     $blob = app(ProcessTransaction::class)->run(function () use ($domain, $original) {
@@ -384,22 +428,20 @@ test('repair записывает .repair-owner до DB writing и новый so
 
     $duplicate1 = Fx::upload('canonical verified payload', $domain);
     $mock = Mockery::mock($disk)->makePartial();
-    $mock->shouldReceive('put')->once()->with($blob->objectKey, Mockery::type('resource'))
-        ->andReturnUsing(function (string $key, $source) use ($disk): bool {
-            $disk->put($key, 'partial-damaged-bytes');
-
-            throw new RuntimeException('simulated crash during partial repair put');
-        });
+    $mock->shouldReceive('move')->once()->with($blob->objectKey.'.repair-part', $blob->objectKey)
+        ->andThrow(new RuntimeException('simulated crash before repair rename'));
     Storage::set($blob->disk, $mock);
     try {
-        expect(fn () => app(BlobStore::class)->verifyExisting($duplicate1))->toThrow(RuntimeException::class, 'simulated crash during partial repair put')
+        expect(fn () => app(BlobStore::class)->verifyExisting($duplicate1))->toThrow(RuntimeException::class, 'simulated crash before repair rename')
             ->and(is_file($ownerPath))->toBeTrue()
             ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
     } finally {
         Storage::set($blob->disk, $disk);
     }
 
-    expect($disk->get($blob->objectKey))->toBe('partial-damaged-bytes');
+    expect($disk->get($blob->objectKey))->toBe('corrupt-1')
+        ->and($disk->exists($blob->objectKey.'.repair-part'))->toBeFalse();
+    $disk->put($blob->objectKey.'.repair-part', 'partial-damaged-bytes');
 
     // 2. Partial-write takeover: new verified source takes over the confirmed-stopped partial repair
     //    even though the canonical file does NOT match target hash, and repairs it completely!
@@ -407,6 +449,7 @@ test('repair записывает .repair-owner до DB writing и новый so
     app(BlobStore::class)->verifyExisting($duplicate2);
 
     expect($disk->get($blob->objectKey))->toBe('canonical verified payload')
+        ->and($disk->exists($blob->objectKey.'.repair-part'))->toBeFalse()
         ->and(is_file($ownerPath))->toBeFalse()
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
 });

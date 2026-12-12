@@ -13,6 +13,7 @@ use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Permissions\ProviderPermission;
 use App\Models\User;
+use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
 use App\Services\Procurement\ControLlm\AgentHub\SyncAgentHubCatalogJob;
 use App\Services\Procurement\Estimate\EstimatePipelineTelemetryService;
 use AzGuard\Filament\Concerns\AuthorizesPage;
@@ -26,7 +27,6 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -325,21 +325,9 @@ final class EstimatePipelineControlPage extends Page
     /** @return array<string, string> */
     private static function topUpAccountOptions(?string $search = null, int $limit = 50): array
     {
-        $query = LlmAccount::query();
         $needle = is_string($search) ? trim($search) : '';
-
-        if ($needle !== '') {
-            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
-            $query->where(static function (Builder $builder) use ($pattern): void {
-                $builder->where('label', 'ilike', $pattern)
-                    ->orWhere('execution_via', 'ilike', $pattern);
-            });
-        }
-
-        $accounts = $query->orderBy('label')
-            ->orderBy('id')
-            ->limit($limit)
-            ->get(['id', 'label', 'execution_via']);
+        $pattern = $needle !== '' ? '%'.AdminPresentation::escapeLike($needle).'%' : null;
+        $accounts = app(TargetOptionsRepository::class)->topUpAccounts($pattern, $limit);
 
         $options = [];
         foreach ($accounts as $account) {
@@ -355,7 +343,7 @@ final class EstimatePipelineControlPage extends Page
             return null;
         }
 
-        $account = LlmAccount::query()->whereKey($value)->first(['id', 'label', 'execution_via']);
+        $account = app(TargetOptionsRepository::class)->topUpAccount($value);
 
         return $account !== null ? $account->label.' ('.$account->execution_via.')' : null;
     }

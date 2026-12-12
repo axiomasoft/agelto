@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Document\Download\DownloadReservations;
+use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -35,11 +36,12 @@ final readonly class DownloadStorageRepository
         if (! $snapshot instanceof AuthoritySnapshot) {
             throw new LeaseLost('Missing download authority.');
         }
-        $domain = $this->domain($this->policy->durableDomain);
+        $restore = ArtifactRepairRepository::restoreAuthorization($lease->workId->value, $lease->generation)?->blob;
+        $domain = $restore->domainId ?? $this->domain($this->policy->durableDomain);
         $tmp = $this->domain($this->policy->temporaryDomain);
         $reservations = new DownloadReservations(
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $domain, $lease->token, $lease->generation,
-                $this->policy->maxBytes, StoragePhase::Download, $this->policy->disk, $lease->workId->value, $lease->attemptId),
+                $this->policy->maxBytes, StoragePhase::Download, $restore->disk ?? $this->policy->disk, $lease->workId->value, $lease->attemptId),
             // cURL sink + transport artifact + verified upload spool; conservative combined ceiling.
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $tmp, $lease->token, $lease->generation,
                 $this->policy->maxBytes * 3, StoragePhase::Download, $this->policy->temporaryDisk, $lease->workId->value, $lease->attemptId));
@@ -85,6 +87,31 @@ final readonly class DownloadStorageRepository
             JOIN {$tables['operations']} o ON o.id=a.operation_id AND o.tenant_key=a.tenant_key
             WHERE a.tenant_key=? AND ((o.owner_type='process_attempt' AND o.owner_id=? AND o.owner_generation=?) OR o.parent_attempt_id=?)",
             [TenantKey::SYSTEM, $lease->attemptId->value, $lease->generation, $lease->attemptId->value])?->int('sends') ?? 0;
+    }
+
+    public function workExists(string $workId): bool
+    {
+        return DB::table('prc_process_work')->where('id', $workId)->exists();
+    }
+
+    public function availableBlob(string $blobId): ?BlobReference
+    {
+        $blobRow = LedgerRow::one(
+            "SELECT *, encode(content_hash, 'hex') AS hash
+             FROM prc_document_blobs
+             WHERE id = ? AND deletion_marked_at IS NULL",
+            [$blobId],
+        );
+
+        return $blobRow === null ? null : ArtifactRepository::reference($blobRow);
+    }
+
+    public function platformCode(int $documentId): ?string
+    {
+        return LedgerRow::one(
+            'SELECT pl.code FROM prc_documents d JOIN prc_platforms pl ON pl.id = d.platform_id WHERE d.id = ?',
+            [$documentId],
+        )?->nullableString('code');
     }
 
     private function domain(string $key): ProcessUuid

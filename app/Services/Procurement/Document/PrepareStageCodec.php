@@ -11,6 +11,7 @@ use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
+use App\Dto\Procurement\Document\Prepare\RestoredArchiveMember;
 use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
@@ -75,6 +76,9 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             ]);
         }
 
+        if ($result instanceof RestoredArchiveMember) {
+            return $this->encode(['variant' => 'restored_archive_member', 'parent_version_id' => $result->parentVersionId]);
+        }
         if ($result instanceof ExpandedArchiveResult) {
             return $this->encode([
                 'variant' => 'expanded_archive',
@@ -125,6 +129,11 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
         $r = $this->reader($payload);
         if (property_exists($r->object, 'variant')) {
             $variant = $r->string('variant');
+            if ($variant === 'restored_archive_member') {
+                $r->keys(['variant', 'parent_version_id']);
+
+                return new RestoredArchiveMember($r->integer('parent_version_id'));
+            }
             if ($variant === 'expanded_archive') {
                 $r->keys(['variant', 'head', 'child_document_ids', 'skipped_entries']);
                 $childIds = [];

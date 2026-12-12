@@ -17,7 +17,7 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Document\Storage\ArchiveEntryRepository;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryValidator;
@@ -156,20 +156,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         }
         $rootVersionId = ArchiveWorkspaceHelper::rootVersionId($version);
 
-        $archiveSize = @filesize($localArchive);
-        $listed = $this->extractor->listEntries(
-            archivePath: $localArchive,
-            format: $archiveFormat,
-            deadlineAt: $deadlineAt,
-            workspaceDirectory: $workspaceDirectory,
-            maxEntries: $budget->maxEntries,
-            execution: $execution,
-        );
-        $validated = $this->entryValidator->validate(
-            entries: $listed,
-            budget: $budget,
-            archiveSizeBytes: $archiveSize === false ? null : $archiveSize,
-        );
+        $validated = $this->validatedEntries($localArchive, $archiveFormat, $budget, $deadlineAt, $workspaceDirectory, $execution);
 
         [$skipExtensions, $skipPatterns] = $this->skipRules($settings);
         $rulesHash = $this->effectiveSkipRulesHash($skipExtensions, $skipPatterns);
@@ -216,13 +203,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             throw new \RuntimeException("не удалось создать временную директорию: {$extractDirectory}");
         }
 
-        $committedRows = LedgerRow::all(
-            'SELECT document_id, normalized_entry_path, child_ordinal, size_bytes
-             FROM prc_document_versions
-             WHERE parent_version_id = ?
-             ORDER BY child_ordinal',
-            [$version->id],
-        );
+        $committedRows = ArchiveEntryRepository::orderedChildren($version->id);
 
         $committedByPath = [];
         $maxCommittedOrdinal = -1;
@@ -375,6 +356,59 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         $transactions->run(static function () use ($rootVersionId, $parentVersionId, $rootBudget, $members): void {
             ArchiveWorkspaceHelper::reserveRootMembersLocked($rootVersionId, $parentVersionId, $rootBudget, $members);
         });
+    }
+
+    /** @return list<ArchiveEntry> */
+    private function validatedEntries(string $localArchive, string $archiveFormat, ArchiveBudget $budget, ?float $deadlineAt,
+        ?string $workspaceDirectory, ?ExecutionContext $execution): array
+    {
+        $archiveSize = @filesize($localArchive);
+        $listed = $this->extractor->listEntries(
+            archivePath: $localArchive,
+            format: $archiveFormat,
+            deadlineAt: $deadlineAt,
+            workspaceDirectory: $workspaceDirectory,
+            maxEntries: $budget->maxEntries,
+            execution: $execution,
+        );
+
+        return $this->entryValidator->validate(
+            entries: $listed,
+            budget: $budget,
+            archiveSizeBytes: $archiveSize === false ? null : $archiveSize,
+        );
+    }
+
+    /** Restore an existing member without allocating new entries or reactivating removed siblings. */
+    public function extractExistingMember(DocumentVersion $version, string $path, string $format, string $workspace,
+        string $member, int $size, float $deadline, ?ExecutionContext $execution, ?DocumentAcquisitionSettings $retentionSettings = null): string
+    {
+        $parent = $version->document ?? throw new ArchiveValidationException('Archive restore parent unavailable.');
+        $settings = $retentionSettings ?? $this->settings();
+        $budget = $this->effectiveBudget($parent, $version, $settings);
+        if ($budget === null || ! in_array($format, ['zip', '7z', 'rar'], true)) {
+            throw new ArchiveValidationException('Archive restore format or depth is unsupported.');
+        }
+        if ($retentionSettings !== null) {
+            // Validate current policy without reserving or publishing entries. A previously
+            // expanded tree can exceed the current budget after a settings change.
+            [$extensions, $patterns] = $this->skipRules($settings);
+            [$count, $bytes] = ArchiveWorkspaceHelper::treeUsage(ArchiveWorkspaceHelper::rootVersionId($version));
+            if ($count > $budget->maxEntries || $bytes > $budget->maxTotalBytes
+                || $version->size_bytes > $budget->maxTotalBytes || $this->shouldSkipEntry($member, $extensions, $patterns)) {
+                throw new ArchiveValidationException('Archive member is outside current preparation policy.');
+            }
+        }
+        $entries = $this->validatedEntries($path, $format, $budget, $deadline, $workspace, $execution);
+        $matches = array_values(array_filter($entries, static fn (ArchiveEntry $entry): bool => ! $entry->isDirectory && $entry->path === $member));
+        if (count($matches) !== 1 || $matches[0]->declaredSize !== $size) {
+            throw new ArchiveValidationException('Original archive member was not found.');
+        }
+        $total = 0;
+        $output = $workspace.'/entry.bin';
+        $this->extractor->extractEntry($path, $format, $matches[0], $output, $budget, $total, $deadline, $workspace, $execution);
+
+        return $output;
     }
 
     private function effectiveBudget(Document $document, DocumentVersion $version, ?DocumentAcquisitionSettings $settings): ?ArchiveBudget

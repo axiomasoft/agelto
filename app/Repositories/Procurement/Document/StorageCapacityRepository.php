@@ -278,4 +278,59 @@ final readonly class StorageCapacityRepository
             $write($row);
         });
     }
+
+    public function reservation(StorageReservationRequest $reservation): LedgerRow
+    {
+        return LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
+            ?? throw new \LogicException('Missing reservation.');
+    }
+
+    public function lockReservationClaim(StorageReservationRequest $reservation): void
+    {
+        DB::selectOne(
+            'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+            [ArtifactGcRepository::reservationClaimLockKey($reservation)],
+        );
+    }
+
+    public function reservationStatus(StorageReservationRequest $reservation): ?string
+    {
+        return LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
+    }
+
+    /** Cross-check ledger ownership so an unlocked file never frees a still-running work attempt or lease. */
+    public function isLedgerOwnerActive(StorageReservationRequest $reservation): bool
+    {
+        if ($reservation->workId !== null) {
+            return LedgerRow::one(
+                "SELECT 1 FROM prc_process_work WHERE id = ? AND state = 'running' AND generation = ? AND owner_token = ?",
+                [$reservation->workId->value, $reservation->generation, $reservation->ownerToken->value],
+            ) !== null;
+        }
+
+        if ($reservation->operationId !== null) {
+            return LedgerRow::one(
+                "SELECT 1 FROM prc_outbound_operations WHERE id = ? AND state = 'open'",
+                [$reservation->operationId->value],
+            ) !== null;
+        }
+
+        return $this->storedUploadLeaseExpired(request: $reservation, graceSeconds: 0) === false;
+    }
+
+    public function writerAttempt(ProcessUuid $attemptId): ?LedgerRow
+    {
+        return LedgerRow::one("SELECT w.stage, clock_timestamp()::text AS db_now, a.finished_at,
+            GREATEST(a.started_at, a.last_heartbeat_at, a.last_checkpoint_at) AS last_renewal,
+            CASE WHEN w.state = 'running' AND w.generation = a.generation THEN w.lease_until END AS lease_until
+            FROM prc_process_attempts a JOIN prc_process_work w ON w.id = a.work_id WHERE a.id = ?", [$attemptId->value]);
+    }
+
+    public function repairLeaseExpired(string $claimedAt, int $margin): bool
+    {
+        return LedgerRow::one(
+            'SELECT (clock_timestamp() >= ?::timestamptz + make_interval(secs => ?)) AS stopped',
+            [$claimedAt, self::IMPORT_LEASE_SECONDS + $margin],
+        )?->bool('stopped') === true;
+    }
 }

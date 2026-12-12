@@ -112,6 +112,7 @@ use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
+use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -440,7 +441,8 @@ test('ProfileResolver::profileByKey и RuntimeDownloadHandler использую
     app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $this->wire->policy()]));
     app()->forgetInstance(StageRegistry::class);
     $this->artisan('process:sync-documents')->assertSuccessful();
-    expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+    expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
+        ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
     $work = DB::table('prc_process_work')->where('stage', 'download')->sole();
     expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
 
@@ -846,7 +848,8 @@ test('CallerOutbound и EgressExcludingSnapshots реально ротируют
     app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $this->wire->policy()]));
     app()->forgetInstance(StageRegistry::class);
     $this->artisan('process:sync-documents')->assertSuccessful();
-    expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+    expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
+        ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
     $workId = DB::table('prc_process_work')->where('stage', 'download')->value('id');
     expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
 
@@ -952,7 +955,8 @@ test('Range-возобновление получает неизвестную �
 
 test('206 с промежуточной частью не завершает загрузку по одной длине этой части', function (bool $initialLength, ?string $range, bool $interrupted, bool $restart): void {
     $pdf = "%PDF-1.4\n".str_repeat('N', 96)."\n%%EOF\n";
-    $f = new DownloadFixtures($this->wire);
+    // A known digest permits legacy servers that omit Content-Range on 206.
+    $f = new DownloadFixtures($this->wire, expectedHash: $initialLength ? ContentHash::of($pdf) : null);
     $f->sendLimit = 3;
     [$input, , $context] = $f->running();
 
@@ -961,7 +965,7 @@ test('206 с промежуточной частью не завершает з�
     $middle = new ResponseEnvelope(206, $headers + ['Content-Length' => [$interrupted ? '64' : '32']] + ($range === null ? [] : ['Content-Range' => [$range]]), makeBinaryArtifact(substr($pdf, 48, 32)), 32, 32);
     $last = $restart
         ? new ResponseEnvelope(200, $headers + ['Content-Length' => ['112']], makeBinaryArtifact($pdf), 112, 112)
-        : new ResponseEnvelope(206, $headers + ['Content-Length' => ['32']], makeBinaryArtifact(substr($pdf, 80)), 32, 32);
+        : new ResponseEnvelope(206, $headers + ['Content-Length' => ['32'], 'Content-Range' => ['bytes 80-111/112']], makeBinaryArtifact(substr($pdf, 80)), 32, 32);
     $partial = static fn (ResponseEnvelope $response) => new TransportDeferred(
         NetworkDeferralReason::AttemptsExhausted,
         new RetryAt(now()->addSeconds(5)->toDateTimeImmutable()),
@@ -1003,6 +1007,74 @@ test('206 с промежуточной частью не завершает з�
     'длина известна из диапазона' => [false, 'bytes 48-79/112', false, false],
     'повторный обрыв с известным диапазоном' => [false, 'bytes 48-111/112', true, false],
 ]);
+
+test('неподтверждённая докачка отбрасывается и повторяет полный GET без подмены версии', function (int $status, ?string $range, bool $interrupted): void {
+    $pdf = "%PDF-1.4\n".str_repeat('A', 48).str_repeat('B', 48)."\n%%EOF\n";
+    $f = new DownloadFixtures($this->wire);
+    $f->sendLimit = 3;
+    [$input, , $context] = $f->running();
+    $headers = ['ETag' => ['"same-version"'], 'Content-Type' => ['application/pdf']];
+    $first = makeBinaryArtifact(substr($pdf, 0, 56));
+    // Same ETag and length as the missing half, but this is the first half again.
+    $wrong = makeBinaryArtifact($status === 416 ? '' : substr($pdf, 0, 56));
+    $part = new ResponseEnvelope($status, $headers + ['Content-Length' => [(string) $wrong->bytes]]
+        + ($range === null ? [] : ['Content-Range' => [$range]]), $wrong, $wrong->bytes, $wrong->bytes);
+    $responses = [
+        new TransportSucceeded(new ResponseEnvelope(200, $headers + ['Content-Length' => ['112']], $first, 56, 56)),
+        $interrupted
+            ? new TransportDeferred(NetworkDeferralReason::AttemptsExhausted, new RetryAt(now()->addSeconds(5)->toDateTimeImmutable()), partialResponse: $part)
+            : new TransportSucceeded($part),
+        new TransportSucceeded(new ResponseEnvelope(200, $headers + ['Content-Length' => ['112']], makeBinaryArtifact($pdf), 112, 112)),
+    ];
+    $calls = [];
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->times(3)->andReturnUsing(
+        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$calls, $responses) {
+            $calls[] = ['headers' => $payload->headers, 'id' => $plan->physicalRequestId->value];
+
+            return $responses[count($calls) - 1];
+        },
+    );
+    $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access, 'outbound' => $outbound]);
+    $outcome = $handler->execute($input, $context);
+
+    expect(array_unique(array_column($calls, 'id')))->toHaveCount(3)
+        ->and($calls[1]['headers'])->toHaveKey('range', 'bytes=56-')->toHaveKey('if-range', '"same-version"')
+        ->and($calls[2]['headers'])->not->toHaveKey('range')->not->toHaveKey('if-range')
+        ->and($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result->artifact->sizeBytes)->toBe(strlen($pdf))
+        ->and($outcome->result->artifact->hash->hex)->toBe(hash('sha256', $pdf));
+    Storage::disk('local')->assertMissing([$first->artifact->key, $wrong->artifact->key]);
+})->with([
+    '206 без смещения при известном размере' => [206, null, false],
+    'оборванный 206 без смещения при известном размере' => [206, null, true],
+    '416 с длиной префикса не подтверждает полноту' => [416, 'bytes */56', false],
+    '200 с диапазоном вместо целого объекта' => [200, 'bytes 0-55/112', false],
+]);
+
+test('повторяющийся 200 с фрагментом откладывает работу и не публикует версию', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $f->sendLimit = 4;
+    [$input, , $context] = $f->running();
+    $keys = [];
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->times(4)->andReturnUsing(
+        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$keys) {
+            expect($payload->headers)->not->toHaveKey('range');
+            $fragment = makeBinaryArtifact('%PDF-fragment');
+            $keys[] = $fragment->artifact->key;
+
+            return new TransportSucceeded(new ResponseEnvelope(200, [
+                'Content-Length' => ['13'], 'Content-Range' => ['bytes 0-12/26'],
+            ], $fragment, 13, 13));
+        },
+    );
+    $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access, 'outbound' => $outbound]);
+
+    expect($handler->execute($input, $context))->toBeInstanceOf(StageDeferred::class)
+        ->and(DB::table('prc_document_versions')->where('document_id', $input->documentId)->count())->toBe(0);
+    Storage::disk('local')->assertMissing($keys);
+});
 
 test('докачка отклоняет противоречивые границы завершённого 206 и удаляет временные части', function (string $range, string $length): void {
     $pdf = "%PDF-1.4\n".str_repeat('N', 96)."\n%%EOF\n";

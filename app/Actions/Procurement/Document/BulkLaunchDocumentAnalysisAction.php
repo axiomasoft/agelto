@@ -9,6 +9,7 @@ use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
@@ -20,6 +21,7 @@ final readonly class BulkLaunchDocumentAnalysisAction
     public function __construct(
         private ManualDocumentAnalysis $manualAnalysis,
         private DocumentAnalysisRequestRepository $requests,
+        private DocumentActionRepository $records = new DocumentActionRepository,
     ) {}
 
     /**
@@ -43,7 +45,7 @@ final readonly class BulkLaunchDocumentAnalysisAction
         foreach ($documents as $document) {
             if (
                 $document->removed_at !== null
-                || ! Document::query()->procurementCatalog()->whereKey($document->id)->exists()
+                || ! $this->records->inCatalog($document->id)
                 || $this->requests->hasPending($document->id)
             ) {
                 $skipped++;

@@ -11,9 +11,7 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
-use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -80,8 +78,7 @@ final readonly class PrepareWorkspace
                 }
                 // Acquire cross-container VFS flock() first, then inspect reservation status before touching .owner.
                 $this->locks->acquire($lockPath);
-                $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
-                    ?? throw new \LogicException('Missing reservation.');
+                $row = $this->capacity->reservation($reservation);
                 $this->capacity->assertIdentity($reservation, $row);
                 if ($row->string('status') !== 'reserved') {
                     $cleanupOnFailure = false;
@@ -164,7 +161,7 @@ final readonly class PrepareWorkspace
             return false;
         }
         $finished = is_file($dir.'/php-finished') && trim((string) file_get_contents($dir.'/php-finished')) === $reservation->id->value;
-        if (! $finished && (WorkspaceLockHandle::isLocked($dir.'.lock') || $this->isLedgerOwnerActive($reservation))) {
+        if (! $finished && (WorkspaceLockHandle::isLocked($dir.'.lock') || $this->capacity->isLedgerOwnerActive($reservation))) {
             return false;
         }
         if ($this->hasActiveSupervisorTools($dir)) {
@@ -225,12 +222,8 @@ final readonly class PrepareWorkspace
         $wroteOwner = false;
         try {
             $this->transactions->run(function () use ($reservation, $disk, $lockPath, $ownerPath, &$wroteOwner): void {
-                DB::selectOne(
-                    'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
-                    [ArtifactGcRepository::reservationClaimLockKey($reservation)],
-                );
-                $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
-                    ?? throw new \LogicException('Missing reservation.');
+                $this->capacity->lockReservationClaim($reservation);
+                $row = $this->capacity->reservation($reservation);
                 $this->capacity->assertIdentity($reservation, $row);
                 if ($row->string('status') !== 'reserved') {
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
@@ -245,7 +238,7 @@ final readonly class PrepareWorkspace
             });
         } catch (\Throwable $failure) {
             if ($wroteOwner && is_file($ownerPath)) {
-                $status = LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
+                $status = $this->capacity->reservationStatus($reservation);
                 if ($status === 'reserved') {
                     @unlink($ownerPath);
                 }
@@ -269,7 +262,7 @@ final readonly class PrepareWorkspace
         $this->locks->acquire($path.'.lock');
         try {
             if (is_file($path.'.owner')) {
-                $status = LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
+                $status = $this->capacity->reservationStatus($reservation);
                 if ($status === 'writing') {
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
                 }
@@ -367,7 +360,7 @@ final readonly class PrepareWorkspace
             'generation' => $reservation->generation,
             'key' => $reservation->objectKey(),
         ], $rawProof);
-        if ($owner === null || WorkspaceLockHandle::isLocked($path.'.lock') || $this->isLedgerOwnerActive($reservation)) {
+        if ($owner === null || WorkspaceLockHandle::isLocked($path.'.lock') || $this->capacity->isLedgerOwnerActive($reservation)) {
             return false;
         }
         // The owner may have published owner.json and started tools before it stopped.
@@ -492,26 +485,6 @@ final readonly class PrepareWorkspace
         return ['pid' => $owner['pid']];
     }
 
-    /** Cross-check ledger ownership so an unlocked file never frees a still-running work attempt or lease. */
-    private function isLedgerOwnerActive(StorageReservationRequest $reservation): bool
-    {
-        if ($reservation->workId !== null) {
-            return LedgerRow::one(
-                "SELECT 1 FROM prc_process_work WHERE id = ? AND state = 'running' AND generation = ? AND owner_token = ?",
-                [$reservation->workId->value, $reservation->generation, $reservation->ownerToken->value],
-            ) !== null;
-        }
-
-        if ($reservation->operationId !== null) {
-            return LedgerRow::one(
-                "SELECT 1 FROM prc_outbound_operations WHERE id = ? AND state = 'open'",
-                [$reservation->operationId->value],
-            ) !== null;
-        }
-
-        return $this->capacity->storedUploadLeaseExpired(request: $reservation, graceSeconds: 0) === false;
-    }
-
     // --- Remote S3 lease-margin checks ---
 
     /** @param  (\Closure(): void)|null  $heartbeat */
@@ -535,10 +508,7 @@ final readonly class PrepareWorkspace
             return false;
         }
 
-        $attempt = LedgerRow::one("SELECT w.stage, clock_timestamp()::text AS db_now, a.finished_at,
-            GREATEST(a.started_at, a.last_heartbeat_at, a.last_checkpoint_at) AS last_renewal,
-            CASE WHEN w.state = 'running' AND w.generation = a.generation THEN w.lease_until END AS lease_until
-            FROM prc_process_attempts a JOIN prc_process_work w ON w.id = a.work_id WHERE a.id = ?", [$attemptId->value]);
+        $attempt = $this->capacity->writerAttempt($attemptId);
         if ($attempt === null) {
             return false;
         }
@@ -562,10 +532,7 @@ final readonly class PrepareWorkspace
             return false;
         }
 
-        return LedgerRow::one(
-            'SELECT (clock_timestamp() >= ?::timestamptz + make_interval(secs => ?)) AS stopped',
-            [$claimedAt, StorageCapacityRepository::IMPORT_LEASE_SECONDS + $margin],
-        )?->bool('stopped') === true;
+        return $this->capacity->repairLeaseExpired($claimedAt, $margin);
     }
 
     public static function directoryHasActiveTools(string $dir): bool

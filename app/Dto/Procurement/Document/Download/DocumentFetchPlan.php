@@ -21,8 +21,10 @@ final readonly class DocumentFetchPlan
         public ?int $expectedBytes = null,
         public ?string $refererUrl = null,
         public ?PlatformCode $platform = null,
+        public ?int $accessDescriptorVersion = null,
     ) {
         if ($filename === '' || strlen($filename) > 1024 || ($expectedBytes !== null && $expectedBytes < 1)
+            || ($accessDescriptorVersion !== null && $accessDescriptorVersion < 1)
             || $request->method !== 'GET' || $request->idempotency !== IdempotencyClass::ReadOnly
             || $request->trafficClass !== TrafficClass::Download || $request->profile->responseKind !== ResponseKind::Binary
             || $request->profile->totalSeconds > 300) {

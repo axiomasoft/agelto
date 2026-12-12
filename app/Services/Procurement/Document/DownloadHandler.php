@@ -40,7 +40,7 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
-use App\Repositories\Procurement\Document\ArtifactRepository;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -55,7 +55,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\MimeDetector;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
@@ -91,6 +90,7 @@ final readonly class DownloadHandler implements StageHandler
             throw new \InvalidArgumentException('Download input required.');
         }
         $execution->tick();
+        ArtifactRepairRepository::restoreAuthorization($execution->lease()->workId->value, $execution->lease()->generation);
         $head = $this->versions->head($input->documentId);
         $plan = $this->access->resolve($input, $execution);
         if (! $plan instanceof DocumentFetchPlan) {
@@ -226,6 +226,9 @@ final readonly class DownloadHandler implements StageHandler
                             throw new \LogicException('Signed reference refresh cannot change the download resource policy.');
                         }
                         if ($response->status !== 403 || $resolved->request->url->reveal() !== $plan->request->url->reveal()) {
+                            if ($resolved->accessDescriptorVersion !== $plan->accessDescriptorVersion && is_resource($stagingStream)) {
+                                $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
+                            }
                             $plan = $resolved;
                             $refreshed = true;
                             $refreshedFrom403 = ($response->status === 403);
@@ -256,6 +259,24 @@ final readonly class DownloadHandler implements StageHandler
                     ]);
 
                     return $this->defer(DeferralReason::TargetCooldown);
+                }
+
+                // A 416 cannot certify the staged prefix. A 200 carrying a range may itself be a fragment.
+                if (($response->status === 416 && $rangeOffset !== null)
+                    || ($response->status === 200 && $response->header('Content-Range') !== null)) {
+                    if (is_resource($stagingStream)) {
+                        $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
+                    }
+                    if ($rangeRetries >= self::MAX_RANGE_RESUME_ATTEMPTS) {
+                        return $this->defer(DeferralReason::TargetCooldown);
+                    }
+                    if (! $this->removeBinary($binary)) {
+                        throw new ArtifactUnavailable('Cannot clean rejected range response.');
+                    }
+                    $binary = null;
+                    $rangeRetries++;
+
+                    continue;
                 }
 
                 if ($rangeOffset !== null && $rangeOffset > 0 && is_resource($stagingStream)) {
@@ -595,7 +616,7 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         // In unit tests without a persisted prc_process_work row, preserve the checkpointed handoff.
-        if (! DB::table('prc_process_work')->where('id', $execution->lease()->workId->value->value)->exists()) {
+        if (! $this->storage->workExists($execution->lease()->workId->value->value)) {
             return new StageDeferred(
                 DeferralReason::WaitingRemoteJob,
                 new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
@@ -623,6 +644,27 @@ final readonly class DownloadHandler implements StageHandler
 
         $status = $task->string('status');
         $taskId = $task->string('id');
+        // A task can outlive the signed URL that was current when it was queued.
+        // Legacy tasks lack the counter. Only the initial, matching URL is unambiguous.
+        $version = $task->nullableString('descriptor_version');
+        if ($plan->accessDescriptorVersion !== null && $status !== 'leased'
+            && ($version !== null
+                ? $version !== (string) $plan->accessDescriptorVersion
+                : $plan->accessDescriptorVersion !== 1 || $task->string('source_url') !== $plan->request->url->reveal())) {
+            if ($status !== 'failed' && ! app(AgeltoBrowseHubTasks::class)->retireChangedDocumentTask(
+                $taskId, $input->documentId, $execution->lease(),
+            )) {
+                return $this->defer(DeferralReason::WaitingRemoteJob);
+            }
+
+            return $this->escalateToBrowser($input, $plan, new DownloadProgress(
+                httpWafFailures: $progress->httpWafFailures,
+                varnishEmptyRetries: $progress->varnishEmptyRetries,
+                excludedEgressIds: $progress->excludedEgressIds,
+                desktopUploadRetries: $progress->desktopUploadRetries,
+                ignoredFailedDesktopTaskId: $taskId,
+            ), $execution, $task->nullableString('route_profile_key') ?? $settings['routeProfileKey']);
+        }
         if ($status === 'uploaded') {
             return $this->consumeDesktopUploadedTask($input, $head, $plan, $progress, $task, $execution, $settings);
         }
@@ -686,13 +728,8 @@ final readonly class DownloadHandler implements StageHandler
             return $this->defer(DeferralReason::StorageUnavailable);
         }
 
-        $blobRow = LedgerRow::one(
-            "SELECT *, encode(content_hash, 'hex') AS hash
-             FROM prc_document_blobs
-             WHERE id = ? AND deletion_marked_at IS NULL",
-            [$blobId],
-        );
-        if ($blobRow === null) {
+        $blob = $this->storage->availableBlob($blobId);
+        if ($blob === null) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, new ArtifactUnavailable('Desktop uploaded blob missing.'));
 
             return $this->defer(DeferralReason::StorageUnavailable);
@@ -700,7 +737,6 @@ final readonly class DownloadHandler implements StageHandler
 
         $taskId = $task->string('id');
         $routeProfileKey = $task->nullableString('route_profile_key') ?? $settings['routeProfileKey'];
-        $blob = ArtifactRepository::reference($blobRow);
         $recordedSize = $task->nullableInt('uploaded_size_bytes');
         $recordedSha = $task->nullableString('uploaded_sha256_hex');
         if (
@@ -809,6 +845,7 @@ final readonly class DownloadHandler implements StageHandler
                 detectedExtension: $detectedExtension,
             ),
             preCataloguedBlob: $blob,
+            accessDescriptorVersion: $plan->accessDescriptorVersion,
         ));
     }
 
@@ -925,7 +962,7 @@ final readonly class DownloadHandler implements StageHandler
                 $acceptRanges = strtolower(trim($partial->header('Accept-Ranges') ?? ''));
                 $canRange = ($encoding === null || $encoding === 'identity') && $acceptRanges !== 'none';
 
-                if ($canRange && $rangeOffset === null && $partial->status === 200) {
+                if ($canRange && $rangeOffset === null && $partial->status === 200 && $partial->header('Content-Range') === null) {
                     $length = $partial->header('Content-Length');
                     $expectedTotal = ($length !== null && ctype_digit($length)) ? (int) $length : null;
                     if (($expectedTotal === null || ($partialBinary->bytes < $expectedTotal && $expectedTotal <= $this->policy->maxBytes))) {
@@ -1095,7 +1132,7 @@ final readonly class DownloadHandler implements StageHandler
     ): string {
         $workId = $execution->lease()->workId->value->value;
 
-        if (DB::table('prc_process_work')->where('id', $workId)->exists()) {
+        if ($this->storage->workExists($workId)) {
             $task = app(AgeltoBrowseHubTasks::class)->enqueueDocumentForWork(
                 workId: $execution->lease()->workId->value,
                 documentId: $input->documentId,
@@ -1105,6 +1142,8 @@ final readonly class DownloadHandler implements StageHandler
                 routeProfileKey: $routeProfileKey,
                 maxBytes: $plan->request->profile->maxEntityBytes,
                 taskId: $taskId,
+                lease: $execution->lease(),
+                accessDescriptorVersion: $plan->accessDescriptorVersion,
             );
 
             return $task->id;
@@ -1162,9 +1201,10 @@ final readonly class DownloadHandler implements StageHandler
 
         $resolvedTotal = $this->resolveResumedRangeTotal($plan, $response, $binary, $rangeOffset, $rangeTotal, $interrupted);
         if ($resolvedTotal === null) {
-            $unknownTotal = $rangeTotal === null && $plan->expectedBytes === null && $response->header('Content-Range') === null;
+            $unverifiedRange = $response->header('Content-Range') === null
+                && ($plan->expectedHash === null || ($rangeTotal === null && $plan->expectedBytes === null));
             $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
-            if ($unknownTotal && $rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS) {
+            if ($unverifiedRange && $rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS) {
                 // Новый GET без Range проходит через общий лимит отправок.
                 $rangeRetries++;
 
@@ -1257,6 +1297,10 @@ final readonly class DownloadHandler implements StageHandler
         }
         $partLength = $rawLength === null ? null : (int) $rawLength;
         $rawContentRange = $response->header('Content-Range');
+        // A strong ETag identifies a version, but cannot prove which bytes the server sent.
+        if ($rawContentRange === null && $plan->expectedHash === null) {
+            return null;
+        }
         if ($rawContentRange !== null) {
             $contentRange = $this->parseContentRange($rawContentRange);
             if ($contentRange === null
@@ -1481,7 +1525,8 @@ final readonly class DownloadHandler implements StageHandler
         if ($artifact->sizeBytes !== $expectedBytes || $artifact->hash->hex !== $expectedSha256) {
             throw new ArtifactUnavailable('Transport artifact checksum or size mismatch.');
         }
-        $this->blobs->verifyExisting($artifact, $execution);
+        $restore = ArtifactRepairRepository::restoreAuthorization($execution->lease()->workId->value, $execution->lease()->generation);
+        $this->blobs->verifyExisting($artifact, $execution, restore: $restore);
         $modified = $response->header('Last-Modified');
         $lastModified = $modified === null ? false : \DateTimeImmutable::createFromFormat(DATE_RFC7231, $modified);
         $resolvedFilename = $this->filename($plan->filename, $response->header('Content-Disposition'));
@@ -1507,7 +1552,7 @@ final readonly class DownloadHandler implements StageHandler
         return new StageSucceeded(new DownloadResult($head, $artifact, new SourceDocumentMetadata(
             $resolvedFilename, $mime,
             $response->header('ETag'), $lastModified === false ? null : $lastModified,
-            detectedExtension: $detectedExtension)));
+            detectedExtension: $detectedExtension), accessDescriptorVersion: $plan->accessDescriptorVersion));
     }
 
     private function filename(string $fallback, ?string $disposition): string
@@ -1571,10 +1616,7 @@ final readonly class DownloadHandler implements StageHandler
         if ($plan->platform !== null) {
             return $plan->platform;
         }
-        $code = LedgerRow::one(
-            'SELECT pl.code FROM prc_documents d JOIN prc_platforms pl ON pl.id = d.platform_id WHERE d.id = ?',
-            [$input->documentId],
-        )?->nullableString('code');
+        $code = $this->storage->platformCode($input->documentId);
 
         return $code !== null && $code !== '' ? new PlatformCode($code) : null;
     }

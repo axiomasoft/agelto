@@ -242,8 +242,27 @@ test('Барьер 1 сохраняет PDF и ожидающий скринин
         ->and($pdf->deduplicated_by_document_id)->toBeNull()
         ->and($intentState())->toBe(IntentState::Pending->value);
 
-    expect($disk->put($path, $contents[$brokenExtension]))->toBeTrue()
-        ->and($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([$pdf->id])
+    expect($disk->put($path, $contents[$brokenExtension]))->toBeTrue();
+    $levels = [];
+    $reader = Mockery::mock($disk)->makePartial();
+    $reader->shouldReceive('readStream')->andReturnUsing(function (string $key) use ($disk, &$levels, $pdf): mixed {
+        $levels[] = DB::transactionLevel();
+        if (count($levels) === 1) {
+            DB::table('prc_documents')->where('id', $pdf->id)->update(['removed_at' => now()]);
+        }
+
+        return $disk->readStream($key);
+    });
+    Storage::set('local', $reader);
+    try {
+        expect($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([])
+            ->and($levels)->toBe([0, 0])
+            ->and($intentState())->toBe(IntentState::Pending->value);
+    } finally {
+        Storage::set('local', $disk);
+    }
+    DB::table('prc_documents')->where('id', $pdf->id)->update(['removed_at' => null]);
+    expect($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([$pdf->id])
         ->and($pdf->refresh()->status)->toBe(DocumentStatus::DeduplicatedSibling)
         ->and($intentState())->toBe(IntentState::Terminal->value);
 })->with([

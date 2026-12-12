@@ -3,6 +3,7 @@
 declare(strict_types=1);
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Process\Execution\CheckpointResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\LeaseRenewal;
@@ -11,9 +12,11 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
@@ -126,9 +129,40 @@ test('сбой или изменение повторного чтения batch
         ->and($disk->exists($artifact->reservation->objectKey()))->toBeTrue();
 })->with([true, false]);
 
-test('truncation301 и exit0 unrecognized не превращаются в complete даже ниже 10 процентов', function (int $count, array $skip): void {
+test('301 страниц со смешанным слоем проходят при 150 страницах OCR и сохраняют последнюю цифровую страницу', function (): void {
     $f = new PrepareFixtures;
-    $tools = new StubPdfTools($count, null, $skip);
+    $tools = new StubPdfTools(301);
+    $n = 0;
+    do {
+        $ctx = $f->context();
+        $outcome = $f->handler($tools)->execute($f->input, $ctx);
+        app(WorkFinalizer::class)->finish($ctx->lease(), $outcome);
+    } while ($outcome instanceof StagePartial && ++$n < 30);
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class);
+    $rep = DB::table('prc_document_representations')->where('range_key', 'complete')->sole();
+    expect(Storage::disk($rep->disk)->get($rep->storage_path))->toContain('[page:301]');
+});
+
+test('прежний усечённый checkpoint не даёт полного покрытия', function (): void {
+    $hash = ContentHash::of('legacy');
+    $manifest = new PrepareOcrCheckpoint($hash, $hash, 301, 300, [], [], array_map(
+        static fn (int $page) => new PreparePage($page, PageTextStatus::Failed),
+        range(1, 300),
+    ));
+    $expanded = $manifest->withFullPageRange();
+    expect($expanded->pageLimit)->toBe(301)
+        ->and($expanded->pending[0]->start)->toBe(300)
+        ->and($expanded->pending[0]->end)->toBe(301)
+        ->and($expanded->failed)->toBe($manifest->failed)
+        ->and($expanded->withFullPageRange())->toBe($expanded);
+    expect($manifest->truncated())->toBeTrue()
+        ->and($manifest->coverage()->complete())->toBeFalse()
+        ->and($manifest->pages()[300]->status)->toBe(PageTextStatus::NotAttempted);
+});
+
+test('исчерпание OCR на странице 301 и exit0 unrecognized не превращаются в complete даже ниже 10 процентов', function (int $count, array $skip): void {
+    $f = new PrepareFixtures;
+    $tools = new StubPdfTools($count, null, $skip, scanned: $count === 301);
     $n = 0;
     do {
         $ctx = $f->context();
@@ -140,7 +174,8 @@ test('truncation301 и exit0 unrecognized не превращаются в compl
         app(WorkFinalizer::class)->finish($ctx->lease(), $outcome);
     } while ($outcome instanceof StagePartial && $n < 30);
     expect($outcome)->toBeInstanceOf(StageBlocked::class)->and($outcome->reason)->toBe(BlockedReason::DocumentQuality)
-        ->and($manifest->coverage()->complete())->toBeFalse()->and($manifest->truncated())->toBe($count === 301)
+        ->and($manifest->coverage()->complete())->toBeFalse()->and($manifest->truncated())->toBeFalse()
+        ->and($manifest->pages()[$count - 1]->status)->toBe($count === 301 ? PageTextStatus::NotAttempted : PageTextStatus::Unrecognized)
         ->and($manifest->qualityLabel(.1))->toBe($skip === [] ? 'complete' : 'partial')
         ->and(DB::table('prc_document_representations')->where('range_key', 'complete')->count())->toBe(0);
 })->with([[301, []], [20, [20]]]);

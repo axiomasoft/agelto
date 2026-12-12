@@ -18,9 +18,13 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
@@ -28,6 +32,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DownloadFinalizer;
+use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadStageCodec;
@@ -70,6 +75,9 @@ final class DownloadFixtures
             'source_url' => null, 'source_document_key' => 'document:'.bin2hex(random_bytes(6)),
             'source_key_version' => 1, 'access_schema_version' => 1, 'access_descriptor_version' => 1,
             'reference_observed_at' => now(), 'access_descriptor' => json_encode(['url' => $wire->url($path, $tls)->reveal(), 'expires_at' => null], JSON_THROW_ON_ERROR)]);
+        DB::table('prc_procurement_documents')->insert([
+            'procurement_id' => $procurement->id, 'document_id' => $this->document->id, 'observed_at' => now(),
+        ]);
         $this->access = new class($this) implements DocumentAccessResolver
         {
             public int $refreshes = 0;
@@ -127,6 +135,11 @@ final class DownloadFixtures
                 DB::table('prc_operation_intents')->where('id', $intent->value)->update(['state' => 'active', 'pending_reason' => null]);
             }
             $platformId = (int) DB::table('prc_platforms')->where('code', $this->network->code)->value('id');
+            $run = LedgerFixtures::uuid();
+            $runs = app(RunStoreRepository::class);
+            $runs->storeRun($run, RunKind::Profile, 'document:'.$work->value->value, null,
+                new VersionedPayload('{"pipeline":"documents","version":1,"analysis_demand":true}', 1),
+                null, LedgerFixtures::uuid(), LedgerFixtures::uuid());
             $works->storeWork(new StoreWorkData(
                 id: $work,
                 input: $input,
@@ -134,11 +147,13 @@ final class DownloadFixtures
                 intentId: $intent,
                 cohortKey: 'platform:'.$this->network->code,
                 platformId: $platformId,
-                originRunId: null,
+                originRunId: $run,
                 priority: 100,
                 eventId: LedgerFixtures::uuid(),
                 projectionMessageId: LedgerFixtures::uuid(),
             ));
+            $works->linkRun($run, $work, RunWorkRelation::Created, AccountingRole::Required);
+            $runs->completeCreatedRunLocked($run, LedgerFixtures::uuid(), LedgerFixtures::uuid());
         });
         ExecutionFixtures::ensureWorkScopes(StageCode::Download, 'platform:'.$this->network->code);
         $lease = FinalizeFixtures::running($work);
@@ -147,9 +162,9 @@ final class DownloadFixtures
             Duration::seconds(300), Duration::seconds(420), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30))];
     }
 
-    public function handler(?CallerGate $gate = null): DownloadHandler
+    public function handler(?CallerGate $gate = null, ?DocumentAccessResolver $access = null): DownloadHandler
     {
-        return app()->makeWith(DownloadHandler::class, ['access' => $this->access, 'outbound' => new ExecutorPlatformOutbound(
+        return app()->makeWith(DownloadHandler::class, ['access' => $access ?? $this->access, 'outbound' => new ExecutorPlatformOutbound(
             app(CallerOutbound::class), $gate ?? $this->network->gate(), $this->wire->policy(), new TransferBudget(262144, 262144))]);
     }
 }

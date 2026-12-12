@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Document;
 
 use App\Dto\Procurement\Document\Storage\BlobReference;
+use App\Dto\Procurement\Document\Storage\RestoreAuthorization;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
@@ -14,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
+use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -192,7 +194,7 @@ final readonly class BlobStore
         }
 
         if ($remote) {
-            $this->assertRemoteWriter($reservation);
+            $this->artifacts->assertRemoteWriter($reservation);
         }
     }
 
@@ -253,8 +255,10 @@ final readonly class BlobStore
 
     /**
      * Потоково проверяет размер и SHA-256 каталогизированного блоба и возвращает его первые 8 KiB.
+     *
+     * @param  (\Closure(string): void)|null  $observe
      */
-    public function verifyBlobReference(BlobReference $blob, ?ExecutionContext $execution = null): string
+    public function verifyBlobReference(BlobReference $blob, ?ExecutionContext $execution = null, ?\Closure $observe = null): string
     {
         TransactionGuard::forbidActive('Object I/O');
         $disk = $this->streamingReader(Storage::disk($blob->disk));
@@ -285,6 +289,7 @@ final readonly class BlobStore
                     throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.');
                 }
                 hash_update($context, $chunk);
+                $observe?->__invoke($chunk);
                 if (strlen($prefix) < 8192) {
                     $prefix .= substr($chunk, 0, 8192 - strlen($prefix));
                 }
@@ -431,37 +436,72 @@ final readonly class BlobStore
         }
     }
 
-    /** Verify/repair a deduplicated object's immutable bytes before the DB-only ref acquisition gate. */
-    public function verifyExisting(VerifiedArtifact $artifact, ?ExecutionContext $execution = null, bool $storedUpload = false): void
+    /** Verify the original target outside DB locks, including a change of download transport. */
+    public function verifyDesktopUpload(VerifiedArtifact $artifact, ?ProcessUuid $workId, ?int $generation = null): ?BlobReference
     {
+        $restore = $workId === null ? null : ArtifactRepairRepository::restoreAuthorization($workId, $generation);
+        $this->verifyExisting($artifact, storedUpload: true, restore: $restore);
+
+        return $restore !== null && $restore->blob->hash == $artifact->hash && $restore->blob->domainId != $artifact->reservation->domainId
+            ? $restore->blob : null;
+    }
+
+    /** Verify/repair a deduplicated object's immutable bytes before the DB-only ref acquisition gate. */
+    public function verifyExisting(
+        VerifiedArtifact $artifact,
+        ?ExecutionContext $execution = null,
+        bool $storedUpload = false,
+        ?RestoreAuthorization $restore = null,
+    ): void {
         TransactionGuard::forbidActive('Object I/O');
-        $row = LedgerRow::one("SELECT id,disk,object_key,size_bytes FROM prc_document_blobs
-            WHERE storage_domain_id=? AND content_hash=decode(?,'hex') AND deletion_marked_at IS NULL",
-            [$artifact->reservation->domainId->value, $artifact->hash->hex]);
+        if ($restore !== null && $restore->blob->hash != $artifact->hash) {
+            // Different bytes are a new revision. They must not be written to the old canonical key.
+            $restore = null;
+        }
+        $restoreTarget = $restore?->blob;
+        $domain = $restoreTarget->domainId ?? $artifact->reservation->domainId;
+        $row = $this->artifacts->findByHash($domain, $artifact->hash);
         if ($row === null) {
+            if ($restoreTarget !== null) {
+                throw new ArtifactUnavailable('Restore target disappeared.');
+            }
+
             return;
         }
-        $disk = Storage::disk($row->string('disk'));
+        $evicted = $row->nullableString('evicted_at') !== null;
+        $pending = ! $evicted && $row->nullableString('deletion_marked_at') !== null;
+        if ($pending && $row->bool('linked')) {
+            throw new ArtifactUnavailable('Blob deletion is not confirmed.');
+        }
         $key = $row->string('object_key');
-        if ($this->matches($disk, $key, $artifact, $execution)) {
+        $blob = new BlobReference(new ProcessUuid($row->string('id')), $domain,
+            $artifact->hash, $row->string('disk'), $key, $row->int('size_bytes'));
+        if ($blob->sizeBytes !== $artifact->sizeBytes || ($restoreTarget !== null && $restoreTarget != $blob)) {
+            throw new ArtifactUnavailable('Restore target identity mismatch.');
+        }
+        $disk = Storage::disk($blob->disk);
+        if (! $evicted && $this->matches($disk, $key, $artifact, $execution)) {
             return;
+        }
+        // An orphan marked by GC can only pass read-only verification. acquireLocked fences the reference.
+        if ($pending) {
+            throw new ArtifactUnavailable('Blob deletion is not confirmed.');
+        }
+        $remote = ! $disk->getAdapter() instanceof LocalFilesystemAdapter;
+        if ($remote && config("filesystems.disks.{$blob->disk}.driver") !== 's3') {
+            throw new ArtifactUnavailable('Canonical repair requires a local or S3 disk.');
         }
         $source = Storage::disk($artifact->reservation->disk)->readStream($artifact->reservation->objectKey());
         if (! is_resource($source)) {
             throw new ArtifactUnavailable('Verified repair source unavailable.');
         }
-        $blob = new BlobReference(new ProcessUuid($row->string('id')), $artifact->reservation->domainId,
-            $artifact->hash, $row->string('disk'), $key, $row->int('size_bytes'));
         $verified = false;
         $repairClaimed = false;
         $localWriterRecorded = false;
-        $remote = ! $disk->getAdapter() instanceof LocalFilesystemAdapter
-            && config("filesystems.disks.{$blob->disk}.driver") === 's3';
         $isStoredUpload = $storedUpload || ($artifact->reservation->workId === null
             && $artifact->reservation->attemptId === null
             && $artifact->reservation->operationId === null
             && $artifact->reservation->phase === StoragePhase::Prepare);
-        $claim = null;
         $spooled = null;
         $spoolPath = null;
         try {
@@ -473,22 +513,7 @@ final readonly class BlobStore
                 if (! is_resource($spooled)) {
                     throw new ArtifactUnavailable('Unable to open local spool for S3 repair.');
                 }
-                try {
-                    $hashed = BoundedStreamHasher::process(
-                        source: $source,
-                        maxBytes: $artifact->sizeBytes,
-                        sink: $spooled,
-                        chunkSize: 65536,
-                        hash: true,
-                        capReadLength: true,
-                        onTick: $execution === null ? null : static fn () => $execution->tick(),
-                    );
-                } catch (BoundedStreamException $exception) {
-                    throw new ArtifactUnavailable('Repair source size mismatch while spooling for S3.', previous: $exception);
-                }
-                if ($hashed->bytes !== $artifact->sizeBytes || $hashed->sha256 !== $artifact->hash->hex || ! rewind($spooled)) {
-                    throw new ArtifactUnavailable('Repair source size mismatch while spooling for S3.');
-                }
+                $this->spoolRepair($source, $spooled, $artifact, $execution);
                 $uploadStream = $spooled;
             }
             $options = $remote ? $this->remoteWriteOptions(
@@ -502,32 +527,41 @@ final readonly class BlobStore
             // never leaves a writing claim without owner proof; take over confirmed-stopped partial repairs.
             if ($remote) {
                 try {
-                    $claim = $this->artifacts->beginRemoteRepair($blob, source: $artifact->reservation, storedUpload: $isStoredUpload);
+                    $claim = $this->artifacts->beginRemoteRepair($blob, source: $artifact->reservation, storedUpload: $isStoredUpload, restore: $restore);
                 } catch (ArtifactUnavailable $failure) {
-                    if (! $this->recoverStoppedRepair($blob)) {
+                    $previous = $this->stoppedRemoteClaim($blob);
+                    if ($previous === null) {
                         throw $failure;
                     }
-                    $claim = $this->artifacts->beginRemoteRepair($blob, source: $artifact->reservation, storedUpload: $isStoredUpload);
-                }
-                if ($claim === null) {
-                    return;
+                    $claim = $this->artifacts->beginRemoteRepair($blob, source: $artifact->reservation,
+                        storedUpload: $isStoredUpload, stoppedClaim: $previous->string('repair_claimed_at'), restore: $restore);
                 }
             } else {
-                if (LedgerRow::one('SELECT 1 FROM prc_document_blobs WHERE id=? AND deletion_marked_at IS NULL', [$blob->id->value]) === null) {
+                if (! $this->artifacts->exists($blob->id)) {
                     return;
                 }
                 $stoppedLocal = $this->workspace->repairWriterStopped($blob);
                 $this->workspace->recordRepairWriter($blob);
                 $localWriterRecorded = true;
-                if (! $this->artifacts->beginRepair($blob, takeoverStopped: $stoppedLocal)) {
-                    return;
-                }
+                $claim = $this->artifacts->beginLocalRepair($blob, takeoverStopped: $stoppedLocal, restore: $restore);
+            }
+            if ($claim === null) {
+                return;
             }
             $repairClaimed = true;
-            $confirmed = $remote ? $disk->put($key, $uploadStream, $options) : $disk->put($key, $uploadStream);
-            if (! $confirmed || ! $this->matches($disk, $key, $artifact, $execution)) {
-                throw new ArtifactUnavailable('Immutable duplicate repair unconfirmed.');
+            if (! $remote) {
+                $this->removeStoppedPart($disk, $key);
             }
+            // A previous write may have completed before the catalogue transaction failed.
+            if (! $evicted || ! $this->matches($disk, $key, $artifact, $execution)) {
+                $confirmed = $remote
+                    ? $disk->put($key, $uploadStream, $options)
+                    : $this->replaceLocalBlob($disk, $key, $source, $artifact, $execution);
+                if (! $confirmed || ! $this->matches($disk, $key, $artifact, $execution)) {
+                    throw new ArtifactUnavailable('Immutable duplicate repair unconfirmed.');
+                }
+            }
+            $this->artifacts->finishVerifiedRepair($blob, $claim);
             $verified = true;
         } finally {
             if (is_resource($spooled)) {
@@ -537,24 +571,72 @@ final readonly class BlobStore
                 @unlink($spoolPath);
             }
             fclose($source);
-            if ($verified) {
-                if ($claim === null) {
-                    try {
-                        $this->artifacts->finishRepair($blob);
-                    } catch (\Throwable $failure) {
-                        $this->workspace->releaseRepairLock($blob);
-
-                        throw $failure;
-                    }
+            if ($localWriterRecorded) {
+                if ($repairClaimed && ! $verified) {
+                    $this->workspace->releaseRepairLock($blob);
+                } else {
                     $this->workspace->clearRepairWriter($blob);
-                } elseif (! $this->artifacts->finishRemoteRepair($blob, claim: $claim)) {
-                    throw new ArtifactUnavailable('Canonical repair ownership changed.');
                 }
-            } elseif ($repairClaimed && ! $remote) {
-                $this->workspace->releaseRepairLock($blob);
-            } elseif ($localWriterRecorded && ! $remote) {
-                $this->workspace->clearRepairWriter($blob);
             }
+        }
+    }
+
+    /**
+     * @param  resource  $source
+     * @param  resource  $sink
+     */
+    private function spoolRepair($source, $sink, VerifiedArtifact $artifact, ?ExecutionContext $execution): void
+    {
+        try {
+            $hashed = BoundedStreamHasher::process(
+                source: $source,
+                maxBytes: $artifact->sizeBytes,
+                sink: $sink,
+                chunkSize: 65536,
+                capReadLength: true,
+                onTick: $execution === null ? null : static fn () => $execution->tick(),
+            );
+        } catch (BoundedStreamException $exception) {
+            throw new ArtifactUnavailable('Repair source copy failed.', previous: $exception);
+        }
+        if ($hashed->bytes !== $artifact->sizeBytes || $hashed->sha256 !== $artifact->hash->hex
+            || ! fflush($sink) || ! rewind($sink)) {
+            throw new ArtifactUnavailable('Repair source verification failed.');
+        }
+    }
+
+    /** The local repair lock covers the sibling file, including cleanup after a crash. */
+    private function removeStoppedPart(Filesystem $disk, string $key): void
+    {
+        $path = $disk->path($key.'.repair-part');
+        if ((is_file($path) || is_link($path)) && ! @unlink($path)) {
+            throw new ArtifactUnavailable('Cannot remove interrupted local repair.');
+        }
+    }
+
+    /** @param  resource  $source */
+    private function replaceLocalBlob(Filesystem $disk, string $key, $source, VerifiedArtifact $artifact, ?ExecutionContext $execution): bool
+    {
+        // The local adapter uses rename within this directory. Readers see either complete file.
+        $part = $key.'.repair-part';
+        $path = $disk->path($part);
+        $sink = @fopen($path, 'x+b');
+        if ($sink === false) {
+            throw new ArtifactUnavailable('Local repair temporary file unavailable.');
+        }
+        try {
+            if (! chmod($path, 0600)) {
+                throw new ArtifactUnavailable('Local repair temporary file permissions unavailable.');
+            }
+            $this->spoolRepair($source, $sink, $artifact, $execution);
+            if (! $this->matches($disk, $part, $artifact, $execution)) {
+                throw new ArtifactUnavailable('Local repair temporary file verification failed.');
+            }
+
+            return $disk->move($part, $key);
+        } finally {
+            fclose($sink);
+            $this->removeStoppedPart($disk, $key);
         }
     }
 
@@ -573,7 +655,7 @@ final readonly class BlobStore
         }
         $assertWriter = $storedUpload
             ? fn () => $this->capacity->assertStoredUploadLease($writer)
-            : fn () => $this->assertRemoteWriter($writer);
+            : fn () => $this->artifacts->assertRemoteWriter($writer);
         $assertWriter();
 
         // Recovery waits for one request timeout after the lease. An unknown size, multipart
@@ -589,17 +671,19 @@ final readonly class BlobStore
         ];
     }
 
-    private function assertRemoteWriter(StorageReservationRequest $writer): void
+    private function stoppedRemoteClaim(BlobReference $blob): ?LedgerRow
     {
-        if (LedgerRow::one(
-            sql: "SELECT 1 FROM prc_process_attempts a JOIN prc_process_work w ON w.id = a.work_id
-                WHERE a.id = ? AND w.id = ? AND a.generation = ? AND a.finished_at IS NULL
-                AND w.generation = a.generation AND w.owner_token = ? AND w.state = 'running'
-                AND w.lease_until > clock_timestamp()",
-            bindings: [$writer->attemptId?->value, $writer->workId?->value, $writer->generation, $writer->ownerToken->value],
-        ) === null) {
-            throw new ArtifactUnavailable('Remote upload requires a live writer lease.');
+        $claim = $this->artifacts->remoteRepairClaim($blob);
+        $claimedAt = $claim?->nullableString('repair_claimed_at');
+        if ($claim === null || $claimedAt === null) {
+            return null;
         }
+        $attempt = $claim->nullableString('repair_attempt_id');
+        $stopped = $attempt === null
+            ? $this->workspace->remoteStoredRepairStopped($blob->disk, $claimedAt)
+            : $this->workspace->remoteWriterStopped($blob->disk, new ProcessUuid($attempt));
+
+        return $stopped ? $claim : null;
     }
 
     /** @param  (\Closure(): void)|null  $heartbeat */
@@ -609,25 +693,26 @@ final readonly class BlobStore
         $heartbeat?->__invoke();
         $disk = Storage::disk($blob->disk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter && config("filesystems.disks.{$blob->disk}.driver") === 's3') {
-            $claim = $this->artifacts->remoteRepairClaim($blob);
+            $claim = $this->stoppedRemoteClaim($blob);
             $heartbeat?->__invoke();
-            $claimedAt = $claim?->nullableString('repair_claimed_at');
-            $attempt = $claim?->nullableString('repair_attempt_id');
-            if ($claimedAt === null) {
+            if ($claim === null) {
                 return false;
             }
-            if ($attempt === null) {
-                $stopped = $this->workspace->remoteStoredRepairStopped($blob->disk, $claimedAt);
-                $heartbeat?->__invoke();
-
-                return $stopped && $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
+            $claimedAt = $claim->string('repair_claimed_at');
+            if ($claim->nullableInt('repair_deletion_generation') === null) {
+                // A normal repair retains the original durable charge, even on partial writes.
+                return $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
+            }
+            if (! $this->matchesBlob($disk, $blob->objectKey, $blob->hash, $blob->sizeBytes, null, $heartbeat)) {
+                return false;
+            }
+            try {
+                $this->artifacts->finishVerifiedRepair($blob, $claimedAt);
+            } catch (ManualRestoreSuperseded) {
+                return false;
             }
 
-            // A subsequent writer can retry a missing or incomplete repair; the canonical key remains catalogued.
-            $stopped = $this->workspace->remoteWriterStopped($blob->disk, new ProcessUuid($attempt));
-            $heartbeat?->__invoke();
-
-            return $stopped && $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
+            return true;
         }
         if (! $this->workspace->repairWriterStopped($blob)) {
             return false;
@@ -635,13 +720,24 @@ final readonly class BlobStore
         $heartbeat?->__invoke();
         $this->workspace->acquireRepairLock($blob);
         try {
+            $this->removeStoppedPart($disk, $blob->objectKey);
             if (! $this->matchesBlob($disk, $blob->objectKey, $blob->hash, $blob->sizeBytes, null, $heartbeat)) {
                 $this->workspace->releaseRepairLock($blob);
 
                 return false;
             }
             $heartbeat?->__invoke();
-            $this->artifacts->finishRepair($blob);
+            $claim = $this->artifacts->remoteRepairClaim($blob)?->nullableString('repair_claimed_at');
+            if ($claim === null) {
+                $this->workspace->releaseRepairLock($blob);
+
+                return false;
+            }
+            $this->artifacts->finishVerifiedRepair($blob, $claim);
+        } catch (ManualRestoreSuperseded) {
+            $this->workspace->releaseRepairLock($blob);
+
+            return false;
         } catch (\Throwable $failure) {
             $this->workspace->releaseRepairLock($blob);
 
@@ -672,12 +768,18 @@ final readonly class BlobStore
             if (! $reader->exists($key)) {
                 return false;
             }
-            $stream = $reader->readStream($key);
-        } catch (UnableToReadFile|FilesystemException) {
-            return false;
+            try {
+                $stream = $reader->readStream($key);
+            } catch (UnableToReadFile) {
+                $execution?->tick();
+                $onTick?->__invoke();
+                $stream = $reader->readStream($key);
+            }
+        } catch (FilesystemException $failure) {
+            throw new ArtifactUnavailable('Immutable object read unavailable.', previous: $failure);
         }
         if (! is_resource($stream)) {
-            return false;
+            throw new ArtifactUnavailable('Immutable object read unavailable.');
         }
         $tick = match (true) {
             $execution !== null && $onTick !== null => static function () use ($execution, $onTick): void {

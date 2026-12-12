@@ -7,7 +7,10 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
+use App\Dto\Procurement\Document\Prepare\RestoredArchiveMember;
+use App\Dto\Procurement\Document\Storage\RestoreAuthorization;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
@@ -30,13 +33,20 @@ use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
+use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
+use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Prepare\PrepareStageDispatcher;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -65,6 +75,8 @@ final readonly class PrepareHandler implements StageHandler
     {
         try {
             return $this->prepare($input, $execution);
+        } catch (PolicyUnavailableException) {
+            return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (FilesystemException $failure) {
             throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
@@ -75,6 +87,9 @@ final readonly class PrepareHandler implements StageHandler
         if (! $input instanceof PrepareInput) {
             throw new \InvalidArgumentException('Prepare input required.');
         }
+        if ($this->policy->settingsUnavailable) {
+            return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+        }
         if ($input->preparationRecipeHash != $this->policy->hash) {
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
@@ -83,8 +98,9 @@ final readonly class PrepareHandler implements StageHandler
         if (! $progress instanceof PrepareOcrCheckpoint) {
             throw new \InvalidArgumentException('Wrong preparation checkpoint.');
         }
+        $restore = ArtifactRepairRepository::restoreAuthorization($execution->lease()->workId->value, $execution->lease()->generation);
         $source = $this->sources->get($input->documentVersionId);
-        $version = DocumentVersion::query()->with('document')->find($input->documentVersionId);
+        $version = app(DocumentActionRepository::class)->versionWithDocument($input->documentVersionId);
         if (! $version instanceof DocumentVersion || ! $version->document instanceof Document) {
             throw new \LogicException('Verified preparation source missing.');
         }
@@ -92,20 +108,21 @@ final readonly class PrepareHandler implements StageHandler
         if ($progress->sourceHash !== null && ($progress->sourceHash != $source->blob->hash || $progress->recipeHash != $input->preparationRecipeHash)) {
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
+        $progress = $progress->withFullPageRange();
         if ($progress->sourceHash !== null && $progress->archiveNextOrdinal === null && $progress->pending === [] && ! $progress->coverage()->complete()) {
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
 
         $metadataEvidence = $this->dispatcher->inspectMetadata($version);
-        if ($metadataEvidence !== null && ($metadataEvidence->reason !== null || $metadataEvidence->format === null)) {
+        if ($restore === null && $metadataEvidence !== null && ($metadataEvidence->reason !== null || $metadataEvidence->format === null)) {
             return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $metadataEvidence);
         }
 
         try {
             $sheetFilter = new SpreadsheetSheetFilter;
-            $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter);
+            $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter, $this->policy);
 
-            if ($progress->sourceHash === null) {
+            if ($restore === null && $progress->sourceHash === null) {
                 $reused = ($this->reuse ?? new PrepareReuseService)->findReusable(
                     source: $source,
                     preparationRecipeHash: $input->preparationRecipeHash,
@@ -149,6 +166,16 @@ final readonly class PrepareHandler implements StageHandler
             $stagedPath = $directory.'/source.staging';
             $this->stageSourceFile($source, $r->workspace, $stagedPath, $execution, $setupDeadline);
             $evidence = $this->dispatcher->inspect($version, localPath: $stagedPath);
+
+            if ($restore !== null) {
+                if ($evidence->reason !== null || $evidence->format === null) {
+                    return new StageBlocked(BlockedReason::DocumentQuality);
+                }
+                $this->restoreArchiveMember($version, $stagedPath, $evidence->format->value, $directory, $execution,
+                    $restore, microtime(true) + max(0, $deadline - $this->clock->monotonicNs() / 1e9));
+
+                return new StageSucceeded(new RestoredArchiveMember($input->documentVersionId));
+            }
 
             if ($evidence->reason !== null || $evidence->format === null) {
                 return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $evidence);
@@ -210,6 +237,8 @@ final readonly class PrepareHandler implements StageHandler
             ]);
 
             return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+        } catch (ArchiveValidationException|ArchivePasswordProtectedException|ArchiveUnsupportedException) {
+            return new StageBlocked(BlockedReason::DocumentQuality);
         } catch (ToolCleanupUnconfirmed $failure) {
             ProcessLog::deliveryWarning('prepare_blocked', [
                 'stage' => 'prepare',
@@ -263,6 +292,36 @@ final readonly class PrepareHandler implements StageHandler
                 } catch (\Throwable $cleanupFailure) {
                     ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
                 }
+            }
+        }
+    }
+
+    private function restoreArchiveMember(DocumentVersion $version, string $path, string $format, string $directory,
+        ExecutionContext $execution, RestoreAuthorization $restore, float $deadline): void
+    {
+        $blob = $restore->blob;
+        $output = app(ArchiveStrategy::class)->extractExistingMember($version, $path, $format, $directory,
+            $restore->archiveMemberPath ?? throw new \LogicException('Expected an archive restore.'), $blob->sizeBytes, $deadline, $execution);
+        $execution->tick();
+        $reservation = app(StorageCapacityRepository::class)->reserveStoredUpload(disk: $blob->disk, sizeBytes: $blob->sizeBytes);
+        try {
+            $stream = fopen($output, 'rb');
+            if (! is_resource($stream)) {
+                throw new ArtifactUnavailable('Extracted member unavailable.');
+            }
+            $blobs = app(BlobStore::class);
+            try {
+                $upload = $blobs->put(new StoredBlobUpload($reservation, $blob->hash, $blob->sizeBytes), $stream);
+            } finally {
+                fclose($stream);
+            }
+            $execution->tick();
+            $blobs->verifyExisting($upload, $execution, storedUpload: true, restore: $restore);
+        } finally {
+            try {
+                $this->gc->cleanup($reservation);
+            } catch (\Throwable $failure) {
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
             }
         }
     }

@@ -21,11 +21,11 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Settings\DocumentAcquisitionSettings;
-use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -146,7 +146,9 @@ final readonly class PreparedArtifactPublisher
                     ? $policy->artifactBytes
                     : $settings->prepare_artifact_max_bytes;
             }
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
+        } catch (\Exception $failure) {
+            throw new PolicyUnavailableException('Unable to resolve the preparation artifact limit.', previous: $failure);
         }
 
         return min($resolved, $policy->tmpBytes);

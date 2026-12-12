@@ -61,6 +61,15 @@ final readonly class DocumentVersionRepository
         if ($current !== null && $current->string('blob_id') === $blob->id->value) {
             return new DocumentRevision($current->int('id'), $current->int('revision_no'), $head, $blob);
         }
+        // The parent document is locked here and during retention claims. A manual download
+        // may restore identical bytes but cannot orphan the last recoverable copy of a member.
+        if ($current !== null && LedgerRow::one(
+            'SELECT 1 FROM prc_document_versions child JOIN prc_document_blobs cb ON cb.id=child.blob_id
+             WHERE child.parent_version_id=? AND cb.deletion_marked_at IS NOT NULL LIMIT 1',
+            [$current->int('id')],
+        ) !== null) {
+            throw new DocumentHeadChanged('Restore evicted members before replacing the archive.');
+        }
         $this->artifacts->referenceLocked($blob);
         $revision = ($current?->int('revision_no') ?? 0) + 1;
         $realExtension = $metadata->detectedExtension

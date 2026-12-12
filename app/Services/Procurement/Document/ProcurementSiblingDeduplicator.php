@@ -10,14 +10,16 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use App\Repositories\Procurement\Document\Dedup\DocumentSiblingRepository;
+use App\Repositories\Procurement\Estimate\Dedup\EstimateSiblingRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
+use App\Support\Database\TransactionGuard;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -47,6 +49,8 @@ final readonly class ProcurementSiblingDeduplicator
         private ?EstimateParsingSettings $settings = null,
         private ?ProcessTransaction $transactions = null,
         private ?IntentRepository $intents = null,
+        private DocumentSiblingRepository $documents = new DocumentSiblingRepository,
+        private EstimateSiblingRepository $estimates = new EstimateSiblingRepository,
     ) {}
 
     public function isEnabled(): bool
@@ -173,13 +177,7 @@ final readonly class ProcurementSiblingDeduplicator
      */
     public function restoreStaleSuppressions(): int
     {
-        $procurementRows = LedgerRow::all(
-            'SELECT DISTINCT procurement_id
-             FROM prc_documents
-             WHERE procurement_id IS NOT NULL
-               AND (status = ? OR deduplicated_by_document_id IS NOT NULL)',
-            [DocumentStatus::DeduplicatedSibling->value],
-        );
+        $procurementRows = $this->documents->procurementsWithSuppressions();
 
         $transactions = $this->transactions ?? app(ProcessTransaction::class);
         $restored = 0;
@@ -216,8 +214,24 @@ final readonly class ProcurementSiblingDeduplicator
         $deduplicated = [];
 
         foreach ($ids as $procurementId) {
-            $marked = $transactions->run(function () use ($procurementId, $intents): array {
-                return $this->deduplicatePreparedProcurementLocked($procurementId, $intents);
+            $rows = $this->documents->preparedCandidates($procurementId);
+            $matches = $this->matchingSiblings($rows);
+            $marked = $transactions->run(function () use ($procurementId, $intents, $rows, $matches): array {
+                $this->restoreStaleSuppressionsForProcurementLocked($procurementId);
+                // Object reads happened against a snapshot. A different head, run, link or
+                // representation invalidates the plan until the next feeder pass.
+                if ($matches === [] || $this->documents->lockPreparedCandidates($procurementId) != $rows) {
+                    return [];
+                }
+                $marked = [];
+                foreach ($matches as [$canonicalId, $reason, $documentId, $versionId]) {
+                    if ($this->documents->suppressPrepared($canonicalId, $reason, $documentId, $versionId) === 1) {
+                        $intents->retirePendingLocked(StageCode::Screening, new SubjectKey(SubjectKind::DocumentVersion, $versionId));
+                        $marked[] = $documentId;
+                    }
+                }
+
+                return $marked;
             });
             foreach ($marked as $docId) {
                 $deduplicated[] = $docId;
@@ -241,29 +255,7 @@ final readonly class ProcurementSiblingDeduplicator
             return 0;
         }
 
-        DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['agelto.procurement_estimate_dedup:'.$procurementId]);
-
-        $primaryFilter = self::activePrimaryEstimateSqlFilter();
-        $rows = LedgerRow::all(
-            "SELECT e.id, e.document_version_id, e.analysis_run_id, e.estimate_number,
-                    e.total_amount::text AS total_amount, e.currency, e.rows_extracted,
-                    e.duplicate_of_estimate_id,
-                    d.id AS document_id, d.title AS document_title, d.extension AS document_extension,
-                    (SELECT r.meta::text FROM prc_document_representations r
-                     WHERE r.document_version_id = e.document_version_id AND r.range_key = 'complete'
-                     ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, r.id DESC LIMIT 1) AS repr_meta,
-                    (SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id = e.id) AS item_count
-             FROM prc_estimates e
-             JOIN prc_document_versions v ON v.id = e.document_version_id
-             JOIN prc_documents d ON d.id = v.document_id
-             WHERE e.procurement_id = ?
-               AND d.removed_at IS NULL
-               AND d.current_version_id = v.id
-               AND {$primaryFilter}
-             ORDER BY e.id ASC
-             FOR UPDATE OF e",
-            [$procurementId],
-        );
+        $rows = $this->estimates->lockEstimateCandidates($procurementId);
 
         if ($rows === []) {
             return 0;
@@ -325,18 +317,12 @@ final readonly class ProcurementSiblingDeduplicator
         foreach ($clusterAnchors as $idx => $canonicalId) {
             $members = $clusterMembers[$idx];
             if ($entries[$canonicalId]['current_duplicate_of'] !== null) {
-                $updated += DB::update(
-                    'UPDATE prc_estimates SET duplicate_of_estimate_id = NULL, updated_at = clock_timestamp() WHERE id = ?',
-                    [$canonicalId],
-                );
+                $updated += $this->estimates->clearDuplicate($canonicalId);
             }
             for ($k = 1, $m = count($members); $k < $m; $k++) {
                 $dupId = $members[$k];
                 if ($entries[$dupId]['current_duplicate_of'] !== $canonicalId) {
-                    $updated += DB::update(
-                        'UPDATE prc_estimates SET duplicate_of_estimate_id = ?, updated_at = clock_timestamp() WHERE id = ?',
-                        [$canonicalId, $dupId],
-                    );
+                    $updated += $this->estimates->markDuplicate($canonicalId, $dupId);
                 }
             }
         }
@@ -352,20 +338,7 @@ final readonly class ProcurementSiblingDeduplicator
      */
     public function procurementCanonicalTotalsByCurrency(int $procurementId): array
     {
-        $primaryFilter = self::activePrimaryEstimateSqlFilter();
-        $rows = LedgerRow::all(
-            "SELECT e.total_amount::text AS total_amount, e.currency
-             FROM prc_estimates e
-             JOIN prc_document_versions v ON v.id = e.document_version_id
-             JOIN prc_documents d ON d.id = v.document_id
-             WHERE e.procurement_id = ?
-               AND e.duplicate_of_estimate_id IS NULL
-               AND e.total_amount IS NOT NULL
-               AND d.removed_at IS NULL
-               AND d.current_version_id = v.id
-               AND {$primaryFilter}",
-            [$procurementId],
-        );
+        $rows = $this->estimates->canonicalTotals($procurementId);
 
         /** @var array<string, numeric-string> $totals */
         $totals = [];
@@ -401,51 +374,10 @@ final readonly class ProcurementSiblingDeduplicator
         return reset($totals);
     }
 
-    private static function activePrimaryEstimateSqlFilter(): string
-    {
-        return "NOT EXISTS (
-                    SELECT 1 FROM prc_procurement_documents pd
-                    WHERE pd.procurement_id = e.procurement_id
-                      AND pd.document_id = d.id
-                      AND pd.removed_at IS NOT NULL
-                )
-                AND (
-                    (
-                        e.analysis_run_id IS NOT NULL
-                        AND v.published_analysis_run_id = e.analysis_run_id
-                        AND EXISTS (
-                            SELECT 1 FROM prc_analysis_runs ar
-                            WHERE ar.id = e.analysis_run_id
-                              AND ar.publication_status = 'published'
-                        )
-                    )
-                    OR (
-                        e.analysis_run_id IS NULL
-                        AND e.analysis_id IS NOT NULL
-                        AND v.published_analysis_run_id IS NULL
-                        AND EXISTS (
-                            SELECT 1 FROM prc_ai_analyses a
-                            WHERE a.id = e.analysis_id
-                              AND a.superseded_at IS NULL
-                        )
-                    )
-                )";
-    }
-
     private function restoreStaleSuppressionsForProcurementLocked(int $procurementId): int
     {
         CallerTransaction::require('Procurement sibling suppression validation');
-        DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['agelto.procurement_prepared_dedup:'.$procurementId]);
-
-        $suppressedRows = LedgerRow::all(
-            'SELECT d.id, d.status, d.current_version_id, d.deduplicated_by_document_id, d.deduplication_reason
-             FROM prc_documents d
-             WHERE d.procurement_id = ?
-               AND (d.status = ? OR d.deduplicated_by_document_id IS NOT NULL)
-             ORDER BY d.id ASC
-             FOR UPDATE OF d',
-            [$procurementId, DocumentStatus::DeduplicatedSibling->value],
-        );
+        $suppressedRows = $this->documents->lockSuppressedDocuments($procurementId);
 
         $restored = 0;
         foreach ($suppressedRows as $row) {
@@ -456,10 +388,7 @@ final readonly class ProcurementSiblingDeduplicator
             $reason = $row->nullableString('deduplication_reason');
 
             if ($status !== DocumentStatus::DeduplicatedSibling->value) {
-                $restored += DB::update(
-                    'UPDATE prc_documents SET deduplicated_by_document_id = NULL, deduplication_reason = NULL, updated_at = clock_timestamp() WHERE id = ?',
-                    [$docId],
-                );
+                $restored += $this->documents->clearSuppression($docId);
 
                 continue;
             }
@@ -469,31 +398,13 @@ final readonly class ProcurementSiblingDeduplicator
                 && preg_match('/^'.preg_quote(self::REASON_HIGHER_FIDELITY_SIBLING, '/').':v(\d+):by_v(\d+)$/', $reason, $match) === 1
                 && (int) $match[1] === $versionId) {
                 $boundCanonVersionId = (int) $match[2];
-                $canon = LedgerRow::one(
-                    'SELECT d.current_version_id, d.status, d.removed_at,
-                            EXISTS (
-                                SELECT 1 FROM prc_procurement_documents pd
-                                WHERE pd.procurement_id = ? AND pd.document_id = d.id AND pd.removed_at IS NOT NULL
-                            ) AS link_removed
-                     FROM prc_documents d
-                     WHERE d.id = ?',
-                    [$procurementId, $canonId],
-                );
+                $canon = $this->documents->canonicalHead($procurementId, $canonId);
                 if ($canon !== null
                     && $canon->nullableString('removed_at') === null
                     && ! $canon->bool('link_removed')
                     && $canon->nullableInt('current_version_id') === $boundCanonVersionId
                     && $canon->string('status') === DocumentStatus::Prepared->value) {
-                    $canonRepr = LedgerRow::one(
-                        "SELECT r.kind, r.coverage_manifest::text AS coverage_manifest, r.meta::text AS meta_json
-                         FROM prc_document_representations r
-                         WHERE r.document_version_id = ? AND r.range_key = 'complete'
-                           AND r.kind IN ('structured_xml', 'text_grid')
-                           AND r.coverage_manifest_schema_version = 1
-                         ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 ELSE 2 END, r.id DESC
-                         LIMIT 1",
-                        [$boundCanonVersionId],
-                    );
+                    $canonRepr = $this->documents->canonicalRepresentation($boundCanonVersionId);
                     if ($canonRepr !== null && $this->isCanonicalRepresentationEligible(
                         $canonRepr->string('kind'),
                         $canonRepr->string('coverage_manifest'),
@@ -506,12 +417,7 @@ final readonly class ProcurementSiblingDeduplicator
 
             if (! $valid) {
                 $targetStatus = $versionId !== null ? DocumentStatus::Prepared->value : DocumentStatus::Discovered->value;
-                $restored += DB::update(
-                    'UPDATE prc_documents
-                     SET status = ?, deduplicated_by_document_id = NULL, deduplication_reason = NULL, updated_at = clock_timestamp()
-                     WHERE id = ?',
-                    [$targetStatus, $docId],
-                );
+                $restored += $this->documents->restoreStatus($targetStatus, $docId);
             }
         }
 
@@ -519,41 +425,11 @@ final readonly class ProcurementSiblingDeduplicator
     }
 
     /**
-     * @return list<int>
+     * @param  list<LedgerRow>  $rows
+     * @return list<array{int, string, int, int}>
      */
-    private function deduplicatePreparedProcurementLocked(int $procurementId, IntentRepository $intents): array
+    private function matchingSiblings(array $rows): array
     {
-        $this->restoreStaleSuppressionsForProcurementLocked($procurementId);
-
-        $rows = LedgerRow::all(
-            "SELECT d.id, d.parent_document_id, d.title, d.extension, d.current_version_id,
-                    v.current_analysis_run_id,
-                    r.kind AS repr_kind, r.disk AS repr_disk, r.storage_path AS repr_path,
-                    r.size_bytes AS repr_size, r.coverage_manifest::text AS coverage_manifest,
-                    r.meta::text AS repr_meta
-             FROM prc_documents d
-             JOIN prc_document_versions v ON v.id = d.current_version_id
-             JOIN prc_document_representations r ON r.id = (
-                 SELECT s.id FROM prc_document_representations s
-                 WHERE s.document_version_id = v.id
-                   AND s.range_key = 'complete'
-                   AND s.kind IN ('structured_xml', 'text_grid', 'text')
-                   AND s.coverage_manifest_schema_version = 1
-                 ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC
-                 LIMIT 1
-             )
-             WHERE d.procurement_id = ?
-               AND d.removed_at IS NULL
-               AND d.status = 'prepared'
-               AND NOT EXISTS (
-                   SELECT 1 FROM prc_procurement_documents pd
-                   WHERE pd.procurement_id = ? AND pd.document_id = d.id AND pd.removed_at IS NOT NULL
-               )
-             ORDER BY d.id ASC
-             FOR UPDATE OF d",
-            [$procurementId, $procurementId],
-        );
-
         if (count($rows) < 2) {
             return [];
         }
@@ -605,7 +481,8 @@ final readonly class ProcurementSiblingDeduplicator
             ];
         }
 
-        $marked = [];
+        $matches = [];
+        $heads = [];
         foreach ($groups as $groupKey => $siblings) {
             if (count($siblings) < 2) {
                 continue;
@@ -630,32 +507,25 @@ final readonly class ProcurementSiblingDeduplicator
                 if ($sibling['priority'] <= $best['priority']) {
                     continue;
                 }
-                if (! $this->corroboratesSiblingIdentity($stem, $best, $sibling)) {
+                foreach ([$best, $sibling] as $entry) {
+                    $key = $entry['repr_disk']."\0".$entry['repr_path'];
+                    if (! array_key_exists($key, $heads)) {
+                        TransactionGuard::forbidActive('Representation prefix read');
+                        $heads[$key] = $this->readRepresentationHead($entry['repr_disk'], $entry['repr_path'], $entry['repr_size']);
+                    }
+                }
+                $canonicalText = $heads[$best['repr_disk']."\0".$best['repr_path']];
+                $siblingText = $heads[$sibling['repr_disk']."\0".$sibling['repr_path']];
+                if ($canonicalText === null || $siblingText === null || ! $this->corroboratesSiblingIdentity($stem, $canonicalText, $siblingText)) {
                     continue;
                 }
 
                 $reason = self::versionBoundReason($sibling['version_id'], $best['version_id']);
-                $updated = DB::update(
-                    "UPDATE prc_documents
-                     SET status = 'deduplicated_sibling',
-                         deduplicated_by_document_id = ?,
-                         deduplication_reason = ?,
-                         updated_at = clock_timestamp()
-                     WHERE id = ? AND status = 'prepared' AND current_version_id = ? AND deduplicated_by_document_id IS NULL",
-                    [$best['id'], $reason, $sibling['id'], $sibling['version_id']],
-                );
-
-                if ($updated === 1) {
-                    $intents->retirePendingLocked(
-                        StageCode::Screening,
-                        new SubjectKey(SubjectKind::DocumentVersion, $sibling['version_id']),
-                    );
-                    $marked[] = $sibling['id'];
-                }
+                $matches[] = [$best['id'], $reason, $sibling['id'], $sibling['version_id']];
             }
         }
 
-        return $marked;
+        return $matches;
     }
 
     private function isCanonicalRepresentationEligible(string $reprKind, string $coverageJson, ?string $metaJson): bool
@@ -706,21 +576,8 @@ final readonly class ProcurementSiblingDeduplicator
         return true;
     }
 
-    /**
-     * @param  array{repr_disk: string, repr_path: string, repr_size: int}  $canonical
-     * @param  array{repr_disk: string, repr_path: string, repr_size: int}  $sibling
-     */
-    private function corroboratesSiblingIdentity(string $stem, array $canonical, array $sibling): bool
+    private function corroboratesSiblingIdentity(string $stem, string $canonHead, string $siblingHead): bool
     {
-        $canonHead = $this->readRepresentationHead($canonical['repr_disk'], $canonical['repr_path'], $canonical['repr_size']);
-        if ($canonHead === null) {
-            return false;
-        }
-        $siblingHead = $this->readRepresentationHead($sibling['repr_disk'], $sibling['repr_path'], $sibling['repr_size']);
-        if ($siblingHead === null) {
-            return false;
-        }
-
         $canonNums = $this->extractEstimateIdentifiers($canonHead);
         $siblingNums = $this->extractEstimateIdentifiers($siblingHead);
 
@@ -900,14 +757,14 @@ final readonly class ProcurementSiblingDeduplicator
     private function loadFingerprint(int $estimateId): array
     {
         $tokens = [];
-        $sections = LedgerRow::all('SELECT title FROM prc_estimate_sections WHERE estimate_id = ? ORDER BY position ASC LIMIT 50', [$estimateId]);
+        $sections = $this->estimates->firstSectionTitles($estimateId);
         foreach ($sections as $section) {
             $norm = mb_strtolower(trim($section->string('title')), 'UTF-8');
             if ($norm !== '') {
                 $tokens['s:'.$norm] = true;
             }
         }
-        $items = LedgerRow::all('SELECT code, name FROM prc_estimate_items WHERE estimate_id = ? ORDER BY row_index ASC LIMIT 50', [$estimateId]);
+        $items = $this->estimates->firstItemCodesAndNames($estimateId);
         foreach ($items as $item) {
             $code = mb_strtolower(trim((string) ($item->nullableString('code') ?? '')), 'UTF-8');
             $name = mb_strtolower(trim($item->string('name')), 'UTF-8');

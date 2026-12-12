@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
+use App\Actions\Procurement\Process\CancelWork;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Closure;
 use Illuminate\Support\Facades\Storage;
@@ -20,6 +24,27 @@ final readonly class DocumentRevalidator
         private DocumentWorkRepository $works,
         private AutomaticDownloadPolicy $downloads,
     ) {}
+
+    /** Preserve prior transitions; a new pending cycle still needs an independent grant. */
+    public function requeueOrphan(LedgerRow $orphan, CancelWork $cancel): bool
+    {
+        return $this->transactions->run(function () use ($orphan, $cancel): bool {
+            $workId = new WorkId(new ProcessUuid($orphan->string('id')));
+            $documentId = $orphan->int('document_id');
+            $head = $orphan->int('head_generation');
+            if (! $this->works->stillOrphaned($workId, $orphan->int('transition_seq'))) {
+                return false;
+            }
+
+            $result = $cancel->execute($workId, 'initial_download_demand_withdrawn', $orphan->int('transition_seq'));
+            if ($result->status !== WorkMutationStatus::Applied) {
+                return false;
+            }
+
+            return $this->works->ensureAnalysisDownloadLocked($documentId,
+                ProcessUuid::derived('requeue-download:'.$workId->value->value), $head);
+        });
+    }
 
     /**
      * @param  (Closure(): void)|null  $heartbeat

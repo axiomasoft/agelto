@@ -16,7 +16,12 @@ final readonly class DownloadResult implements ValidatedStageResult
         public VerifiedArtifact $artifact,
         public SourceDocumentMetadata $metadata,
         public ?BlobReference $preCataloguedBlob = null,
-    ) {}
+        public ?int $accessDescriptorVersion = null,
+    ) {
+        if ($accessDescriptorVersion !== null && $accessDescriptorVersion < 1) {
+            throw new \InvalidArgumentException('Invalid download descriptor version.');
+        }
+    }
 
     public function stage(): StageCode
     {

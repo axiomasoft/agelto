@@ -14,15 +14,14 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Support\Facades\DB;
 
 final readonly class BulkReprepareDocumentsAction
 {
@@ -31,6 +30,7 @@ final readonly class BulkReprepareDocumentsAction
         private ProcessOperatorCommands $commands,
         private ProcessTransaction $transactions,
         private RunStoreRepository $runs,
+        private DocumentActionRepository $records = new DocumentActionRepository,
     ) {}
 
     /**
@@ -68,22 +68,17 @@ final readonly class BulkReprepareDocumentsAction
                 $canRetryHandlerFault,
             ): array {
                 // Serialize concurrent consumption of the same per-document command UUID before any eligibility check.
-                DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', [$triggerKey]);
-
-                if (LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ? FOR UPDATE', [$triggerKey]) !== null) {
+                if ($this->runs->lockReprepareTrigger($triggerKey)) {
                     return ['action' => 'skipped'];
                 }
 
-                if (! Document::query()->procurementCatalog()->whereKey($document->id)->exists()) {
+                if (! $this->records->inCatalog($document->id)) {
                     $this->recordOutcomeLocked($perDocCommand, $triggerKey, $document->id, $actor->id, 'skipped', complete: true);
 
                     return ['action' => 'skipped'];
                 }
 
-                $docRow = LedgerRow::one(
-                    'SELECT id, current_version_id, removed_at FROM prc_documents WHERE id = ? FOR UPDATE',
-                    [$document->id],
-                );
+                $docRow = $this->records->lockHead($document->id);
                 if ($docRow === null || $docRow->nullableString('removed_at') !== null || $docRow->nullableInt('current_version_id') === null) {
                     $this->recordOutcomeLocked($perDocCommand, $triggerKey, $document->id, $actor->id, 'skipped', complete: true);
 
@@ -91,25 +86,7 @@ final readonly class BulkReprepareDocumentsAction
                 }
 
                 $versionId = $docRow->int('current_version_id');
-                $blocking = LedgerRow::one(
-                    "SELECT w.id, w.state, w.reason_code, w.transition_seq
-                     FROM prc_process_work w
-                     WHERE w.stage = 'prepare'
-                       AND w.document_version_id = ?
-                       AND (
-                           w.state IN ('ready', 'admitted', 'running', 'deferred', 'blocked')
-                           OR (
-                               w.state = 'failed_item'
-                               AND NOT EXISTS (
-                                   SELECT 1 FROM prc_process_work s
-                                   WHERE s.work_identity->'manual_retry'->>'retry_of_work_id' = w.id::text
-                               )
-                           )
-                       )
-                     ORDER BY w.created_at DESC, w.id DESC
-                     LIMIT 1",
-                    [$versionId],
-                );
+                $blocking = $this->records->blockingPreparation($versionId);
 
                 if ($blocking !== null) {
                     $state = $blocking->string('state');
@@ -170,7 +147,7 @@ final readonly class BulkReprepareDocumentsAction
 
                 $this->transactions->run(function () use ($triggerKey, $perDocCommand, $actor): void {
                     $runId = ProcessUuid::derived($triggerKey);
-                    $row = LedgerRow::one('SELECT discovery_outcome FROM prc_process_runs WHERE id = ? FOR UPDATE', [$runId->value]);
+                    $row = $this->runs->lockDiscovery($runId);
                     if ($row !== null && $row->string('discovery_outcome') === 'collecting') {
                         $this->runs->completeCreatedRunLocked(
                             runId: $runId,
@@ -210,7 +187,7 @@ final readonly class BulkReprepareDocumentsAction
         bool $complete,
     ): void {
         CallerTransaction::require('Bulk reprepare outcome');
-        if (LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ?', [$triggerKey]) !== null) {
+        if ($this->runs->hasTrigger($triggerKey)) {
             return;
         }
 

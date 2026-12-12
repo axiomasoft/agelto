@@ -91,6 +91,11 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
 
     private function hasFile(LedgerRow $request): bool
     {
+        $restoreVersionId = $request->nullableInt('restore_version_id');
+        if ($request->bool('deletion_marked')
+            || ($restoreVersionId !== null && $restoreVersionId !== $request->nullableInt('current_version_id'))) {
+            return false;
+        }
         $disk = $request->nullableString('disk');
         $key = $request->nullableString('object_key');
 
@@ -104,8 +109,7 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         $versionId = $request->nullableInt('current_version_id');
 
         return $this->transactions->run(function () use ($request, $hasFile, $documentId, $id, $versionId): bool {
-            $head = LedgerRow::one('SELECT d.head_generation, d.current_version_id, d.removed_at, v.current_analysis_run_id
-                FROM prc_documents d LEFT JOIN prc_document_versions v ON v.id=d.current_version_id WHERE d.id=? FOR UPDATE OF d', [$documentId]);
+            $head = $this->requests->lockDocumentHead($documentId);
             if ($head === null || ! $this->requests->lockPending($id)
                 || $head->int('head_generation') !== $request->int('head_generation')
                 || $head->nullableInt('current_version_id') !== $versionId) {
@@ -116,8 +120,36 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
 
                 return true;
             }
-            if ($versionId === null || ! $hasFile) {
-                if ($this->documents->ensureAnalysisDownloadLocked($documentId, $id, $head->int('head_generation'))) {
+            $restoreVersionId = $request->nullableInt('restore_version_id');
+            if ($restoreVersionId !== null && $restoreVersionId !== $versionId) {
+                $this->fail($id, 'document_version_changed');
+
+                return true;
+            }
+            $previous = $request->nullableString('previous_analysis_run_id');
+            if ($previous !== null && $previous !== $head->nullableString('current_analysis_run_id')) {
+                $this->fail($id, 'document_version_changed');
+
+                return true;
+            }
+            $marked = $this->documents->markedSourceLocked($versionId);
+            if ($marked !== null && (! $marked->bool('evicted') || $restoreVersionId === null)) {
+                $this->fail($id, 'document_download_unavailable');
+
+                return true;
+            }
+            if ($marked === null && $request->bool('deletion_marked')) {
+                // Storage was restored after the snapshot. Verify the file outside the next transaction.
+                return false;
+            }
+            if ($versionId === null || ! $hasFile || $marked !== null) {
+                $archive = $request->nullableInt('parent_version_id');
+                $parent = $request->nullableInt('parent_document_id');
+                $pending = $archive === null
+                    ? $this->documents->ensureAnalysisDownloadLocked($documentId, $id, $head->int('head_generation'))
+                    : $parent !== null && $restoreVersionId !== null && ! $request->bool('archive_attempted')
+                        && $this->documents->reprepare($parent, $id, $request->int('requested_by'), archiveVersionId: $archive);
+                if ($pending) {
                     return false;
                 }
                 $this->fail($id, 'document_download_unavailable');

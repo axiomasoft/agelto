@@ -17,13 +17,19 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
+use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
 use Illuminate\Support\Facades\DB;
 
 /** DB-only writer, invoked only after WorkFinalizer has fenced ownership and current input/head. */
-final readonly class DownloadFinalizer implements StagePublicationRepository
+final readonly class DownloadFinalizer implements StagePublicationPreparation, StagePublicationRepository
 {
     public function __construct(private DocumentVersionRepository $versions, private DownloadPolicy $policy, private DocumentWorkRepository $documentWorks) {}
+
+    public function preparePublication(ValidatedStageResult $result): void
+    {
+        $this->documentWorks->resolvePreparationRecipe();
+    }
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {

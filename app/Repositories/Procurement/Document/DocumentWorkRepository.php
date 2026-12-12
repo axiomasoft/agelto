@@ -43,38 +43,156 @@ final readonly class DocumentWorkRepository
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             "SELECT id FROM prc_documents WHERE source_document_key IS NOT NULL AND removed_at IS NULL
             AND current_version_id IS NOT NULL AND next_revalidation_due_at<=clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_document_blobs b ON b.id=v.blob_id
+                WHERE v.id=prc_documents.current_version_id AND b.deletion_marked_at IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM prc_document_versions child JOIN prc_document_blobs cb ON cb.id=child.blob_id
+                WHERE child.parent_version_id=prc_documents.current_version_id AND cb.deletion_marked_at IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                 AND i.subject_id=prc_documents.id::text AND i.stage='download' AND i.state IN ('active','pending'))
             ORDER BY next_revalidation_due_at,id LIMIT 50",
         ));
     }
 
+    /** New references have no bytes yet. An operator request always takes the manual path. */
+    public function hasInitialDemandCapacity(int $limit): bool
+    {
+        return $limit > 0 && $this->initialSources(1) !== [] && $this->outstandingSources($limit) < $limit;
+    }
+
+    /** Serialize the count and grant across producers. Never resolve a route inside this transaction. */
+    public function grantInitialDownloads(int $limit): int
+    {
+        if ($limit < 1) {
+            return 0;
+        }
+
+        return $this->transactions->run(function () use ($limit): int {
+            if (LedgerRow::one("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('agelto.analysis_source_demand',0))") === null
+                || LedgerRow::one('SELECT 1 WHERE '.DocumentAccessReadRepository::AUTOMATIC_DOWNLOAD_SQL) === null) {
+                return 0;
+            }
+
+            $available = $limit - $this->outstandingSources($limit);
+            if ($available <= 0) {
+                return 0;
+            }
+
+            $created = 0;
+            foreach ($this->initialSources($available, lock: true) as $documentId) {
+                $created += $this->activateSourceLocked($documentId, manualOnly: false, analysisDemand: true);
+            }
+
+            return $created;
+        });
+    }
+
+    /** @return list<int> */
+    private function initialSources(int $limit, bool $lock = false): array
+    {
+        return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
+            'SELECT d.id FROM prc_documents d
+             WHERE d.current_version_id IS NULL AND d.removed_at IS NULL AND d.failed_permanently=false
+               AND d.source_document_key IS NOT NULL AND d.access_descriptor IS NOT NULL
+               AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL."
+               AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
+                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
+               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
+                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
+               AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE r.kind='manual' AND r.requested_by IS NOT NULL
+                   AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
+                   AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL)
+             ORDER BY d.id LIMIT ?".($lock ? ' FOR UPDATE OF d SKIP LOCKED' : ''),
+            [$limit],
+        ));
+    }
+
+    /** Only downloads we granted consume a slot, from first claim through screening. */
+    private function outstandingSources(int $limit): int
+    {
+        return count(LedgerRow::all(
+            "SELECT w.id FROM prc_process_work w
+             JOIN prc_process_runs r ON r.id=w.origin_run_id
+             JOIN prc_documents d ON d.id=w.document_id
+             LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
+             WHERE w.stage='download' AND r.configuration_snapshot->>'analysis_demand'='true'
+               AND d.removed_at IS NULL AND d.failed_permanently=false
+               AND (w.state IN ('ready','admitted','running','deferred','blocked')
+                 OR (w.state='succeeded' AND d.head_generation=w.input_revision+1
+                     AND (d.status='prepared' OR (d.status='downloaded' AND COALESCE((
+                         SELECT p.state FROM prc_process_work p WHERE p.stage='prepare' AND p.document_version_id=v.id
+                         ORDER BY p.created_at DESC,p.id DESC LIMIT 1
+                     ),'ready') NOT IN ('failed_item','cancelled','superseded','blocked')))
+                     AND (v.current_analysis_run_id IS NULL OR EXISTS (
+                         SELECT 1 FROM prc_process_work s WHERE s.stage='screening'
+                           AND s.document_version_id=v.id AND s.state IN ('ready','admitted','running','deferred','blocked')
+                     ))))
+             LIMIT ?", [$limit],
+        ));
+    }
+
+    /** @return list<LedgerRow> */
+    public function orphanedInitialDownloads(): array
+    {
+        // Never retire a running transfer or a valid grant paused only by the global switches.
+        return LedgerRow::all("SELECT w.id,w.document_id,w.transition_seq,d.head_generation
+            FROM prc_process_work w JOIN prc_documents d ON d.id=w.document_id
+            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.state='active'
+            WHERE w.stage='download' AND w.state IN ('ready','deferred')
+              AND d.current_version_id IS NULL AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL
+              AND d.head_generation=w.input_revision
+              AND NOT (".DocumentAccessReadRepository::LIVE_REFERENCE_SQL.'
+                  AND ('.DocumentAccessReadRepository::INITIAL_GRANT_SQL.' OR '.DocumentAccessReadRepository::MANUAL_DOWNLOAD_SQL.'))
+            ORDER BY w.updated_at,w.id LIMIT 10');
+    }
+
+    public function stillOrphaned(WorkId $workId, int $sequence): bool
+    {
+        CallerTransaction::require('Revalidate orphaned download');
+
+        return LedgerRow::one("SELECT w.id FROM prc_process_work w JOIN prc_documents d ON d.id=w.document_id
+            WHERE w.id=? AND w.transition_seq=? AND w.stage='download' AND w.state IN ('ready','deferred')
+              AND d.current_version_id IS NULL AND d.head_generation=w.input_revision
+              AND NOT EXISTS (SELECT FROM prc_analysis_llm_requests ar WHERE ar.work_id=w.id)
+              AND NOT (".DocumentAccessReadRepository::LIVE_REFERENCE_SQL.'
+                  AND ('.DocumentAccessReadRepository::INITIAL_GRANT_SQL.' OR '.DocumentAccessReadRepository::MANUAL_DOWNLOAD_SQL.'))',
+            [$workId->value->value, $sequence]) !== null;
+    }
+
     /** @return list<int> */
     public function pendingDownloadDocumentIds(): array
     {
-        return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
-            "SELECT d.id FROM prc_documents d WHERE d.removed_at IS NULL AND EXISTS
-            (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=d.id::text
-            AND i.stage='download' AND i.state='pending') AND NOT EXISTS
-            (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=d.id::text
-            AND i.stage='download' AND i.state='active') ORDER BY d.id LIMIT 50",
-        ));
+        return $this->pendingDownloads(false);
     }
 
     /** @return list<int> */
     public function pendingManualDownloadDocumentIds(): array
     {
+        return $this->pendingDownloads(true);
+    }
+
+    /** @return list<int> */
+    private function pendingDownloads(bool $manualOnly): array
+    {
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
-            "SELECT d.id FROM prc_documents d WHERE d.removed_at IS NULL AND EXISTS
-            (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=d.id::text
-            AND i.stage='download' AND i.state='pending') AND NOT EXISTS
-            (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=d.id::text
-            AND i.stage='download' AND i.state='active') AND EXISTS
-            (SELECT 1 FROM prc_process_runs r WHERE r.trigger_key LIKE ?
-            AND (r.configuration_snapshot->>'document_id')::bigint = d.id
-            AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL)
-            ORDER BY d.id LIMIT 50",
-            ['document-analysis:%'],
+            'SELECT d.id FROM prc_documents d
+             LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
+             LEFT JOIN prc_document_blobs b ON b.id=v.blob_id
+             WHERE d.removed_at IS NULL AND (?::boolean OR d.current_version_id IS NOT NULL)
+               AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL."
+               AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
+                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
+               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
+                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
+               AND ((?::boolean = false AND b.deletion_marked_at IS NULL) OR EXISTS (
+                   SELECT 1 FROM prc_process_runs r WHERE r.kind='manual' AND r.requested_by IS NOT NULL
+                     AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
+                     AND r.configuration_snapshot->>'document_id'=d.id::text
+                     AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+                     AND (b.deletion_marked_at IS NULL OR (b.evicted_at IS NOT NULL
+                         AND r.configuration_snapshot->>'restore_version_id'=v.id::text))
+               ))
+             ORDER BY d.id LIMIT 50",
+            [$manualOnly, $manualOnly],
         ));
     }
 
@@ -86,12 +204,17 @@ final readonly class DocumentWorkRepository
      */
     public function missingPreparationDocumentIds(): array
     {
+        if ($this->prepare->settingsUnavailable) {
+            return [];
+        }
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             "SELECT d.id
             FROM prc_documents d
             JOIN prc_document_versions v ON v.id = d.current_version_id
             WHERE d.removed_at IS NULL
               AND d.current_version_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.id=v.blob_id AND b.deletion_marked_at IS NOT NULL)
               AND d.status = 'downloaded'
               AND d.failed_permanently = false
               AND d.deduplicated_by_document_id IS NULL
@@ -121,13 +244,17 @@ final readonly class DocumentWorkRepository
     /** @return list<LedgerRow> */
     public function preparationStorageWaits(?ProcessUuid $afterId = null, int $limit = 50): array
     {
+        if ($this->prepare->settingsUnavailable) {
+            return [];
+        }
+
         return LedgerRow::all("SELECT w.id, d.id AS document_id, d.head_generation, b.disk, b.object_key
             FROM prc_process_work w
             JOIN prc_document_versions v ON v.id=w.document_version_id
             JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
             JOIN prc_document_blobs b ON b.id=v.blob_id
             WHERE w.stage='prepare' AND w.state='deferred' AND w.reason_code='storage_unavailable'
-              AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL
+              AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL AND b.deletion_marked_at IS NULL
               AND w.input_payload->>'preparation_recipe_hash'=?
               AND (?::uuid IS NULL OR w.id > ?::uuid)
               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.stage='download'
@@ -140,10 +267,14 @@ final readonly class DocumentWorkRepository
     public function allocateRevalidationLocked(int $documentId, ProcessUuid $intentId): ?ProcessUuid
     {
         CallerTransaction::require('Document revalidation allocation');
-        $head = LedgerRow::one('SELECT head_generation,acquisition_cycle_seq FROM prc_documents WHERE id=?
+        $head = LedgerRow::one('SELECT current_version_id,head_generation,acquisition_cycle_seq FROM prc_documents WHERE id=?
                 AND source_document_key IS NOT NULL AND removed_at IS NULL AND current_version_id IS NOT NULL
                 AND next_revalidation_due_at<=clock_timestamp() FOR UPDATE', [$documentId]);
-        if ($head === null || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
+        if ($head === null || $this->markedSourceLocked($head->int('current_version_id')) !== null
+            || LedgerRow::one('SELECT child.id FROM prc_document_versions child
+                JOIN prc_document_blobs cb ON cb.id=child.blob_id
+                WHERE child.parent_version_id=? AND cb.deletion_marked_at IS NOT NULL LIMIT 1', [$head->int('current_version_id')]) !== null
+            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
                 AND subject_kind='prc_documents' AND subject_id=? AND state IN ('active','pending')", [(string) $documentId]) !== null) {
             return null;
         }
@@ -152,13 +283,55 @@ final readonly class DocumentWorkRepository
             ?? throw new \LogicException('Missing initial acquisition policy.');
     }
 
+    /** Read after locking the document. Marking also requires that lock. */
+    public function markedSourceLocked(?int $versionId): ?LedgerRow
+    {
+        CallerTransaction::require('Document source retention check');
+
+        return $versionId === null ? null : LedgerRow::one('SELECT b.evicted_at IS NOT NULL AS evicted, b.deletion_generation
+            FROM prc_document_versions v JOIN prc_document_blobs b ON b.id=v.blob_id
+            WHERE v.id=? AND b.deletion_marked_at IS NOT NULL', [$versionId]);
+    }
+
+    /** Only the open operator request bound to this exact version may restore an evicted source. */
+    private function downloadAllowedLocked(LedgerRow $head, int $documentId, ?ProcessUuid $requestId = null): bool
+    {
+        $version = $head->nullableInt('current_version_id');
+        $marked = $this->markedSourceLocked($version);
+        if ($marked === null) {
+            return true;
+        }
+        if (! $marked->bool('evicted')) {
+            return false;
+        }
+        $manual = $this->restoreRequestLocked($documentId, $head->int('current_version_id'));
+
+        return $manual !== null && ($requestId === null || $manual->string('id') === $requestId->value);
+    }
+
+    private function restoreRequestLocked(int $documentId, int $version): ?LedgerRow
+    {
+        return LedgerRow::one("SELECT id FROM prc_process_runs
+            WHERE kind='manual' AND trigger_key LIKE ? AND requested_by IS NOT NULL
+              AND discovery_outcome='collecting' AND cancel_requested_at IS NULL
+              AND configuration_snapshot->>'restore_version_id'=? FOR UPDATE",
+            ['document-analysis:'.$documentId.':%', (string) $version]);
+    }
+
     /** Join an existing download or schedule one recovery cycle per request. */
     public function ensureAnalysisDownloadLocked(int $documentId, ProcessUuid $requestId, int $headGeneration): bool
     {
         CallerTransaction::require('Analysis source recovery');
-        $head = LedgerRow::one('SELECT head_generation, acquisition_cycle_seq FROM prc_documents
-            WHERE id=? AND source_document_key IS NOT NULL AND removed_at IS NULL FOR UPDATE', [$documentId]);
-        if ($head === null || $head->int('head_generation') !== $headGeneration) {
+        $head = LedgerRow::one('SELECT d.current_version_id, d.head_generation, d.acquisition_cycle_seq, v.current_analysis_run_id
+            FROM prc_documents d LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
+            WHERE d.id=? AND d.source_document_key IS NOT NULL AND d.removed_at IS NULL FOR UPDATE OF d', [$documentId]);
+        if ($head === null || $head->int('head_generation') !== $headGeneration
+            || ! $this->downloadAllowedLocked($head, $documentId, $requestId)) {
+            return false;
+        }
+        // An automatic candidate may have completed analysis before we acquired the head lock.
+        if ($head->nullableString('current_analysis_run_id') !== null
+            && $this->restoreRequestLocked($documentId, $head->int('current_version_id'))?->string('id') !== $requestId->value) {
             return false;
         }
         if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
@@ -175,6 +348,10 @@ final readonly class DocumentWorkRepository
 
     public function preparationEnded(int $versionId): bool
     {
+        if ($this->prepare->settingsUnavailable) {
+            return false;
+        }
+
         $latest = LedgerRow::one("SELECT state FROM prc_process_work WHERE stage='prepare' AND document_version_id=?
             AND input_payload->>'preparation_recipe_hash'=? ORDER BY created_at DESC,id DESC LIMIT 1", [$versionId, $this->prepare->hash->hex]);
 
@@ -207,16 +384,30 @@ final readonly class DocumentWorkRepository
         return $intentId;
     }
 
-    public function activate(int $documentId): int
+    public function activate(int $documentId, bool $manualOnly = false): int
     {
-        return $this->transactions->run(fn (): int => $this->activateLocked($documentId));
+        return $this->transactions->run(fn (): int => $this->activateLocked($documentId, $manualOnly));
     }
 
-    public function activateLocked(int $documentId): int
+    public function activateLocked(int $documentId, bool $manualOnly = false): int
+    {
+        return $this->activateSourceLocked($documentId, $manualOnly, analysisDemand: false);
+    }
+
+    private function activateSourceLocked(int $documentId, bool $manualOnly, bool $analysisDemand): int
     {
         CallerTransaction::require('Download activation');
-        $document = LedgerRow::one('SELECT id,head_generation,platform_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE', [$documentId]);
-        if ($document === null || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='prc_documents'
+        $document = LedgerRow::one('SELECT d.id,d.current_version_id,d.head_generation,d.platform_id FROM prc_documents d
+            WHERE d.id=? AND d.removed_at IS NULL AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' FOR UPDATE OF d', [$documentId]);
+        if ($document === null
+            || ($analysisDemand && $document->nullableInt('current_version_id') !== null)
+            || (! $analysisDemand && ! $manualOnly && $document->nullableInt('current_version_id') === null)
+            || ! $this->downloadAllowedLocked($document, $documentId)
+            || ($manualOnly && LedgerRow::one("SELECT id FROM prc_process_runs
+                WHERE kind='manual' AND requested_by IS NOT NULL AND trigger_key LIKE ?
+                  AND configuration_snapshot->>'document_id'=? AND discovery_outcome='collecting'
+                  AND cancel_requested_at IS NULL FOR UPDATE", ['document-analysis:'.$documentId.':%', (string) $documentId]) === null)
+            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='prc_documents'
             AND subject_id=? AND stage='download' AND state='active'", [(string) $documentId]) !== null) {
             return 0;
         }
@@ -230,16 +421,21 @@ final readonly class DocumentWorkRepository
         DB::update("UPDATE prc_operation_intents SET state='active',pending_reason=NULL,expected_head_generation=? WHERE id=?",
             [$document->int('head_generation'), $id->value]);
         $this->createLocked(new DownloadInput($documentId, $id, $document->int('head_generation'), new ContentHash($intent->string('access'))),
-            $document->int('head_generation'), $document->int('platform_id'), $id);
+            $document->int('head_generation'), $document->int('platform_id'), $id, analysisDemand: $analysisDemand);
 
         return 1;
     }
 
     public function prepare(int $documentId, ?int $requestedBy = null, bool $manual = false): int
     {
+        if (! $this->resolvePreparationRecipe()) {
+            return 0;
+        }
+
         return $this->transactions->run(function () use ($documentId, $requestedBy, $manual): int {
             $head = LedgerRow::one('SELECT current_version_id,head_generation,platform_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE', [$documentId]);
-            if ($head === null || $head->nullableInt('current_version_id') === null) {
+            if ($head === null || $head->nullableInt('current_version_id') === null
+                || $this->markedSourceLocked($head->int('current_version_id')) !== null) {
                 return 0;
             }
 
@@ -249,31 +445,41 @@ final readonly class DocumentWorkRepository
 
     /**
      * Enqueues a manual preparation (or re-preparation) for the document's current version,
-     * idempotent by `$commandId`. Returns false if already queued/running, blocked/failed, or replayed.
+     * Ordinary commands return false on replay or conflict. For a member restore,
+     * true means keep the request pending while another parent worker finishes.
      */
-    public function reprepare(int $documentId, ProcessUuid $commandId, int $actorId): bool
+    public function reprepare(int $documentId, ProcessUuid $commandId, int $actorId, ?int $archiveVersionId = null): bool
     {
-        return $this->transactions->run(function () use ($documentId, $commandId, $actorId): bool {
-            $head = LedgerRow::one('SELECT current_version_id,head_generation,platform_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE', [$documentId]);
-            if ($head === null || $head->nullableInt('current_version_id') === null) {
+        if (! $this->resolvePreparationRecipe()) {
+            return false;
+        }
+
+        return $this->transactions->run(function () use ($documentId, $commandId, $actorId, $archiveVersionId): bool {
+            $head = LedgerRow::one('SELECT current_version_id,head_generation,platform_id,status FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE', [$documentId]);
+            if ($head === null || $head->nullableInt('current_version_id') === null
+                || $this->markedSourceLocked($head->int('current_version_id')) !== null) {
                 return false;
             }
 
             $versionId = $head->int('current_version_id');
-            $commandTriggerKey = 'document-reprepare:'.$commandId->value;
+            if ($archiveVersionId !== null && ($versionId !== $archiveVersionId || $head->string('status') !== 'expanded')) {
+                return false;
+            }
+            $commandTriggerKey = ($archiveVersionId === null ? 'document-reprepare:' : 'archive-member-restore:').$commandId->value;
             $intentId = ProcessUuid::derived('reprepare-intent:'.$commandId->value);
             $manualRetryKey = ContentHash::of('manual-retry:v1:'.$commandId->value)->hex;
-            if (
-                LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ?', [$commandTriggerKey]) !== null
-                || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE id = ? OR intent_key = decode(?, 'hex')", [$intentId->value, $manualRetryKey]) !== null
-            ) {
+            if (LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ?', [$commandTriggerKey]) !== null) {
+                // A concurrent reconcile scheduled the repair after our file snapshot.
+                return $archiveVersionId !== null;
+            }
+            if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE id = ? OR intent_key = decode(?, 'hex')", [$intentId->value, $manualRetryKey]) !== null) {
                 return false;
             }
 
             $input = new PrepareInput($versionId, $this->prepare->hash);
             // Active, blocked, or unresolved failed_item work must never be bypassed by reprepare().
             $blocking = LedgerRow::one(
-                "SELECT w.id
+                "SELECT w.id,w.state
                  FROM prc_process_work w
                  WHERE w.stage = 'prepare'
                    AND w.document_version_id = ?
@@ -291,7 +497,8 @@ final readonly class DocumentWorkRepository
                 [$versionId],
             );
             if ($blocking !== null) {
-                return false;
+                // Serialize concurrent member restores for one archive. Unresolved faults need an operator.
+                return $archiveVersionId !== null && $blocking->string('state') !== 'failed_item';
             }
 
             $previous = LedgerRow::one(
@@ -336,14 +543,24 @@ final readonly class DocumentWorkRepository
     }
 
     /** Called by the fenced download finalizer, atomically with immutable revision publication. */
-    public function prepareLocked(int $versionId, int $generation, int $platformId): bool
+    /** @phpstan-impure Resolves settings outside publication and memoizes a successful read. */
+    public function resolvePreparationRecipe(): bool
+    {
+        return ! $this->prepare->settingsUnavailable;
+    }
+
+    public function prepareLocked(int $versionId, int $generation, int $platformId, ?ContentHash $recipe = null): bool
     {
         CallerTransaction::require('Prepare production');
 
-        return $this->createLocked(new PrepareInput($versionId, $this->prepare->hash), $generation, $platformId, null);
+        // Download succeeds independently. DocumentFeeder will schedule missing work
+        // after the settings backend recovers. Archive children inherit the sealed recipe.
+        $recipe ??= $this->prepare->resolvedHash();
+
+        return $recipe !== null && $this->createLocked(new PrepareInput($versionId, $recipe), $generation, $platformId, null);
     }
 
-    private function createLocked(WorkInput $input, int $generation, int $platformId, ?ProcessUuid $intent, ?int $requestedBy = null, bool $manual = false, ?WorkIdentity $identity = null, ?string $runTriggerKey = null): bool
+    private function createLocked(WorkInput $input, int $generation, int $platformId, ?ProcessUuid $intent, ?int $requestedBy = null, bool $manual = false, ?WorkIdentity $identity = null, ?string $runTriggerKey = null, bool $analysisDemand = false): bool
     {
         $document = $input instanceof DownloadInput
             ? LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id=?', [$input->documentId])
@@ -358,8 +575,26 @@ final readonly class DocumentWorkRepository
         }
         $id = new WorkId(ProcessUuid::derived('document-work:'.$key));
         $run = $runTriggerKey !== null ? ProcessUuid::derived($runTriggerKey) : ProcessUuid::derived('document-run:'.$key);
+        $configuration = ['pipeline' => 'documents', 'version' => 1];
+        if ($analysisDemand) {
+            $configuration['analysis_demand'] = true;
+        }
+        if ($input instanceof DownloadInput) {
+            $source = LedgerRow::one('SELECT v.id,b.deletion_generation,b.deletion_marked_at
+                FROM prc_documents d JOIN prc_document_versions v ON v.id=d.current_version_id
+                JOIN prc_document_blobs b ON b.id=v.blob_id WHERE d.id=?', [$input->documentId]);
+            if ($source !== null) {
+                $request = $this->restoreRequestLocked($input->documentId, $source->int('id'));
+                if ($request !== null) {
+                    $configuration['restore_request_id'] = $request->string('id');
+                    $configuration['restore_deletion_generation'] = $source->int('deletion_generation');
+                } elseif ($source->nullableString('deletion_marked_at') !== null) {
+                    throw new \LogicException('Missing locked restore owner.');
+                }
+            }
+        }
         $this->runs->storeRun($run, $manual ? RunKind::Manual : RunKind::Profile, $runTriggerKey ?? ('document:'.$key), null,
-            new VersionedPayload('{"pipeline":"documents","version":1}', 1), $requestedBy,
+            new VersionedPayload(json_encode($configuration, JSON_THROW_ON_ERROR), 1), $requestedBy,
             ProcessUuid::derived('document-run-event:'.$run->value), ProcessUuid::derived('document-run-project:'.$run->value));
         $this->works->storeWork(new StoreWorkData(
             id: $id,

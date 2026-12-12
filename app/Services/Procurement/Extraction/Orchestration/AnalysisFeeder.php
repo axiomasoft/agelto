@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
@@ -17,6 +18,7 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
@@ -27,12 +29,13 @@ use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\Execution\CandidateAnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
+use App\Services\Procurement\Document\AutomaticDownloadPolicy;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\AnalysisReuseService;
@@ -62,9 +65,11 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         private WorkStoreRepository $works,
         private RunStoreRepository $runs,
         private ProcessTransaction $transactions,
+        private AnalysisFeederBackoff $backoff,
         private ?AnalysisReuseService $reuse = null,
         private ?ProcurementSiblingDeduplicator $deduplicator = null,
         private ?DocumentPriorityScorer $priorityScorer = null,
+        private CandidateAnalysisRepository $candidates = new CandidateAnalysisRepository,
     ) {}
 
     public function name(): string
@@ -74,7 +79,8 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
     public function reconcile(?\Closure $heartbeat = null): int
     {
-        if (! $this->autoAnalysisEnabled()) {
+        $this->backoff->flushSummaryIfDue();
+        if ($this->backoff->paused() || ! $this->autoAnalysisEnabled()) {
             return 0;
         }
 
@@ -134,6 +140,15 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
                     continue;
                 } catch (OperationDenied $denied) {
+                    if ($denied->getMessage() === 'llm_all_routes_exhausted') {
+                        $this->backoff->exhausted($denied);
+                        if ($this->backoff->paused()) {
+                            return $created;
+                        }
+                        $skippedVersionIds[] = $candidate->documentVersionId;
+
+                        continue;
+                    }
                     ProcessLog::deliveryWarning('analysis_feeder_skipped', [
                         'document_version_id' => $candidate->documentVersionId,
                         'reason' => $denied->getMessage(),
@@ -143,7 +158,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                     continue;
                 }
                 if (! $hasFile) {
-                    if ($this->autoDownloadEnabled()) {
+                    if (app(AutomaticDownloadPolicy::class)->enabled()) {
                         $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
                             $candidate->documentId,
                             ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
@@ -184,7 +199,31 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             }
         }
 
-        return $created;
+        $heartbeat?->__invoke();
+
+        return $created + $this->requestInitialSources();
+    }
+
+    private function requestInitialSources(): int
+    {
+        $limit = app(AutomaticDownloadPolicy::class)->initialDemandLimit();
+        if (! $this->documents->hasInitialDemandCapacity($limit)) {
+            return 0;
+        }
+
+        try {
+            // No version exists yet. Check the minimum screening route without creating a call
+            // or recording fabricated metrics. Actual routing still uses the prepared document.
+            $this->selector->selectForLocalInput(new LocalAnalysisInput(RepresentationKind::Text, 1, 0, '{}'));
+        } catch (OperationDenied $denied) {
+            if ($denied->getMessage() === 'llm_all_routes_exhausted') {
+                $this->backoff->exhausted($denied);
+            }
+
+            return 0;
+        }
+
+        return $this->documents->grantInitialDownloads($limit);
     }
 
     private function autoAnalysisEnabled(): bool
@@ -192,7 +231,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         try {
             return app(PipelineConcurrencySettings::class)->auto_analysis_enabled;
         } catch (MissingSettings) {
-            return true;
+            return false;
         } catch (QueryException $failure) {
             ProcessLog::deliveryWarning('analysis_feeder_policy_unavailable', [
                 'setting' => 'auto_analysis_enabled',
@@ -200,15 +239,6 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             ]);
 
             return false;
-        }
-    }
-
-    private function autoDownloadEnabled(): bool
-    {
-        try {
-            return app(PipelineConcurrencySettings::class)->auto_download_enabled;
-        } catch (MissingSettings|QueryException) {
-            return true;
         }
     }
 
@@ -360,7 +390,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
         $platformCode = $candidate->platformId === null
             ? null
-            : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$candidate->platformId])?->string('code') ?? (string) $candidate->platformId);
+            : ($this->candidates->platformCode($candidate->platformId) ?? (string) $candidate->platformId);
 
         foreach ($inputs as $index => $input) {
             $itemKey = $index === 0 ? $primaryKey : (new WorkIdentity($input))->key();

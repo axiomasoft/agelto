@@ -11,7 +11,9 @@ use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\ProcurementEvent;
 use App\Repositories\Procurement\Document\ArtifactRepository;
@@ -234,3 +236,33 @@ test('D1: бинарный путь desktop upload → DownloadFinalizer → pre
     app(WorkFinalizer::class)->finish($staleLease, new StageSucceeded($staleResult));
     expect((int) DB::table('prc_documents')->where('id', $f->document->id)->value('current_version_id'))->toBe($r4['version_id']);
 });
+
+test('ответ BrowseHub до отсрочки пробуждает только текущую ссылку в ожидании результата', function (bool $active, DeferralReason $reason, bool $due): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+    $task = app(AgeltoBrowseHubTasks::class)->enqueueDocumentForWork(
+        $work->value, $input->documentId, 'https://fixture.test/doc.pdf', null, 'doc.pdf', 'eis-download', 65536,
+    );
+    $verified = DocumentStorageFixtures::upload("%PDF-1.4\nearly", DocumentStorageFixtures::domain());
+    $blob = DB::transaction(static fn () => app(ArtifactRepository::class)->acquireLocked($verified));
+    DB::table(SchemaTables::table('tasks'))->where('id', $task->id)->update([
+        'status' => 'uploaded',
+        'artifact_ref' => $blob->id->value,
+        'artifact_filename' => 'doc.pdf',
+        'artifact_mime' => 'application/pdf',
+        'artifact_size_bytes' => $blob->sizeBytes,
+        'artifact_sha256' => DB::raw("decode('".$blob->hash->hex."', 'hex')"),
+    ]);
+    DB::table('prc_browsehub_task_links')->where('task_id', $task->id)->update([
+        'uploaded_blob_id' => $blob->id->value,
+        'is_active' => $active,
+    ]);
+    app(WorkFinalizer::class)->finish($context->lease(), new StageDeferred($reason, new RetryAt(new DateTimeImmutable('+5 minutes'))));
+    $row = DB::table('prc_process_work')->where('id', $work->value->value);
+    expect($row->value('reason_code'))->toBe($reason->value)
+        ->and($row->whereRaw('due_at <= clock_timestamp()')->exists())->toBe($due);
+})->with([
+    [true, DeferralReason::WaitingRemoteJob, true],
+    [false, DeferralReason::WaitingRemoteJob, false],
+    [true, DeferralReason::RateLimit, false],
+]);

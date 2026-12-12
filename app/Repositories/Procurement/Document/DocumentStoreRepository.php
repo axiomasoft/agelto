@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Document;
 
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Models\Procurement\Platform\Platform;
 use App\Services\Procurement\Document\StoredDocumentWriter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\LazyCollection;
@@ -135,5 +136,10 @@ final readonly class DocumentStoreRepository
             ->orderBy('id')
             ->select(['id', 'disk', 'storage_path', 'content_hash'])
             ->cursor();
+    }
+
+    public function refresh(Document $document): void
+    {
+        $document->refresh();
     }
 }

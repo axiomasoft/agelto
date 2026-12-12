@@ -21,12 +21,29 @@ use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Errors\OperationDenied;
+use Mockery;
 
 /** Fixture analysis stays entirely in tests. Same input semantics for manual and both platform cohorts. */
 final class DocumentFeederFixtures
 {
+    /** Allow a screening route for new references only. Never call a provider for prepared fixtures. */
+    public static function sourceProducer(): AnalysisFeeder
+    {
+        $selector = Mockery::mock(AnalysisTargetSelector::class);
+        $selector->allows('selectForLocalInput')->andReturn(
+            new PinnedLlmContext('gemini', 'fixture-account', 'v1beta', 'selected-model', 'route/1', [], []),
+        );
+        $selector->allows('selectForDocument')->andThrow(new OperationDenied('fixture_source_only'));
+
+        return app()->makeWith(AnalysisFeeder::class, ['selector' => $selector]);
+    }
+
     public static function analysis(string $cohort): WorkId
     {
         $manual = $cohort === 'manual';

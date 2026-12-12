@@ -67,18 +67,36 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
         $native = $this->text($pdf, $range->length(), $directory, $execution, $deadline);
 
-        $allRichNative = true;
-        foreach ($native as $nativePageText) {
-            if ($this->nonWhitespaceLength($nativePageText) < 20) {
-                $allRichNative = false;
-                break;
+        $selected = [];
+        $blanks = [];
+        $mixed = [];
+        $budget = min($range->ocrBudget, $this->policy->maxPages);
+        foreach ($native as $i => $nativePageText) {
+            $length = $this->nonWhitespaceLength($nativePageText);
+            if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
+                continue;
+            }
+            $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline);
+            if ($length >= 3) {
+                // A short native caption is legitimate unless the rendered body has several
+                // distinct horizontal bands of ink which the text layer cannot account for.
+                if ($raster === null || ! $this->hasBodyInk($raster)) {
+                    continue;
+                }
+                $mixed[$i] = true;
+            }
+            $proof = $length < 3 && $raster !== null ? $this->analyzePgmBlank($raster) : null;
+            if ($proof !== null) {
+                $blanks[$i] = $proof;
+            } elseif (count($selected) < $budget) {
+                $selected[$i] = $i + 1;
             }
         }
 
-        if ($allRichNative) {
-            $all = $native;
-        } else {
-            $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--skip-text', '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
+        $all = $native;
+        if ($selected !== []) {
+            $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--pages', implode(',', $selected),
+                '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
                 '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $prefix.'.sidecar', $pdf, $ocr], $directory, $execution, $deadline);
             $all = $this->text($ocr, $range->length(), $directory, $execution, $deadline);
         }
@@ -91,22 +109,20 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             $ocrNonWs = $this->nonWhitespaceLength($pageText);
             $evidence = null;
 
-            if ($nativeNonWs >= 3 || (trim($native[$i]) !== '' && $ocrNonWs < 3)) {
+            if ($nativeNonWs >= 3 && ! isset($mixed[$i])) {
                 $status = PageTextStatus::NativeText;
                 $chosenText = $native[$i];
-            } elseif ($ocrNonWs >= 3) {
-                $status = PageTextStatus::OcrText;
-                $chosenText = $pageText;
+            } elseif (isset($blanks[$i])) {
+                $status = PageTextStatus::ProvedBlank;
+                $evidence = $blanks[$i];
+                $chosenText = '';
+            } elseif (! isset($selected[$i])) {
+                $status = PageTextStatus::NotAttempted;
+                $chosenText = $native[$i];
             } else {
-                $blankEvidence = $this->probeBlankPage($pdf, $i + 1, $directory, $execution, $deadline);
-                if ($blankEvidence !== null) {
-                    $status = PageTextStatus::ProvedBlank;
-                    $evidence = $blankEvidence;
-                    $chosenText = '';
-                } else {
-                    $status = PageTextStatus::Unrecognized;
-                    $chosenText = $pageText;
-                }
+                $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
+                $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
+                $chosenText = $pageText;
             }
 
             $pages[] = new PreparePage($page, $status, $evidence);
@@ -165,6 +181,13 @@ final readonly class PageBatchOcr implements PdfPreparationTools
 
     public function probeBlankPage(string $batchPdf, int $batchPageNumber, string $dir, ?ExecutionContext $ctx, float $deadline): ?string
     {
+        $raster = $this->pageRaster($batchPdf, $batchPageNumber, $dir, $ctx, $deadline);
+
+        return $raster === null ? null : $this->analyzePgmBlank($raster);
+    }
+
+    private function pageRaster(string $batchPdf, int $batchPageNumber, string $dir, ?ExecutionContext $ctx, float $deadline): ?string
+    {
         $prefix = $dir.'/blank-'.bin2hex(random_bytes(4)).'-p'.$batchPageNumber;
         $pgmPath = $prefix.'.pgm';
 
@@ -187,7 +210,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
                 return null;
             }
 
-            return $this->analyzePgmBlank($raw);
+            return $raw;
         } catch (ToolFailed) {
             return null;
         } finally {
@@ -197,7 +220,8 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         }
     }
 
-    private function analyzePgmBlank(string $raw): ?string
+    /** @return array{int, int, string}|null */
+    private function rasterPixels(string $raw): ?array
     {
         $offset = 0;
         $tokens = [];
@@ -239,7 +263,54 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         if (strlen($pixels) !== $expectedBytes) {
             return null;
         }
-        $count = $expectedBytes;
+
+        return [$width, $height, $pixels];
+    }
+
+    private function hasBodyInk(string $raw): bool
+    {
+        $raster = $this->rasterPixels($raw);
+        if ($raster === null) {
+            return false;
+        }
+        [$width, $height, $pixels] = $raster;
+        if ($width < 100 || $height < 100) {
+            return false;
+        }
+        $margin = intdiv($width, 12);
+        // A single logo, signature or rule must not qualify as a whole page of text.
+        $bands = array_filter(range(2, 7), fn (int $band): bool => $this->bandHasInk($pixels, $width, $height, $margin, $band));
+
+        return count($bands) >= 4;
+    }
+
+    private function bandHasInk(string $pixels, int $width, int $height, int $margin, int $band): bool
+    {
+        $lines = 0;
+        $end = intdiv(($band + 1) * $height, 10);
+        for ($y = intdiv($band * $height, 10); $y < $end; $y++) {
+            $ink = 0;
+            for ($x = $margin; $x < $width - $margin; $x++) {
+                if (ord($pixels[$y * $width + $x]) < 160) {
+                    $ink++;
+                }
+            }
+            if ($ink >= $width * 0.02 && $ink <= $width * 0.6 && ++$lines >= 3) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function analyzePgmBlank(string $raw): ?string
+    {
+        $raster = $this->rasterPixels($raw);
+        if ($raster === null) {
+            return null;
+        }
+        [, , $pixels] = $raster;
+        $count = strlen($pixels);
 
         $sum = 0;
         for ($i = 0; $i < $count; $i++) {

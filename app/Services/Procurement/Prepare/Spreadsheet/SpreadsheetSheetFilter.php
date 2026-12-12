@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare\Spreadsheet;
 
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use App\Repositories\Procurement\Parsing\ServiceSheetDictionaryRepository;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -59,6 +60,7 @@ final class SpreadsheetSheetFilter
         ?array $exactCi = null,
         ?array $regexPatterns = null,
         ?array $smetaRuSheets = null,
+        private readonly ServiceSheetDictionaryRepository $dictionaryReads = new ServiceSheetDictionaryRepository,
     ) {
         if ($exactCi === null || $regexPatterns === null || $smetaRuSheets === null) {
             [$dbExact, $dbRegex, $dbSmeta] = $this->loadDictionaryRules();
@@ -216,20 +218,13 @@ final class SpreadsheetSheetFilter
         }
 
         try {
-            $dictionary = DB::table('llm_parsing_dictionaries')
-                ->where('code', 'excel_service_sheets')
-                ->where('is_active', true)
-                ->first();
+            $dictionary = $this->dictionaryReads->activeDictionary();
 
             if ($dictionary === null) {
                 return [self::DEFAULT_EXACT_CI, self::DEFAULT_REGEX_PATTERNS, self::DEFAULT_SMETA_RU_SHEETS];
             }
 
-            $entries = DB::table('llm_parsing_dictionary_entries')
-                ->where('dictionary_id', $dictionary->id)
-                ->where('is_active', true)
-                ->orderBy('sort_order')
-                ->get();
+            $entries = $this->dictionaryReads->activeEntries($dictionary);
 
             if ($entries->isEmpty()) {
                 return [self::DEFAULT_EXACT_CI, self::DEFAULT_REGEX_PATTERNS, self::DEFAULT_SMETA_RU_SHEETS];

@@ -20,12 +20,15 @@ use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\DocumentRevalidator;
 use App\Services\Procurement\Document\DownloadStageCodec;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -267,3 +270,67 @@ test('GC mark-before-delete во время finalize переводит work в 
     expect(app(WorkFinalizer::class)->finish($retryLease, $f->handler()->execute($input, $retryContext))->state)->toBe(WorkState::Succeeded)
         ->and(DB::table('prc_document_versions')->count())->toBe(1);
 });
+
+test('смена ссылки после HTTP до публикации повторяет ту же работу без старой версии', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $handler = $f->handler(access: app(CatalogDocumentAccess::class));
+    $this->wire->respond('/document', P32_PDF, headers: ['Content-Type' => 'application/pdf']);
+    [$input, $work, $context] = $f->running();
+    $outcome = $handler->execute($input, $context);
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class);
+    $codec = app(DownloadStageCodec::class);
+    $result = $codec->decodeResult($codec->encodeResult($outcome->result));
+    expect($result->accessDescriptorVersion)->toBe(1);
+
+    $f->path = '/replacement';
+    DB::table('prc_documents')->where('id', $input->documentId)->update([
+        'access_descriptor' => json_encode(['url' => $this->wire->url($f->path)->reveal(), 'expires_at' => null], JSON_THROW_ON_ERROR),
+        'access_descriptor_version' => 2,
+    ]);
+    $finalizer = app(WorkFinalizer::class);
+    expect($finalizer->finish($context->lease(), new StageSucceeded($result))->state)->toBe(WorkState::Deferred)
+        ->and(DB::table('prc_document_versions')->count())->toBe(0)
+        ->and(DB::table('prc_process_work')->where('id', $work->value->value)->value('item_failures'))->toBe(0)
+        ->and(DB::table('prc_operation_intents')->where('id', $input->acquisitionIntentId->value)->value('state'))->toBe('active');
+
+    $bytes = P32_PDF.'replacement';
+    $this->wire->respond($f->path, $bytes, headers: ['Content-Type' => 'application/pdf']);
+    $lease = FinalizeFixtures::rerun($work);
+    $retry = new ExecutionContext($lease, app(WorkStoreRepository::class), app(ProcessClock::class),
+        Duration::seconds(300), Duration::seconds(420), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
+    expect($finalizer->finish($lease, $handler->execute($input, $retry))->state)->toBe(WorkState::Succeeded);
+    $version = DB::table('prc_document_versions')->sole();
+    expect(Storage::disk($version->disk)->get($version->storage_path))->toBe($bytes);
+});
+
+test('BrowseHub не принимает прежнюю выдачу после смены ссылки A → B → A', function (?int $version, bool $uploaded): void {
+    $f = new DownloadFixtures($this->wire);
+    $handler = $f->handler(access: app(CatalogDocumentAccess::class));
+    [$input, $work, $context] = $f->running();
+    $tasks = app(AgeltoBrowseHubTasks::class);
+    $url = $this->wire->url($f->path)->reveal();
+    $task = $tasks->enqueueDocumentForWork(
+        $work->value, $input->documentId, $url, null, 'fixture.pdf', 'eis-download', 65536,
+        accessDescriptorVersion: $version,
+    );
+    if ($uploaded) {
+        DB::table(SchemaTables::table('tasks'))->where('id', $task->id)->update([
+            'status' => 'uploaded',
+            'artifact_ref' => ProcessUuid::random()->value,
+            'artifact_filename' => 'fixture.pdf',
+            'artifact_mime' => 'application/pdf',
+            'artifact_size_bytes' => strlen(P32_PDF),
+            'artifact_sha256' => DB::raw("decode('".hash('sha256', P32_PDF)."', 'hex')"),
+        ]);
+    }
+    DB::table('prc_documents')->where('id', $input->documentId)->update(['access_descriptor_version' => 3]);
+    $outcome = $handler->execute($input, $context);
+    $new = $tasks->latestTaskForWork($work->value->value);
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($new->string('id'))->not->toBe($task->id)
+        ->and($new->string('status'))->toBe('pending')
+        ->and($new->string('source_url'))->toBe($url)
+        ->and($new->string('descriptor_version'))->toBe('3')
+        ->and(DB::table(SchemaTables::table('tasks'))->where('id', $task->id)->value('error_code'))->toBe('descriptor_changed')
+        ->and(DB::table('prc_document_versions')->count())->toBe(0);
+})->with([[1, true], [1, false], [null, true]]);

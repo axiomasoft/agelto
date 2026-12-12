@@ -129,13 +129,16 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
         if ($progress->sourceHash !== null && $count !== $progress->originalPages) {
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
+        if ($count > 100000) {
+            return new StageBlocked(BlockedReason::ConverterPolicyIncompatible);
+        }
         if ($progress->sourceHash === null) {
             $progress = new PrepareOcrCheckpoint(
                 $source->blob->hash,
                 $recipeHash,
                 $count,
-                min($count, $this->policy->maxPages),
-                [new PrepareRange(0, min($count, $this->policy->maxPages))],
+                $count,
+                [new PrepareRange(0, $count)],
             );
             $execution->checkpoint($progress);
         }
@@ -165,7 +168,21 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
         if ($first === null) {
             throw new \LogicException('Expected non-empty pending batch queue.');
         }
-        $range = new PrepareRange($first->start, min($first->end, $first->start + $progress->nextBatchSize), $first->failures);
+        // Recompute the remaining OCR allowance from committed pages after every restart.
+        $remaining = $this->policy->maxPages;
+        foreach ($progress->batches as $committed) {
+            foreach ($committed->pages as $page) {
+                if (in_array($page->status, [PageTextStatus::OcrText, PageTextStatus::Unrecognized], true)) {
+                    $remaining--;
+                }
+            }
+        }
+        $range = new PrepareRange(
+            $first->start,
+            min($first->end, $first->start + $progress->nextBatchSize),
+            $first->failures,
+            max(0, $remaining),
+        );
         if ($range->end < $first->end) {
             array_unshift($pending, new PrepareRange($range->end, $first->end, $first->failures));
         }

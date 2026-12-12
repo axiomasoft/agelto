@@ -61,3 +61,12 @@ test('код выхода 2 у validate-estimate возвращается как
 
     expect($runner->validateEstimateJson($this->docKitInput))->toBe(['ok' => false, 'errors' => ['sum mismatch']]);
 });
+
+test('prepare-reference передаёт точный лимит и отклоняет лишний байт даже для UTF-8', function (): void {
+    $args = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'printf "%s" "$4"'));
+    expect($args->prepareReferenceBundle($this->docKitInput, maxBytes: 13))->toBe('13');
+
+    $runner = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'printf "Яя"'));
+    expect($runner->prepareReferenceBundle($this->docKitInput, maxBytes: 4))->toBe('Яя')
+        ->and($runner->prepareReferenceBundle($this->docKitInput, maxBytes: 3))->toBe(DocKitFailure::MalformedOutput);
+});

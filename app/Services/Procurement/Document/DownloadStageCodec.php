@@ -99,6 +99,9 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
             'last_modified' => $result->metadata->lastModified?->format(DATE_ATOM),
             'detected_extension' => $result->metadata->detectedExtension,
         ];
+        if ($result->accessDescriptorVersion !== null) {
+            $payload['access_descriptor_version'] = $result->accessDescriptorVersion;
+        }
         if ($result->preCataloguedBlob !== null) {
             $b = $result->preCataloguedBlob;
             $payload['pre_catalogued_blob'] = [
@@ -118,7 +121,7 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
     {
         $d = $this->data($payload);
         $required = ['document', 'generation', 'version', 'reservation', 'domain', 'token', 'owner_generation', 'ceiling', 'phase', 'disk', 'work', 'attempt', 'operation', 'hash', 'bytes', 'filename', 'mime', 'etag', 'last_modified'];
-        $allowed = [...$required, 'detected_extension', 'pre_catalogued_blob'];
+        $allowed = [...$required, 'detected_extension', 'pre_catalogued_blob', 'access_descriptor_version'];
         if (array_diff($required, array_keys($d)) !== [] || array_diff(array_keys($d), $allowed) !== []) {
             throw new \InvalidArgumentException('Unknown download result fields.');
         }
@@ -170,6 +173,7 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
                 detectedExtension: array_key_exists('detected_extension', $d) ? $this->nullableText($d['detected_extension']) : null,
             ),
             $preCataloguedBlob,
+            array_key_exists('access_descriptor_version', $d) ? $this->integer($d['access_descriptor_version']) : null,
         );
     }
 

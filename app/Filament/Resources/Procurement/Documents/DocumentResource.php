@@ -14,6 +14,7 @@ use App\Filament\Resources\Procurement\Documents\Schemas\DocumentInfolist;
 use App\Filament\Resources\Procurement\Documents\Tables\DocumentsTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -77,7 +78,7 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
      */
     public static function ownerVisibilityQuery(): Builder
     {
-        return FilamentGate::visible(self::class, Document::query()->procurementCatalog());
+        return FilamentGate::visible(self::class, app(DocumentTableRepository::class)->catalog());
     }
 
     public static function getPages(): array

@@ -6,22 +6,24 @@ namespace App\Http\Controllers\Procurement;
 
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Http\Controllers\Controller;
-use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToReadFile;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class DownloadDocumentController extends Controller
 {
+    public function __construct(private DocumentActionRepository $documents = new DocumentActionRepository) {}
+
     public function __invoke(int $document): StreamedResponse
     {
         abort_unless(DocumentResource::canViewAny(), 403);
 
-        $record = Document::query()->procurementCatalog()->findOrFail($document);
+        $record = $this->documents->catalogDocument($document);
         abort_unless(DocumentResource::canView($record), 403);
 
         $version = $record->downloadableVersion();
-        $blob = $version?->blob()->whereNull('deletion_marked_at')->first();
+        $blob = $this->documents->downloadableBlob($version);
         abort_if($version === null || $blob === null, 404);
 
         try {

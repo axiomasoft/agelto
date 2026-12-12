@@ -40,6 +40,16 @@ test('реальный OCR сохраняет native и scanned текст, пу
     expect(file_get_contents($sidecars[0]))->not->toContain('NATIVE ANCHOR ONE');
 });
 
+test('исчерпание бюджета OCR не исключает цифровую страницу и доказанный пробел', function (): void {
+    $tools = app(PageBatchOcr::class);
+    $batch = $tools->batch(base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf'), $this->dir,
+        new PrepareRange(0, 3, ocrBudget: 0), ToolContext::make(), hrtime(true) / 1e9 + 45);
+    expect(array_map(fn ($p) => $p->status, $batch->pages))
+        ->toBe([PageTextStatus::NativeText, PageTextStatus::NotAttempted, PageTextStatus::ProvedBlank])
+        ->and($batch->anchoredText)->toContain('NATIVE ANCHOR ONE')->not->toContain('SCANNED ANCHOR TWO')
+        ->and(glob($this->dir.'/*.sidecar'))->toBe([]);
+});
+
 test('stalled tool и TERM resistant descendants ограничены hard deadline, вся группа stopped и reaped', function (): void {
     $started = hrtime(true);
     $caught = null;

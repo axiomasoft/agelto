@@ -19,6 +19,7 @@ use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use ControLlm\Errors\OperationDenied;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -35,7 +36,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -266,21 +266,12 @@ final class DocumentsTable
 
     private static function fileFormatFilter(): SelectFilter
     {
-        $extension = 'lower(trim(prc_documents.extension))';
-
         return SelectFilter::make('extension')->label('Формат файла')->multiple()->searchable()
-            ->options(fn (): array => DocumentResource::ownerVisibilityQuery()
-                ->toBase()
-                ->selectRaw("{$extension} as format_key, upper(trim(prc_documents.extension)) as format_label")
-                ->whereRaw("{$extension} <> ''")
-                ->distinct()
-                ->orderBy('format_key')
-                ->pluck('format_label', 'format_key')
-                ->all())
-            ->query(function (Builder $query, array $data) use ($extension): void {
+            ->options(fn (): array => app(DocumentTableRepository::class)->formats(DocumentResource::ownerVisibilityQuery()))
+            ->query(function (Builder $query, array $data): void {
                 $formats = $data['values'] ?? [];
                 if (is_array($formats) && $formats !== []) {
-                    $query->whereIn(DB::raw($extension), $formats);
+                    app(DocumentTableRepository::class)->filterFormats($query, $formats);
                 }
             });
     }

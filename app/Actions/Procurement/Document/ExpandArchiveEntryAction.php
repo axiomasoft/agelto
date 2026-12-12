@@ -12,8 +12,8 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\DocumentStoreRepository;
+use App\Repositories\Procurement\Document\Storage\StoredDocumentRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
@@ -32,6 +32,7 @@ final readonly class ExpandArchiveEntryAction
         private StoredDocumentWriter $writer,
         private StorageCapacityRepository $capacity,
         private ArtifactGarbageCollector $gc,
+        private StoredDocumentRepository $records = new StoredDocumentRepository,
     ) {}
 
     public function execute(
@@ -105,10 +106,7 @@ final readonly class ExpandArchiveEntryAction
     public function markParentExpanded(Document $parent): void
     {
         DB::transaction(function () use ($parent): void {
-            $parentRow = LedgerRow::one(
-                'SELECT id, procurement_id, current_version_id FROM prc_documents WHERE id=? FOR UPDATE',
-                [$parent->id],
-            );
+            $parentRow = $this->records->lockExpansionParent($parent->id);
             $this->documents->update(document: $parent, attributes: [
                 'status' => DocumentStatus::Expanded,
                 'unprocessable_reason' => null,
@@ -118,45 +116,7 @@ final readonly class ExpandArchiveEntryAction
                 return;
             }
             $parentVersionId = $parentRow->int('current_version_id');
-            $membershipRows = LedgerRow::all(
-                'SELECT procurement_id, removed_at FROM prc_procurement_documents WHERE document_id = ? ORDER BY procurement_id FOR SHARE',
-                [$parent->id],
-            );
-            $activeProcurementIds = [];
-            foreach ($membershipRows as $membership) {
-                if ($membership->nullableString('removed_at') === null) {
-                    $activeProcurementIds[] = $membership->int('procurement_id');
-                }
-            }
-            if ($membershipRows === [] && $parentRow->nullableInt('procurement_id') !== null) {
-                $activeProcurementIds[] = $parentRow->int('procurement_id');
-            }
-
-            $children = LedgerRow::all(
-                'SELECT d.id, d.removed_at
-                 FROM prc_documents d
-                 JOIN prc_document_versions v ON v.id = d.current_version_id
-                 WHERE d.parent_document_id = ? AND v.parent_version_id = ?
-                 ORDER BY d.id
-                 FOR NO KEY UPDATE OF d',
-                [$parent->id, $parentVersionId],
-            );
-            foreach ($children as $child) {
-                $childId = $child->int('id');
-                if ($child->nullableString('removed_at') !== null) {
-                    DB::update('UPDATE prc_documents SET removed_at = NULL, updated_at = clock_timestamp() WHERE id = ?', [$childId]);
-                }
-                foreach ($activeProcurementIds as $procurementId) {
-                    DB::insert(
-                        'INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
-                         VALUES (?, ?, clock_timestamp(), NULL)
-                         ON CONFLICT (procurement_id, document_id)
-                         DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
-                         WHERE prc_procurement_documents.removed_at IS NOT NULL',
-                        [$procurementId, $childId],
-                    );
-                }
-            }
+            $this->records->restoreChildren($parent->id, $parentVersionId, $parentRow);
         });
     }
 }

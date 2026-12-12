@@ -58,6 +58,7 @@ use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\DocumentBlobEviction;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\PrepareStageCodec;
@@ -83,6 +84,7 @@ use App\Settings\DocumentAcquisitionSettings;
 use App\Settings\EstimateParsingSettings;
 use ControLlm\Application\Schema\CanonicalJson;
 use Database\Seeders\ParsingDictionarySeeder;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -469,6 +471,11 @@ test('PrepareHandler отклоняет reuse при несовпадении ru
     ]);
     $newRulesHash = PrepareReuseService::computeEffectiveRulesHash();
     expect($newRulesHash)->not->toBe($storedMeta2['rules_hash']);
+    $oldGrid = PreparePolicy::representationRecipe($policy->hash, RepresentationKind::TextGrid, $storedMeta2);
+    $newGrid = PreparePolicy::representationRecipe($policy->hash, RepresentationKind::TextGrid, ['rules_hash' => $newRulesHash]);
+    expect($newGrid)->not->toEqual($oldGrid)
+        ->and(PreparePolicy::representationRecipe($policy->hash, RepresentationKind::Text, ['rules_hash' => $newRulesHash, 'fallback_from' => 'xlsx']))->toEqual($newGrid)
+        ->and(PreparePolicy::representationRecipe($policy->hash, RepresentationKind::StructuredXml, ['rules_hash' => $newRulesHash]))->toEqual($policy->hash);
 
     $doc3 = DocumentStorageFixtures::document();
     $rev3 = DocumentStorageFixtures::observe(
@@ -628,7 +635,19 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
         return app(DocumentRepresentationRepository::class)->storeLocked($revA2->head, $uploadA, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
     });
 
+    DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
+    $retention = new class
+    {
+        public array $attempts = [];
+
+        public function afterScreening(int $versionId): void
+        {
+            $this->attempts[] = [$versionId, DB::transactionLevel()];
+        }
+    };
+    app()->instance(DocumentBlobEviction::class, $retention);
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and($retention->attempts)->toBe([[$revA2->id, 0]])
         ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(0)
         ->and(DB::table('llm_provider_requests')->count())->toBe(0);
 
@@ -679,8 +698,13 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ?, published_analysis_run_id = ? WHERE id = ?', [$runE1Id->value, $runE1Id->value, $revE1->id]);
 
+    $raw = '{"source":"synthetic"}';
+    $rawDisk = Storage::fake('estimate-history');
+    $rawDisk->put('estimates/original.json', $raw);
     $estId = DB::table('prc_estimates')->insertGetId([
         'uuid' => (string) Str::uuid(),
+        'raw_result_disk' => 'estimate-history',
+        'raw_result_ref' => 'estimates/original.json',
         'analysis_run_id' => $runE1Id->value,
         'document_version_id' => $revE1->id,
         'procurement_id' => $procC->id,
@@ -751,6 +775,7 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     });
 
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and($retention->attempts)->toBe([[$revA2->id, 0]])
         ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(0)
         ->and(DB::table('llm_provider_requests')->count())->toBe(0);
 
@@ -761,7 +786,11 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
 
     $clonedEstimate = DB::table('prc_estimates')->where('analysis_run_id', $reusedRunE2->id)->sole();
     $clonedProvenance = json_decode($clonedEstimate->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
-    expect($clonedEstimate->procurement_id)->toBe($procD->id)
+    expect($clonedEstimate->raw_result_disk)->toBe('estimate-history')
+        ->and($clonedEstimate->raw_result_ref)->toBe('estimates/original.json')
+        ->and(hash('sha256', $rawDisk->get($clonedEstimate->raw_result_ref)))->toBe(hash('sha256', $raw))
+        ->and(DB::table('prc_estimates')->where('id', $estId)->value('raw_result_disk'))->toBe('estimate-history')
+        ->and($clonedEstimate->procurement_id)->toBe($procD->id)
         ->and($clonedEstimate->document_version_id)->toBe($revE2->id)
         ->and($clonedEstimate->estimate_number)->toBe('02-01-01')
         ->and($clonedEstimate->total_amount)->toBe('125000.50')
@@ -1348,6 +1377,8 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
 });
 
 test('D2: MissingSettings сохраняет дефолт первого развёртывания, а QueryException приводит к PolicyUnavailableException без платного запуска', function (): void {
+    // The queued input predates the outage. A failed read must never mint a fallback recipe.
+    $queuedRecipe = app(PreparePolicy::class)->hash;
     $queryFailure = new QueryException(
         'pgsql',
         'SELECT * FROM settings',
@@ -1386,11 +1417,10 @@ test('D2: MissingSettings сохраняет дефолт первого раз�
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
     config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
     config()->set('documents.prepare.disk', 'local');
-    $policy = app(PreparePolicy::class);
     $doc = DocumentStorageFixtures::document();
     $rev = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload('%PDF-1.7 d2-test', $domain));
     $work = new WorkId(LedgerFixtures::uuid());
-    $input = new PrepareInput($rev->id, $policy->hash);
+    $input = new PrepareInput($rev->id, $queuedRecipe);
     DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
         id: $work,
         input: $input,
@@ -1414,4 +1444,25 @@ test('D2: MissingSettings сохраняет дефолт первого раз�
     app()->forgetInstance(EstimateParsingSettings::class);
     app()->forgetInstance(DocumentAcquisitionSettings::class);
     unset(app()[EstimateParsingSettings::class], app()[DocumentAcquisitionSettings::class]);
+});
+
+test('параметры OCR закреплены в рецепте и хеше правил на момент создания политики', function (): void {
+    $settings = app(DocumentAcquisitionSettings::class);
+    app()->instance(DocumentAcquisitionSettings::class, $settings);
+    $settings->prepare_max_ocr_pages = 42;
+    $settings->prepare_ocr_languages = 'eng';
+    $settings->prepare_quality_threshold = 0.25;
+    $initial = app(PreparePolicy::class);
+    $rules = PrepareReuseService::computeEffectiveRulesHash(policy: $initial);
+    expect($initial->languages)->toBe('eng')
+        ->and($initial->maxPages)->toBe(42)
+        ->and($initial->qualityThreshold)->toBe(0.25);
+
+    $settings->prepare_max_ocr_pages = 43;
+    $next = app(PreparePolicy::class);
+    expect($next->maxPages)->toBe(43)
+        ->and($initial->maxPages)->toBe(42)
+        ->and($initial->hash)->not->toEqual($next->hash)
+        ->and(PrepareReuseService::computeEffectiveRulesHash(policy: $initial))->toBe($rules)
+        ->and(PrepareReuseService::computeEffectiveRulesHash(policy: $next))->not->toBe($rules);
 });
