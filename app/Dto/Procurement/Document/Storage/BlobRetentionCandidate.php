@@ -20,6 +20,6 @@ final readonly class BlobRetentionCandidate
         public ?BlobReference $archive,
         public ?string $archiveFormat,
         public ?string $archiveMemberPath,
-        public bool $closureDue,
+        public bool $estimateDue,
     ) {}
 }

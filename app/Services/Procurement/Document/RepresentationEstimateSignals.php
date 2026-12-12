@@ -88,8 +88,8 @@ final class RepresentationEstimateSignals
         return self::estimateMarker($text) || preg_match('/[гл]окальн.{0,30}смет|локальн.{0,20}расч[её]т|сметн.{0,20}(?:стоимост|расч[её]т)|смета.{0,12}№|сводн.{0,16}смет|объектн.{0,20}смет|гранд[- ]?смет|гэсн|(?:фер|тер|тсн|фссц)[- ]?\d{2}[-.]\d{2}|(?:^|\W)лср(?:\W|$)|всего по смете|зимнее удорожание|сметная прибыль|в базисн.{0,10}ценах|прямые затраты|в текущем уровне цен|основание.{0,30}(?:затрат|смет)/isu', $text) !== 0;
     }
 
-    public function allowsRemoval(bool $closureDue): bool
+    public function allowsRemoval(bool $estimateDue): bool
     {
-        return ! $this->invalid && $this->incomplete === '' && $this->hasText && (! $this->estimate || $closureDue);
+        return ! $this->invalid && $this->incomplete === '' && $this->hasText && (! $this->estimate || $estimateDue);
     }
 }

@@ -51,7 +51,6 @@ final class AttemptFailureRepository
         }
         if ($span !== null && $span > 0) {
             $details['window_span'] = $span;
-
         }
         $row = LedgerRow::one(<<<'SQL'
             WITH source AS (

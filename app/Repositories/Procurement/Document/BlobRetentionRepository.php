@@ -150,11 +150,20 @@ final readonly class BlobRetentionRepository
         $now = CarbonImmutable::parse($row->string('as_of'));
         $classification = $policy->classification($row->string('names'), $row->string('screenings'), $row->bool('has_estimate'));
         if ($classification === null || $url->origin->scheme !== 'https' || $url->origin->port !== 443
-            || ! in_array($url->origin->host, Config::array('documents.allowed_hosts'), true)
-            || ! $policy->allows(
-                true, $classification === RetentionMode::AfterClosure, $row->string('procurement_status'),
-                $closed, $now,
-            )) {
+            || ! in_array($url->origin->host, Config::array('documents.allowed_hosts'), true)) {
+            return null;
+        }
+        $status = $row->string('procurement_status');
+        $estimateDue = $policy->allows(true, true, $status, $closed, $now);
+        if ($policy->mode === RetentionMode::AfterAnalysis
+            && ($classification === RetentionMode::AfterProcessing || $row->bool('published_estimate'))) {
+            $hours = Config::integer('documents.retention.after_analysis_hours');
+            $finished = $row->nullableString('processed_at');
+            if ($hours < 1 || $finished === null || $now->diffInHours(CarbonImmutable::parse($finished), false) > -$hours) {
+                return null;
+            }
+            $estimateDue = $row->bool('published_estimate');
+        } elseif (! $policy->allows(true, $classification === RetentionMode::AfterClosure, $status, $closed, $now)) {
             return null;
         }
 
@@ -208,7 +217,7 @@ final readonly class BlobRetentionRepository
             $row->int('source_document_id'), $row->int('source_version_id'), $archive,
             $archive === null ? null : $row->string('source_format'),
             $archive === null ? null : $row->string('normalized_entry_path'),
-            $policy->allows(true, true, $row->string('procurement_status'), $closed, $now));
+            $estimateDue);
     }
 
     private function selection(BlobRetentionPolicy $policy): string
@@ -220,8 +229,18 @@ final readonly class BlobRetentionRepository
              ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1)
             SQL : 'NULL::timestamptz';
 
+        $analysis = $policy->mode === RetentionMode::AfterAnalysis ? <<<'SQL'
+            COALESCE(a.screening_disposition='extract' AND a.publication_status='published'
+                AND v.published_analysis_run_id=a.id AND a.screening_result->>'document_type'='estimate'
+                AND EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id
+                    AND e.procurement_id=p.id AND e.platform_id=d.platform_id AND e.created_at IS NOT NULL), false) AS published_estimate,
+            greatest((SELECT max(x.finished_at) FROM prc_ai_analyses x WHERE x.analysis_run_id=a.id),
+                (SELECT max(e.created_at) FROM prc_estimates e WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id),
+                (SELECT max(w.updated_at) FROM prc_process_work w WHERE w.analysis_run_id=a.id AND w.stage='publication')) AS processed_at,
+            SQL : '';
+
         return <<<SQL
-            SELECT b.*, encode(b.content_hash,'hex') AS hash, d.id AS document_id, p.id AS procurement_id,
+            SELECT {$analysis} b.*, encode(b.content_hash,'hex') AS hash, d.id AS document_id, p.id AS procurement_id,
                    v.id AS version_id, a.id AS run_id, src.access_descriptor->>'url' AS source,
                    v.normalized_entry_path, v.child_ordinal, src.id AS source_document_id, sv.id AS source_version_id, lower(sv.extension) AS source_format,
                    sb.id AS source_blob_id, sb.storage_domain_id AS source_domain, sb.disk AS source_disk,

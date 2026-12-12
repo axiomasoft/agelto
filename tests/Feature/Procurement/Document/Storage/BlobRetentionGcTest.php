@@ -71,7 +71,7 @@ final readonly class BlobRetentionFixture
 
     public string $original;
 
-    public function __construct(string $scenario = 'ignore', ?string $body = null)
+    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null)
     {
         $procurement = Procurement::factory()->create();
         expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
@@ -112,7 +112,7 @@ final readonly class BlobRetentionFixture
         });
         DB::table('prc_documents')->where('id', $id)->update(['status' => 'prepared']);
         $this->run = AiFixtures::pinScreening($representationId);
-        $disposition = in_array($scenario, ['review', 'extract', 'retain'], true) ? $scenario : 'ignore';
+        $disposition = $scenario === 'published' ? 'extract' : (in_array($scenario, ['review', 'extract', 'retain'], true) ? $scenario : 'ignore');
         $decision = new ScreeningDecision(ScreeningDisposition::from($disposition), match ($disposition) {
             'retain' => ScreeningDecisionReason::KnownTypeNoAnalyzer,
             'extract' => ScreeningDecisionReason::AnalyzerAvailable,
@@ -122,6 +122,7 @@ final readonly class BlobRetentionFixture
         $result = (new StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1, $decision))->toArray();
         DB::table('prc_analysis_runs')->where('id', $this->run->id->value)->update([
             'screening_result' => json_encode(match ($scenario) {
+                'published' => ['document_type' => 'estimate', 'estimate_cardinality' => 'single', 'is_estimate_candidate' => true],
                 'v1' => ['document_type' => 'protocol', 'estimate_cardinality' => 'none'],
                 'candidate', 'canonical', 'conflict' => [
                     'document_type' => $scenario === 'conflict' ? 'tech_spec' : 'protocol',
@@ -134,12 +135,12 @@ final readonly class BlobRetentionFixture
         Analysis::factory()->create([
             'document_version_id' => $this->version->id, 'analysis_run_id' => $this->run->id->value,
             'document_type' => match ($scenario) {
-                'estimate_type' => 'estimate',
+                'estimate_type', 'published' => 'estimate',
                 'unknown' => 'unknown',
                 'null_type' => null,
                 default => 'protocol',
             },
-            'result' => $result, 'finished_at' => $scenario === 'unfinished' ? null : now(),
+            'result' => $result, 'finished_at' => $scenario === 'unfinished' ? null : ($finished ?? now()),
             'superseded_at' => $scenario === 'superseded' ? now() : null,
         ]);
     }
@@ -616,4 +617,34 @@ test('повреждённый первый объект не мешает оч�
     $this->artisan('documents:blobs:gc --apply --limit=1')->expectsOutputToContain('evicted=1 skipped=0 failed=1')->assertExitCode(1);
     Storage::disk($blob->disk)->assertExists($blob->objectKey);
     Storage::disk($next->version->blob->disk)->assertMissing($next->version->blob->objectKey);
+});
+
+test('срок after_analysis учитывает публикацию и защищает незавершённое извлечение', function (): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_analysis',
+        'documents.retention.after_analysis_hours' => 24]);
+    $then = Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->subHours(25);
+    $negative = new BlobRetentionFixture('ignore', finished: $then);
+    $published = new BlobRetentionFixture('published', "[page:1]\nЛокальная смета", $then);
+    $pending = new BlobRetentionFixture('extract', finished: $then);
+    $fresh = new BlobRetentionFixture;
+    $estimate = Estimate::factory()->create([
+        'analysis_id' => null, 'analysis_run_id' => $published->run->id->value,
+        'document_version_id' => $published->version->id, 'procurement_id' => $published->document->procurement_id,
+        'platform_id' => $published->document->platform_id, 'created_at' => $then,
+    ]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    DB::table('prc_analysis_runs')->where('id', $published->run->id->value)->update([
+        'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
+    ]);
+    DB::table('prc_document_versions')->where('id', $published->version->id)->update(['published_analysis_run_id' => $published->run->id->value]);
+    config(['documents.retention.after_analysis_hours' => 48]);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    config(['documents.retention.after_analysis_hours' => 24]);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=2')->assertSuccessful();
+    $this->assertDatabaseHas('prc_estimates', ['id' => $estimate->id]);
+    foreach ([$negative, $published] as $fixture) {
+        Storage::disk($fixture->version->blob->disk)->assertMissing($fixture->version->blob->objectKey);
+    }
+    $pending->assertRetained();
+    $fresh->assertRetained();
 });

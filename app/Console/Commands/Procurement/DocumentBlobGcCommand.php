@@ -30,11 +30,17 @@ final class DocumentBlobGcCommand extends Command
         $mode = RetentionMode::tryFrom(is_string($override) ? $override : Config::string('documents.retention.policy'));
         $limit = filter_var($this->option('limit'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000]]);
         if ($mode === null || $limit === false) {
-            $this->error('Выберите combined, after_processing или after_closure и размер партии от 1 до 1000.');
+            $this->error('Выберите combined, after_analysis, after_processing или after_closure и размер партии от 1 до 1000.');
 
             return self::INVALID;
         }
 
+        $hours = Config::get('documents.retention.after_analysis_hours');
+        if ($mode === RetentionMode::AfterAnalysis && (! is_int($hours) || $hours < 1)) {
+            $this->error('Укажите целое число часов хранения не меньше 1.');
+
+            return self::INVALID;
+        }
         $policy = new BlobRetentionPolicy($mode);
         $eligible = $bytes = $evicted = $failed = $skipped = 0;
         // Rotate a bounded batch so a damaged object or repeated veto cannot starve the next document.

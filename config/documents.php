@@ -19,6 +19,7 @@ return [
         'platform' => 'eis',
         'enabled' => env('BLOB_RETENTION_ENABLED', false),
         'policy' => env('BLOB_RETENTION_POLICY', 'combined'),
+        'after_analysis_hours' => filter_var(env('BLOB_RETENTION_AFTER_ANALYSIS_HOURS', 24), FILTER_VALIDATE_INT),
     ],
     'fallback_disks' => [],
     'allowed_hosts' => [
