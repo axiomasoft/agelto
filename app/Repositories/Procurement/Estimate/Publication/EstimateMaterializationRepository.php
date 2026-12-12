@@ -83,15 +83,16 @@ final readonly class EstimateMaterializationRepository
             'total_price_base' => 'numeric', 'total_price_curr' => 'numeric', 'index_code' => 'text',
             'index_value' => 'numeric', 'source_position_number' => 'text', 'attributes' => 'jsonb', 'quality' => 'jsonb',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'];
-        $itemRows = [];
-        foreach ($estimate->items as $row) {
-            $itemRows[] = [...$row['columns'], 'estimate_id' => $estimateId, 'row_index' => $row['row_index'],
-                'section_id' => $row['section_position'] === null ? null : $sections[$row['section_position']],
-                'work_type_id' => $row['work_type_name'] === null || $row['work_type_name'] === '' ? null : $workTypes[$row['work_type_name']]];
-        }
         $items = [];
-        foreach (array_chunk($itemRows, 5000) as $chunk) {
-            foreach (PostgresBulkInserter::bulkInsert('prc_estimate_items', $itemColumns, $chunk, 'row_index, id') as $inserted) {
+        for ($offset = 0, $count = count($estimate->items); $offset < $count; $offset += 1000) {
+            $itemRows = [];
+            foreach (array_slice($estimate->items, $offset, 1000) as $row) {
+                $itemRows[] = [...$row['columns'], 'estimate_id' => $estimateId, 'row_index' => $row['row_index'],
+                    'section_id' => $row['section_position'] === null ? null : $sections[$row['section_position']],
+                    'work_type_id' => $row['work_type_name'] === null || $row['work_type_name'] === '' ? null : $workTypes[$row['work_type_name']]];
+            }
+
+            foreach (PostgresBulkInserter::bulkInsert('prc_estimate_items', $itemColumns, $itemRows, 'row_index, id') as $inserted) {
                 $items[$this->returnedInt($inserted, 'row_index')] = $this->returnedInt($inserted, 'id');
             }
         }
@@ -101,14 +102,15 @@ final readonly class EstimateMaterializationRepository
             'price_base' => 'numeric', 'price_curr' => 'numeric', 'index_code' => 'text', 'index_value' => 'numeric',
             'is_deductible' => 'bool', 'transport_cost' => 'numeric', 'zsr_cost' => 'numeric',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'];
-        $resourceRows = [];
-        foreach ($estimate->resources as $row) {
-            $row['item_id'] = $items[$row['row_index']];
-            unset($row['row_index']);
-            $resourceRows[] = $row;
-        }
-        foreach (array_chunk($resourceRows, 5000) as $chunk) {
-            PostgresBulkInserter::bulkInsert('prc_estimate_resources', $resourceColumns, $chunk);
+        for ($offset = 0, $count = count($estimate->resources); $offset < $count; $offset += 1000) {
+            $resourceRows = [];
+            foreach (array_slice($estimate->resources, $offset, 1000) as $row) {
+                $row['item_id'] = $items[$row['row_index']];
+                unset($row['row_index']);
+                $resourceRows[] = $row;
+            }
+
+            PostgresBulkInserter::bulkInsert('prc_estimate_resources', $resourceColumns, $resourceRows);
         }
     }
 

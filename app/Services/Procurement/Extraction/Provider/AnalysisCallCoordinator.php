@@ -30,6 +30,7 @@ use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningPolicy;
@@ -108,6 +109,9 @@ final readonly class AnalysisCallCoordinator
             throw LeaseLost::forWork($lease->workId->value->value);
         }
 
+        if ($wire !== null) {
+            app(ProxyPool::class)->acquire($lease);
+        }
         $ids = ProviderOperationIds::allocate();
         $linkId = new ProcessUuid((string) Str::uuid());
 

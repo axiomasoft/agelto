@@ -6,6 +6,7 @@ namespace App\Enums\Procurement\Process\Outcomes;
 
 enum DeferralReason: string
 {
+    case ProxyWait = 'proxy_wait';
     case NoRoute = 'no_route';
     case TargetCooldown = 'target_cooldown';
     case RateLimit = 'rate_limit';

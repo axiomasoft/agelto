@@ -33,7 +33,7 @@ final readonly class RetryHandlerFaultedWork
         private ProcessTransaction $transaction,
     ) {}
 
-    public function execute(WorkId $workId, int $expectedTransitionSeq, ProcessUuid $commandId, string $reason, ?int $actorId = null): WorkMutationResult
+    public function execute(WorkId $workId, int $expectedTransitionSeq, ProcessUuid $commandId, string $reason, ?int $actorId = null, bool $quarantine = false): WorkMutationResult
     {
         $ids = [];
         foreach (['intent', 'work', 'work_event', 'work_projection', 'event', 'projection', 'feed'] as $name) {
@@ -45,7 +45,7 @@ final readonly class RetryHandlerFaultedWork
                 return WorkMutationResult::refused($snapshot === AuthorityGap::WorkMissing ? WorkMutationStatus::NotFound : WorkMutationStatus::SnapshotChanged);
             }
             $result = $this->transaction->run(fn (): WorkMutationResult|PrefixFailure => $this->mutations->retryFaulted(
-                $snapshot, $expectedTransitionSeq, $commandId, $reason, $actorId, $ids,
+                $snapshot, $expectedTransitionSeq, $commandId, $reason, $actorId, $ids, quarantine: $quarantine,
             ));
             if ($result instanceof WorkMutationResult) {
                 return $result;

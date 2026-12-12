@@ -79,6 +79,8 @@ final class AdminPresentation
             'no_route' => 'Нет доступного подключения',
             'target_cooldown' => 'Площадка временно недоступна',
             'rate_limit' => 'Достигнут лимит запросов',
+            'proxy_wait' => 'Ожидание прокси',
+            'deferral_limit' => 'Исчерпан лимит отсрочек',
             'capacity_wait' => 'Ожидает свободного исполнителя',
             'status_refresh_budget' => 'Достигнут лимит обновлений статуса',
             'attempts_exhausted' => 'Исчерпан лимит попыток',

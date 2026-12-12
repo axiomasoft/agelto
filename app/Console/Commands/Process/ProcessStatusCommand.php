@@ -8,6 +8,8 @@ use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
+use App\Repositories\Procurement\Proxy\ProxyPoolRepository;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use Illuminate\Console\Attributes\Signature;
@@ -63,6 +65,13 @@ final class ProcessStatusCommand extends Command
                 $this->line('work_'.$work->state->value.' stage='.$work->stage->value
                     .' reason='.($work->reason === null ? 'none' : $work->reason->value).' count='.$work->count);
             }
+        }
+        foreach (app(ProxyPoolRepository::class)->status() as $row) {
+            $stage = $row->string('stage');
+            $oldest = $row->int('oldest_seconds');
+            $this->line("Ожидание прокси stage={$stage} priority=".ProxyPool::weight($stage)
+                .' occupied='.$row->int('occupied').' waiting='.$row->int('waiting').' oldest_seconds='.$oldest
+                .($oldest >= 300 ? ' Проверьте доступность прокси и профилей' : ''));
         }
         $this->printRuntimeBlockers($daemons);
 

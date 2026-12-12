@@ -28,6 +28,7 @@ use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Proxy\CallerEvidenceRepository;
 use App\Repositories\Procurement\Proxy\OutboundAttemptRepository;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Network\UrlPolicy;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +48,9 @@ final readonly class CallerOutbound
     public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
+        if ($context instanceof ExecutionContext) {
+            app(ProxyPool::class)->acquire($context->lease());
+        }
         try {
             $wireBody = null;
             if ($payload->bodyStream !== null) {

@@ -306,9 +306,9 @@
             }
         },
         "controllm": {
-            "commit": "9f0f487a667194fac8315e1cbea32a387f89442f",
+            "commit": "08f88fe841132ece8867d2a9c75530358227fd89",
             "packages": {
-                "packages/core": "f7c1d7cd60fc9329c1d8958509947f35f7ecfd039900bce8f2b550541f625772",
+                "packages/core": "986fd39d76902f7349ce99782ed2f761214d3a89470b56a65b77517a10f53fa5",
                 "packages/filament": "aaff904ca4dde62cfa06f819a587e3c8a7c6221a2df244f5b75ae0a92a847cf6",
                 "packages/proxyma-bridge": "3d43b0fce78170f54feb45b60db1c9b4656b1331a4f1c472866cb4b60873c1d5"
             }

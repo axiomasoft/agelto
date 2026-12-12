@@ -312,6 +312,7 @@ final readonly class WorkMutationRepository
         ?int $actorId,
         array $ids,
         bool $failedItem = false,
+        bool $quarantine = false,
     ): WorkMutationResult|PrefixFailure {
         CallerTransaction::require('Handler fault retry');
         $reason = self::reason($reason);
@@ -327,7 +328,7 @@ final readonly class WorkMutationRepository
         if (($existingResult = $this->findExistingManualRetry($intentKey, $snapshot->workId)) !== null) {
             return $existingResult;
         }
-        if (($refused = $this->validateRetryEligibility($snapshot, $prefix, $expectedTransitionSeq, $failedItem)) !== null) {
+        if (($refused = $this->validateRetryEligibility($snapshot, $prefix, $expectedTransitionSeq, $failedItem, $quarantine)) !== null) {
             return $refused;
         }
 
@@ -362,13 +363,16 @@ final readonly class WorkMutationRepository
         LockedPrefix $prefix,
         int $expectedTransitionSeq,
         bool $failedItem,
+        bool $quarantine,
     ): ?WorkMutationResult {
         $work = $prefix->work;
         if ($work->int('transition_seq') !== $expectedTransitionSeq) {
             return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
         }
         if ($failedItem ? $work->string('state') !== WorkState::FailedItem->value
-            : ($work->string('state') !== WorkState::Blocked->value || $work->nullableString('reason_code') !== BlockedReason::HandlerFaultLimit->value)) {
+            : ($work->string('state') !== WorkState::Blocked->value || ($quarantine
+                ? $work->nullableString('quarantine_tier') === null
+                : $work->nullableString('reason_code') !== BlockedReason::HandlerFaultLimit->value))) {
             return WorkMutationResult::refused(WorkMutationStatus::NotEligible);
         }
         if ($prefix->group !== null) {
@@ -447,7 +451,7 @@ final readonly class WorkMutationRepository
     ): WorkId {
         $generation = $work->int('generation');
         $row = $failedItem ? LedgerRow::one(
-            "UPDATE prc_process_work SET transition_seq=transition_seq+1, updated_at=clock_timestamp()
+            "UPDATE prc_process_work SET transition_seq=transition_seq+1, updated_at=clock_timestamp(), quarantine_tier=NULL, quarantined_at=NULL
              WHERE id=? AND generation=? AND state='failed_item' RETURNING generation,transition_seq",
             [$snapshot->workId->value->value, $generation],
         ) : LedgerRow::one(
@@ -455,7 +459,7 @@ final readonly class WorkMutationRepository
              SET state = 'superseded', reason_code = 'manual_retry', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
                  checkpoint = NULL, checkpoint_schema_version = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND state = 'blocked' AND reason_code = 'handler_fault_limit'
+             WHERE id = ? AND generation = ? AND state = 'blocked' AND (reason_code = 'handler_fault_limit' OR quarantine_tier IS NOT NULL)
              RETURNING generation, transition_seq",
             [$snapshot->workId->value->value, $generation],
         );

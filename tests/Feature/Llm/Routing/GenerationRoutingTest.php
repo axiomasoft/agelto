@@ -259,3 +259,21 @@ test('ProviderNetwork отменяет permit и откладывает вызо
         $server->stop();
     }
 });
+
+test('сохраняет код API и статус по физическому запросу без текста отказа', function (): void {
+    $server = new WireFixture;
+    try {
+        $f = new ProviderSendFixtures($server);
+        $server->respond('/v1beta/models/fixture-model:generateContent',
+            '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"secret-text"}}',
+            429, ['Content-Type' => 'application/json'], method: 'POST', replace: true);
+        app(StructuredCallExecutor::class)->execute($f->operation, $f->wire, $f->gate());
+        $call = DB::table('llm_provider_calls')->where('physical_call_id', $f->operation->physicalCallId)->sole();
+        $attempt = DB::table('prc_process_attempts')->find($call->owner_attempt_id);
+        expect($call->http_status)->toBe(429)
+            ->and($call->failure_code)->toBe('resource_exhausted')
+            ->and($attempt->failure_context)->toContain('RESOURCE_EXHAUSTED')->not->toContain('secret-text');
+    } finally {
+        $server->stop();
+    }
+});

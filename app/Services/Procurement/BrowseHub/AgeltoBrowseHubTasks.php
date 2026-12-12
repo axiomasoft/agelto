@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Application\Tasks\TaskQueueService;
@@ -261,6 +262,10 @@ final readonly class AgeltoBrowseHubTasks
         ?string $taskId,
         ?ExecutionLease $lease,
     ): Task {
+        if ($lease !== null && $this->queries->activeTaskForWork($workId->value) === null) {
+            app(ProxyPool::class)->acquire($lease);
+        }
+
         return $this->transactions->run(function () use (
             $workId,
             $documentId,

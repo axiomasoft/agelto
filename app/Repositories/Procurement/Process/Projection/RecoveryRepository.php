@@ -21,6 +21,7 @@ use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
+use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
@@ -206,6 +207,8 @@ final readonly class RecoveryRepository
         if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = 'interrupted' WHERE id = ? AND finished_at IS NULL", [$attempt->string('id')]) !== 1) {
             throw new \LogicException('Recovery must close exactly the expired attempt.');
         }
+        $details = AttemptFailureRepository::record($snapshot->workId->value->value, $attempt->string('id'),
+            $state, $reason, $reason ?? 'lease_recovery', $snapshot->input, $current?->stageProgress, interrupted: true);
         $this->works->releaseGroupLocked($group, count($prefix->members), 'lease_recovery');
         if (! $unknown && ! $missingResolution && $hold === null && $interruptionLimitReached) {
             $this->incidents->open(
@@ -236,6 +239,7 @@ final readonly class RecoveryRepository
             previousState: WorkState::Running->value,
             newState: $state->value,
             reasonCode: $reason ?? 'lease_recovery',
+            details: $details,
             actor: ActorKind::Reconciler,
             generation: $row->int('generation'),
         ));

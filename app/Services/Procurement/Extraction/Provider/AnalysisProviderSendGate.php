@@ -23,6 +23,7 @@ use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Process\Diagnostics\ProviderFailureRepository;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -367,8 +368,12 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $result = $attachment instanceof AttemptResult
                 ? $attachment
                 : AttemptResult::failed(TransportFailure::Protocol);
-            app(RuntimeCaller::class)->recordReceipt(new Uuid($physicalCallId), $this->context,
-                fn () => app(Completion::class)->record(new Uuid($physicalCallId), new Uuid($physicalCallId), $result));
+            try {
+                app(RuntimeCaller::class)->recordReceipt(new Uuid($physicalCallId), $this->context,
+                    fn () => app(Completion::class)->record(new Uuid($physicalCallId), new Uuid($physicalCallId), $result));
+            } finally {
+                ProviderFailureRepository::record($outcome);
+            }
 
             return;
         }

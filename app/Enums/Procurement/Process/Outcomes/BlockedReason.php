@@ -6,6 +6,7 @@ namespace App\Enums\Procurement\Process\Outcomes;
 
 enum BlockedReason: string
 {
+    case DeferralLimit = 'deferral_limit';
     case Paused = 'paused';
     case HandlerHold = 'handler_hold';
     case HandlerNotActivated = 'handler_not_activated';

@@ -35,6 +35,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
@@ -42,6 +43,7 @@ use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
+use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -49,6 +51,7 @@ use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
+use App\Services\Procurement\Process\Execution\FailurePolicy;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
@@ -163,8 +166,19 @@ final readonly class WorkFinalizationRepository
             return new FinishLockedResult(CompletionResult::invariantViolation());
         }
 
+        $deferrals = 0;
+        if ($outcome instanceof StageDeferred && FailurePolicy::counted($outcome->reason)) {
+            $deferrals = $work->int('consecutive_deferrals') + 1;
+            if ($deferrals >= max(1, config()->integer('process.max_consecutive_deferrals'))
+                && ! ($current?->providerRecoveryPlan instanceof ProviderRecoveryPlan)) {
+                $decision = new FinalizationDecision(state: WorkState::Blocked, terminalKind: 'blocked',
+                    reason: BlockedReason::DeferralLimit->value, checkpoint: $current);
+            }
+        }
         $this->applyDecision(
             $lease,
+            $deferrals,
+            $outcome instanceof StageFailedItem || $outcome instanceof StageDeferred ? $outcome->reason->value : $decision->reason,
             $work,
             $group,
             count($prefix->members),
@@ -240,6 +254,8 @@ final readonly class WorkFinalizationRepository
      */
     private function applyDecision(
         ExecutionLease $lease,
+        int $deferrals,
+        ?string $code,
         LedgerRow $work,
         LedgerRow $group,
         int $memberCount,
@@ -259,7 +275,7 @@ final readonly class WorkFinalizationRepository
              SET state = ?, reason_code = ?, due_at = {$dueSql},
                  provider_recovery_due_at = CASE WHEN ?::int = 1 THEN clock_timestamp() + make_interval(secs => ?) ELSE NULL END,
                  checkpoint = ?::jsonb, checkpoint_schema_version = ?, checkpoint_seq = checkpoint_seq + ?,
-                 item_failures = item_failures + ?, owner_token = NULL, lease_until = NULL, dispatch_claim_until = NULL,
+                 consecutive_deferrals = ?, item_failures = item_failures + ?, owner_token = NULL, lease_until = NULL, dispatch_claim_until = NULL,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running'
              RETURNING transition_seq",
@@ -267,16 +283,22 @@ final readonly class WorkFinalizationRepository
                 $decision->state->value, $decision->reason, ...$dueBindings,
                 $decision->providerRecovery ? 1 : 0, self::PROVIDER_RECOVERY_SECONDS,
                 $payload->json, $payload->schemaVersion, $decision->progressSaved ? 1 : 0,
-                $decision->itemIncrement, $lease->workId->value->value, $lease->generation, $lease->token->value,
+                $deferrals, $decision->itemIncrement, $lease->workId->value->value, $lease->generation, $lease->token->value,
             ],
         ) ?? throw new \LogicException('Finalize fence did not match the locked running work.');
         $closed = DB::update(
-            "UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = ?, fault_signature = decode(?, 'hex')
+            "UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = ?, peak_memory_bytes = ?, fault_signature = decode(?, 'hex')
              WHERE id = ? AND work_id = ? AND generation = ? AND finished_at IS NULL",
-            [$decision->terminalKind, $decision->faultSignature?->hex, $lease->attemptId->value, $lease->workId->value->value, $lease->generation],
+            [$decision->terminalKind, memory_get_peak_usage(true), $decision->faultSignature?->hex, $lease->attemptId->value, $lease->workId->value->value, $lease->generation],
         );
         if ($closed !== 1) {
             throw new \LogicException('Finalize must close exactly the current attempt.');
+        }
+        $details = [];
+        if ($code !== null && ($decision->state !== WorkState::Deferred || $deferrals > 0
+            || $decision->itemIncrement > 0 || $decision->faultSignature !== null)) {
+            $details = AttemptFailureRepository::record($lease->workId->value->value, $lease->attemptId->value,
+                $decision->state, $decision->reason, $code, $input, $decision->checkpoint?->stageProgress);
         }
         $this->works->releaseGroupLocked($group, $memberCount, $decision->terminalKind);
         $this->storeSuccessors($lease->workId, $work, $decision->successors, $successorIds);
@@ -297,6 +319,7 @@ final readonly class WorkFinalizationRepository
             reasonCode: $decision->reason,
             actor: ActorKind::Worker,
             generation: $lease->generation,
+            details: $details,
         ));
         if ($decision->immediateWake) {
             $this->outbox->enqueueWorkFeederWake($ids['feed'], $this->policy->parentLane($lease->stage), $lease->workId);
@@ -440,7 +463,7 @@ final readonly class WorkFinalizationRepository
         }
         if ($outcome instanceof StageFailedItem) {
             $failures = $work->int('item_failures') + 1;
-            if ($failures >= self::ITEM_FAILURE_LIMIT) {
+            if ($failures >= self::ITEM_FAILURE_LIMIT || $outcome->reason === ItemFailureReason::InvalidInput) {
                 return new FinalizationDecision(
                     state: WorkState::FailedItem,
                     terminalKind: 'failed_item',

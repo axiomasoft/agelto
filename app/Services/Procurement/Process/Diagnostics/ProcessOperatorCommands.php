@@ -71,11 +71,11 @@ final readonly class ProcessOperatorCommands
     }
 
     /** новый work со свежим budget; ResumeScope blocked(handler_fault_limit) не снимает. */
-    public function retryHandlerFaultedWork(User $actor, WorkId $workId, int $expectedTransitionSeq, ProcessUuid $commandId, string $reason): OperatorCommandResult
+    public function retryHandlerFaultedWork(User $actor, WorkId $workId, int $expectedTransitionSeq, ProcessUuid $commandId, string $reason, bool $quarantine = false): OperatorCommandResult
     {
         $this->authorize($actor, ProcessControlPermission::RetryHandlerFault, $reason);
 
-        return self::fromWork($this->retryFaulted->execute($workId, $expectedTransitionSeq, $commandId, $reason, $actor->id));
+        return self::fromWork($this->retryFaulted->execute($workId, $expectedTransitionSeq, $commandId, $reason, $actor->id, $quarantine));
     }
 
     public function retryFailedItem(User $actor, WorkId $workId, int $expectedTransitionSeq, ProcessUuid $commandId, string $reason): OperatorCommandResult

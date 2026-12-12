@@ -1104,6 +1104,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Счётчик ошибок проекции независимо от выдач и переносов."
+        },
+        {
+            "path": "database/migrations/2026_12_12_020000_add_process_failure_diagnostics.php",
+            "sha256": "cee9d7d79d98312a6528be6777b803f758bb886bda8e48d6a7ce2c7a894e3d73",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Диагностика попыток, карантин и ожидание прокси."
         }
     ],
     "baseline": {
@@ -21606,7 +21613,7 @@
             "prc_process_attempts": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_process_attempts (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    generation bigint NOT NULL,\n    owner_token_fingerprint bytea NOT NULL,\n    handler_version text NOT NULL,\n    fault_signature bytea,\n    fault_policy_checked_at timestamp with time zone,\n    started_at timestamp with time zone NOT NULL,\n    finished_at timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    last_checkpoint_at timestamp with time zone,\n    terminal_kind text,\n    worker_host text NOT NULL,\n    worker_pid integer NOT NULL,\n    adapter_health_id uuid,\n    adapter_health_epoch bigint,\n    CONSTRAINT prc_process_attempts_adapter_health_epoch_check CHECK (((adapter_health_epoch IS NULL) OR (adapter_health_epoch >= 1))),\n    CONSTRAINT prc_process_attempts_adapter_pair CHECK (((adapter_health_id IS NULL) = (adapter_health_epoch IS NULL))),\n    CONSTRAINT prc_process_attempts_fault_signature_check CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32))),\n    CONSTRAINT prc_process_attempts_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_process_attempts_owner_token_fingerprint_check CHECK ((octet_length(owner_token_fingerprint) = 32))\n);",
+                "definition": "CREATE TABLE public.prc_process_attempts (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    generation bigint NOT NULL,\n    owner_token_fingerprint bytea NOT NULL,\n    handler_version text NOT NULL,\n    fault_signature bytea,\n    fault_policy_checked_at timestamp with time zone,\n    started_at timestamp with time zone NOT NULL,\n    finished_at timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    last_checkpoint_at timestamp with time zone,\n    terminal_kind text,\n    worker_host text NOT NULL,\n    worker_pid integer NOT NULL,\n    adapter_health_id uuid,\n    adapter_health_epoch bigint,\n    failure_class text,\n    error_code text,\n    error_summary character varying(512),\n    peak_memory_bytes bigint,\n    failure_context jsonb,\n    failure_context_schema_version smallint,\n    CONSTRAINT prc_attempt_context_version CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND (failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text))),\n    CONSTRAINT prc_process_attempts_adapter_health_epoch_check CHECK (((adapter_health_epoch IS NULL) OR (adapter_health_epoch >= 1))),\n    CONSTRAINT prc_process_attempts_adapter_pair CHECK (((adapter_health_id IS NULL) = (adapter_health_epoch IS NULL))),\n    CONSTRAINT prc_process_attempts_fault_signature_check CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32))),\n    CONSTRAINT prc_process_attempts_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_process_attempts_owner_token_fingerprint_check CHECK ((octet_length(owner_token_fingerprint) = 32)),\n    CONSTRAINT prc_process_attempts_peak_memory_bytes_check CHECK ((peak_memory_bytes >= 0))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -21767,9 +21774,76 @@
                         "table_name": "prc_process_attempts",
                         "table_schema": "public",
                         "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_class",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 17,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "error_code",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 18,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "error_summary",
+                        "data_type": "character varying",
+                        "is_nullable": "YES",
+                        "ordinal_position": 19,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "peak_memory_bytes",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 20,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_context",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 21,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_context_schema_version",
+                        "data_type": "smallint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 22,
+                        "table_name": "prc_process_attempts",
+                        "table_schema": "public",
+                        "udt_name": "int2"
                     }
                 ],
                 "constraints": [
+                    {
+                        "definition": "CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND (failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text)))",
+                        "name": "prc_attempt_context_version",
+                        "schema": "public",
+                        "table_name": "prc_process_attempts",
+                        "type": "c"
+                    },
                     {
                         "definition": "UNIQUE (id, work_id)",
                         "name": "prc_attempt_work_pair",
@@ -21815,6 +21889,13 @@
                     {
                         "definition": "CHECK ((octet_length(owner_token_fingerprint) = 32))",
                         "name": "prc_process_attempts_owner_token_fingerprint_check",
+                        "schema": "public",
+                        "table_name": "prc_process_attempts",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((peak_memory_bytes >= 0))",
+                        "name": "prc_process_attempts_peak_memory_bytes_check",
                         "schema": "public",
                         "table_name": "prc_process_attempts",
                         "type": "c"
@@ -23808,7 +23889,7 @@
             "prc_process_work": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_process_work (\n    id uuid NOT NULL,\n    stage text NOT NULL,\n    work_key bytea NOT NULL,\n    work_identity jsonb NOT NULL,\n    work_identity_schema_version smallint NOT NULL,\n    intent_id uuid,\n    input_revision bigint NOT NULL,\n    input_hash bytea NOT NULL,\n    input_payload jsonb NOT NULL,\n    input_schema_version smallint NOT NULL,\n    state text NOT NULL,\n    reason_code text,\n    due_at timestamp with time zone,\n    provider_recovery_due_at timestamp with time zone,\n    priority smallint DEFAULT 100 NOT NULL,\n    platform_id bigint,\n    cohort_key text NOT NULL,\n    origin_run_id uuid,\n    crawl_block_id uuid,\n    procurement_id bigint,\n    document_id bigint,\n    document_version_id bigint,\n    analysis_window_id uuid,\n    analysis_run_id uuid,\n    generation bigint DEFAULT 0 NOT NULL,\n    owner_token uuid,\n    lease_until timestamp with time zone,\n    heartbeat_at timestamp with time zone,\n    dispatch_generation bigint DEFAULT 0 NOT NULL,\n    dispatch_claim_until timestamp with time zone,\n    checkpoint jsonb,\n    checkpoint_schema_version smallint,\n    checkpoint_seq bigint DEFAULT 0 NOT NULL,\n    execution_attempts bigint DEFAULT 0 NOT NULL,\n    transport_attempts bigint DEFAULT 0 NOT NULL,\n    semantic_reasks bigint DEFAULT 0 NOT NULL,\n    item_failures integer DEFAULT 0 NOT NULL,\n    infrastructure_interruptions bigint DEFAULT 0 NOT NULL,\n    transition_seq bigint DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_process_work_admitted_claim_check CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_check CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_version_check CHECK ((checkpoint_schema_version > 0)),\n    CONSTRAINT prc_process_work_checkpoint_seq_check CHECK ((checkpoint_seq >= 0)),\n    CONSTRAINT prc_process_work_deferred_due_check CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_dispatch_generation_check CHECK ((dispatch_generation >= 0)),\n    CONSTRAINT prc_process_work_due_state_check CHECK (((due_at IS NULL) OR (state = 'deferred'::text))),\n    CONSTRAINT prc_process_work_execution_attempts_check CHECK ((execution_attempts >= 0)),\n    CONSTRAINT prc_process_work_generation_check CHECK ((generation >= 0)),\n    CONSTRAINT prc_process_work_infrastructure_interruptions_check CHECK ((infrastructure_interruptions >= 0)),\n    CONSTRAINT prc_process_work_input_hash_check CHECK ((octet_length(input_hash) = 32)),\n    CONSTRAINT prc_process_work_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_process_work_input_schema_version_check CHECK ((input_schema_version > 0)),\n    CONSTRAINT prc_process_work_item_failures_check CHECK (((item_failures >= 0) AND (item_failures <= 3))),\n    CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL)))),\n    CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_reason_check CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL))),\n    CONSTRAINT prc_process_work_running_lease_check CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL)))),\n    CONSTRAINT prc_process_work_semantic_reasks_check CHECK ((semantic_reasks >= 0)),\n    CONSTRAINT prc_process_work_transition_seq_check CHECK ((transition_seq >= 0)),\n    CONSTRAINT prc_process_work_transport_attempts_check CHECK ((transport_attempts >= 0)),\n    CONSTRAINT prc_process_work_work_identity_schema_version_check CHECK ((work_identity_schema_version > 0)),\n    CONSTRAINT prc_process_work_work_key_check CHECK ((octet_length(work_key) = 32))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='500', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
+                "definition": "CREATE TABLE public.prc_process_work (\n    id uuid NOT NULL,\n    stage text NOT NULL,\n    work_key bytea NOT NULL,\n    work_identity jsonb NOT NULL,\n    work_identity_schema_version smallint NOT NULL,\n    intent_id uuid,\n    input_revision bigint NOT NULL,\n    input_hash bytea NOT NULL,\n    input_payload jsonb NOT NULL,\n    input_schema_version smallint NOT NULL,\n    state text NOT NULL,\n    reason_code text,\n    due_at timestamp with time zone,\n    provider_recovery_due_at timestamp with time zone,\n    priority smallint DEFAULT 100 NOT NULL,\n    platform_id bigint,\n    cohort_key text NOT NULL,\n    origin_run_id uuid,\n    crawl_block_id uuid,\n    procurement_id bigint,\n    document_id bigint,\n    document_version_id bigint,\n    analysis_window_id uuid,\n    analysis_run_id uuid,\n    generation bigint DEFAULT 0 NOT NULL,\n    owner_token uuid,\n    lease_until timestamp with time zone,\n    heartbeat_at timestamp with time zone,\n    dispatch_generation bigint DEFAULT 0 NOT NULL,\n    dispatch_claim_until timestamp with time zone,\n    checkpoint jsonb,\n    checkpoint_schema_version smallint,\n    checkpoint_seq bigint DEFAULT 0 NOT NULL,\n    execution_attempts bigint DEFAULT 0 NOT NULL,\n    transport_attempts bigint DEFAULT 0 NOT NULL,\n    semantic_reasks bigint DEFAULT 0 NOT NULL,\n    item_failures integer DEFAULT 0 NOT NULL,\n    infrastructure_interruptions bigint DEFAULT 0 NOT NULL,\n    transition_seq bigint DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    last_error_code text,\n    last_failure_attempt_id uuid,\n    quarantine_tier text,\n    quarantined_at timestamp with time zone,\n    consecutive_deferrals integer DEFAULT 0 NOT NULL,\n    proxy_wait_since timestamp with time zone,\n    proxy_owner_generation bigint,\n    CONSTRAINT prc_process_work_admitted_claim_check CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_check CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_version_check CHECK ((checkpoint_schema_version > 0)),\n    CONSTRAINT prc_process_work_checkpoint_seq_check CHECK ((checkpoint_seq >= 0)),\n    CONSTRAINT prc_process_work_consecutive_deferrals_check CHECK ((consecutive_deferrals >= 0)),\n    CONSTRAINT prc_process_work_deferred_due_check CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_dispatch_generation_check CHECK ((dispatch_generation >= 0)),\n    CONSTRAINT prc_process_work_due_state_check CHECK (((due_at IS NULL) OR (state = 'deferred'::text))),\n    CONSTRAINT prc_process_work_execution_attempts_check CHECK ((execution_attempts >= 0)),\n    CONSTRAINT prc_process_work_generation_check CHECK ((generation >= 0)),\n    CONSTRAINT prc_process_work_infrastructure_interruptions_check CHECK ((infrastructure_interruptions >= 0)),\n    CONSTRAINT prc_process_work_input_hash_check CHECK ((octet_length(input_hash) = 32)),\n    CONSTRAINT prc_process_work_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_process_work_input_schema_version_check CHECK ((input_schema_version > 0)),\n    CONSTRAINT prc_process_work_item_failures_check CHECK (((item_failures >= 0) AND (item_failures <= 3))),\n    CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL)))),\n    CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_quarantine_tier_check CHECK ((quarantine_tier = ANY (ARRAY['auto_retry_exhausted'::text, 'structural'::text, 'resource_limit'::text]))),\n    CONSTRAINT prc_process_work_reason_check CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL))),\n    CONSTRAINT prc_process_work_running_lease_check CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL)))),\n    CONSTRAINT prc_process_work_semantic_reasks_check CHECK ((semantic_reasks >= 0)),\n    CONSTRAINT prc_process_work_transition_seq_check CHECK ((transition_seq >= 0)),\n    CONSTRAINT prc_process_work_transport_attempts_check CHECK ((transport_attempts >= 0)),\n    CONSTRAINT prc_process_work_work_identity_schema_version_check CHECK ((work_identity_schema_version > 0)),\n    CONSTRAINT prc_process_work_work_key_check CHECK ((octet_length(work_key) = 32)),\n    CONSTRAINT prc_quarantine_pair CHECK (((quarantined_at IS NULL) = (quarantine_tier IS NULL)))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='500', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
                 "columns": [
                     {
                         "table_schema": "public",
@@ -24219,6 +24300,76 @@
                         "udt_name": "timestamptz",
                         "is_nullable": "NO",
                         "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "last_error_code",
+                        "ordinal_position": 42,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "last_failure_attempt_id",
+                        "ordinal_position": 43,
+                        "data_type": "uuid",
+                        "udt_name": "uuid",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "quarantine_tier",
+                        "ordinal_position": 44,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "quarantined_at",
+                        "ordinal_position": 45,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "consecutive_deferrals",
+                        "ordinal_position": 46,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": "0"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "proxy_wait_since",
+                        "ordinal_position": 47,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_process_work",
+                        "column_name": "proxy_owner_generation",
+                        "ordinal_position": 48,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "YES",
+                        "column_default": null
                     }
                 ],
                 "constraints": [
@@ -24263,6 +24414,13 @@
                         "name": "prc_process_work_checkpoint_seq_check",
                         "type": "c",
                         "definition": "CHECK ((checkpoint_seq >= 0))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_process_work",
+                        "name": "prc_process_work_consecutive_deferrals_check",
+                        "type": "c",
+                        "definition": "CHECK ((consecutive_deferrals >= 0))"
                     },
                     {
                         "schema": "public",
@@ -24365,6 +24523,13 @@
                     {
                         "schema": "public",
                         "table_name": "prc_process_work",
+                        "name": "prc_process_work_last_failure_attempt_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (last_failure_attempt_id) REFERENCES prc_process_attempts(id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_process_work",
                         "name": "prc_process_work_origin_run_id_fkey",
                         "type": "f",
                         "definition": "FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)"
@@ -24403,6 +24568,13 @@
                         "name": "prc_process_work_provider_recovery_due_check",
                         "type": "c",
                         "definition": "CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_process_work",
+                        "name": "prc_process_work_quarantine_tier_check",
+                        "type": "c",
+                        "definition": "CHECK ((quarantine_tier = ANY (ARRAY['auto_retry_exhausted'::text, 'structural'::text, 'resource_limit'::text])))"
                     },
                     {
                         "schema": "public",
@@ -24459,6 +24631,13 @@
                         "name": "prc_process_work_work_key_unique",
                         "type": "u",
                         "definition": "UNIQUE (work_key)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_process_work",
+                        "name": "prc_quarantine_pair",
+                        "type": "c",
+                        "definition": "CHECK (((quarantined_at IS NULL) = (quarantine_tier IS NULL)))"
                     }
                 ],
                 "indexes": [
@@ -24563,6 +24742,18 @@
                         "tablename": "prc_process_work",
                         "indexname": "prc_work_intent_retention_idx",
                         "indexdef": "CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
+                        "indexname": "prc_work_proxy_queue_idx",
+                        "indexdef": "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
+                        "indexname": "prc_work_quarantine_idx",
+                        "indexdef": "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
                     }
                 ]
             },
@@ -32537,6 +32728,12 @@
                 ],
                 "indexes": [
                     {
+                        "indexdef": "CREATE INDEX pxm_active_budget_reservations_idx ON public.pxm_reservations USING btree (budget_id, permit_id) WHERE (state = ANY (ARRAY['reserved'::text, 'spent'::text]))",
+                        "indexname": "pxm_active_budget_reservations_idx",
+                        "schemaname": "public",
+                        "tablename": "pxm_reservations"
+                    },
+                    {
                         "indexdef": "CREATE INDEX pxm_reservation_budget_idx ON public.pxm_reservations USING btree (tenant_key, budget_id, state)",
                         "indexname": "pxm_reservation_budget_idx",
                         "schemaname": "public",
@@ -36536,6 +36733,41 @@
                     "type": "timestamptz",
                     "nullable": false,
                     "definition": "updated_at timestamptz NOT NULL"
+                },
+                "last_error_code": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "last_error_code text"
+                },
+                "last_failure_attempt_id": {
+                    "type": "uuid",
+                    "nullable": true,
+                    "definition": "last_failure_attempt_id uuid"
+                },
+                "quarantine_tier": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "quarantine_tier text"
+                },
+                "quarantined_at": {
+                    "type": "timestamptz",
+                    "nullable": true,
+                    "definition": "quarantined_at timestamptz"
+                },
+                "consecutive_deferrals": {
+                    "type": "integer",
+                    "nullable": false,
+                    "definition": "consecutive_deferrals integer NOT NULL DEFAULT 0"
+                },
+                "proxy_wait_since": {
+                    "type": "timestamptz",
+                    "nullable": true,
+                    "definition": "proxy_wait_since timestamptz"
+                },
+                "proxy_owner_generation": {
+                    "type": "bigint",
+                    "nullable": true,
+                    "definition": "proxy_owner_generation bigint"
                 }
             },
             "constraints": [
@@ -36568,7 +36800,9 @@
                 "CREATE INDEX prc_process_work_provider_recovery_due_idx ON prc_process_work(provider_recovery_due_at,id) WHERE state='blocked' AND reason_code='provider_result_unknown';",
                 "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)",
                 "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))",
-                "CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL"
+                "CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL",
+                "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))",
+                "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -36673,6 +36907,36 @@
                     "type": "bigint",
                     "nullable": true,
                     "definition": "adapter_health_epoch bigint NULL CHECK(adapter_health_epoch IS NULL OR adapter_health_epoch >= 1)"
+                },
+                "failure_class": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "failure_class text"
+                },
+                "error_code": {
+                    "type": "text",
+                    "nullable": true,
+                    "definition": "error_code text"
+                },
+                "error_summary": {
+                    "type": "varchar(512)",
+                    "nullable": true,
+                    "definition": "error_summary varchar(512)"
+                },
+                "peak_memory_bytes": {
+                    "type": "bigint",
+                    "nullable": true,
+                    "definition": "peak_memory_bytes bigint"
+                },
+                "failure_context": {
+                    "type": "jsonb",
+                    "nullable": true,
+                    "definition": "failure_context jsonb"
+                },
+                "failure_context_schema_version": {
+                    "type": "smallint",
+                    "nullable": true,
+                    "definition": "failure_context_schema_version smallint"
                 }
             },
             "constraints": [

@@ -218,6 +218,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_010200_add_restore_work_to_storage_reservations.php` | keep | Привязка восстановления оригинала к работе и поколению для защиты от отмены. |
 | `2026_12_12_010300_index_document_retention_ownership.php` | keep | Индексы для повторной сверки задания и использования представления при очистке. |
 | `2026_12_12_010400_add_projection_apply_failures_to_process_outbox.php` | keep | Счётчик ошибок проекции независимо от выдач и переносов. |
+| `2026_12_12_020000_add_process_failure_diagnostics.php` | keep | Диагностика попыток, карантин и ожидание прокси. |
 
 ### Legacy tables
 
@@ -494,6 +495,13 @@ Owner: `Repositories/Procurement/Process`; retention: authority.
 | transition_seq | bigint | no | transition_seq bigint NOT NULL DEFAULT 0 CHECK (transition_seq >= 0) |
 | created_at | timestamptz | no | created_at timestamptz NOT NULL |
 | updated_at | timestamptz | no | updated_at timestamptz NOT NULL |
+| last_error_code | text | yes | last_error_code text |
+| last_failure_attempt_id | uuid | yes | last_failure_attempt_id uuid |
+| quarantine_tier | text | yes | quarantine_tier text |
+| quarantined_at | timestamptz | yes | quarantined_at timestamptz |
+| consecutive_deferrals | integer | no | consecutive_deferrals integer NOT NULL DEFAULT 0 |
+| proxy_wait_since | timestamptz | yes | proxy_wait_since timestamptz |
+| proxy_owner_generation | bigint | yes | proxy_owner_generation bigint |
 
 Constraints:
 - `CONSTRAINT prc_process_work_work_key_unique UNIQUE (work_key)`
@@ -526,6 +534,8 @@ Indexes:
 - `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))`
 - `CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL`
+- `CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))`
+- `CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)`
 
 #### prc_process_attempts
 
@@ -549,6 +559,12 @@ Owner: `Repositories/Procurement/Process`; retention: authority.
 | worker_pid | integer | no | worker_pid integer NOT NULL |
 | adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION |
 | adapter_health_epoch | bigint | yes | adapter_health_epoch bigint NULL CHECK(adapter_health_epoch IS NULL OR adapter_health_epoch >= 1) |
+| failure_class | text | yes | failure_class text |
+| error_code | text | yes | error_code text |
+| error_summary | varchar(512) | yes | error_summary varchar(512) |
+| peak_memory_bytes | bigint | yes | peak_memory_bytes bigint |
+| failure_context | jsonb | yes | failure_context jsonb |
+| failure_context_schema_version | smallint | yes | failure_context_schema_version smallint |
 
 Constraints:
 - `CONSTRAINT prc_process_attempts_work_generation_unique UNIQUE (work_id, generation)`
@@ -5099,8 +5115,15 @@ Retention: authority.
 | worker_pid | integer / int4 | NO | integer NOT NULL |
 | adapter_health_id | uuid / uuid | YES | uuid |
 | adapter_health_epoch | bigint / int8 | YES | bigint |
+| failure_class | text / text | YES | text |
+| error_code | text / text | YES | text |
+| error_summary | character varying / varchar | YES | character varying(512) |
+| peak_memory_bytes | bigint / int8 | YES | bigint |
+| failure_context | jsonb / jsonb | YES | jsonb |
+| failure_context_schema_version | smallint / int2 | YES | smallint |
 
 Constraints:
+- `prc_attempt_context_version`: `CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND (failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text)))`
 - `prc_attempt_work_pair`: `UNIQUE (id, work_id)`
 - `prc_process_attempts_adapter_health_epoch_check`: `CHECK (((adapter_health_epoch IS NULL) OR (adapter_health_epoch >= 1)))`
 - `prc_process_attempts_adapter_health_id_fkey`: `FOREIGN KEY (adapter_health_id) REFERENCES prc_adapter_health(id)`
@@ -5108,6 +5131,7 @@ Constraints:
 - `prc_process_attempts_fault_signature_check`: `CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32)))`
 - `prc_process_attempts_generation_check`: `CHECK ((generation >= 1))`
 - `prc_process_attempts_owner_token_fingerprint_check`: `CHECK ((octet_length(owner_token_fingerprint) = 32))`
+- `prc_process_attempts_peak_memory_bytes_check`: `CHECK ((peak_memory_bytes >= 0))`
 - `prc_process_attempts_pkey`: `PRIMARY KEY (id)`
 - `prc_process_attempts_work_generation_unique`: `UNIQUE (work_id, generation)`
 - `prc_process_attempts_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
@@ -5512,6 +5536,13 @@ Retention: authority.
 | transition_seq | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| last_error_code | text / text | YES | text |
+| last_failure_attempt_id | uuid / uuid | YES | uuid |
+| quarantine_tier | text / text | YES | text |
+| quarantined_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| consecutive_deferrals | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| proxy_wait_since | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| proxy_owner_generation | bigint / int8 | YES | bigint |
 
 Constraints:
 - `prc_process_work_admitted_claim_check`: `CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL)))`
@@ -5520,6 +5551,7 @@ Constraints:
 - `prc_process_work_checkpoint_schema_check`: `CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL)))`
 - `prc_process_work_checkpoint_schema_version_check`: `CHECK ((checkpoint_schema_version > 0))`
 - `prc_process_work_checkpoint_seq_check`: `CHECK ((checkpoint_seq >= 0))`
+- `prc_process_work_consecutive_deferrals_check`: `CHECK ((consecutive_deferrals >= 0))`
 - `prc_process_work_crawl_block_id_fkey`: `FOREIGN KEY (crawl_block_id) REFERENCES prc_crawl_blocks(id)`
 - `prc_process_work_deferred_due_check`: `CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL)))`
 - `prc_process_work_dispatch_generation_check`: `CHECK ((dispatch_generation >= 0))`
@@ -5534,12 +5566,14 @@ Constraints:
 - `prc_process_work_input_schema_version_check`: `CHECK ((input_schema_version > 0))`
 - `prc_process_work_intent_id_fkey`: `FOREIGN KEY (intent_id) REFERENCES prc_operation_intents(id)`
 - `prc_process_work_item_failures_check`: `CHECK (((item_failures >= 0) AND (item_failures <= 3)))`
+- `prc_process_work_last_failure_attempt_id_fkey`: `FOREIGN KEY (last_failure_attempt_id) REFERENCES prc_process_attempts(id)`
 - `prc_process_work_origin_run_id_fkey`: `FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)`
 - `prc_process_work_owner_check`: `CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
 - `prc_process_work_pkey`: `PRIMARY KEY (id)`
 - `prc_process_work_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_process_work_procurement_id_fkey`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)`
 - `prc_process_work_provider_recovery_due_check`: `CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))`
+- `prc_process_work_quarantine_tier_check`: `CHECK ((quarantine_tier = ANY (ARRAY['auto_retry_exhausted'::text, 'structural'::text, 'resource_limit'::text])))`
 - `prc_process_work_reason_check`: `CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL)))`
 - `prc_process_work_running_lease_check`: `CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL))))`
 - `prc_process_work_semantic_reasks_check`: `CHECK ((semantic_reasks >= 0))`
@@ -5548,6 +5582,7 @@ Constraints:
 - `prc_process_work_work_identity_schema_version_check`: `CHECK ((work_identity_schema_version > 0))`
 - `prc_process_work_work_key_check`: `CHECK ((octet_length(work_key) = 32))`
 - `prc_process_work_work_key_unique`: `UNIQUE (work_key)`
+- `prc_quarantine_pair`: `CHECK (((quarantined_at IS NULL) = (quarantine_tier IS NULL)))`
 
 Indexes:
 - `prc_process_work_analysis_run_idx`: `CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)`
@@ -5567,6 +5602,8 @@ Indexes:
 - `prc_process_work_updated_idx`: `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `prc_process_work_work_key_unique`: `CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)`
 - `prc_work_intent_retention_idx`: `CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)`
+- `prc_work_proxy_queue_idx`: `CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))`
+- `prc_work_quarantine_idx`: `CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)`
 
 #### prc_procurement_documents
 
@@ -6913,6 +6950,7 @@ Constraints:
 - `pxm_reservations_tenant_key_permit_id_fkey`: `FOREIGN KEY (tenant_key, permit_id) REFERENCES pxm_permits(tenant_key, id) ON DELETE RESTRICT`
 
 Indexes:
+- `pxm_active_budget_reservations_idx`: `CREATE INDEX pxm_active_budget_reservations_idx ON public.pxm_reservations USING btree (budget_id, permit_id) WHERE (state = ANY (ARRAY['reserved'::text, 'spent'::text]))`
 - `pxm_reservation_budget_idx`: `CREATE INDEX pxm_reservation_budget_idx ON public.pxm_reservations USING btree (tenant_key, budget_id, state)`
 - `pxm_reservations_pkey`: `CREATE UNIQUE INDEX pxm_reservations_pkey ON public.pxm_reservations USING btree (id)`
 - `pxm_reservations_tenant_key_id_key`: `CREATE UNIQUE INDEX pxm_reservations_tenant_key_id_key ON public.pxm_reservations USING btree (tenant_key, id)`

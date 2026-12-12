@@ -49,7 +49,11 @@ final readonly class TransitionRepository
     {
         CallerTransaction::require('Transition insert');
         $entityColumn = $entityKind.'_id';
-        $hasDetails = $transition->details !== [];
+        $details = $transition->details;
+        if ($entityKind === 'work' && $details === [] && in_array($transition->newState, ['deferred', 'blocked', 'failed_item'], true)) {
+            $details = ['reason' => $transition->reasonCode ?? 'unknown'];
+        }
+        $hasDetails = $details !== [];
         DB::insert(
             "INSERT INTO prc_process_transitions
                (event_id, entity_kind, {$entityColumn}, entity_seq, previous_state, new_state, reason_code, actor_kind, actor_id, generation,
@@ -59,7 +63,7 @@ final readonly class TransitionRepository
                 $transition->eventId->value, $entityKind, $transition->entityId->value, $transition->entitySeq,
                 $transition->previousState, $transition->newState, $transition->reasonCode, $transition->actor->value,
                 $transition->actorId, $entityKind === 'work' ? $transition->generation : null,
-                $hasDetails ? json_encode($transition->details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null,
+                $hasDetails ? json_encode($details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null,
                 $hasDetails ? 1 : null,
             ],
         );

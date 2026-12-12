@@ -26,6 +26,7 @@ use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
 use App\Exceptions\Procurement\Prepare\PreparationSourceSuperseded;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Exceptions\Procurement\Process\ProxySlotUnavailable;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
@@ -107,6 +108,7 @@ final readonly class WorkRunner
         }
 
         try {
+            memory_reset_peak_usage();
             $outcome = $this->registry->handler($lease->stage)->execute($snapshot->input, $context);
         } catch (LeaseLost) {
             ProcessLog::deliveryWarning('lease_lost', [
@@ -116,6 +118,8 @@ final readonly class WorkRunner
             ]);
 
             return DeliveryOutcome::LeaseLost;
+        } catch (ProxySlotUnavailable) {
+            $outcome = new StageDeferred(DeferralReason::ProxyWait, new RetryAt($context->dbNow()->value->modify('+3 seconds')));
         } catch (SliceExhausted) {
             $outcome = $this->sliceOutcome($lease, $context);
         } catch (ManualRestoreSuperseded|PreparationSourceSuperseded) {
