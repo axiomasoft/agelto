@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Contracts;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Ai\CorePromptStep;
 use ControLlm\Contracts\Prompts\DocumentScope;
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use ControLlm\Contracts\Prompts\LlmPurpose;
-use ControLlm\Contracts\Prompts\PromptStep;
-use App\Enums\Procurement\Ai\AiDocumentType;
 use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 

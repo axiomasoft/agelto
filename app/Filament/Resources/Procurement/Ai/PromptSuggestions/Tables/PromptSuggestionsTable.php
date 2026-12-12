@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\PromptSuggestions\Tables;
 
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
@@ -12,6 +11,7 @@ use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionReso
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\PromptSuggestion;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;

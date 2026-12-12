@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Repositories\Procurement\Ai\AnalysisReadRepository;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
 use RuntimeException;
 
 /**

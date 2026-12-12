@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Tracks;
 
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -29,12 +28,13 @@ use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Exceptions\Procurement\Ai\NativeParseException;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\DecimalNormalizer;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 

@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRequestLink;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -15,15 +11,19 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\ComplexityTier;
-use ControLlm\Domain\Enums\OperationPurpose;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
-use ControLlm\Errors\OperationDenied;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\DB;
 
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */

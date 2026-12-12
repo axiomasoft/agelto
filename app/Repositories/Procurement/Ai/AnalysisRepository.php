@@ -21,10 +21,10 @@ use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 
 /** Typed canonical rows, deliberately independent of the legacy AnalysisRun model binding. */

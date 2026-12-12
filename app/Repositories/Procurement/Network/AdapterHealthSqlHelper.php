@@ -19,9 +19,9 @@ use App\Enums\Procurement\Network\AdapterValidationOwnerKind;
 use App\Enums\Procurement\Network\DemandPurpose;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use BrowseHub\Database\SchemaTables;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 
 /**

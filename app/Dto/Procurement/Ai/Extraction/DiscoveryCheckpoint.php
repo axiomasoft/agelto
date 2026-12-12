@@ -6,9 +6,9 @@ namespace App\Dto\Procurement\Ai\Extraction;
 
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /** Bounded page assignments and pending ranges, no extraction rows or raw response. */
 final readonly class DiscoveryCheckpoint

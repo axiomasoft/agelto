@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Filament\Support\AnalysisTargetFields;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Enums\ComplexityTier;
-use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Filament\Support\AnalysisTargetFields;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\LlmEstimateSeeder;
 use Illuminate\Support\Facades\DB;

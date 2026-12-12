@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\DiscoveredPage;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
@@ -14,6 +13,7 @@ use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Schema\DataTypeGraph;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use Spatie\LaravelData\Data;
 
 enum SchemaUtilitiesIntBackedFixture: int

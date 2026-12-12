@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Schemas;
 
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Llm\ParsingDictionary;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;

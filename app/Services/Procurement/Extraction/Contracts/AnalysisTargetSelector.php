@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Contracts;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 
 interface AnalysisTargetSelector
 {

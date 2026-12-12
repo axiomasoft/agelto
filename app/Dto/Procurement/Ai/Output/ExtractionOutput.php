@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use ControLlm\Attributes\Description;
 use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 /** Canonical v1 response. No model-controlled verified/complete/publication flag. */

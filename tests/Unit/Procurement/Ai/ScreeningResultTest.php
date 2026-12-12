@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
-use ControLlm\Application\Schema\CanonicalSchemaValidator;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningSemanticValidator;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Enums\StructuredDisposition;
 use Illuminate\Validation\ValidationException;
 
 /** @return array<string, mixed> */

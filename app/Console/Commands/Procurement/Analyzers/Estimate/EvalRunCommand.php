@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
@@ -14,6 +12,8 @@ use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -18,26 +16,28 @@ use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 
 final class PageRuntimeFixtures

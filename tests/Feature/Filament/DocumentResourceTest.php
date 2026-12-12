@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
@@ -45,6 +44,7 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Filament\Tables\Filters\SelectFilter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;

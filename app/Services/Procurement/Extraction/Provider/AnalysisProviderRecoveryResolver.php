@@ -4,33 +4,33 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Errors\ReceiptUnavailable;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
-use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Routing\SmartTargetResolver;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\ReceiptUnavailable;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 
 /** Verify evidence outside locks and reconcile the original financial reservation under the process prefix. */
 final readonly class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver

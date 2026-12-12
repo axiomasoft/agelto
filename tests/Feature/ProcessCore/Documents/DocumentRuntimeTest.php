@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\TransferBudget;
@@ -40,6 +39,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;

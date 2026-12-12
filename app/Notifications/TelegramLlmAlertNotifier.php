@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Notifications;
 
-use ControLlm\Contracts\Events\LlmAlertNotifier;
 use Carbon\CarbonImmutable;
+use ControLlm\Contracts\Events\LlmAlertNotifier;
 
 /**
  * Telegram notifier for LLM routing exhaustion, Gemini Prepay 402 billing group pauses,

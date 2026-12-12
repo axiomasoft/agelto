@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Enums\Procurement\Ai\CoreLlmPurpose;
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Models\Procurement\Ai\Correction;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\LedgerFixtures;

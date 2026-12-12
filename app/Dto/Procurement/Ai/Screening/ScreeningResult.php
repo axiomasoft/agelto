@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
+use ControLlm\Attributes\Description;
 use ControLlm\Contracts\Validation\StructurallyValidatable;
 use Illuminate\Contracts\Support\Arrayable;
 use Spatie\LaravelData\Data;

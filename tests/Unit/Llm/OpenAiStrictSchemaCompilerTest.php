@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use ControLlm\Errors\InvalidSchemaException;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Errors\InvalidSchemaException;
 use Illuminate\Support\Facades\Log;
 
 /**

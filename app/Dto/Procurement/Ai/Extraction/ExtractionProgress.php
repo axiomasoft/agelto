@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
@@ -13,6 +12,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ConsumesProviderOperation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 
 /** The proposed chunk is transient; the persisted checkpoint contains references only. */
 final readonly class ExtractionProgress implements ConsumesProviderOperation, StageCheckpoint

@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
-use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -18,6 +16,8 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use League\Flysystem\FilesystemException;

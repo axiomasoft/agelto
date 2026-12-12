@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
@@ -14,7 +15,6 @@ use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\Execution\ProviderOperationPlan;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;

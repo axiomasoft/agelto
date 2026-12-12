@@ -12,9 +12,9 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\StagePayloadCodec;
+use ControLlm\Application\Schema\CanonicalJson;
 
 final class PublicationStageCodec implements StagePayloadCodec
 {

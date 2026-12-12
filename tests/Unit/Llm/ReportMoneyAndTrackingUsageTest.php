@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonImmutable;
+use ControLlm\Application\Billing\ReportMoney;
 use ControLlm\Domain\Dto\Reporting\UsageQuery;
 use ControLlm\Domain\Dto\Reporting\UsageReport;
 use ControLlm\Domain\Dto\Reporting\UsageRow;
 use ControLlm\Domain\Dto\Reporting\UsageSignature;
-use ControLlm\Application\Billing\ReportMoney;
-use Carbon\CarbonImmutable;
 
 test('ReportMoney форматирует микроединицы валюты с округлением HALF_UP до четырёх знаков и отвергает невалидные аргументы', function (): void {
     expect(ReportMoney::format(0, 'USD'))->toBe('$0.0000')

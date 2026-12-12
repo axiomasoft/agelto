@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ReceiptOutcome;
-use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 
 test('политика квитанций учитывает кэшированные и reasoning-токены и версию модели при HTTP 200', function (): void {
     $policy = new OpenAiReceiptPolicy;

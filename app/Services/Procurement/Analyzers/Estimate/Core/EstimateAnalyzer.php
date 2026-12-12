@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Core;
 
-use ControLlm\Contracts\Prompts\LlmPurpose;
-use ControLlm\Contracts\Prompts\PromptStep;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
-use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
@@ -19,6 +16,9 @@ use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
 use App\Services\Procurement\Contracts\Dto\SummaryMetric;
 use App\Services\Procurement\Contracts\SupportsResultComparison;
 use App\Services\Procurement\Contracts\SupportsTypeProfileValidation;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Errors\UnsupportedConsumer;
 
 /**
  * Анализатор сметы: объявляет извлечение, собственные шаги и назначения, собирает сводку.

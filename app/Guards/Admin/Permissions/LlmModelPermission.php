@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Permissions;
 
-use ControLlm\Infrastructure\Eloquent\LlmModel;
 use AzGuard\Permissions\RequiresGrant;
 use AzGuard\Permissions\Resource;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
 
 #[RequiresGrant]
 #[Resource(model: LlmModel::class)]

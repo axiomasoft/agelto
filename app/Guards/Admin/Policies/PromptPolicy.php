@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Guards\Admin\Policies;
 
 use App\Guards\Admin\Permissions\PromptPermission;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\User;
 use AzGuard\Policies\Decides;
 use AzGuard\Policies\PolicyFor;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 
 /**
  * Защищённые канонические промты (`is_protected=true`) доступны в админке только для чтения.

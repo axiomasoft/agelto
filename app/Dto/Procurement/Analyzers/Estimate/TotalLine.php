@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Estimate\TotalKind;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 /**

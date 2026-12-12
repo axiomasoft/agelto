@@ -2,11 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
@@ -20,10 +15,9 @@ use App\Dto\Procurement\Analyzers\Estimate\RowResource;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
@@ -34,12 +28,18 @@ use App\Enums\Procurement\Estimate\RowQualityReason;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Filament\Support\AdminPresentation;
+use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
-use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
-use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\ComplexityTier;
 use Illuminate\Validation\ValidationException;
 
 test('обновлённые и новые PHP Enums 2026 содержат все ожидаемые кейсы и подписи', function (): void {

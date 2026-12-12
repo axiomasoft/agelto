@@ -3,9 +3,6 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
@@ -24,7 +21,6 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Schema\JsonSchemaGenerator;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
@@ -32,6 +28,10 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;

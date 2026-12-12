@@ -2,10 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
@@ -35,7 +31,6 @@ use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Exceptions\Procurement\Ai\NativeParseException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Schema\JsonSchemaGenerator;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
@@ -53,6 +48,11 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use App\Settings\EstimateParsingSettings;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;

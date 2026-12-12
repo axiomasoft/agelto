@@ -4,21 +4,21 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use ControLlm\Application\Cache\ProviderAssetManager;
 use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 
 /** Asset recovery is a progress commit, never a model response or a new provider authorization. */
 final readonly class AnalysisAssetRecovery

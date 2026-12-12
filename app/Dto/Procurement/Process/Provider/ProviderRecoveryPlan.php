@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Process\Provider;
 
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\ProcessValue;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 
 final readonly class ProviderRecoveryPlan
 {

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Contracts;
 
-use ControLlm\Contracts\Prompts\LlmPurpose;
-use ControLlm\Contracts\Prompts\PromptStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
+use ControLlm\Contracts\Prompts\LlmPurpose;
+use ControLlm\Contracts\Prompts\PromptStep;
 
 /**
  * Минимальный контракт анализатора типа для ядра. Персистер, ститчер, валидатор, метрика

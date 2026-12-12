@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Documents\Schemas;
 
-use ControLlm\Domain\Enums\ComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
+use ControLlm\Domain\Enums\ComplexityTier;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;

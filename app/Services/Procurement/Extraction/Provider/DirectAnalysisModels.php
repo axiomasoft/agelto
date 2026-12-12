@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use InvalidArgumentException;

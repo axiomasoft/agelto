@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Bench;
 
 use App\Dto\Procurement\Bench\BenchCellResult;
-use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Document\DocumentRepresentation;
+use ControLlm\Errors\UnsupportedConsumer;
 
 /** Read-only planning matrix. Live benchmarking requires its own durable paid-operation owner. */
 final readonly class FormatBenchRunner

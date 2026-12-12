@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Contracts\Execution\ReceiptPolicy;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
 use ControLlm\Domain\Dto\Requests\ProviderUsage;
@@ -16,10 +20,6 @@ use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Contracts\Execution\ReceiptPolicy;
-use ControLlm\Application\Execution\RequestLedger;
 use Illuminate\Support\Facades\DB;
 
 /** Reporting fixtures only: real canonical request/call/reservation/receipt rows, zero HTTP. */

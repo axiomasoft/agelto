@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Finder\Finder;
 use Tests\Support\Architecture\PlatformSourceRules;
@@ -62,9 +65,9 @@ test('периметр ядра собран правилом вычитания
     expect($classes)->toHaveCount(92)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
-        ->and(class_exists(\ControLlm\Infrastructure\Eloquent\LlmModel::class))->toBeTrue()
-        ->and(class_exists(\ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy::class))->toBeTrue()
-        ->and(class_exists(\ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository::class))->toBeTrue()
+        ->and(class_exists(LlmModel::class))->toBeTrue()
+        ->and(class_exists(LlmRoutingPolicy::class))->toBeTrue()
+        ->and(class_exists(LlmAccountRepository::class))->toBeTrue()
         ->and(array_column($classes, 'class'))->not->toContain('App\Jobs\Procurement\Analyzers\Estimate\EstimateExtractionJob');
 });
 

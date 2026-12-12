@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -16,6 +15,7 @@ use App\Dto\Procurement\Process\Provider\ConsumesProviderOperation;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 
 final readonly class ScreeningProgress implements ConsumesProviderOperation, StageCheckpoint
 {

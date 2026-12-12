@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use ControLlm\Domain\Enums\DocumentTypeScope;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use ControLlm\Contracts\Prompts\LlmPurpose;
 use ControLlm\Contracts\Prompts\PromptStep;
-use App\Enums\Procurement\Ai\AiDocumentType;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 
 final class LlmPresentation
 {

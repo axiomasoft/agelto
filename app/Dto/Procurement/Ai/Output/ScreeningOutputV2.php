@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningValueNormalizer;
@@ -15,6 +14,7 @@ use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\TaxRegime;
+use ControLlm\Attributes\Description;
 use ControLlm\Contracts\Validation\StructurallyValidatable;
 use Illuminate\Contracts\Support\Arrayable;
 use Spatie\LaravelData\Data;

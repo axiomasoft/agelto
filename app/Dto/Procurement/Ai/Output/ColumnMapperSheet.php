@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\EstimateType;
-use ControLlm\Contracts\Validation\StructurallyValidatable;
 use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
+use ControLlm\Contracts\Validation\StructurallyValidatable;
 use InvalidArgumentException;
 use Spatie\LaravelData\Data;
 

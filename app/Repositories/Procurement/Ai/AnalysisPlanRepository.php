@@ -15,10 +15,10 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Extraction\Pipeline\WindowPlanner;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 
 /** Required source ranges are declared before generation, never inferred from successful chunks. */

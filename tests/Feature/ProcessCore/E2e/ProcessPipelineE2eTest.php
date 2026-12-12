@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
@@ -28,10 +27,6 @@ use App\Pulse\Cards\ProcessPlatformHealthCard;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
-use ControLlm\Application\Providers\GeminiWireCodec;
 use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
@@ -55,6 +50,11 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver as ProxyResolver;
 use Carbon\CarbonImmutable;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\GeminiWireCodec;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Queue\Jobs\RedisJob;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 /** Canonical v2 paged extraction output carrying optional estimate_number and passport metadata. */

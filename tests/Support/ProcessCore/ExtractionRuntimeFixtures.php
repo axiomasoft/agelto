@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -14,13 +13,9 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\PublicationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionStageCodec;
 use App\Services\Procurement\Extraction\Pipeline\ChunkCommitter;
@@ -30,6 +25,11 @@ use App\Services\Procurement\Extraction\Publication\PublicationStageCodec;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 
 final class ExtractionRuntimeFixtures
 {

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use ControLlm\Domain\Enums\ComplexityTier;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use ControLlm\Domain\Enums\ComplexityTier;
 
 /**
  * Immutable outcome of Track 2a HybridExcelTrack execution (either canonical estimates

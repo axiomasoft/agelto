@@ -14,10 +14,7 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -25,6 +22,9 @@ use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 
 /** Invoked exclusively by the guarded WorkFinalizer/checkpoint transaction. */
 final readonly class ChunkCommitter implements StageResultRepository

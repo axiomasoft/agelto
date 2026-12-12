@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Support\Doubles;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 
 /** Test double: always selects the preferred configured provider connection. */
 final readonly class DefaultEnvTargetSelector implements AnalysisTargetSelector

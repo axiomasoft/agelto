@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Enums\Procurement\Estimate\ModifierKind;
 use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 /**

@@ -23,7 +23,6 @@ use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
@@ -32,6 +31,7 @@ use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 

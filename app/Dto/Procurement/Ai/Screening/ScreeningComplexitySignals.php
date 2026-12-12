@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use ControLlm\Attributes\Description;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 /**

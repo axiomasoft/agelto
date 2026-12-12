@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Documents\Pages;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Errors\OperationDenied;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AnalysisTargetFields;
@@ -13,6 +12,7 @@ use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use ControLlm\Errors\OperationDenied;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Notifications\Notification;

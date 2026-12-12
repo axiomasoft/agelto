@@ -13,17 +13,17 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
-use ControLlm\Domain\Enums\ProviderSendDenial;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use ControLlm\Domain\Enums\ProviderSendDenial;
+use ControLlm\Errors\OperationDenied;
 
 /** Keep the gate's declared reason and retry instant; a slice return retains stage progress. */
 final readonly class AnalysisSendPolicy

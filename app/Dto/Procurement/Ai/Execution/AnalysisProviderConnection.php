@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Execution;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Services\Procurement\Network\UrlPolicy;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 
 /** Operational binding cannot change the pinned semantic provider/account/API/model identity. */
 final readonly class AnalysisProviderConnection

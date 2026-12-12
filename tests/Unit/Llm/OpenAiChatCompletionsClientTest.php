@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
@@ -12,16 +19,9 @@ use ControLlm\Domain\Dto\Requests\ReceiptAssessment;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
-use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use ControLlm\Domain\Enums\AuthHeaderScheme;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ReceiptOutcome;
-use App\Enums\Procurement\Ai\TaskPurpose;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
-use ControLlm\Application\Schema\JsonSchemaGenerator;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
 
 function makeOpenAiPlan(string $model, array $options, array $thinking): ProviderOperationPlan
 {

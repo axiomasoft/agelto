@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Extraction;
 
-use ControLlm\Domain\Dto\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
@@ -16,12 +15,13 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Enums\StructuredDisposition;
 
 final readonly class ValidatedChunk
 {

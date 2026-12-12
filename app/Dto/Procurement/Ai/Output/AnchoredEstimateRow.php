@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Enums\Procurement\Estimate\RowType;
 use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 final class AnchoredEstimateRow extends Data

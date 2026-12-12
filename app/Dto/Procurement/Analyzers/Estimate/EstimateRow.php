@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Enums\Procurement\Estimate\RowQualityReason;
 use App\Enums\Procurement\Estimate\RowType;
-use ControLlm\Application\Schema\SchemaConstraints;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
+use ControLlm\Application\Schema\SchemaConstraints;
+use ControLlm\Attributes\Description;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelData\Data;

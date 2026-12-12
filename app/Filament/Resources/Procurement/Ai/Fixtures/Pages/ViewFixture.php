@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Fixtures\Pages;
 
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
 use App\Guards\Admin\Permissions\AnalysisPermission;
@@ -12,6 +11,7 @@ use App\Models\Procurement\Ai\Fixture;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Document\DocumentStoreRepository;
 use App\Services\Procurement\Fixture\RunFixtureAnalysisAction;
+use ControLlm\Errors\OperationDenied;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Notifications\Notification;

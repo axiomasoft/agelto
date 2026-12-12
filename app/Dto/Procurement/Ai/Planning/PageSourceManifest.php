@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Ai\Planning;
 
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use ControLlm\Application\Schema\CanonicalJson;
 
 /** Independently prepared original pages and anchors. No model result or raw text. */
 final readonly class PageSourceManifest

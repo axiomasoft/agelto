@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Support\Analyzer;
 
-use ControLlm\Errors\UnsupportedConsumer;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
 use App\Services\Procurement\Contracts\Dto\SummaryMetric;
+use ControLlm\Errors\UnsupportedConsumer;
 
 /**
  * Фиктивный ВТОРОЙ тип документа — доказательство расширяемости: тип со СВОИМ

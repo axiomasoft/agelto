@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use ControLlm\Attributes\Description;
 use ControLlm\Application\Schema\ContractAttributeReader;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 final class ContractAttributeReaderFixtureNested extends Data

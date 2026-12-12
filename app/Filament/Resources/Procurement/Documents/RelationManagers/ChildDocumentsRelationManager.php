@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Documents\RelationManagers;
 
-use ControLlm\Domain\Enums\ComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
@@ -12,6 +11,7 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use AzGuard\Filament\Authorization\FilamentGate;
+use ControLlm\Domain\Enums\ComplexityTier;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Icons\Heroicon;

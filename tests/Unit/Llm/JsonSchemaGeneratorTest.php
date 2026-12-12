@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use ControLlm\Attributes\Description;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Attributes\Description;
 use Spatie\LaravelData\Data;
 
 final class JsonSchemaGeneratorFixtureNested extends Data

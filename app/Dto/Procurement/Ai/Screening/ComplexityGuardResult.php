@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Screening;
 
-use ControLlm\Domain\Enums\ComplexityTier;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use ControLlm\Domain\Enums\ComplexityTier;
 
 /**
  * Authoritative backend complexity & track routing decision produced by

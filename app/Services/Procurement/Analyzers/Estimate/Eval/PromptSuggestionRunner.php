@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Dto\Procurement\Fixture\ItemOutcome;
-use ControLlm\Domain\Enums\DocumentTypeScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Repositories\Procurement\Ai\FixtureStoreRepository;
@@ -14,6 +13,7 @@ use App\Services\Procurement\Contracts\Dto\ProgressTick;
 use App\Services\Procurement\Contracts\ProgressReporter;
 use App\Services\Procurement\Fixture\FixtureCaseResolver;
 use App\Services\Procurement\Tuning\PromptCritic;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use InvalidArgumentException;
 
 /**

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use ControLlm\Domain\Enums\ComplexityTier;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
@@ -41,6 +40,7 @@ use App\Models\Procurement\Platform\Platform;
 use App\Models\User;
 use BackedEnum;
 use Closure;
+use ControLlm\Domain\Enums\ComplexityTier;
 use Filament\Support\Contracts\HasLabel;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Pagination\CursorPaginator;
