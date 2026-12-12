@@ -26,10 +26,10 @@ use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
-use App\Models\Procurement\Proxyma\TargetLink;
+use App\Repositories\Procurement\Proxy\CallerEvidenceRepository;
+use App\Repositories\Procurement\Proxy\OutboundAttemptRepository;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Network\UrlPolicy;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -37,13 +37,13 @@ use League\Flysystem\UnableToWriteFile;
 use Proxyma\Application\Execution\FiniteOutboundExecutor;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution as X;
-use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\DatabaseClock;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 /** Преобразует Process owner, parser envelope и storage artifact. Весь network loop — package. */
 final readonly class CallerOutbound
 {
+    public function __construct(private OutboundAttemptRepository $attempts = new OutboundAttemptRepository) {}
+
     public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
@@ -77,7 +77,7 @@ final readonly class CallerOutbound
                 ]);
             }
             if (in_array($denied->reason, ['probe_expired_backoff', 'probe_not_due', 'probe_already_owned', 'probe_route_missing'], true)) {
-                $retry = $this->targetCooldown($plan)
+                $retry = $this->attempts->targetCooldown($plan)
                     ?? new RetryAt(DatabaseClock::now(DB::connection())->modify('+5 seconds'));
 
                 return new TransportDeferred(E\NetworkDeferralReason::TargetCooldown, $retry);
@@ -99,77 +99,10 @@ final readonly class CallerOutbound
         }
     }
 
-    private function targetCooldown(OutboundRequestPlan $plan): ?RetryAt
-    {
-        $tables = PackageSchema::tables();
-        $targetId = DB::table((new TargetLink)->getTable())
-            ->where('tenant_key', TenantKey::SYSTEM)
-            ->where('source_target_id', $plan->targetId->value)
-            ->value('target_id');
-        if (! is_string($targetId)) {
-            return null;
-        }
-
-        $deadlines = [];
-        $targetDeadline = DB::table($tables['target_health'])
-            ->where('tenant_key', TenantKey::SYSTEM)
-            ->where('target_id', $targetId)
-            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
-            ->value('retry_at');
-        if (is_string($targetDeadline)) {
-            $deadlines[] = new \DateTimeImmutable($targetDeadline);
-        }
-
-        $routeTargetDeadline = DB::table($tables['route_target_health'])
-            ->where('tenant_key', TenantKey::SYSTEM)
-            ->where('target_id', $targetId)
-            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
-            ->value('retry_at');
-        if (is_string($routeTargetDeadline)) {
-            $deadlines[] = new \DateTimeImmutable($routeTargetDeadline);
-        }
-
-        $routeDeadline = DB::table($tables['route_health'].' as rh')
-            ->join($tables['route_target_health'].' as rth', static function (JoinClause $join): void {
-                $join->on('rth.route_id', '=', 'rh.route_id')->on('rth.tenant_key', '=', 'rh.tenant_key');
-            })
-            ->where('rh.tenant_key', TenantKey::SYSTEM)
-            ->where('rth.target_id', $targetId)
-            ->whereRaw("((rh.state = 'open' AND rh.open_until > clock_timestamp()) OR (rh.state = 'half_open' AND rh.probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN rh.state = 'open' THEN rh.open_until ELSE rh.probe_until END) AS retry_at")
-            ->value('retry_at');
-        if (is_string($routeDeadline)) {
-            $deadlines[] = new \DateTimeImmutable($routeDeadline);
-        }
-
-        $profileDeadline = DB::table($tables['profile_health'].' as ph')
-            ->join($tables['operations'].' as o', static function (JoinClause $join): void {
-                $join->on('o.profile_id', '=', 'ph.profile_id')->on('o.tenant_key', '=', 'ph.tenant_key');
-            })
-            ->where('o.tenant_key', TenantKey::SYSTEM)
-            ->where('o.id', $plan->physicalRequestId->value)
-            ->whereRaw("((ph.state = 'open' AND ph.open_until > clock_timestamp()) OR (ph.state = 'half_open' AND ph.probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN ph.state = 'open' THEN ph.open_until ELSE ph.probe_until END) AS retry_at")
-            ->value('retry_at');
-        if (is_string($profileDeadline)) {
-            $deadlines[] = new \DateTimeImmutable($profileDeadline);
-        }
-
-        if ($deadlines === []) {
-            return null;
-        }
-        usort($deadlines, static fn (\DateTimeImmutable $a, \DateTimeImmutable $b): int => $a <=> $b);
-
-        return new RetryAt($deadlines[0]);
-    }
-
     private function send(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload, ?X\WireBody $streamWireBody = null): TransportOutcome
     {
-        $target = DB::table((new TargetLink)->getTable())->where('tenant_key', TenantKey::SYSTEM)
-            ->where('source_target_id', $plan->targetId->value)->value('target_id');
+        $target = CallerEvidenceRepository::targetId($plan->targetId->value);
         if (! is_string($target)) {
             Log::channel('network')->warning('Proxyma outbound blocked: source target link missing', [
                 'traffic_class' => $plan->trafficClass->value,
@@ -326,30 +259,7 @@ final readonly class CallerOutbound
             return false;
         }
 
-        $tables = PackageSchema::tables();
-        $operation = DB::table($tables['operations'])->where('tenant_key', TenantKey::SYSTEM)
-            ->where('id', $plan->physicalRequestId->value)->first(['id', 'authorized_attempts']);
-        if ($operation === null || ! is_numeric($operation->authorized_attempts) || (int) $operation->authorized_attempts !== 0
-            || DB::table($tables['attempts'])->where('tenant_key', TenantKey::SYSTEM)
-                ->where('operation_id', $plan->physicalRequestId->value)->exists()) {
-            return false;
-        }
-
-        $permits = DB::table($tables['permits'])->where('tenant_key', TenantKey::SYSTEM)
-            ->where('operation_id', $plan->physicalRequestId->value)->get(['id', 'demand_id', 'state', 'authorized_at', 'claim_id']);
-        if ($permits->isEmpty() || $permits->contains(static fn (object $permit): bool => $permit->state !== 'cancelled_before_send'
-            || $permit->authorized_at !== null || $permit->claim_id !== null)) {
-            return false;
-        }
-
-        $permitIds = $permits->pluck('id')->all();
-        $demandIds = $permits->pluck('demand_id')->all();
-
-        return DB::table($tables['demands'])->where('tenant_key', TenantKey::SYSTEM)->whereIn('id', $demandIds)
-            ->where('state', 'cancelled')->count() === count($demandIds)
-            && DB::table($tables['reservations'])->whereIn('permit_id', $permitIds)->exists()
-            && ! DB::table($tables['reservations'])->whereIn('permit_id', $permitIds)->where('state', '!=', 'released')->exists()
-            && ! DB::table($tables['quota_reservations'])->whereIn('permit_id', $permitIds)->where('state', '!=', 'released')->exists();
+        return $this->attempts->cancelledBeforeSend($plan);
     }
 
     private function response(X\ResponseDescriptor $response, OutboundRequestPlan $plan, TransferBudget $budget, ?ProcessUuid $physical): ResponseEnvelope
@@ -388,10 +298,7 @@ final readonly class CallerOutbound
         if ($physical === null) {
             return null;
         }
-        $snapshotJson = DB::table(PackageSchema::tables()['attempts'])
-            ->where('tenant_key', TenantKey::SYSTEM)
-            ->where('physical_attempt_id', $physical->value)
-            ->value('snapshot');
+        $snapshotJson = $this->attempts->snapshot($physical);
         if (! is_string($snapshotJson) || $snapshotJson === '') {
             return null;
         }

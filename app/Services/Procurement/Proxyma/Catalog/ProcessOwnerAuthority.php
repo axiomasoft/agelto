@@ -11,6 +11,7 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Proxy\AuthoritySnapshotRepository;
 use App\Services\Procurement\Network\NetworkOwnerFence;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,7 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
      */
     private WeakMap $contexts;
 
-    public function __construct(private readonly NetworkOwnerFence $fence, private readonly ConnectionScope $scope)
+    public function __construct(private readonly NetworkOwnerFence $fence, private readonly ConnectionScope $scope, private readonly AuthoritySnapshotRepository $records = new AuthoritySnapshotRepository)
     {
         $this->contexts = new WeakMap;
     }
@@ -98,19 +99,17 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
         }
         $parent = null;
         if ($lease instanceof ExecutionLease) {
-            $attachment = LedgerRow::one('SELECT adapter_health_id, adapter_health_epoch FROM prc_process_attempts WHERE id=?', [$lease->attemptId->value]);
+            $attachment = $this->records->attachment($lease->attemptId->value);
             $inputHash = $lease->inputHash->hex;
         } else {
-            $operation = LedgerRow::one("SELECT parent_attempt_id, adapter_health_id, adapter_health_epoch, encode(policy_hash, 'hex') AS policy_hash_hex
-                FROM prc_outbound_operations WHERE id=?", [$lease->id->value]);
+            $operation = $this->records->operation($lease->id->value);
             if ($operation === null) {
                 return null;
             }
             $parent = $operation->nullableString('parent_attempt_id');
             $attachment = $operation;
             $inputHash = $operation->string('policy_hash_hex');
-            foreach (LedgerRow::all('SELECT c.scope_key, c.control_version FROM prc_outbound_operation_controls oc
-                JOIN prc_control_scopes c ON c.id=oc.control_scope_id WHERE oc.operation_id=?', [$lease->id->value]) as $control) {
+            foreach ($this->records->controls($lease->id->value) as $control) {
                 $controls[$control->string('scope_key')] = $control->int('control_version');
             }
         }
@@ -154,15 +153,13 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
         if ($snapshot->adapterHealthId?->value !== $state->adapterHealthId?->value
             || $snapshot->adapterHealthEpoch !== $state->adapterHealthEpoch
             || $snapshot->deadlineAt <= new \DateTimeImmutable(
-                LedgerRow::one('SELECT clock_timestamp()::text AS now')?->string('now') ?? throw new \LogicException('Missing DB clock.'))) {
+                $this->records->clock())) {
             return new ExecutionBlocked(BlockedReason::OwnerLost);
         }
         if ($entry['lease'] instanceof OutboundOperationHandle) {
-            $operation = LedgerRow::one("SELECT parent_attempt_id, encode(policy_hash, 'hex') AS policy_hash_hex
-                FROM prc_outbound_operations WHERE id=?", [$entry['lease']->id->value]);
+            $operation = $this->records->policy($entry['lease']->id->value);
             $keys = array_map(static fn (LedgerRow $row): string => $row->string('scope_key'),
-                LedgerRow::all('SELECT c.scope_key FROM prc_outbound_operation_controls oc
-                    JOIN prc_control_scopes c ON c.id=oc.control_scope_id WHERE oc.operation_id=?', [$entry['lease']->id->value]));
+                $this->records->controlKeys($entry['lease']->id->value));
             sort($keys, SORT_STRING);
             $expected = array_keys($snapshot->controlVersions);
             sort($expected, SORT_STRING);
@@ -172,7 +169,7 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
             }
         }
         foreach ($snapshot->controlVersions as $key => $version) {
-            if (LedgerRow::one('SELECT control_version FROM prc_control_scopes WHERE scope_key=?', [$key])?->int('control_version') !== $version) {
+            if ($this->records->controlVersion($key) !== $version) {
                 return new ExecutionBlocked(BlockedReason::OwnerLost);
             }
         }

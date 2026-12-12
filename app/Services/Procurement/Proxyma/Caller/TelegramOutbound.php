@@ -15,20 +15,21 @@ use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
+use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Services\Procurement\Network\StandaloneOutboundRunner;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
-use Illuminate\Support\Facades\DB;
 
 /** Notification effect имеет собственного durable owner и не присваивает LLM financial authority. */
 final readonly class TelegramOutbound
 {
-    public function __construct(private ?UrlPolicy $urls = null) {}
+    public function __construct(private ?UrlPolicy $urls = null,
+        private CallerOwnershipRepository $records = new CallerOwnershipRepository,
+    ) {}
 
     public function send(SafeUrl $url, HttpRequestPayload $payload): bool
     {
-        $source = DB::table('prc_source_targets')->where('provider_key', 'telegram')->where('capability', 'notification')
-            ->where('canonical_origin', $url->origin->value())->whereNull('retired_at')->sole();
+        $source = $this->records->telegramSource($url->origin->value());
         if (! is_string($source->endpoint_policy) || ! is_string($source->id)) {
             throw new \LogicException('Invalid notification target projection.');
         }

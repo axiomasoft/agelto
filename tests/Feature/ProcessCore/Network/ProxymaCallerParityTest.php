@@ -165,7 +165,10 @@ test('устаревшее health evidence до авторизации откл�
         DB::table('prc_outbound_operations')->where('id', $contextA->lease()->id->value)
             ->update(['platform_id' => DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id')]);
         $planA = $f->plan();
-        [, $reserved] = ProxymaCallerFixtures::reserve($planA, $contextA);
+        [$input, $reserved, $sealed] = ProxymaCallerFixtures::reserve($planA, $contextA);
+        expect($sealed->request->profileKey)->toBe($input->profile->profileKey)
+            ->and($sealed->request->draftOnly)->toBe($input->profile->draftOnly)
+            ->and(DB::table($tables['permits'])->where('id', $reserved->permitId->value)->value('state'))->toBe('reserved');
 
         ProxymaCallerFixtures::configure();
         expect(DB::transactionLevel())->toBe(0);

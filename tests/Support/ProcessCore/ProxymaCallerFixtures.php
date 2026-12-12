@@ -330,13 +330,17 @@ final class ProxymaCallerFixtures implements ExtensionProvider
                 min($lease->leaseUntil, $lease->deadlineAt), $plan->physicalRequestId->value);
             $packageContext = new ExecutionContext($operation, $settings->subjects, new Duration($context->remainingSlice()->milliseconds),
                 hrtime(true) + $context->remainingSlice()->nanos());
+            // OutboundExecutor seals the selected profile into the wire fingerprint before reservation.
+            $profileId = $effective->routeProfileId ?? throw new AdmissionRejected('profile_missing');
+            $profile = app(CatalogQueries::class)->findProfile($tenant, $profileId) ?? throw new AdmissionRejected('profile_missing');
             $request = new WireRequest($operation->operationId, new Uuid($plan->physicalRequestId->value), $target->id,
                 $effective->effectiveRevision, $plan->method, new SafeUrl($plan->url->reveal()), $timeouts, $operation->deadlineAt, new PreparedHeaders,
                 idempotency: IdempotencyClass::from($plan->idempotency->value), trafficClass: $settings->slot,
                 responseProfile: new ResponseProfile($plan->profile->maxTextBytes === null ? 'binary' : 'raw', $plan->profile->maxEntityBytes,
-                    $plan->profile->maxEntityBytes, $plan->profile->maxTextBytes ?? $plan->profile->maxEntityBytes));
+                    $plan->profile->maxEntityBytes, $plan->profile->maxTextBytes ?? $plan->profile->maxEntityBytes),
+                draftOnly: $profile->draftOnly, profileKey: $profile->profileKey);
             $destination = app(DestinationResolver::class)->resolve($request->url, $packageContext, $timeouts->connectTimeoutMs, $target);
-            $selected = app(RouteSelector::class)->select($tenant, $effective->routeProfileId ?? throw new AdmissionRejected('profile_missing'),
+            $selected = app(RouteSelector::class)->select($tenant, $profileId,
                 $effective, $request, new RouteSelectionContext);
             $route = $selected->route ?? throw new AdmissionRejected('route_unavailable');
             $selection = $selected->selection ?? throw new AdmissionRejected('route_unavailable');

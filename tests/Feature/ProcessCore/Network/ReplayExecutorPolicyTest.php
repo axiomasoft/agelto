@@ -884,11 +884,14 @@ test('повторно читает текущую политику перед r
 });
 
 test('списывает общую квоту за каждый retry и не выдаёт permit сверх лимита', function (): void {
+    // Окно допуска должно вместить таймаут отправки и резерв на завершение.
+    // Сам переход через границу UTC проверяется отдельно в ReplayQuotaWindowTest.
+    $this->sqlClock('2030-01-01T12:30:00Z');
     $budget = $this->table('budgets')->where('scope_key', $this->scopeKey)->first();
     $this->app->make(QuotaService::class)->configure(
         $this->tenant, new Uuid($budget->id), 2, null, (int) $budget->revision);
     $executor = makeExecutorForTest($this, [deliveredHttp(503), deliveredHttp(503), deliveredHttp(200)]);
-    [$request, $context] = makeExecutionPair($this);
+    [$request, $context] = makeExecutionPair($this, deadlineOffset: '2030-01-01T12:32:00Z');
     $result = $executor->execute($request, $context);
     $window = $this->table('quota_windows')->where('budget_id', $budget->id)->where('window_kind', 'hour')
         ->whereRaw('starts_at <= clock_timestamp() AND ends_at > clock_timestamp()')->first();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Repositories\Procurement\Proxy\TargetMappingRepository;
 use App\Services\Procurement\Network\ProxymaReconcileCategory;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
@@ -158,14 +159,7 @@ final class ProxymaServiceProvider extends ServiceProvider
                             continue;
                         }
                         try {
-                            $targetIds = $db->table('prc_proxyma_target_links as l')
-                                ->join('prc_source_targets as s', 's.id', '=', 'l.source_target_id')
-                                ->where('s.provider_key', 'agenthub')
-                                ->where('s.capability', 'provider')
-                                ->where('s.canonical_origin', $canonical->value())
-                                ->whereNull('s.retired_at')
-                                ->pluck('l.target_id')
-                                ->all();
+                            $targetIds = $app->make(TargetMappingRepository::class)->agentHubTargets($db, $canonical->value());
                         } catch (\Throwable) {
                             continue;
                         }

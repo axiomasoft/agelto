@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Proxyma\Transport;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Repositories\Procurement\Proxy\TargetMappingRepository;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
@@ -63,6 +64,7 @@ final readonly class ProviderNetwork
         private ProxyResolver $proxies, private SecretResolver $secrets, private TlsTrustPolicy $tls,
         private WireSealer $sealer, private OperationCommands $operations,
         private ReservationService $reservations, private DemandQueue $demands,
+        private TargetMappingRepository $mappings = new TargetMappingRepository,
     ) {}
 
     /** @param \Closure(): void $revalidate */
@@ -70,8 +72,7 @@ final readonly class ProviderNetwork
         #[\SensitiveParameter] string $apiKey, int $waitDeadlineNs, \Closure $revalidate): PreparedProviderNetwork
     {
         $tenant = TenantKey::system();
-        $source = $this->owners->connection()->table('prc_source_targets')->where('id', $plan->targetId->value)
-            ->whereNull('platform_id')->where('provider_key', $provider->operation->context->provider)->whereNull('retired_at')->first();
+        $source = $this->mappings->providerSource($this->owners->connection(), $plan->targetId->value, $provider->operation->context->provider);
         if ($source === null || ! is_string($source->target_key)) {
             throw new AdmissionRejected('provider_target_mismatch');
         }

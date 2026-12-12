@@ -8,6 +8,7 @@ use App\Dto\Procurement\Acquisition\Control\AcquisitionConfiguration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Crawler\Crawler;
+use App\Repositories\Procurement\Proxy\SubjectBindingRepository;
 use App\Services\Procurement\Proxy\ProxyBindingResolver;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Contracts\Bindings\SubjectResolver;
@@ -21,7 +22,9 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 
 final readonly class BindingAdapter implements SubjectResolver
 {
-    public function __construct(private ProxyBindingResolver $legacy, private CatalogQueries $catalog, private ConnectionScope $scope) {}
+    public function __construct(private ProxyBindingResolver $legacy, private CatalogQueries $catalog, private ConnectionScope $scope,
+        private SubjectBindingRepository $subjects = new SubjectBindingRepository,
+    ) {}
 
     public function forCrawler(Crawler $crawler): RouteProfile
     {
@@ -49,26 +52,17 @@ final readonly class BindingAdapter implements SubjectResolver
             return $leaf->id === 'network' ? new SubjectChain($leaf) : null;
         }
         if ($leaf->type === 'provider') {
-            return $db->table('llm_providers')->where('code', $leaf->id)->where('is_active', true)->exists() ? new SubjectChain($leaf) : null;
+            return $this->subjects->activeProvider($db, $leaf->id) ? new SubjectChain($leaf) : null;
         }
         if ($leaf->type === 'platform') {
-            return $db->table('prc_platforms')->where('id', $leaf->id)->exists() ? new SubjectChain($leaf) : null;
+            return $this->subjects->hasPlatform($db, $leaf->id) ? new SubjectChain($leaf) : null;
         }
         if ($leaf->type === 'registry') {
-            $platform = $db->table('prc_registries')->where('id', $leaf->id)->value('platform_id');
+            $platform = $this->subjects->registryPlatform($db, $leaf->id);
 
             return ! is_int($platform) && ! is_string($platform) ? null : new SubjectChain($leaf, [new SubjectRef($leaf->tenant, 'platform', (string) $platform)]);
         }
-        $table = match ($leaf->type) {
-            'crawler' => 'prc_crawlers',
-            'procurement' => 'prc_procurements',
-            default => null,
-        };
-        if ($table === null) {
-            return null;
-        }
-        $row = $db->table($table.' as s')->join('prc_registries as r', 'r.id', '=', 's.registry_id')
-            ->where('s.id', $leaf->id)->first(['r.id', 'r.platform_id']);
+        $row = $this->subjects->ancestry($db, $leaf->type, $leaf->id);
 
         if ($row === null || (! is_int($row->id) && ! is_string($row->id))
             || (! is_int($row->platform_id) && ! is_string($row->platform_id))) {

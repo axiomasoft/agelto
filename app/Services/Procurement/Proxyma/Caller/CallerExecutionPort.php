@@ -20,9 +20,10 @@ use App\Enums\Procurement\Network as E;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
-use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
+use App\Repositories\Procurement\Proxy\ProbeHealthRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
@@ -30,10 +31,7 @@ use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use App\Services\Procurement\Proxyma\Transport\StreamingCurlPhysicalTransport;
 use App\Support\Time\Monotonic;
-use ControLlm\Database\SchemaTables;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Proxyma\Application\Admission\DemandQueue;
 use Proxyma\Application\Admission\OperationCommands;
@@ -59,7 +57,6 @@ use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Domain\Routing\CandidateSnapshot;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\DatabaseClock;
-use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 
 /** Process owner и target mapping для одного immutable physical operation. */
@@ -71,7 +68,10 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
      */
     public function __construct(private OutboundRequestPlan $original, private ExecutionContext|OutboundExecutionContext $context,
         private CallerGate $gate, private UrlPolicy $origins, private TransferBudget $budget,
-        private ?\Closure $onDeliveredResponse = null, private mixed $bodyStream = null) {}
+        private ?\Closure $onDeliveredResponse = null, private mixed $bodyStream = null,
+        private CallerOwnershipRepository $records = new CallerOwnershipRepository,
+        private ProbeHealthRepository $health = new ProbeHealthRepository,
+    ) {}
 
     public function now(): \DateTimeImmutable
     {
@@ -94,10 +94,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         if ($source === null) {
             return null;
         }
-        $mapped = DB::table((new TargetLink)->getTable().' as l')->join('prc_source_targets as s', 's.id', '=', 'l.source_target_id')
-            ->where('l.tenant_key', TenantKey::SYSTEM)->where('s.platform_id', $source->platform_id)->where('s.provider_key', $source->provider_key)
-            ->where('s.capability', $source->capability)->where('s.canonical_origin', $destination->origin->value())->whereNull('s.retired_at')
-            ->orderBy('s.id')->value('l.target_id');
+        $mapped = $this->records->redirectTarget($source, $destination->origin->value());
         if (! is_string($mapped)) {
             return null;
         }
@@ -125,8 +122,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $lease = $context->lease();
         $probe = $lease instanceof OutboundOperationHandle && $lease->kind === E\OutboundOperationKind::Probe;
         $notification = $source->provider_key === 'telegram' && $source->capability === 'notification'
-            && $lease instanceof OutboundOperationHandle && DB::table('prc_outbound_operations')
-                ->where('id', $lease->id->value)->where('caller_code', 'notification.telegram')->exists();
+            && $lease instanceof OutboundOperationHandle && $this->records->isCaller($lease->id->value, 'notification.telegram');
         $path = (string) parse_url($plan->url->reveal(), PHP_URL_PATH);
         $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
         $hubReadCaller = match (true) {
@@ -137,9 +133,9 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         };
         $hubService = $source->provider_key === 'agenthub' && $source->capability === 'provider'
             && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
-                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', $hubReadCaller)->exists())
+                    && $this->records->isCaller($lease->id->value, $hubReadCaller))
                 || ($lease instanceof OutboundOperationHandle && $plan->method === 'POST' && $path === '/v1/webhooks'
-                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'llm.agenthub.webhooks')->exists())
+                    && $this->records->isCaller($lease->id->value, 'llm.agenthub.webhooks'))
                 || ($lease instanceof ExecutionLease
                     && (($lease->stage === StageCode::Extraction
                             && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
@@ -149,33 +145,27 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $billingService = $source->provider_key === 'openai' && $source->capability === 'provider'
             && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
             && $path === '/v1/organization/costs'
-            && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'llm.openai.costs')->exists();
+            && $this->records->isCaller($lease->id->value, 'llm.openai.costs');
         $evalStandalone = $source->capability === 'provider'
             && $lease instanceof OutboundOperationHandle
             && $lease->kind === E\OutboundOperationKind::Standalone
             && (
-                (DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.standalone')->exists()
-                    && DB::table(SchemaTables::table('provider_calls').' as c')
-                        ->join(SchemaTables::table('provider_requests').' as q', 'q.logical_request_id', '=', 'c.logical_request_id')
-                        ->where('c.physical_call_id', $plan->physicalRequestId->value)
-                        ->whereNotNull('c.send_claimed_at')
-                        ->where('c.receipt_state', 'pending')
-                        ->where('q.state', 'sending')
-                        ->exists())
+                ($this->records->isCaller($lease->id->value, 'eval.standalone')
+                    && $this->records->isSending($plan->physicalRequestId->value))
                 || ($source->provider_key === 'agenthub'
                     && $plan->method === 'GET'
                     && $plan->bodyHash === null
                     && preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}(?:/(?:receipt|result))?)$~D", $path) === 1
-                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.agenthub.read')->exists())
+                    && $this->records->isCaller($lease->id->value, 'eval.agenthub.read'))
                 || ($source->provider_key === 'agenthub'
                     && $plan->method === 'POST'
                     && $plan->bodyHash !== null
                     && $path === '/v1/files'
-                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.agenthub.upload')->exists())
+                    && $this->records->isCaller($lease->id->value, 'eval.agenthub.upload'))
             );
         if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService && ! $evalStandalone
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
-                && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'network.probe')->exists())) {
+                && $this->records->isCaller($lease->id->value, 'network.probe'))) {
             throw new AdmissionRejected('provider_owner_required');
         }
         $settings = CallerPolicyContext::resolve($plan, $context);
@@ -247,7 +237,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $packageContext = new X\ExecutionContext($operation, $settings->subjects, new X\Duration($context->remainingSlice()->milliseconds),
             Monotonic::nanoseconds() + $context->remainingSlice()->nanos());
         $parent = $lease instanceof ExecutionLease ? $lease->attemptId->value
-            : DB::table('prc_outbound_operations')->where('id', $lease->id->value)->value('parent_attempt_id');
+            : $this->records->parentAttempt($lease->id->value);
         app(OperationCommands::class)->create($operation, $profile, $targetId, $timeouts, is_string($parent) ? new X\Uuid($parent) : null);
         app(AdapterSendGuard::class)->prepare($plan);
         if ($probeRoute !== null) {
@@ -292,17 +282,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
 
     private function cancelDeferredDemand(TenantKey $tenant, X\OperationCorrelation $operation, X\Uuid $physicalAttempt): void
     {
-        $tables = PackageSchema::tables();
-        $demand = DB::table($tables['demands'].' as demand')
-            ->where('demand.tenant_key', $tenant->value)
-            ->where('demand.operation_id', $operation->operationId->value)
-            ->where('demand.physical_attempt_id', $physicalAttempt->value)
-            ->whereIn('demand.state', ['active', 'admitted'])
-            ->whereNotExists(function (Builder $query) use ($tables): void {
-                $query->selectRaw('1')->from($tables['permits'].' as permit')
-                    ->whereColumn('permit.demand_id', 'demand.id');
-            })
-            ->value('demand.id');
+        $demand = $this->health->unclaimedDemand($tenant, $operation, $physicalAttempt);
         if (! is_string($demand)) {
             return;
         }
@@ -317,11 +297,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             return null;
         }
         $db = app(ProcessOwnerAuthority::class)->connection();
-        $tables = PackageSchema::tables();
-        $targetState = $this->probeHealth($db->table($tables['target_health'])
-            ->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target->value), target: true);
-        $profileState = $this->probeHealth($db->table($tables['profile_health'])
-            ->where('tenant_key', TenantKey::SYSTEM)->where('profile_id', $profile->id->value));
+        [$targetState, $profileState] = $this->health->targetAndProfile($db, $target, $profile->id);
         if ($targetState === 'blocked' || $profileState === 'blocked') {
             return null;
         }
@@ -334,10 +310,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             if ($route === null || ! $route->enabled || $route->isRetired() || ! $policy->allowsRoute(route: $route, profile: $profile)) {
                 continue;
             }
-            $routeState = $this->probeHealth($db->table($tables['route_health'])->where('tenant_key', $route->tenantKey->value)
-                ->where('route_id', $route->id->value)->whereNull('credential_endpoint_id'));
-            $pairState = $this->probeHealth($db->table($tables['route_target_health'])->where('tenant_key', $route->tenantKey->value)
-                ->where('route_id', $route->id->value)->where('target_id', $target->value));
+            [$routeState, $pairState] = $this->health->routeAndTarget($db, $target, $route);
             $states = [$profileState, $targetState, $routeState, $pairState];
             if (in_array('blocked', $states, true)) {
                 continue;
@@ -361,21 +334,6 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
     }
 
     /** Unlocked candidate read. ProbeCoordinator rechecks the selected route and health under locks. */
-    private function probeHealth(Builder $health, bool $target = false): string
-    {
-        $initialAvailability = $target ? "WHEN state = 'closed' AND availability = 'unknown' THEN 'unknown'" : '';
-        $state = $health->whereRaw("NOT starts_with(COALESCE(reason_code, ''), 'credential_hold')")
-            ->selectRaw("CASE
-                WHEN (state = 'open' AND open_until <= clock_timestamp())
-                    OR (state = 'half_open' AND probe_until <= clock_timestamp()) THEN 'due'
-                {$initialAvailability}
-                WHEN state IN ('closed', 'unknown') THEN state
-                ELSE 'blocked' END AS probe_state")
-            ->first()?->probe_state;
-
-        return is_string($state) ? $state : 'blocked';
-    }
-
     private function prepareProbe(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         X\OutboundRequest $request, X\OperationCorrelation $operation, X\Uuid $profile, EffectivePolicy $effective, Route $route): void
     {
@@ -396,21 +354,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             }
         };
         // Consumer exception: начальный unknown становится due probe; PostgreSQL остаётся authority времени.
-        $tables = PackageSchema::tables();
-        foreach (['target_health' => ['tenant_key' => TenantKey::SYSTEM, 'target_id' => $request->targetId->value],
-            'route_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value],
-            'route_target_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value, 'target_id' => $request->targetId->value]] as $name => $identity) {
-            $patch = ['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'")];
-            $health = DB::table($tables[$name])->where($identity);
-            if ($name === 'target_health') {
-                $patch['availability'] = 'unavailable';
-                $health->where(fn (Builder $query) => $query->where('state', 'unknown')
-                    ->orWhere(fn (Builder $query) => $query->where('state', 'closed')->where('availability', 'unknown')));
-            } else {
-                $health->where('state', 'unknown');
-            }
-            $health->update($patch);
-        }
+        $this->health->prepareUnknownHealth($request->targetId, $route);
         $input = app(ReservationService::class)->prepare($wire, $operation, $selection, $effective, $work);
         app(ProbeCoordinator::class)->claim($input, min(300, $plan->profile->totalSeconds + 30));
     }
@@ -461,12 +405,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             return false;
         }
 
-        $activeWork = DB::table('prc_process_work')
-            ->where('id', $lease->workId->value->value)
-            ->where('state', 'running')
-            ->where('generation', $lease->generation)
-            ->where('owner_token', $lease->token->value)
-            ->exists();
+        $activeWork = $this->records->activeWork($lease);
         if (! $activeWork) {
             return false;
         }

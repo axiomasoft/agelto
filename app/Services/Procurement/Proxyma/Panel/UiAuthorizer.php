@@ -6,17 +6,18 @@ namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Guards\Admin\Permissions\ProxyPermission;
 use App\Models\User;
+use App\Repositories\Procurement\Proxy\PanelTargetRepository;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 final readonly class UiAuthorizer implements Authorizer
 {
+    public function __construct(private PanelTargetRepository $records = new PanelTargetRepository) {}
+
     public function authorize(ActorRef $actor, TenantKey $tenant, string $ability, Uuid $resourceId): void
     {
         $user = Auth::user();
@@ -50,8 +51,7 @@ final readonly class UiAuthorizer implements Authorizer
         $table = match ($ability) {
             'catalog.endpoint.upsert' => 'endpoints', 'catalog.route.upsert' => 'routes', default => 'route_profiles',
         };
-        $exists = DB::table(PackageSchema::tables()[$table])
-            ->where('tenant_key', $tenant->value)->where('id', $id->value)->exists();
+        $exists = $this->records->exists($table, $tenant, $id);
 
         return $exists ? ProxyPermission::Update : ProxyPermission::Create;
     }

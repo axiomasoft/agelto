@@ -11,7 +11,7 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
-use App\Models\Procurement\Proxyma\TargetLink;
+use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Services\Procurement\Network\NetworkOwnerFence;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
@@ -24,7 +24,6 @@ use Proxyma\Domain\Execution\OwnerRef;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantContext;
 use Proxyma\Domain\Policy\TenantKey;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 /** Короткий execution grant реального owner; callback и transport выполняются вне SQL. */
 final class RuntimeCaller
@@ -42,7 +41,9 @@ final class RuntimeCaller
 
     private ?OwnerRef $owner = null;
 
-    public function __construct(private NetworkOwnerFence $owners, private ProcessTransaction $transactions) {}
+    public function __construct(private NetworkOwnerFence $owners, private ProcessTransaction $transactions,
+        private CallerOwnershipRepository $records = new CallerOwnershipRepository,
+    ) {}
 
     public function context(): ?TenantContext
     {
@@ -59,7 +60,7 @@ final class RuntimeCaller
         if ($this->context !== null || DB::transactionLevel() !== 0) {
             throw new AuthorizationDenied;
         }
-        $source = DB::table('prc_source_targets')->where('id', $plan->targetId->value)->whereNull('retired_at')->first();
+        $source = $this->records->source($plan->targetId->value);
         if ($source === null || (! is_int($source->platform_id) && $source->platform_id !== null)
             || (! is_string($source->provider_key) && $source->provider_key !== null)) {
             throw new AdmissionRejected('owner_lost');
@@ -88,10 +89,7 @@ final class RuntimeCaller
 
             return $state;
         });
-        $targets = DB::table((new TargetLink)->getTable().' as l')->join('prc_source_targets as s', 's.id', '=', 'l.source_target_id')
-            ->where('l.tenant_key', TenantKey::SYSTEM)->where('s.platform_id', $source->platform_id)
-            ->where('s.provider_key', $source->provider_key)->where('s.capability', $source->capability)->whereNull('s.retired_at')
-            ->pluck('l.target_id')->all();
+        $targets = $this->records->relatedTargets($source);
         $this->targets = array_values(array_filter($targets, is_string(...)));
         $this->context = new TenantContext(TenantKey::system(), new ActorRef('runtime', Uuid::random()->value));
         $this->owner = app(ProcessOwnerAuthority::class)->reference($lease, $provider);
@@ -120,12 +118,7 @@ final class RuntimeCaller
             throw new AuthorizationDenied;
         }
         $lease = $execution->lease();
-        $tables = PackageSchema::tables();
-        $owned = DB::table($tables['operations'].' as o')->join($tables['attempts'].' as a', 'a.operation_id', '=', 'o.id')
-            ->where('o.tenant_key', TenantKey::SYSTEM)->where('a.tenant_key', TenantKey::SYSTEM)
-            ->where('o.id', $physical->value)->where('a.physical_attempt_id', $physical->value)
-            ->where('o.owner_type', 'process_attempt')->where('o.owner_id', $lease->attemptId->value)
-            ->where('o.owner_token', $lease->token->value)->where('o.owner_generation', $lease->generation)->exists();
+        $owned = $this->records->ownsReceipt($physical, $lease);
         if (! $owned) {
             throw new AuthorizationDenied;
         }
@@ -174,19 +167,7 @@ final class RuntimeCaller
         if ($this->owner === null || $this->operation === null) {
             return false;
         }
-        $tables = PackageSchema::tables();
 
-        return DB::table($tables['operations'].' as o')
-            ->join($tables['route_profiles'].' as p', 'p.id', '=', 'o.profile_id')
-            ->join($tables['route_profile_members'].' as m', 'm.profile_id', '=', 'p.id')
-            ->join($tables['routes'].' as r', 'r.id', '=', 'm.route_id')
-            ->where('o.id', $this->operation)->where('o.tenant_key', TenantKey::SYSTEM)
-            ->whereColumn('p.tenant_key', 'o.tenant_key')->whereColumn('m.tenant_key', 'p.tenant_key')
-            ->whereColumn('r.tenant_key', 'm.tenant_key')->whereColumn('m.route_owner_tenant_key', 'r.tenant_key')
-            ->whereNull('p.retired_at')->whereNull('r.retired_at')->where('r.enabled', true)
-            ->where('r.endpoint_id', $endpoint->value)->whereIn('o.target_id', $this->targets)
-            ->where('o.status', 'active')->whereNull('o.revoked_at')->whereRaw('o.deadline > clock_timestamp()')
-            ->where('o.owner_type', $this->owner->ownerType)->where('o.owner_id', $this->owner->ownerId)
-            ->where('o.owner_generation', $this->owner->generation)->where('o.owner_token', $this->owner->token())->exists();
+        return $this->records->ownsEndpoint($endpoint, $this->operation, $this->owner, $this->targets);
     }
 }

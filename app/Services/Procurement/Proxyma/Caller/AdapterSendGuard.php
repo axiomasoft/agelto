@@ -9,6 +9,7 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use Illuminate\Database\Connection;
@@ -31,6 +32,7 @@ final class AdapterSendGuard implements LockedAdmissionGuard, SqlConnectionParti
         private readonly ProcessOwnerAuthority $owners,
         private readonly TargetCatalogAdapter $targets,
         private readonly AdapterHealthRepository $adapters,
+        private readonly CallerOwnershipRepository $records = new CallerOwnershipRepository,
     ) {
         $this->plans = new WeakMap;
     }
@@ -68,7 +70,7 @@ final class AdapterSendGuard implements LockedAdmissionGuard, SqlConnectionParti
             || $request->purpose !== $owner->purpose) {
             return $deny();
         }
-        $target = LedgerRow::one('SELECT * FROM prc_source_targets WHERE id=? AND retired_at IS NULL', [$source->id]);
+        $target = $this->records->activeSource($source->id);
         if ($target === null || $target->string('canonical_origin') !== $plan->url->origin->value()
             || ! self::profileMatches($target, $plan->profile)
             || $request->timeouts->connectTimeoutMs > $plan->profile->connectSeconds * 1000
