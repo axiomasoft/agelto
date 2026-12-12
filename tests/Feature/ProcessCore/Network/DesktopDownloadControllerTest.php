@@ -94,6 +94,7 @@ function provisionAppliedWorkstation(
     string $profileName,
     ?string $wsRouteProfileKey = 'eis-download',
     string $memberPoolKey = 'eis-download',
+    string $namespace = 'default',
 ): array {
     $makeActor = static fn (int $expectedRevision = 0): CatalogMutationActor => new CatalogMutationActor(
         new ActorRef('worker', 'fixture-caller'),
@@ -163,7 +164,7 @@ function provisionAppliedWorkstation(
 
     $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
-    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value, namespace: 'eis');
+    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value, namespace: $namespace);
     $sync->recordAckBatch($ws['workstation_id'], [[
         'profile_name' => $profileName,
         'desired_generation' => $binding['desired_generation'],
@@ -220,7 +221,7 @@ function seedPendingDesktopTask(
 
 test('RPC получает реальную аренду и сохраняет ограничение на одну задачу на профиль', function (): void {
     $fixtures = new DownloadFixtures($this->wire);
-    $station = provisionAppliedWorkstation('ws-rpc-download', 'pxm-rpc');
+    $station = provisionAppliedWorkstation('ws-rpc-download', 'pxm-rpc', namespace: $fixtures->network->code);
     [, $work] = $fixtures->running();
     $task = seedPendingDesktopTask($fixtures, $work);
     config()->set('browsehub.centrifugo.proxy_token', 'test-control-proxy');
@@ -252,8 +253,8 @@ test('RPC получает реальную аренду и сохраняет �
 
 test('постановка и повтор задачи будят только станции её пула', function (): void {
     $fixtures = new DownloadFixtures($this->wire);
-    $station = provisionAppliedWorkstation('ws-push-ready', 'pxm-push');
-    $other = provisionAppliedWorkstation('ws-push-other', 'pxm-other', 'other-pool', 'other-pool');
+    $station = provisionAppliedWorkstation('ws-push-ready', 'pxm-push', namespace: $fixtures->network->code);
+    $other = provisionAppliedWorkstation('ws-push-other', 'pxm-other', 'other-pool', 'other-pool', namespace: $fixtures->network->code);
     [, $work] = $fixtures->running();
     config()->set('browsehub.centrifugo.push_enabled', true);
     app()->forgetInstance(BrowseHubOptions::class);
@@ -288,7 +289,7 @@ test('загрузка двух подписанных частей в изол�
     $fixtures = new DownloadFixtures($this->wire);
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
-    $station = provisionAppliedWorkstation('ws-s3-direct', 'pxm-s3-direct');
+    $station = provisionAppliedWorkstation('ws-s3-direct', 'pxm-s3-direct', namespace: $fixtures->network->code);
     [, $work] = $fixtures->running();
     $task = seedPendingDesktopTask($fixtures, $work);
     $headers = ['Authorization' => 'Bearer '.$station['token']];
@@ -352,7 +353,7 @@ test('загрузка двух подписанных частей в изол�
 
 test('полный цикл claim -> heartbeat -> бинарный upload > 1 MiB (обход EnforceJsonDepthMiddleware) -> 1 S3 PUT -> preCataloguedBlob -> consumed', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-dl-1', 'pxm-dl1');
+    $ws = provisionAppliedWorkstation('ws-dl-1', 'pxm-dl1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -393,7 +394,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
 
     $card = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
-        workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: 'eis',
+        workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: $f->network->code,
         sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0123456789012345678',
         refererUrl: null, expectedFilename: 'card.html', routeProfileKey: 'eis-download', maxBytes: 1048576,
         taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
@@ -514,8 +515,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
 
 test('отклоняет пропущенный профиль/attempt (422), чужую станцию/профиль (403), просроченную и перехваченную аренду (409)', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws1 = provisionAppliedWorkstation('ws-owner-1', 'pxm-own1');
-    $ws2 = provisionAppliedWorkstation('ws-other-2', 'pxm-oth2');
+    $ws1 = provisionAppliedWorkstation('ws-owner-1', 'pxm-own1', namespace: $f->network->code);
+    $ws2 = provisionAppliedWorkstation('ws-other-2', 'pxm-oth2', namespace: $f->network->code);
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work);
 
@@ -734,7 +735,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
 
 test('отклоняет превышение max_bytes (413), пустое тело, несовпадение SHA-256 и Anubis/HTML payload (422)', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-guard-1', 'pxm-grd1');
+    $ws = provisionAppliedWorkstation('ws-guard-1', 'pxm-grd1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -838,7 +839,7 @@ test('отклоняет превышение max_bytes (413), пустое те
 
 test('fail с retryable=true переводит обратно в pending до 3 попыток, а затем failed и будит work', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-fail-1', 'pxm-fl1');
+    $ws = provisionAppliedWorkstation('ws-fail-1', 'pxm-fl1', namespace: $f->network->code);
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work);
 
@@ -969,14 +970,14 @@ test('станция пула A не может забрать задачу пу
     $taskId = seedPendingDesktopTask($f, $work, routeProfileKey: 'pool-b');
 
     // Станция настроена на pool-a и привязана к маршруту в pool-a.
-    $wsPoolA = provisionAppliedWorkstation('ws-pool-a', 'pxm-pa1', wsRouteProfileKey: 'pool-a', memberPoolKey: 'pool-a');
+    $wsPoolA = provisionAppliedWorkstation('ws-pool-a', 'pxm-pa1', wsRouteProfileKey: 'pool-a', memberPoolKey: 'pool-a', namespace: $f->network->code);
     $this->withToken($wsPoolA['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $wsPoolA['profile_name'],
         'route_profile_key' => 'pool-b',
     ])->assertStatus(409);
 
     // Станция с NULL route_profile_key, но профилем из pool-a, также не может забрать задачу pool-b.
-    $wsManualA = provisionAppliedWorkstation('ws-manual-a', 'pxm-ma1', wsRouteProfileKey: null, memberPoolKey: 'pool-a');
+    $wsManualA = provisionAppliedWorkstation('ws-manual-a', 'pxm-ma1', wsRouteProfileKey: null, memberPoolKey: 'pool-a', namespace: $f->network->code);
     $this->withToken($wsManualA['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $wsManualA['profile_name'],
         'route_profile_key' => 'pool-b',
@@ -984,7 +985,7 @@ test('станция пула A не может забрать задачу пу
 
     // Задача pool-b осталась pending и забирается станцией из pool-b.
     expect(DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->value('status'))->toBe('pending');
-    $wsPoolB = provisionAppliedWorkstation('ws-pool-b', 'pxm-pb1', wsRouteProfileKey: 'pool-b', memberPoolKey: 'pool-b');
+    $wsPoolB = provisionAppliedWorkstation('ws-pool-b', 'pxm-pb1', wsRouteProfileKey: 'pool-b', memberPoolKey: 'pool-b', namespace: $f->network->code);
     $this->withToken($wsPoolB['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $wsPoolB['profile_name'],
         'route_profile_key' => 'pool-b',
@@ -993,7 +994,7 @@ test('станция пула A не может забрать задачу пу
 
 test('перекрывающийся upload сериализуется в PostgreSQL до S3 PUT и даёт ровно 1 S3 PUT', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-lock-1', 'pxm-lck1');
+    $ws = provisionAppliedWorkstation('ws-lock-1', 'pxm-lck1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -1128,7 +1129,7 @@ test('несовпадение хеша/размера в DownloadHandler пер
     $expectedPayload = "%PDF-1.4\nexpected-valid-payload\n%%EOF\n";
     $expectedHash = new ContentHash(hash('sha256', $expectedPayload));
     $f = new DownloadFixtures($this->wire, expectedHash: $expectedHash);
-    $ws = provisionAppliedWorkstation('ws-mismatch-1', 'pxm-mm1');
+    $ws = provisionAppliedWorkstation('ws-mismatch-1', 'pxm-mm1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -1280,7 +1281,7 @@ test('несовпадение хеша/размера в DownloadHandler пер
 test('исчерпание бюджета отклонённых загрузок переводит work в StageBlocked(PolicyReview) без создания бесконечных задач', function (): void {
     $expectedHash = new ContentHash(hash('sha256', '%PDF-1.4 expected-other-payload'));
     $f = new DownloadFixtures($this->wire, expectedHash: $expectedHash);
-    $ws = provisionAppliedWorkstation('ws-exhaust-1', 'pxm-ex1');
+    $ws = provisionAppliedWorkstation('ws-exhaust-1', 'pxm-ex1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -1360,7 +1361,7 @@ test('исчерпание бюджета отклонённых загрузо�
 
 test('GC после удаления версии документа безопасно удаляет S3-объект и prc_document_blobs без ошибки FK 23503 от consumed задачи', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-gc-1', 'pxm-gc1');
+    $ws = provisionAppliedWorkstation('ws-gc-1', 'pxm-gc1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -1543,7 +1544,7 @@ test('запоздалый ACK от предыдущего маршрута пу
 
     $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation('ws-rebind-1', null);
-    $bindingA = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeA->value);
+    $bindingA = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeA->value, namespace: $f->network->code);
     $sync->recordAckBatch($ws['workstation_id'], [[
         'profile_name' => 'pxm-reb1',
         'desired_generation' => $bindingA['desired_generation'],
@@ -1552,7 +1553,7 @@ test('запоздалый ACK от предыдущего маршрута пу
     ]]);
 
     // Перепривязываем профиль к route B (pool-b); desired_generation становится b2:...
-    $bindingB = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeB->value);
+    $bindingB = $sync->bindProfile($ws['workstation_id'], 'pxm-reb1', $routeB->value, namespace: $f->network->code);
     expect($bindingB['desired_generation'])->not->toBe($bindingA['desired_generation']);
 
     // Станция присылает запоздалый ACK от старого route A (b1:...) со статусом applied.
@@ -1584,7 +1585,7 @@ test('запоздалый ACK от предыдущего маршрута пу
 
 test('verifyBlobReference отличает повреждённые S3-объекты (oversized, truncated, bad SHA-256) от транзиентной ошибки хранения', function (string $corruption): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-corrupt-1', 'pxm-cr1');
+    $ws = provisionAppliedWorkstation('ws-corrupt-1', 'pxm-cr1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -1685,7 +1686,7 @@ test('verifyBlobReference отличает повреждённые S3-объе�
 
 test('heartbeat и fail одинаково принимают lease_attempt как int 1 и как строку "1"', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-norm-1', 'pxm-nrm1');
+    $ws = provisionAppliedWorkstation('ws-norm-1', 'pxm-nrm1', namespace: $f->network->code);
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work);
 
@@ -1736,7 +1737,7 @@ test('heartbeat и fail одинаково принимают lease_attempt ка
 
 test('upload принимает нейтральные X-Transfer-Mode (session_broker, browser_fetch, browser_download) и отклоняет неизвестный режим', function (string $transferMode): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionAppliedWorkstation('ws-tm-1', 'pxm-tm1');
+    $ws = provisionAppliedWorkstation('ws-tm-1', 'pxm-tm1', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);

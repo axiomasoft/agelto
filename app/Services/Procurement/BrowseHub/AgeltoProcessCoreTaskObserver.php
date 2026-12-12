@@ -41,7 +41,12 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     public function lockBeforeTask(Task $task, ?StagedArtifact $staged): void
     {
         if ($staged !== null && $staged->attachment instanceof VerifiedArtifact) {
-            $this->capacity->lockDomains([$staged->attachment->reservation->domainId]);
+            $domains = [$staged->attachment->reservation->domainId];
+            $restoreDomain = $staged->metadata['restore_domain_id'] ?? null;
+            if (is_string($restoreDomain)) {
+                $domains[] = new ProcessUuid($restoreDomain);
+            }
+            $this->capacity->lockDomains($domains);
         }
 
         $this->work->lockOwner($task->id);
@@ -66,13 +71,9 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     #[Override]
     public function onFailed(Task $task, string $errorCode, ?string $detail): void
     {
+        $work = $errorCode === 'owner_terminal' ? null : $this->work->lockedWorkForTask($task->id);
         $this->work->retireFailed($task->id);
 
-        if ($errorCode === 'owner_terminal') {
-            return;
-        }
-
-        $work = $this->work->lockedWorkForTask($task->id);
         if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
             $this->wakeDeferredWorkLocked(
                 work: $work,

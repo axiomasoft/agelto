@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
 use App\Http\Controllers\Procurement\LegacyDesktopV1CompatibilityController;
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
+use App\Http\Middleware\ObserveDesktopTraffic;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Http\Middleware\ValidatePostSize;
@@ -28,7 +29,7 @@ Route::match(['GET', 'HEAD'], 'admin/documentation/{path?}', PrivateDocumentatio
     ->name('admin.documentation.show');
 
 Route::prefix('api/desktop/v1')
-    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:240,1'])
+    ->middleware([ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class, 'throttle:240,1'])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::get('config', [LegacyDesktopV1CompatibilityController::class, 'config'])->name('desktop.v1.config');
@@ -45,7 +46,7 @@ Route::prefix('api/desktop/v1')
     });
 
 Route::prefix('api/desktop/v1/centrifugo')
-    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:2400,1'])
+    ->middleware([ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class, 'throttle:2400,1'])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::post('rpc', [LegacyDesktopV1CompatibilityController::class, 'rpc'])->name('desktop.v1.centrifugo.rpc');
@@ -54,7 +55,7 @@ Route::prefix('api/desktop/v1/centrifugo')
 // Потоковый бинарный upload (до 256 MiB): БЕЗ ValidatePostSize, EnforceJsonDepthMiddleware и web/CSRF.
 Route::post('api/desktop/v1/downloads/{task}/upload', [LegacyDesktopV1CompatibilityController::class, 'upload'])
     ->whereUuid('task')
-    ->middleware(['throttle:120,1'])
+    ->middleware([ObserveDesktopTraffic::class, 'throttle:120,1'])
     ->withoutMiddleware(['web', ValidatePostSize::class, EnforceJsonDepthMiddleware::class])
     ->name('desktop.v1.downloads.upload');
 

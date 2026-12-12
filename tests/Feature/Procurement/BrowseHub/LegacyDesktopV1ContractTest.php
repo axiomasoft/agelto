@@ -7,6 +7,7 @@ namespace Tests\Feature\Procurement\BrowseHub;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Http\Controllers\Procurement\LegacyDesktopV1CompatibilityController;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
+use App\Services\Procurement\BrowseHub\LegacyDesktopWindow;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Configuration\BrowseHubOptions;
 use BrowseHub\Configuration\MultipartOptions;
@@ -70,6 +71,7 @@ function provisionLegacyWorkstation(
     string $profileName,
     ?string $wsRouteProfileKey = 'eis-download',
     string $memberPoolKey = 'eis-download',
+    string $namespace = 'default',
 ): array {
     $makeActor = static fn (int $expectedRevision = 0): CatalogMutationActor => new CatalogMutationActor(
         new ActorRef('worker', 'fixture-caller'),
@@ -139,7 +141,7 @@ function provisionLegacyWorkstation(
 
     $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
-    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value);
+    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value, namespace: $namespace);
     $sync->recordAckBatch($ws['workstation_id'], [[
         'profile_name' => $profileName,
         'desired_generation' => $binding['desired_generation'],
@@ -195,6 +197,7 @@ test('legacy v1 config и ack сохраняют HTTP-контракт', functio
     ProxymaCallerFixtures::install($this->wire);
     $ws = provisionLegacyWorkstation('ws-legacy-cfg', 'pxm-legacy-cfg');
 
+    $before = LegacyDesktopV1CompatibilityController::metricCount('config') ?? 0;
     $this->getJson('/api/desktop/v1/config')->assertUnauthorized();
 
     $cfg = $this->withToken($ws['token'])
@@ -202,6 +205,7 @@ test('legacy v1 config и ack сохраняют HTTP-контракт', functio
         ->assertOk()
         ->assertJsonPath('workstation_id', $ws['workstation_id']);
 
+    expect(LegacyDesktopV1CompatibilityController::metricCount('config'))->toBe($before + 2);
     $profiles = $cfg->json('profiles');
     expect($profiles)->toBeArray()->not->toBeEmpty()
         ->and($profiles[0]['profile_name'])->toBe('pxm-legacy-cfg');
@@ -215,7 +219,7 @@ test('legacy v1 config и ack сохраняют HTTP-контракт', functio
 
 test('legacy v1 RPC desktop:config и desktop:next сохраняют контракт Centrifugo RPC', function (): void {
     $fixtures = new DownloadFixtures($this->wire);
-    $station = provisionLegacyWorkstation('ws-legacy-rpc', 'pxm-legacy-rpc');
+    $station = provisionLegacyWorkstation('ws-legacy-rpc', 'pxm-legacy-rpc', namespace: $fixtures->network->code);
     [, $work] = $fixtures->running();
     $task = seedLegacyPendingDesktopTask($fixtures, $work);
     config()->set('browsehub.centrifugo.proxy_token', 'test-control-proxy');
@@ -228,6 +232,8 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
     ];
     $path = '/api/desktop/v1/centrifugo/rpc';
 
+    $beforeHttp = LegacyDesktopV1CompatibilityController::metricCount('config');
+    $beforeTraffic = LegacyDesktopV1CompatibilityController::metricCount(LegacyDesktopWindow::TRAFFIC) ?? 0;
     $beforeBrowseHub = LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc');
     $this->postJson($path, [
         'user' => $station['workstation_id'],
@@ -235,7 +241,8 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
     ], $headers)->assertOk()
         ->assertJsonPath('result.data.status', 200)
         ->assertJsonPath('result.data.body.workstation.id', $station['workstation_id']);
-    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe($beforeBrowseHub);
+    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe($beforeBrowseHub)
+        ->and(LegacyDesktopV1CompatibilityController::metricCount(LegacyDesktopWindow::TRAFFIC))->toBe($beforeTraffic + 1);
 
     $this->postJson($path, [
         'user' => $station['workstation_id'],
@@ -244,7 +251,8 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
         ->assertJsonPath('result.data.status', 200)
         ->assertJsonPath('result.data.body.workstation_id', $station['workstation_id'])
         ->assertJsonPath('result.data.body.profiles.0.profile_name', 'pxm-legacy-rpc');
-    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe($beforeBrowseHub + 1);
+    expect(LegacyDesktopV1CompatibilityController::metricCount('centrifugo.rpc'))->toBe(($beforeBrowseHub ?? 0) + 1)
+        ->and(LegacyDesktopV1CompatibilityController::metricCount('config'))->toBe($beforeHttp);
 
     $nextReq = [
         'user' => $station['workstation_id'],
@@ -280,7 +288,7 @@ test('legacy v1 RPC desktop:config и desktop:next сохраняют контр
 
 test('legacy v1 downloads next -> heartbeat -> fail -> upload сохраняют HTTP-контракт', function (): void {
     $f = new DownloadFixtures($this->wire);
-    $ws = provisionLegacyWorkstation('ws-legacy-dl', 'pxm-legacy-dl');
+    $ws = provisionLegacyWorkstation('ws-legacy-dl', 'pxm-legacy-dl', namespace: $f->network->code);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -366,7 +374,7 @@ test('legacy v1 multipart start и complete сохраняют валидаци�
     $fixtures = new DownloadFixtures($this->wire);
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
-    $station = provisionLegacyWorkstation('ws-legacy-mp', 'pxm-legacy-mp');
+    $station = provisionLegacyWorkstation('ws-legacy-mp', 'pxm-legacy-mp', namespace: $fixtures->network->code);
     [, $work] = $fixtures->running();
     $task = seedLegacyPendingDesktopTask($fixtures, $work);
     $headers = ['Authorization' => 'Bearer '.$station['token']];

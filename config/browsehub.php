@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
+use App\Http\Middleware\ObserveDesktopTraffic;
 use App\Support\SecretValue;
 
 $s3Endpoint = env('BROWSEHUB_S3_UPLOAD_ENDPOINT', env('DESKTOP_S3_UPLOAD_ENDPOINT'));
@@ -18,7 +19,7 @@ return [
 
     'routes' => [
         'prefix' => 'api/browsehub/v1',
-        'middleware' => [EnforceJsonDepthMiddleware::class],
+        'middleware' => [ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class],
         'rate_limit_per_minute' => 240,
         'upload_rate_limit_per_minute' => 120,
         'centrifugo_rate_limit_per_minute' => 2400,

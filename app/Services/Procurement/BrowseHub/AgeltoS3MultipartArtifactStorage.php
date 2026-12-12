@@ -117,6 +117,7 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
         ?string $detectedExtension = null,
     ): StagedArtifact {
         TransactionGuard::forbidActive('Direct multipart S3 promote');
+        $generation = AgeltoBlobArtifactStorage::restoreGeneration($task);
 
         $disk = $completed->disk !== '' ? $completed->disk : $this->activeDisk();
         $adapter = $this->filesystems->disk($disk);
@@ -146,6 +147,7 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
 
             $this->capacity->finishStoppedWrite($reservation);
             $verified = $this->blobs->verify($reservation, new ContentHash($sha256), $bytes);
+            $metadata = AgeltoBlobArtifactStorage::verifyStaging($this->blobs, $task, $verified, $generation);
             $promoted = true;
 
             $extension = $detectedExtension ?? DocumentExtensionDetector::fromContent($mime, null, $filename);
@@ -157,7 +159,7 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
                 filename: $filename,
                 mime: $mime,
                 detectedExtension: $extension,
-                metadata: ['disk' => $disk, 'etag' => $completed->etag, 'source_key' => $completed->key],
+                metadata: $metadata + ['etag' => $completed->etag, 'source_key' => $completed->key],
                 attachment: $verified,
             );
         } finally {

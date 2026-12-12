@@ -7,6 +7,9 @@ namespace App\Services\Procurement\BrowseHub;
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
@@ -60,6 +63,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
             throw new InvalidArgumentException('stageStream requires a readable stream resource.');
         }
 
+        $generation = self::restoreGeneration($task);
         $spool = tmpfile();
         if (! is_resource($spool)) {
             throw new RuntimeException('Unable to open temporary upload spool.');
@@ -128,6 +132,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
                 ),
                 source: $spool,
             );
+            $metadata = self::verifyStaging($this->blobs, $task, $verified, $generation);
             $committedVerification = true;
 
             return new StagedArtifact(
@@ -137,7 +142,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
                 filename: $resolvedFilename,
                 mime: $finalMime,
                 detectedExtension: $detectedExtension,
-                metadata: ['disk' => $disk],
+                metadata: $metadata,
                 attachment: $verified,
             );
         } finally {
@@ -154,6 +159,26 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
         }
     }
 
+    public static function restoreGeneration(Task $task): ?int
+    {
+        return $task->consumer_key === 'agelto:document'
+            ? ArtifactRepairRepository::restoreAuthorization(new ProcessUuid($task->consumer_ref))?->generation
+            : null;
+    }
+
+    /** @return array<string, string> */
+    public static function verifyStaging(BlobStore $blobs, Task $task, VerifiedArtifact $verified, ?int $generation = null): array
+    {
+        $workId = $task->consumer_key === 'agelto:document' ? new ProcessUuid($task->consumer_ref) : null;
+        $restored = $blobs->verifyDesktopUpload($verified, $workId, $generation);
+        $metadata = $generation === null ? [] : ['restore_generation' => (string) $generation];
+        if ($restored === null) {
+            return ['disk' => $verified->reservation->disk, ...$metadata];
+        }
+
+        return ['disk' => $restored->disk, 'restore_domain_id' => $restored->domainId->value, ...$metadata];
+    }
+
     #[Override]
     public function commitLocked(Task $task, StagedArtifact $staged): StoredArtifact
     {
@@ -162,7 +187,24 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
             throw new LogicException('AgeltoBlobArtifactStorage::commitLocked requires a VerifiedArtifact attachment.');
         }
 
-        $blob = $this->artifacts->acquireLocked($verified);
+        $restore = $task->consumer_key === 'agelto:document'
+            ? ArtifactRepairRepository::restoreAuthorization(new ProcessUuid($task->consumer_ref), lock: true)
+            : null;
+        if ($restore !== null && ($staged->metadata['restore_generation'] ?? null) !== (string) $restore->generation) {
+            throw new ArtifactUnavailable('Document restore generation changed.');
+        }
+        $domain = $staged->metadata['restore_domain_id'] ?? null;
+        if ($domain !== null) {
+            // Upload capacity belongs to the staging domain. The original blob already owns its durable charge.
+            $this->capacity->assertStaged($verified->reservation);
+            $blob = $restore?->blob;
+            if ($blob === null || $blob->domainId->value !== $domain || $blob->hash != $verified->hash
+                || $blob->sizeBytes !== $verified->sizeBytes) {
+                throw new ArtifactUnavailable('Document restore target changed.');
+            }
+        } else {
+            $blob = $this->artifacts->acquireLocked($verified);
+        }
         $this->artifacts->referenceLocked($blob);
 
         return new StoredArtifact(

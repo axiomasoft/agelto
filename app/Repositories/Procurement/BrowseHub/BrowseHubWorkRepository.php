@@ -4,11 +4,43 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\BrowseHub;
 
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
 final readonly class BrowseHubWorkRepository
 {
+    /** The work lock serializes this recheck with the upload observer. */
+    public static function uploadedForLease(ExecutionLease $lease, ?string $expectedTaskId): bool
+    {
+        $kind = match ($lease->stage) {
+            StageCode::Listing => 'listing_csv',
+            StageCode::Detail, StageCode::StatusRefresh => 'detail_part',
+            StageCode::Download => 'document',
+            default => null,
+        };
+        if ($kind === null) {
+            return false;
+        }
+        $tasks = SchemaTables::table('tasks');
+
+        return LedgerRow::one(
+            "SELECT 1 FROM prc_process_work w
+             JOIN prc_browsehub_task_links l ON l.work_id=w.id AND l.is_active
+             JOIN {$tasks} t ON t.id=l.task_id AND t.status='uploaded'
+             WHERE w.id=? AND w.state='running' AND w.generation=? AND w.owner_token=?
+               AND w.lease_until>clock_timestamp() AND w.stage=? AND l.task_kind=?
+               AND l.document_id IS NOT DISTINCT FROM w.document_id
+               AND t.consumer_ref=w.id::text AND t.consumer_key='agelto:'||l.task_kind
+               AND t.artifact_ref=l.uploaded_blob_id::text
+               AND (?::uuid IS NULL OR t.id=?::uuid)",
+            [$lease->workId->value->value, $lease->generation, $lease->token->value, $lease->stage->value,
+                $kind, $expectedTaskId, $expectedTaskId],
+        ) !== null;
+    }
+
     public function lockOwner(string $taskId): void
     {
         $workId = LedgerRow::one(
@@ -58,11 +90,12 @@ final readonly class BrowseHubWorkRepository
     public function lockedWorkForTask(string $taskId): ?LedgerRow
     {
         return LedgerRow::one(
-            'SELECT w.id, w.stage, w.state, w.generation, w.transition_seq
+            "SELECT w.id, w.stage, w.state, w.generation, w.transition_seq
              FROM prc_process_work w
              JOIN prc_browsehub_task_links l ON l.work_id = w.id
-             WHERE l.task_id = ?
-             FOR UPDATE OF w',
+             WHERE l.task_id = ? AND l.is_active
+               AND (w.reason_code = 'waiting_remote_job' OR (w.reason_code = 'rate_limit' AND w.due_at <= clock_timestamp()))
+             FOR UPDATE OF w",
             [$taskId],
         );
     }

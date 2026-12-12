@@ -51,7 +51,7 @@ final readonly class BrowseHubTaskReadRepository
                     t.context_payload::text AS context_payload
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
-             WHERE l.work_id = ? AND t.status IN ('pending', 'leased', 'uploaded')
+             WHERE l.work_id = ? AND l.is_active AND t.status IN ('pending', 'leased', 'uploaded')
              ORDER BY t.created_at DESC, t.id DESC
              LIMIT 1",
             [$workId],
@@ -64,6 +64,8 @@ final readonly class BrowseHubTaskReadRepository
 
         return LedgerRow::one(
             "SELECT t.id, t.status, t.route_pool_key AS route_profile_key,
+                    t.target_url AS source_url,
+                    t.context_payload->>'access_descriptor_version' AS descriptor_version,
                     COALESCE(l.uploaded_blob_id::text, t.artifact_ref) AS uploaded_blob_id,
                     t.artifact_filename AS uploaded_filename,
                     t.artifact_mime AS uploaded_mime,
@@ -72,7 +74,7 @@ final readonly class BrowseHubTaskReadRepository
                     t.error_code
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
-             WHERE l.work_id = ?
+             WHERE l.work_id = ? AND l.task_kind = 'document' AND (l.is_active OR t.status = 'failed')
              ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
                       t.created_at DESC,
                       t.id DESC
@@ -86,7 +88,13 @@ final readonly class BrowseHubTaskReadRepository
         $tasksTable = SchemaTables::table('tasks');
 
         if ($taskId !== null && $taskId !== '') {
-            $status = DB::table($tasksTable)->where('id', $taskId)->value('status');
+            $status = DB::table($tasksTable.' as t')
+                ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
+                ->where('t.id', $taskId)
+                ->where('l.work_id', $workId)
+                ->where('l.task_kind', 'document')
+                ->whereRaw("(l.is_active OR t.status IN ('failed', 'consumed'))")
+                ->value('t.status');
             if (is_string($status) && $status !== '') {
                 return $status;
             }
@@ -95,6 +103,8 @@ final readonly class BrowseHubTaskReadRepository
         $activeStatus = DB::table($tasksTable.' as t')
             ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
             ->where('l.work_id', $workId)
+            ->where('l.is_active', true)
+            ->where('l.task_kind', 'document')
             ->whereIn('t.status', ['pending', 'leased', 'uploaded'])
             ->value('t.status');
 
@@ -117,7 +127,7 @@ final readonly class BrowseHubTaskReadRepository
                     encode(t.artifact_sha256, 'hex') AS uploaded_sha256_hex,
                     t.error_code, t.error_detail, t.context_payload::text AS context_payload
              FROM {$tasksTable} t
-             JOIN prc_browsehub_task_links l ON l.task_id = t.id";
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id AND (l.is_active OR t.status = 'failed')";
 
         if ($readingKey !== null) {
             $byKey = LedgerRow::one(
@@ -140,25 +150,27 @@ final readonly class BrowseHubTaskReadRepository
             return LedgerRow::one(
                 $selectColumns."
                  WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ?
+                   AND (?::text IS NULL OR t.context_payload->>'reading_key' IS NULL)
                    AND t.status IN ('pending', 'leased', 'uploaded', 'failed')
                    AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
                  ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
                           t.created_at DESC,
                           t.id DESC
                  LIMIT 1",
-                [$workId, $taskKind, $sourceUrl],
+                [$workId, $taskKind, $sourceUrl, $readingKey],
             );
         }
 
         return LedgerRow::one(
             $selectColumns."
              WHERE l.work_id = ? AND l.task_kind = ?
+               AND (?::text IS NULL OR t.context_payload->>'reading_key' IS NULL)
                AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
              ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
                       t.created_at DESC,
                       t.id DESC
              LIMIT 1",
-            [$workId, $taskKind],
+            [$workId, $taskKind, $readingKey],
         );
     }
 
@@ -223,5 +235,23 @@ final readonly class BrowseHubTaskReadRepository
                AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')",
             [$workId, $taskKind],
         )?->int('total') ?? 0;
+    }
+
+    public function listingBlockId(string $workId): ?string
+    {
+        return LedgerRow::one(
+            'SELECT crawl_block_id FROM prc_process_work WHERE id = ?',
+            [$workId],
+        )?->nullableString('crawl_block_id');
+    }
+
+    public function uploadedBlob(string $blobId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            "SELECT *, encode(content_hash, 'hex') AS hash
+             FROM prc_document_blobs
+             WHERE id = ?",
+            [$blobId],
+        );
     }
 }

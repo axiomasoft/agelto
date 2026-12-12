@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\BrowseHub;
 
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -17,12 +19,34 @@ final readonly class BrowseHubTaskRepository
     public function __construct(
         private ProcessTransaction $transactions,
         private TaskRepository $tasks,
+        private AgeltoProcessCoreTaskGate $gate,
+        private BrowseHubWorkRepository $owners,
     ) {}
 
-    public function lockActiveTaskId(string $workId): ?string
+    public function lockActiveTaskId(string $workId, ?int $documentId, ?ExecutionLease $lease): ?string
     {
         CallerTransaction::require('BrowseHub work lock');
-        LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE', [$workId]);
+        $owner = LedgerRow::one(
+            "SELECT id, document_id FROM prc_process_work
+             WHERE id = ? AND state IN ('ready', 'admitted', 'running', 'deferred')
+             FOR NO KEY UPDATE",
+            [$workId],
+        );
+        if ($owner === null || $owner->nullableInt('document_id') !== $documentId) {
+            throw LeaseLost::forWork($workId);
+        }
+
+        // Проверяем срок отдельным запросом после ожидания блокировки.
+        if ($lease !== null && ($lease->workId->value->value !== $workId || LedgerRow::one(
+            "SELECT w.id FROM prc_process_work w
+             JOIN prc_process_attempts a ON a.work_id = w.id AND a.generation = w.generation
+             WHERE w.id = ? AND w.state = 'running' AND w.generation = ? AND w.owner_token = ?
+               AND w.lease_until > clock_timestamp() AND w.stage = ?
+               AND a.id = ? AND a.finished_at IS NULL",
+            [$workId, $lease->generation, $lease->token->value, $lease->stage->value, $lease->attemptId->value],
+        ) === null)) {
+            throw LeaseLost::forWork($workId);
+        }
 
         return LedgerRow::one(
             'SELECT task_id FROM prc_browsehub_task_links WHERE work_id = ? AND is_active = true FOR UPDATE',
@@ -33,13 +57,16 @@ final readonly class BrowseHubTaskRepository
     public function linkTask(string $taskId, string $workId, ?int $documentId, string $taskKind): void
     {
         CallerTransaction::require('BrowseHub task link');
-        DB::affectingStatement(
+        $linked = DB::affectingStatement(
             'INSERT INTO prc_browsehub_task_links (
                 task_id, work_id, document_id, task_kind, uploaded_blob_id, is_active, created_at, updated_at
              ) VALUES (?, ?, ?, ?, NULL, true, clock_timestamp(), clock_timestamp())
              ON CONFLICT (task_id) DO NOTHING',
             [$taskId, $workId, $documentId, $taskKind],
         );
+        if ($linked !== 1) {
+            throw new LogicException('BrowseHub task is already linked.');
+        }
     }
 
     public function markTaskConsumed(string $taskId): void
@@ -105,7 +132,7 @@ final readonly class BrowseHubTaskRepository
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
              WHERE l.work_id = ?
-               AND t.status = 'uploaded'
+               AND l.is_active AND t.status = 'uploaded'
                AND (l.uploaded_blob_id = ? OR t.artifact_ref = ?)
              LIMIT 1",
             [$workId, $blobId, $blobId],
@@ -133,7 +160,7 @@ final readonly class BrowseHubTaskRepository
                  WHERE t.id = l.task_id
                    AND t.id = ?
                    AND l.task_kind = ?
-                   AND t.status = 'uploaded'
+                   AND l.is_active AND t.status = 'uploaded'
                    AND w.crawl_block_id = ?",
                 [$taskId, 'listing_csv', $crawlBlockId],
             );
@@ -153,7 +180,7 @@ final readonly class BrowseHubTaskRepository
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
              JOIN prc_process_work w ON w.id = l.work_id
              WHERE l.task_kind = ?
-               AND t.status = 'uploaded'
+               AND l.is_active AND t.status = 'uploaded'
                AND w.crawl_block_id = ?",
             ['listing_csv', $crawlBlockId],
         );
@@ -175,7 +202,7 @@ final readonly class BrowseHubTaskRepository
              JOIN prc_process_work w ON w.id = l.work_id
              WHERE t.id = ?
                AND l.task_kind = ?
-               AND t.status = 'uploaded'
+               AND l.is_active AND t.status = 'uploaded'
                AND w.procurement_id = ?
                AND w.stage = ?
                AND w.state = 'running'
@@ -214,7 +241,7 @@ final readonly class BrowseHubTaskRepository
              WHERE t.id = l.task_id
                AND t.id = ?
                AND l.task_kind = ?
-               AND t.status = 'uploaded'
+               AND l.is_active AND t.status = 'uploaded'
                AND w.procurement_id = ?
                AND w.stage = ?
                AND w.state = 'running'",
@@ -236,7 +263,36 @@ final readonly class BrowseHubTaskRepository
     public function reconcileExpiredLeases(int $limit): int
     {
         // BrowseHub сам проверяет срок с запасом и открывает транзакцию на каждую аренду.
-        return $limit > 0 ? $this->tasks->expireExhaustedLeases(limit: $limit) : 0;
+        if ($limit < 1) {
+            return 0;
+        }
+        $count = $this->tasks->expireExhaustedLeases(limit: $limit);
+        if ($count >= $limit) {
+            return $count;
+        }
+
+        // Станция могла исчезнуть и до первой выдачи, и после возврата в очередь.
+        $pending = DB::table(SchemaTables::table('tasks').' as t')
+            ->where('t.status', 'pending')
+            ->whereRaw('t.updated_at <= clock_timestamp() - make_interval(secs => ?)', [AgeltoProcessCoreTaskGate::PENDING_TIMEOUT_SECONDS]);
+        $this->gate->applyOwnerFilter($pending, 't');
+        $ids = (clone $pending)->orderBy('t.updated_at')->orderBy('t.id')->limit(min(200, $limit - $count))->pluck('t.id');
+        foreach ($ids as $id) {
+            if (! is_string($id)) {
+                continue;
+            }
+            $count += (int) $this->transactions->run(function () use ($pending, $id): bool {
+                $this->owners->lockOwner($id);
+                $candidate = (clone $pending)->where('t.id', $id)->lock('FOR UPDATE OF t SKIP LOCKED')->first(['t.id']);
+                if ($candidate === null) {
+                    return false;
+                }
+
+                return $this->tasks->retireMismatchedActiveTask($id, 'no_executor_timeout', 'No claim before the pending task deadline.');
+            });
+        }
+
+        return $count;
     }
 
     public function reconcileTerminalOwnerTasks(int $limit = 50): int

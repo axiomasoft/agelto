@@ -469,7 +469,18 @@ test('исчерпание ошибок браузера (anubis_blocked / brows
     $outcome2 = $handler->execute($run['input'], app(ExecutionContextFactory::class)->open($lease2));
     expect($outcome2)->toBeInstanceOf(StageDeferred::class)
         ->and($outcome2->reason)->toBe(DeferralReason::RateLimit);
+    $earlyClaim = fn () => $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertNoContent();
+    $earlyClaim();
     app(WorkFinalizer::class)->finish($lease2, $outcome2);
+    $pending = DB::table(SchemaTables::table('tasks'))->where('status', 'pending');
+    expect((int) $pending->value('context_payload->max_attempts'))->toBe(1);
+    $pending->update(['created_at' => DB::raw("clock_timestamp() - interval '6 minutes'")]);
+    $earlyClaim();
+    DB::table('prc_process_work')->where('id', $run['work']->value->value)
+        ->update(['due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
 
     $claim2 = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
@@ -480,7 +491,7 @@ test('исчерпание ошибок браузера (anubis_blocked / brows
         'lease_attempt' => 1,
         'error_code' => 'browser_timeout',
         'detail' => 'Stream stalled',
-        'retryable' => false,
+        'retryable' => true,
     ])->assertOk()->assertJsonPath('status', 'failed');
 
     // max_attempts = 2 исчерпаны -> StageBlocked(PolicyReview), новая задача не создаётся.

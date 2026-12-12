@@ -47,6 +47,7 @@ use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
@@ -237,6 +238,8 @@ test('S1: частичный XML не стирает items/financing/documents �
         parties: [new PartyData(ProcurementPartyRole::Customer, new OrganizationData(fullName: 'МБОУ СОШ № 12', inn: '3808654321'))],
         partiesComplete: true,
     ));
+    $customer = $procurement->refresh()->customer_org_id;
+    expect($customer)->not->toBeNull();
     $catalog = app(DocumentCatalogRepository::class);
     $accessHash = ContentHash::of('access');
     DB::transaction(function () use ($catalog, $procurement, $identity, $accessHash): void {
@@ -337,6 +340,8 @@ XML;
 
     expect($procurement->refresh()->source_stage)->toBe('Подача заявок')
         ->and($procurement->title)->toBe('Обновлённое название из XML')
+        ->and($procurement->customer_org_id)->toBe($customer)
+        ->and(DB::table('prc_procurement_parties')->where('procurement_id', $procurement->id)->where('organization_id', $customer)->count())->toBe(1)
         ->and(DB::table('prc_items')->where('procurement_id', $procurement->id)->count())->toBe(1)
         ->and(DB::table('prc_financing')->where('procurement_id', $procurement->id)->count())->toBe(1)
         ->and(DB::table('prc_documents')->where('procurement_id', $procurement->id)->whereNull('removed_at')->count())->toBe(2)
@@ -431,6 +436,71 @@ XML;
     $proof = json_decode((string) DB::table('prc_crawl_blocks')->where('id', $run['input']->crawlBlockId->value)->value('terminal_proof'), true, flags: JSON_THROW_ON_ERROR);
     expect($proof['outcome'])->toBe('observed')
         ->and(DB::table('prc_procurements')->where('source_identity_value', '0338200009125000099')->exists())->toBeTrue();
+});
+
+test('BrowseHub ограничивает ожидание исполнителя и выдерживает паузу после возврата в очередь', function (bool $firstClaim): void {
+    $ws = provisionDesktopWorkstationForRecovery($this->wire);
+    $run = ListingFixtures::run(from: '2025-01-16');
+    $workId = $run['work']->value;
+    $work = DB::table('prc_process_work')->where('id', $workId->value);
+    $work->update([
+        'state' => 'deferred',
+        'reason_code' => DeferralReason::WaitingRemoteJob->value,
+        'due_at' => DB::raw("clock_timestamp() + interval '5 minutes'"),
+    ]);
+    $task = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
+        workId: $workId,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?test=expire',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'expire.csv',
+        routeProfileKey: 'eis-listing',
+        maxBytes: 1024 * 1024,
+        contextPayload: ['max_attempts' => 2],
+    );
+    $repo = app(TaskRepository::class);
+    $claim = static fn () => $repo->claimNext($ws['workstation_id'], $ws['profile_name'], ['eis.audit', 'eis-listing'], [OperationKind::FetchText->value], 'eis', 60);
+    $cleanup = collect(app(RecoveryReconciler::class)->categories())
+        ->sole(static fn (ReconcileCategory $category): bool => $category->name() === 'desktop_terminal_cleanup');
+    $tasksTable = SchemaTables::table('tasks');
+    $row = DB::table($tasksTable)->where('id', $task->id);
+    if ($firstClaim) {
+        expect($claim()?->attempts)->toBe(1);
+        $failure = $repo->markFailed($task->id, $ws['workstation_id'], $ws['profile_name'], 1, 'http_429', null, true);
+        expect($failure['outcome'])->toBe('requeued')->and($claim())->toBeNull();
+        $row->update(['updated_at' => DB::raw("clock_timestamp() - interval '31 seconds'")]);
+        expect($claim()?->attempts)->toBe(2);
+
+        return;
+    }
+    $row->update(['updated_at' => DB::raw("clock_timestamp() - interval '16 minutes'")]);
+    expect($claim())->toBeNull()
+        ->and($cleanup->reconcile())->toBe(1)
+        ->and($cleanup->reconcile())->toBe(0)
+        ->and($row->value('error_code'))->toBe('no_executor_timeout')
+        ->and($row->value('attempts'))->toBe(0)
+        ->and($work->value('state'))->toBe('ready');
+})->with([false, true]);
+
+test('BrowseHub не создаёт связь по истёкшей аренде работы', function (): void {
+    $run = ListingFixtures::run(from: '2025-01-16');
+    FinalizeFixtures::authority([StageCode::Listing]);
+    $lease = FinalizeFixtures::running($run['work']);
+    $workId = $run['work']->value;
+    DB::table('prc_process_work')->where('id', $workId->value)
+        ->update(['lease_until' => DB::raw("clock_timestamp() - interval '1 second'")]);
+
+    expect(fn () => app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
+        workId: $workId,
+        platformCode: 'eis',
+        sourceUrl: 'https://example.test/expired.csv',
+        refererUrl: null,
+        expectedFilename: 'expired.csv',
+        routeProfileKey: 'eis-listing',
+        maxBytes: 1024,
+        lease: $lease,
+    ))->toThrow(LeaseLost::class);
+    expect(DB::table('prc_browsehub_task_links')->where('work_id', $workId->value)->exists())->toBeFalse();
 });
 
 test('BrowseHub повторяет выдачу после льготного срока и однократно будит работу при исчерпании попыток', function (bool $viaReconciler): void {

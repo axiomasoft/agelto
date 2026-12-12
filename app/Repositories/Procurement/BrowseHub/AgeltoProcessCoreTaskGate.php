@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\BrowseHub;
 
+use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Enums\Procurement\Errors\FailureRecovery;
+use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use BrowseHub\Contracts\Tasks\TaskLeaseGate;
 use BrowseHub\Database\SchemaTables;
 use BrowseHub\Infrastructure\Eloquent\Task;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Override;
@@ -18,20 +22,66 @@ use Override;
  */
 final class AgeltoProcessCoreTaskGate implements TaskLeaseGate
 {
+    public const int PENDING_TIMEOUT_SECONDS = 900;
+
     #[Override]
     public function applyClaimFilter(Builder $query, string $tasksAlias): void
+    {
+        $this->applyOwnerFilter($query, $tasksAlias, claiming: true);
+        $paused = [];
+        foreach (DesktopTaskError::cases() as $error) {
+            if ($error->recovery() === FailureRecovery::RetryAfterPause) {
+                $paused[] = $error->value;
+            }
+        }
+
+        // Повторная проверка уже выданной аренды не начинает паузу заново.
+        $query->where(static function (Builder $conditions) use ($tasksAlias, $paused): void {
+            $conditions->where($tasksAlias.'.status', '<>', 'pending')
+                ->orWhere(static function (Builder $pending) use ($tasksAlias, $paused): void {
+                    $pending->whereRaw('updated_at > clock_timestamp() - make_interval(secs => ?)', [self::PENDING_TIMEOUT_SECONDS])
+                        ->whereRaw("created_at <= clock_timestamp() - make_interval(secs =>
+                            CASE WHEN context_payload->>'initial_delay_seconds' ~ '^[0-9]{1,3}$'
+                                 THEN LEAST(300, (context_payload->>'initial_delay_seconds')::int)
+                                 ELSE 0 END)")
+                        ->where(static function (Builder $retry) use ($tasksAlias, $paused): void {
+                            $retry->whereNull($tasksAlias.'.error_code')
+                                ->orWhereNotIn($tasksAlias.'.error_code', $paused)
+                                ->orWhereRaw("updated_at <= clock_timestamp() - make_interval(secs =>
+                                    CASE WHEN context_payload->>'retry_pause_seconds' ~ '^[0-9]{1,3}$'
+                                         THEN GREATEST(5, LEAST(300, (context_payload->>'retry_pause_seconds')::int))
+                                         ELSE 30 END)");
+                        });
+                });
+        });
+    }
+
+    public function applyOwnerFilter(Builder $query, string $tasksAlias, bool $claiming = false): void
     {
         if (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D', $tasksAlias) !== 1) {
             throw new InvalidArgumentException("Invalid tasks alias: {$tasksAlias}");
         }
 
-        $query->whereExists(static function (Builder $sub) use ($tasksAlias): void {
+        $query->whereExists(static function (Builder $sub) use ($tasksAlias, $claiming): void {
             $sub->selectRaw('1')
                 ->from('prc_browsehub_task_links as l')
                 ->join('prc_process_work as w', 'w.id', '=', 'l.work_id')
                 ->whereColumn('l.task_id', $tasksAlias.'.id')
                 ->where('l.is_active', true)
-                ->whereNotIn('w.state', ['succeeded', 'failed_item', 'cancelled', 'superseded']);
+                ->where($tasksAlias.'.consumer_ref', new Expression('w.id::text'))
+                ->where($tasksAlias.'.consumer_key', new Expression("'agelto:' || l.task_kind"))
+                ->whereRaw('l.document_id IS NOT DISTINCT FROM w.document_id')
+                ->whereRaw("(w.state IN ('ready', 'admitted', 'running')
+                    OR (w.state = 'deferred' AND (w.reason_code = 'waiting_remote_job' OR w.due_at <= clock_timestamp())))");
+            if ($claiming) {
+                // A queued transfer may outlive the switch that allowed its creation.
+                // Keep the owner and let already leased transfers finish normally.
+                $sub->where(static function (Builder $conditions) use ($tasksAlias): void {
+                    $conditions->where('l.task_kind', '<>', 'document')
+                        ->orWhere($tasksAlias.'.status', '<>', 'pending')
+                        ->orWhereRaw(DocumentAccessReadRepository::downloadPermissionSql());
+                });
+            }
         });
 
         $query->whereNotExists(static function (Builder $sub) use ($tasksAlias): void {

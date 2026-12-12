@@ -23,9 +23,11 @@ use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
+use App\Services\Procurement\BrowseHub\DesktopAttemptsExhausted;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
@@ -40,7 +42,7 @@ use League\Flysystem\FilesystemException;
  */
 final readonly class DesktopBrowserListingTransport implements DesktopListingTransport
 {
-    public function __construct(
+    public function __construct(private BrowseHubTaskReadRepository $taskReads,
         private AgeltoBrowseHubTasks $tasks,
         private BlobStore $blobs,
         private ResponseDecoder $decoder,
@@ -222,7 +224,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         ?string $readingKey = null,
         array $readingContext = [],
         string $stageLabel = 'listing',
-    ): TransportDeferred {
+    ): TransportOutcome {
         if (! $this->tasks->hasEligibleDownloadProfile($routeProfileKey, $platformCode, $allowDirect)) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
                 'stage' => $stageLabel,
@@ -239,10 +241,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         }
 
         $workId = $context->lease()->workId->value;
-        $crawlBlockId = LedgerRow::one(
-            'SELECT crawl_block_id FROM prc_process_work WHERE id = ?',
-            [$workId->value],
-        )?->nullableString('crawl_block_id');
+        $crawlBlockId = $this->taskReads->listingBlockId($workId->value);
 
         $sourceUrl = $plan->url->reveal();
         $defaultFilename = match ($expectedFormat) {
@@ -250,7 +249,13 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             'html' => 'detail-part.html',
             default => 'listing.csv',
         };
+        $reason = $previousErrorCode !== null && DesktopTaskError::recoveryOf($previousErrorCode) === FailureRecovery::RetryAfterPause
+            ? NetworkDeferralReason::RateLimit
+            : NetworkDeferralReason::WaitingRemoteJob;
+
         $contextPayload = [
+            'initial_delay_seconds' => $reason === NetworkDeferralReason::RateLimit ? $deferSeconds : 0,
+            'retry_pause_seconds' => $deferSeconds,
             'schema_version' => 2,
             'crawl_block_id' => $crawlBlockId,
             'url_hash' => hash('sha256', $sourceUrl),
@@ -263,21 +268,22 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             ...($readingKey !== null ? ['reading_key' => $readingKey] : []),
             ...($readingContext !== [] ? ['reading' => $readingContext] : []),
         ];
-        $this->tasks->enqueueTextTaskForWork(
-            workId: $workId,
-            platformCode: $platformCode,
-            sourceUrl: $sourceUrl,
-            refererUrl: $refererUrl,
-            expectedFilename: $expectedFilename ?? $defaultFilename,
-            routeProfileKey: $routeProfileKey,
-            maxBytes: $plan->profile->maxEntityBytes,
-            contextPayload: $contextPayload,
-            taskKind: $taskKind,
-        );
-
-        $reason = $previousErrorCode !== null && DesktopTaskError::recoveryOf($previousErrorCode) === FailureRecovery::RetryAfterPause
-            ? NetworkDeferralReason::RateLimit
-            : NetworkDeferralReason::WaitingRemoteJob;
+        try {
+            $this->tasks->enqueueTextTaskForWork(
+                workId: $workId,
+                platformCode: $platformCode,
+                sourceUrl: $sourceUrl,
+                refererUrl: $refererUrl,
+                expectedFilename: $expectedFilename ?? $defaultFilename,
+                routeProfileKey: $routeProfileKey,
+                maxBytes: $plan->profile->maxEntityBytes,
+                contextPayload: $contextPayload,
+                taskKind: $taskKind,
+                lease: $context->lease(),
+            );
+        } catch (DesktopAttemptsExhausted) {
+            return new TransportBlocked(NetworkBlockedReason::PolicyReview);
+        }
 
         return new TransportDeferred($reason, $this->retryAfter($context, $deferSeconds));
     }
@@ -317,12 +323,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             );
         }
 
-        $blobRow = LedgerRow::one(
-            "SELECT *, encode(content_hash, 'hex') AS hash
-             FROM prc_document_blobs
-             WHERE id = ?",
-            [$blobId],
-        );
+        $blobRow = $this->taskReads->uploadedBlob($blobId);
         if ($blobRow === null) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, new ArtifactUnavailable('Desktop uploaded blob record missing.'));
 

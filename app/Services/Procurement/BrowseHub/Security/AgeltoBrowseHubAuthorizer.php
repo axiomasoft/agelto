@@ -6,6 +6,7 @@ namespace App\Services\Procurement\BrowseHub\Security;
 
 use App\Guards\Admin\Permissions\ProxyPermission;
 use App\Models\User;
+use App\Repositories\Admin\AdministratorRepository;
 use BrowseHub\Contracts\Authorization\Authorizer;
 use Illuminate\Support\Facades\Auth;
 use Override;
@@ -16,6 +17,8 @@ use RuntimeException;
  */
 final readonly class AgeltoBrowseHubAuthorizer implements Authorizer
 {
+    public function __construct(private AdministratorRepository $admins = new AdministratorRepository) {}
+
     #[Override]
     public function authorize(string $actorKind, string $actorId, string $ability, ?string $resourceId = null): void
     {
@@ -26,7 +29,7 @@ final readonly class AgeltoBrowseHubAuthorizer implements Authorizer
         $actor = Auth::user();
         $authId = $actor instanceof User ? $actor->getAuthIdentifier() : null;
         if (! $actor instanceof User || (! is_string($authId) && ! is_int($authId)) || (string) $authId !== $actorId) {
-            $actor = User::query()->find($actorId);
+            $actor = $this->admins->byId($actorId);
         }
 
         if (! $actor instanceof User) {

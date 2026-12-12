@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\BrowseHub;
 
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
@@ -48,27 +49,33 @@ final readonly class AgeltoBrowseHubTasks
         int $maxBytes,
         ?string $taskId = null,
         int $maxAttempts = 3,
+        ?ExecutionLease $lease = null,
+        ?int $accessDescriptorVersion = null,
     ): Task {
         if ($maxBytes < 1) {
             throw new \InvalidArgumentException('BrowseHub document max_bytes must be positive.');
         }
 
-        $normalizedMaxAttempts = max(1, min(10, $maxAttempts));
+        $context = ['max_attempts' => max(1, min(10, $maxAttempts))];
+        if ($accessDescriptorVersion !== null) {
+            $context['access_descriptor_version'] = $accessDescriptorVersion;
+        }
 
         return $this->enqueueWithLink(
             workId: $workId,
             documentId: $documentId,
             taskKind: self::KIND_DOCUMENT,
             operationKind: OperationKind::FetchBinary,
-            platformCode: null,
+            platformCode: $this->queries->documentPlatform($documentId) ?? throw new \LogicException('Missing document platform.'),
             sourceUrl: $sourceUrl,
             refererUrl: $refererUrl,
             expectedFilename: $expectedFilename,
             routeProfileKey: $routeProfileKey,
             allowHtml: false,
             maxBytes: $maxBytes,
-            contextPayload: ['max_attempts' => $normalizedMaxAttempts],
+            contextPayload: $context,
             taskId: $taskId,
+            lease: $lease,
         );
     }
 
@@ -86,6 +93,7 @@ final readonly class AgeltoBrowseHubTasks
         array $contextPayload = [],
         ?string $taskId = null,
         string $taskKind = self::KIND_LISTING_CSV,
+        ?ExecutionLease $lease = null,
     ): Task {
         if ($maxBytes < 1) {
             throw new \InvalidArgumentException('BrowseHub text task max_bytes must be positive.');
@@ -111,6 +119,7 @@ final readonly class AgeltoBrowseHubTasks
             maxBytes: $maxBytes,
             contextPayload: $contextPayload,
             taskId: $taskId,
+            lease: $lease,
         );
     }
 
@@ -217,6 +226,17 @@ final readonly class AgeltoBrowseHubTasks
         return $this->links->reconcileTerminalOwnerTasks($limit);
     }
 
+    public function retireChangedDocumentTask(string $taskId, int $documentId, ExecutionLease $lease): bool
+    {
+        return $this->transactions->run(function () use ($taskId, $documentId, $lease): bool {
+            if ($this->links->lockActiveTaskId($lease->workId->value->value, $documentId, $lease) !== $taskId) {
+                return false;
+            }
+
+            return $this->tasks->retireMismatchedActiveTask($taskId, 'descriptor_changed', 'Document download descriptor changed.');
+        });
+    }
+
     public function retireMismatchedActiveTask(string $taskId, string $errorCode, string $detail): bool
     {
         return $this->tasks->retireMismatchedActiveTask($taskId, $errorCode, $detail);
@@ -239,6 +259,7 @@ final readonly class AgeltoBrowseHubTasks
         int $maxBytes,
         array $contextPayload,
         ?string $taskId,
+        ?ExecutionLease $lease,
     ): Task {
         return $this->transactions->run(function () use (
             $workId,
@@ -254,13 +275,34 @@ final readonly class AgeltoBrowseHubTasks
             $maxBytes,
             $contextPayload,
             $taskId,
+            $lease,
         ): Task {
-            $activeTaskId = $this->links->lockActiveTaskId($workId->value);
+            $activeTaskId = $this->links->lockActiveTaskId($workId->value, $documentId, $lease);
+            $readingKey = is_string($contextPayload['reading_key'] ?? null) ? $contextPayload['reading_key'] : null;
             if ($activeTaskId !== null) {
                 $existingTask = $this->tasks->findById($activeTaskId);
-                if ($existingTask instanceof Task) {
-                    return $existingTask;
+                $link = $this->queries->linkForTask($activeTaskId);
+                if (! $existingTask instanceof Task || $link === null
+                    || $link->string('task_kind') !== $taskKind || $link->nullableInt('document_id') !== $documentId
+                    || $existingTask->consumer_ref !== $workId->value || $existingTask->consumer_key !== 'agelto:'.$taskKind
+                    || ($documentId === null && (($existingTask->context_payload['reading_key'] ?? null) !== $readingKey
+                        || ($readingKey === null && $existingTask->target_url !== $sourceUrl)))) {
+                    throw new \LogicException('Active BrowseHub task belongs to another reading.');
                 }
+
+                return $existingTask;
+            }
+
+            // Выдачи одной операции распределяются по нескольким задачам. На повторную
+            // постановку передаём только остаток, пока владелец закрыт для других писателей.
+            if ($documentId === null && is_int($contextPayload['max_attempts'] ?? null)) {
+                $limit = max(1, min(10, $contextPayload['max_attempts']));
+                $url = $taskKind === self::KIND_DETAIL_PART ? $sourceUrl : null;
+                $spent = $this->queries->countPhysicalClaimsForReading($workId->value, $taskKind, $url, $readingKey);
+                if ($spent >= $limit || $this->queries->countFailedListingTasksForWork($workId->value, $taskKind, $url, $readingKey) >= $limit) {
+                    throw new DesktopAttemptsExhausted;
+                }
+                $contextPayload['max_attempts'] = $limit - $spent;
             }
 
             $result = $this->queue->enqueue(new EnqueueTaskRequest(
@@ -274,8 +316,7 @@ final readonly class AgeltoBrowseHubTasks
                 refererUrl: $refererUrl,
                 allowedRedirectHosts: $this->allowedHosts->resolveForUrl($sourceUrl),
                 expectedFilename: $expectedFilename,
-                // Binary tasks may share a pool across platforms. Validate content against its source.
-                challengeProfileKey: $documentId === null ? $platformCode : $this->queries->documentPlatform($documentId),
+                challengeProfileKey: $platformCode,
                 allowHtml: $allowHtml,
                 maxBytes: $maxBytes,
                 contextPayload: $contextPayload,

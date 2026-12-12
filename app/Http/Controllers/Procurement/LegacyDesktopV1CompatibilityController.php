@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Procurement;
 
 use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
+use App\Services\Procurement\BrowseHub\LegacyDesktopMetrics;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Configuration\CentrifugoOptions;
 use BrowseHub\Configuration\TasksOptions;
@@ -20,9 +21,7 @@ use Illuminate\Contracts\Validation\Factory as ValidatorFactory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
-use Throwable;
 
 /**
  * Temporary rolling-upgrade compatibility controller for legacy `/api/desktop/v1/*` workers (PR 4.3 -> PR 5.1).
@@ -31,8 +30,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 {
     /** @var array<string, string> */
     private const array NO_STORE = ['Cache-Control' => 'no-store'];
-
-    private const string METRIC_PREFIX = 'browsehub_legacy_v1_requests_total:';
 
     public function __construct(
         private WorkstationSyncService $sync,
@@ -47,21 +44,13 @@ final readonly class LegacyDesktopV1CompatibilityController
         private ValidatorFactory $validator,
     ) {}
 
-    public static function metricCount(string $route): int
+    public static function metricCount(string $route): ?int
     {
-        try {
-            $value = Cache::get(self::METRIC_PREFIX.$route, 0);
-
-            return is_int($value) ? $value : (is_numeric($value) ? (int) $value : 0);
-        } catch (Throwable) {
-            return 0;
-        }
+        return app(LegacyDesktopMetrics::class)->count($route);
     }
 
     public function config(Request $request): JsonResponse
     {
-        $this->recordLegacyRequest('config');
-
         $response = $this->syncController->config($request);
         if ($response->getStatusCode() !== 200) {
             return $response;
@@ -120,8 +109,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function ack(Request $request): JsonResponse
     {
-        $this->recordLegacyRequest('ack');
-
         if (is_array($request->input('profiles'))) {
             return $this->syncController->ack($request);
         }
@@ -189,8 +176,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function next(Request $request): Response|JsonResponse
     {
-        $this->recordLegacyRequest('downloads.next');
-
         $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
         if (! $workstation instanceof Workstation) {
             return response()->json(['error' => 'Unauthorized workstation.'], 401, self::NO_STORE);
@@ -279,7 +264,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function heartbeat(Request $request, string $task): JsonResponse
     {
-        $this->recordLegacyRequest('downloads.heartbeat');
         $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
@@ -288,7 +272,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function fail(Request $request, string $task): JsonResponse
     {
-        $this->recordLegacyRequest('downloads.fail');
         $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
@@ -304,7 +287,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function upload(Request $request, string $task): JsonResponse
     {
-        $this->recordLegacyRequest('downloads.upload');
         $this->copyLegacyLeaseAttemptHeader($request);
 
         $response = $this->taskController->upload($request, $task);
@@ -328,7 +310,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function multipartStart(Request $request, string $task): JsonResponse
     {
-        $this->recordLegacyRequest('downloads.multipart.start');
         $this->copyLegacyLeaseAttemptHeader($request);
 
         return $this->taskController->multipartStart($request, $task);
@@ -336,7 +317,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function multipartComplete(Request $request, string $task): JsonResponse
     {
-        $this->recordLegacyRequest('downloads.multipart.complete');
         $this->copyLegacyLeaseAttemptHeader($request);
 
         $response = $this->taskController->multipartComplete($request, $task);
@@ -373,8 +353,6 @@ final readonly class LegacyDesktopV1CompatibilityController
 
             return $this->controlProxyController->rpc($request);
         }
-
-        $this->recordLegacyRequest('centrifugo.rpc');
 
         $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
         if (! $workstation instanceof Workstation || ! $workstation->enabled || $request->input('user') !== $workstation->id) {
@@ -414,15 +392,6 @@ final readonly class LegacyDesktopV1CompatibilityController
         $body = $response instanceof JsonResponse ? $response->getData(true) : null;
 
         return $this->rpcResult($response->getStatusCode(), is_array($body) ? $body : null);
-    }
-
-    private function recordLegacyRequest(string $route): void
-    {
-        try {
-            Cache::increment(self::METRIC_PREFIX.$route);
-        } catch (Throwable) {
-            // Metric counters must never fail compatibility traffic.
-        }
     }
 
     /** Legacy clients also send decimal strings. Leave invalid and overflowing values for validation. */
