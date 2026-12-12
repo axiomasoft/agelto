@@ -7,7 +7,7 @@
         "host": "github.com",
         "path": "axiomasoft/azguard"
       },
-      "commit": "acf8130e345953b3729609fc6b577681aa8edd6e",
+      "commit": "4d37134a38bbd675dabb926d8e96682815153f9d",
       "packages": [
         {
           "name": "axiomasoft/azguard",
@@ -47,32 +47,32 @@
         "host": "github.com",
         "path": "axiomasoft/packman"
       },
-      "commit": "d4d4d0bac14eec51a335b3ed213e2a6a6dc90881",
+      "commit": "3acb1e0d95488d493919d2d20ea7d73b07c1dfc6",
       "packages": [
         {
           "name": "axiomasoft/packman",
           "path": "packages/core",
-          "version": "0.1.3"
+          "version": "0.1.4"
         },
         {
           "name": "axiomasoft/packman-schema",
           "path": "packages/schema",
-          "version": "0.1.3"
+          "version": "0.1.4"
         },
         {
           "name": "axiomasoft/packman-plugins",
           "path": "packages/plugins",
-          "version": "0.1.3"
+          "version": "0.1.4"
         },
         {
           "name": "axiomasoft/packman-panels",
           "path": "packages/panels",
-          "version": "0.1.3"
+          "version": "0.1.4"
         },
         {
           "name": "axiomasoft/packman-filament",
           "path": "packages/filament",
-          "version": "0.1.3"
+          "version": "0.1.4"
         }
       ]
     },

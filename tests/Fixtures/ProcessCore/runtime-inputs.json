@@ -291,9 +291,9 @@
     "format": "process-core-runtime-inputs/v1",
     "repositories": {
         "azguard": {
-            "commit": "acf8130e345953b3729609fc6b577681aa8edd6e",
+            "commit": "4d37134a38bbd675dabb926d8e96682815153f9d",
             "packages": {
-                "packages/core": "9ee6c6a4b785adc378ce017cf330704c4c576f6ed3582c9e439442a643905365",
+                "packages/core": "720a9c04a41922f3bec4ef477b227a9eadd0bb13b56f529dfdb39a758d3d1ab5",
                 "packages/filament": "c176ddfaab039dc0a4b23ee1797b3ee6d0f4cd965b28cae6b85f7a3206f68374"
             }
         },
@@ -314,11 +314,11 @@
             }
         },
         "packman": {
-            "commit": "d4d4d0bac14eec51a335b3ed213e2a6a6dc90881",
+            "commit": "3acb1e0d95488d493919d2d20ea7d73b07c1dfc6",
             "packages": {
                 "packages/core": "df2ac900ad380c140eb679f73bf4ce6f290c521b6f6848ae7e173a0efff3bfb4",
-                "packages/filament": "570b96fd2122c8e363d1437fc4117488b07da104ca2c1f4077fbf8e2b85b6073",
-                "packages/panels": "571669cf3c377eb596fd5fe45bb2ed0d9b569e3695c74e821cab4fcc6c265a55",
+                "packages/filament": "8aece582fcf2fed47dda514c57a2a75f14958fd8f3b36314755b46c19d99a47b",
+                "packages/panels": "5e1f2e71f9e834de11eab4f3796f69322088b5ba669746f7d107044de36b0342",
                 "packages/plugins": "f6e5095bb6b5d5f0fba50cdcf6e8c28219417a394945711881ba9fee7d94c9d3",
                 "packages/schema": "f71f6b20eeda86a52b709ac33ea718443c86ace6666ff2741e0711b67c4ab6c5"
             }

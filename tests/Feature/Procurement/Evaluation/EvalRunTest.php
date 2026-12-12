@@ -25,9 +25,9 @@ function evalRunFixturePath(): string
     return base_path('tests/Fixtures/Documents/sample-multi-page.pdf');
 }
 
-function seedEvalRunDocumentVersion(Document $document): DocumentVersion
+function seedEvalRunDocumentVersion(Document $document, string $salt = ''): DocumentVersion
 {
-    $content = file_get_contents(evalRunFixturePath());
+    $content = file_get_contents(evalRunFixturePath()).$salt;
     $hash = hash('sha256', $content);
     $storagePath = "documents/{$hash}";
 
@@ -64,7 +64,7 @@ function evalRunSeedFixtureExample(string $code, string $form = 'KS2', string $s
     ]);
 
     $document = Document::factory()->create(['procurement_id' => null]);
-    $documentVersion = seedEvalRunDocumentVersion($document);
+    $documentVersion = seedEvalRunDocumentVersion($document, $code);
 
     return DatasetExample::factory()->create([
         'document_version_id' => $documentVersion->id,

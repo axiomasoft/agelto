@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "076b420da28d416f146f02be90e6cd1e",
+    "content-hash": "862a553ce2deb0416b557698afeadace",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -778,11 +778,11 @@
         },
         {
             "name": "axiomasoft/packman",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/core",
-                "reference": "75de8d3fe7a651a4e413c6d3745b8b633276f228"
+                "reference": "462fdc265e28896240f0f9caafd1c9e06900166b"
             },
             "require": {
                 "php": ">=8.4 <8.7",
@@ -866,11 +866,11 @@
         },
         {
             "name": "axiomasoft/packman-filament",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/filament",
-                "reference": "daa42b06ec969d66ce6af95fe7619fa41162da01"
+                "reference": "36dcf09566a58c6e14d752e3111dcf350d33a86e"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -929,11 +929,11 @@
         },
         {
             "name": "axiomasoft/packman-panels",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/panels",
-                "reference": "41e18cac52e3031319a06fd6886aa046502aba83"
+                "reference": "f02d690406a415bcb9f501749d0dd7398d37d112"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -995,11 +995,11 @@
         },
         {
             "name": "axiomasoft/packman-plugins",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/plugins",
-                "reference": "61981d18e01e60ad0279bfa87f1c0baf372eb5f5"
+                "reference": "5fbc8db96044a7b326d891588d152b816ce503ae"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.1",
@@ -1062,11 +1062,11 @@
         },
         {
             "name": "axiomasoft/packman-schema",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/schema",
-                "reference": "cee88fcffa55a68bc1134a8edc216fa0ab32d23e"
+                "reference": "90181e5b2c65fdc11abc32181811a739251b2edd"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",

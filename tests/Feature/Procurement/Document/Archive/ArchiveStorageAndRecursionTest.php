@@ -92,7 +92,7 @@ use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Document\StoredDocumentWriter;
-use App\Services\Procurement\Document\WorkspaceLockHandle;
+use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Prepare\Archive\ArchiveAdapterSupport;

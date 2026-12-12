@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Document;
+namespace App\Services\Procurement\Document\Workspace;
 
 /** Instance-scoped registry keeping acquired WorkspaceLockHandle descriptors open for a writer's lifetime. */
 final class WorkspaceLockPool

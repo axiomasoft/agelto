@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
             "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
-            "sha256": "00e6f08c3457e2b9e07c3b1840001eacbf0cd8239e2bc227394523f32a4a142d",
+            "sha256": "8a7b48930fa9b7439ca87570af0baf6dc7e9cb5813ac6e4b024b0bcbc6cb8885",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -576,18 +576,6 @@
         }
     ],
     "files": [
-        {
-            "path": "tests/Feature/Ai/AiRoutingSeederTest.php",
-            "scenarios": [
-                "сидер создаёт провайдера gemini и стартовую матрицу маршрутов",
-                "сидер идемпотентен — повторный запуск не плодит дублей и не создаёт второго провайдера",
-                "после сидирования LlmRouteResolver находит активный маршрут для каждого purpose стартовой матрицы",
-                "сидер проставляет options.max_tokens/thinking_level на ОБЕИХ строках приоритетов трёх extraction-маршрутов",
-                "сидер НЕ проставляет options на маршрутах вне узкого исключения (screening/discovery/prompt_critic)"
-            ],
-            "original_sha256": "39f6719cf2983e3e23a8d88784c91e8651bddd2f2bed8881c93028dac9524a1c",
-            "before_polish_sha256": "39f6719cf2983e3e23a8d88784c91e8651bddd2f2bed8881c93028dac9524a1c"
-        },
         {
             "path": "tests/Feature/Procurement/Evaluation/BenchFormatsTest.php",
             "scenarios": [
@@ -2329,14 +2317,6 @@
             "original_path": "tests/Feature/Filament/LayerNavigationTest.php"
         },
         {
-            "path": "tests/Feature/Filament/LlmRouteResourceTest.php",
-            "scenarios": [
-                "страница создания модели для задачи отображает назначения без runtime exception",
-                "маршрут показывает код провайдера и модель вместо технического идентификатора",
-                "список провайдеров показывает код, драйвер и адрес подключения"
-            ]
-        },
-        {
             "path": "tests/Feature/Llm/Accounting/LlmSpendChartWidgetTest.php",
             "scenarios": [
                 "виджет расхода зарегистрирован в составе admin-панели",
@@ -2711,26 +2691,6 @@
             "before_polish_sha256": "37644858f95d99615dc1ec53291ad961df7862e11f602237fc186631a559e3e4"
         },
         {
-            "path": "tests/Feature/Llm/LlmRouteResolverTest.php",
-            "scenarios": [
-                "resolve() выбирает активный маршрут с минимальным priority",
-                "candidatesFor() отдаёт весь список priority ASC для эскалации",
-                "точный document_type предпочитается зарезервированному any при равном priority",
-                "неактивные маршруты не участвуют в резолве",
-                "resolve() бросает исключение, если нет ни одного активного маршрута",
-                "неизвестный driver провайдера бросает исключение",
-                "resolve() не принимает произвольную строку — неизвестный document_type не резолвится в кросс-документный маршрут, а рвётся типом",
-                "resolve() бросает исключение, когда бюджет маршрута выше известного потолка вывода модели",
-                "resolve() не бросает исключение, если потолок вывода модели неизвестен (ключ max_output_tokens отсутствует в capability-матрице)",
-                "resolve() прокидывает thinking_level из options маршрута в LlmOptions::$thinkingLevel",
-                "resolve() оставляет thinkingLevel null, если thinking_level в options маршрута не задан"
-            ],
-            "original_sha256": "ec5d49e9de2ca2b2400512eb1046a1edafd5009946950c2f7aef3ed230c2650e",
-            "accepted_change_item": "P3.13",
-            "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer.",
-            "before_polish_sha256": "70ff181c21479a08c07132d0b8671c3fd8c31e42ebec0e58d64a179dfee94322"
-        },
-        {
             "path": "tests/Feature/Llm/Prompts/PromptComposerTest.php",
             "scenarios": [
                 "compose() склеивает global → step-global → step в порядке priority ASC",
@@ -2743,19 +2703,6 @@
                 "compose() детерминирован между вызовами (база rules_hash/implicit-cache)"
             ],
             "original_path": "tests/Feature/Llm/PromptComposerTest.php"
-        },
-        {
-            "path": "tests/Feature/Llm/ReaskPolicyTest.php",
-            "scenarios": [
-                "успешный первый ответ возвращается без re-ask и без эскалации",
-                "невалидный JSON re-ask’ается на том же маршруте с текстом ошибки и прошлым выводом, затем проходит",
-                "re-ask ограничен двумя попытками — после исчерпания на единственном маршруте возвращается последний retryable-исход",
-                "исчерпанные re-ask на первом маршруте эскалируют на следующий по priority маршрут",
-                "fatal-исход (finishReason=safety) эскалирует на следующий маршрут немедленно, без re-ask",
-                "MAX_TOKENS бабблится немедленно — без re-ask и без эскалации маршрутом",
-                "все маршруты исчерпаны — возвращается последний исход (fatal остаётся fatal)",
-                "пустой список маршрутов — исключение"
-            ]
         },
         {
             "path": "tests/Feature/Observability/AssignTraceIdTest.php",
@@ -3759,20 +3706,6 @@
             "original_path": "tests/Feature/Procurement/Prepare/RepresentationContractTest.php"
         },
         {
-            "path": "tests/Feature/Procurement/Prepare/RepresentationPolicyTest.php",
-            "scenarios": [
-                "политика по формату выбрана из конфига — подменённый config() меняет результат резолвера",
-                "отсутствие всех kind ов политики отдаёт оригинал версии при fallback_to_source = true",
-                "отсутствие всех kind ов политики отдаёт null при fallback_to_source = false",
-                "forceKind перебивает политику даже если политика указывает на другой kind",
-                "формат вне карты policy идёт по default"
-            ],
-            "original_sha256": "9efc87a41cd217861f6ba565c0ea611464b595fe7b4256d7815fcee2335ca611",
-            "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "307f0860b0d74717d999a4437527d715652341dd774aef644874b146821032d3"
-        },
-        {
             "path": "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
             "scenarios": [
                 "false object write does not finalize any prepared representation",
@@ -4080,22 +4013,6 @@
             "before_polish_sha256": "7e7b613907cb51277cd0d55fdf38c531b64afb3c4bcf6824e4a283031183df53"
         },
         {
-            "path": "tests/Feature/Storage/DiskBackfillTest.php",
-            "scenarios": [
-                "перенос копирует объект потоком и обновляет диск записи после совпадения хэша",
-                "повторный прогон переноса идемпотентен: расхождений нет, диск не меняется повторно",
-                "прерванный прогон продолжается с --from-id: более ранние записи не трогаются повторно",
-                "подменённый объект на приёмнике даёт расхождение: запись не обновляется, код возврата ненулевой",
-                "materialize-only оставляет обязательный canonical disk и не пишет ни одного объекта",
-                "перенос estimate-raw-results считает эталон с источника — колонки хэша у носителя нет",
-                "canonical version disk transfer отказывает до object I/O и не меняет immutable location"
-            ],
-            "original_sha256": "da20b31d223188d84ef6dc5f3a9ec6f7d8092e4dd58440b4f090f2a448b645fc",
-            "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema.",
-            "before_polish_sha256": "d28f5a0f9eab2e9dba5150463beddfaeeca53305800ed1221913162caf7aed99"
-        },
-        {
             "path": "tests/Feature/Storage/FileLocationFallbackTest.php",
             "scenarios": [
                 "объект на диске записи — фолбэк не срабатывает, второй диск не трогается",
@@ -4346,19 +4263,6 @@
             "before_polish_sha256": "df4b339cd9221ffc5aa9af62028d61e12b29d791470ede364cc48cc30881b860"
         },
         {
-            "path": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-            "scenarios": [
-                "endpoint policy overrides legacy acquisition retry settings",
-                "listing and detail use independently configured typed endpoint policies",
-                "acquisition endpoint defaults retain bounded attempts delay and timeout",
-                "explicit zero retry delay survives typed endpoint policy without fallback",
-                "missing endpoint retry policy fails closed instead of reviving legacy defaults"
-            ],
-            "original_sha256": "aeedcd6aebb5929f734f9b8f57f2fa1fdcce3f96fee4aa763508dbd0905428dc",
-            "accepted_change_item": "P2.18",
-            "change_reason": "P2.18 checks.1 correction: current cutover tests/fixture hashes; original provenance and D18 scenario baseline preserved."
-        },
-        {
             "path": "tests/Unit/Procurement/Acquisition/Listing/EisCsvRowMapperTest.php",
             "scenarios": [
                 "44-ФЗ способ закупки из закрытой карты маппится в procedure_type enum",
@@ -4505,17 +4409,6 @@
             "original_path": "tests/Unit/Llm/DocumentTypeScopeTest.php"
         },
         {
-            "path": "tests/Unit/Llm/FakeLlmProviderTest.php",
-            "scenarios": [
-                "succeeding() отдаёт заготовленный структурированный ответ и запоминает промт",
-                "truncated() отдаёт ответ с finishReason MaxTokens",
-                "throwing() пробрасывает заготовленное исключение при вызове",
-                "andThen() докладывает следующий исход для сценариев re-ask",
-                "complete() требует LlmResponse в очереди, не LlmStructuredResponse",
-                "очередь пуста → исключение вместо тихого null"
-            ]
-        },
-        {
             "path": "tests/Unit/Llm/Prompts/JsonSchemaGeneratorTest.php",
             "scenarios": [
                 "description доезжает до корня, вложенного объекта, элемента массива и nullable-свойства",
@@ -4547,19 +4440,6 @@
             "original_path": "tests/Unit/Llm/JsonSchemaGeneratorTest.php"
         },
         {
-            "path": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-            "scenarios": [
-                "complete without a durable owner is Unsupported before SDK usage or finish-reason mapping",
-                "structured caller without a durable owner cannot bypass the gate with a raw schema",
-                "missing base URL does not authorize an unowned OpenAI caller",
-                "file references cannot activate an unowned OpenAI Files API",
-                "configured missing secret still denies the unowned OpenAI caller before reading credentials"
-            ],
-            "original_path": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-            "original_sha256": "c4215e0fe526977c9d761043848805f745e71e006b9dffaa53cee3bc9ce0793b",
-            "change_reason": "P2.6 atomic caller/schema cutover; original provenance and scenario identities retained."
-        },
-        {
             "path": "tests/Unit/Llm/Prompts/PromptContextGeneratorTest.php",
             "scenarios": [
                 "блок не несёт PHP-синтаксиса контрактов — словари приходят из БД",
@@ -4572,20 +4452,6 @@
             "original_sha256": "48b4275c5e0d4cb435e7a4820c22296135092cc7c19ce0708345e62465d9cfa0",
             "before_polish_sha256": "48b4275c5e0d4cb435e7a4820c22296135092cc7c19ce0708345e62465d9cfa0",
             "original_path": "tests/Unit/Llm/PromptContextGeneratorTest.php"
-        },
-        {
-            "path": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
-            "scenarios": [
-                "MAX_TOKENS отдаёт retryable ДО json_decode — обрезанный невалидный JSON не роняет каскад",
-                "finishReason=safety уходит в fatal — эскалация маршрутом, не re-ask",
-                "finishReason=other уходит в fatal",
-                "синтаксически невалидный JSON при finishReason=stop уходит в retryable",
-                "JSON не проходит схемную валидацию Data-класса — retryable с текстом ошибки",
-                "валидный ответ гидрируется в Data-класс и возвращается ok",
-                "дубликат row_index в RowsChunkResponse — retryable, структурная проверка",
-                "немонотонный row_index в RowsChunkResponse — retryable",
-                "валидный построчный диапазон RowsChunkResponse проходит структурную проверку и возвращается ok"
-            ]
         },
         {
             "path": "tests/Unit/Organization/OrganizationIdentifierDataTest.php",
@@ -5400,15 +5266,6 @@
             "before_polish_sha256": "bc277bd296f2ff9b3cff30c9bbe1e806bf184ec2ddbfa5e2b61d691949eeb4ed"
         },
         {
-            "path": "tests/Unit/Architecture/OutboundCutoverTest.php",
-            "scenarios": [
-                "удалённые сетевые writers отсутствуют и ни один app caller не зависит от их классов",
-                "acquisition callers не создают второй HTTP клиент и не владеют physical retry"
-            ],
-            "accepted_change_item": "P3.13",
-            "change_reason": "Actual canonical AI assertions; no paid/live calls or skipped scenarios."
-        },
-        {
             "path": "tests/Feature/Procurement/Extraction/CanonicalContractTest.php",
             "scenarios": [
                 "canonical schema проверяется до hydration, decimal precision и flat totals depth5 сохраняются при roundtrip",
@@ -5612,37 +5469,6 @@
             "accepted_change_item": "Proxyma:P9.5"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-            "accepted_change_item": "Proxyma:P9.5",
-            "scenarios": [
-                "до переключения package каталог закрыт и duplicate UI удалён",
-                "после переключения профиль меняется только package командой с audit и empty deny",
-                "replay точный membership не даёт implicit direct и скрывает credentials",
-                "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи",
-                "replay без ProxyPermission закрыты navigation URL и прямой action",
-                "forged actor tenant и чужая revision не изменяют профиль",
-                "generation fence отвергает старую и отсутствующую generation даже при верной revision",
-                "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling",
-                "replay credentials остаются write-only и правка узла не изменяет здоровье",
-                "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota",
-                "owner форма сохраняет scheduling и отвергает generation старого редактора",
-                "production worker без Auth отправляет только с live owner и не получает UI mutation grant",
-                "embedded platform detail patch применяется к production HTTP без Auth",
-                "embedded crawler listing patch использует persisted owner chain в production caller",
-                "package UI profile revision не блокирует новый production request и не переписывает snapshot mapping",
-                "production provider без Auth сохраняет joint claim receipt и финансовый settlement",
-                "embedded loop limits запрещают второй physical send на 302 и 503",
-                "embedded retry delay ограничивает caller jitter перед следующей отправкой",
-                "embedded loop limits разрешают один redirect при attempts равном одному"
-            ],
-            "before_proxyma_ui_sha256": "bc04d8d7110dd16dd8122787f72c225e280ffef7f030939625f39d16221168b0",
-            "before_proxyma_ui_date_audit_sha256": "f03914021e30229bd1338b30174be7fece9d7d077584b54066708cb5e46c94a7",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
-            "before_proxyma_review_sha256": "6e029755117999840f66f40345f6348f15cc5db4c1eb80adc54213938251a5e4",
-            "before_proxyma_loop_membership_sha256": "534a34b8c1e294ac581fc9b4f13088d57a310968202fa2021807ec5688d61efe",
-            "before_proxyma_runtime_removal_sha256": "815c59be37d42ac9ab71a74891df821de43e9f001d1a3b2e4e669a7fbc469248"
-        },
-        {
             "path": "app/Services/Procurement/Proxyma/AgeltoAuthorizer.php",
             "accepted_change_item": "Proxyma:P9.5"
         },
@@ -5702,28 +5528,6 @@
             "before_proxyma_runtime_removal_sha256": "bcd17541a0c246165dfbb1c9dd181e6341a5211fcf66521a9c45cf74460db842"
         },
         {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaDataTransferTest.php",
-            "accepted_change_item": "Proxyma:P10.1",
-            "scenarios": [
-                "пустой перенос повторяем и dry-run не создаёт mapping или journal",
-                "явная карта обязательна orphan сообщается а недренированные permits блокируют финальную фазу",
-                "частичный повтор отвергает новую source revision и новую target revision без перезаписи долгов",
-                "terminal vocabulary определяется durable send facts а не словом released или expired",
-                "изменение schema constraints после catalog блокирует state transfer",
-                "status capacity сохраняет прежний spend без умножения на число proxy а превышение блокирует перенос"
-            ]
-        },
-        {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaPopulatedUpgradeTest.php",
-            "accepted_change_item": "Proxyma:P10.1",
-            "before_proxyma_runtime_removal_sha256": "dcdd9fa62c4dc72680ea220e981ae576c3a51cae0dcc421840a0e1440003231b",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
-            "scenarios": [
-                "исходная закреплённая схема с данными обновляется только forward migrations без потери FK identity debt и истории",
-                "cutover checkpoint отклоняет повреждённые значения вместо молчаливого восстановления"
-            ]
-        },
-        {
             "path": "tests/Fixtures/ProcessCore/proxyma-baseline-schema.json",
             "accepted_change_item": "Proxyma:P10.1"
         },
@@ -5750,7 +5554,7 @@
             "accepted_change_item": "Proxyma:P10.2"
         },
         {
-            "path": "tests/Integration/ProcessCore/Concurrency/ProxymaCutoverTest.php",
+            "path": "tests/Feature/Procurement/Network/Proxyma/ProxymaCutoverTest.php",
             "accepted_change_item": "Proxyma:P10.2",
             "scenarios": [
                 "caller transaction не может скрыть phase commits или удерживать SQL locks во время drain ожидания",
@@ -5759,15 +5563,6 @@
                 "две SQL сессии не выдают legacy claim после persisted pause",
                 "fresh source drift и target eligibility drift оставляют selector paused до решения",
                 "snapshot старого package worker отвергается после смены selector generation в другой SQL сессии"
-            ]
-        },
-        {
-            "path": "tests/Feature/ProcessCore/Network/ProxymaRollbackTest.php",
-            "accepted_change_item": "Proxyma:P10.2",
-            "scenarios": [
-                "до первого нового claim rollback доказывает точное равенство counters epochs receipts и удержаний",
-                "изменённый source или target не выдаётся за точный rollback и остаётся held",
-                "первый joint claim без socket делает rollback необратимым сохраняет finance hold и не даёт stale worker send"
             ]
         },
         {

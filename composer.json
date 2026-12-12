@@ -36,7 +36,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman": "0.1.3"
+                    "axiomasoft/packman": "0.1.4"
                 }
             }
         },
@@ -47,7 +47,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman-schema": "0.1.3"
+                    "axiomasoft/packman-schema": "0.1.4"
                 }
             }
         },
@@ -58,7 +58,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman-plugins": "0.1.3"
+                    "axiomasoft/packman-plugins": "0.1.4"
                 }
             }
         },
@@ -69,7 +69,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman-panels": "0.1.3"
+                    "axiomasoft/packman-panels": "0.1.4"
                 }
             }
         },
@@ -80,7 +80,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman-filament": "0.1.3"
+                    "axiomasoft/packman-filament": "0.1.4"
                 }
             }
         },

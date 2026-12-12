@@ -7,7 +7,7 @@ namespace App\Providers;
 use App\Console\Commands\Procurement\Ai\RegisterAgentHubWebhookCommand;
 use App\Console\Commands\Procurement\Ai\SyncAgentHubCatalogCommand;
 use App\Notifications\TelegramLlmAlertNotifier;
-use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
+use App\Repositories\Procurement\Ai\Reuse\ReusableCorrectionReadRepository;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\ControLlm\AgeltoControLlmPlugin;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;

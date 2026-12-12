@@ -133,6 +133,7 @@ final class PlatformSourceRules
                 'App\\Repositories\\Procurement\\Platform\\Okpd2NodeReadRepository',
                 'App\Repositories\Procurement\Crawler\AcquisitionScheduleRepository',
                 'App\\Services\\Procurement\\Acquisition\\Contracts\\AcquisitionProfilePreparer',
+                'App\\Services\\Procurement\\Acquisition\\Contracts\\CoverageAwareProfilePreparer',
                 'App\\Services\\Procurement\\Network\\OutboundPolicy',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileResolver',
             ],

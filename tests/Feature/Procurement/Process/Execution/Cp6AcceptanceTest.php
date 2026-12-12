@@ -346,7 +346,6 @@ test('CP-6: failover провайдера, Telegram-алерт и доставк
         $finance = app(FinancialReservationRepository::class);
         $finance->configureAccount($gemAccount->budget_account_id, 'USD', 1, null, 'fixture', 'Основной маршрут CP-6');
         $finance->configureAccount($oaiAccount->budget_account_id, 'USD', 1, null, 'fixture', 'Резервный маршрут CP-6');
-        DB::table('prc_settings')->delete();
         app()->forgetInstance(LlmRoutingSettings::class);
         app()->forgetInstance(BudgetAndLimitsSettings::class);
         app()->forgetInstance(AlertingAndDiagnosticsSettings::class);

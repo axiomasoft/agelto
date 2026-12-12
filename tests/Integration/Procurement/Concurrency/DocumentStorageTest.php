@@ -19,7 +19,7 @@ use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
-use App\Services\Procurement\Document\WorkspaceLockHandle;
+use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;

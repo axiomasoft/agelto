@@ -1,6 +1,6 @@
 ---
 audience: dev
-type: report
+type: reference
 status: partial
 ---
 
@@ -27,6 +27,6 @@ status: partial
 - [Наблюдение за прежними маршрутами](../../runbooks/browsehub-legacy-observation.md) и [ограничение повторов при недоступности анализа](../../../../tests/Feature/Procurement/Extraction/AnalysisFeederExhaustionVolumeTest.php).
 - [Проверка границ](../../../../scripts/check-domain-boundaries.php) фиксирует владельцев и причины 36 оставшихся обращений по метрике QuerySites и 11 операций через соединение. Исходная оценка по QuerySites составляла 459. Сравнение планов запросов и p50/p95 на идентичной нагрузке остаётся открытым.
 - [Карта переноса](../../../../tests/Fixtures/ProcessCore/platforms-move-map.json) содержит 483 переноса. Из них 448 сохранили те же байты. Сверка деклараций учитывает 2 014 исторических сценариев, из них 1 076 напрямую, 859 через карту и 79 через прежние обоснованные исключения. [Исходный инвентарь](../../../../tests/Fixtures/ProcessCore/original-executed-scenarios.json) сохранён. Полные JUnit с параметрами и количеством утверждений сверять [отдельной командой](../../../../docker/tests/process-core/compare_test_moves.py).
-- [Зависимости приложения](../../../../docker/private-vendors.lock.json) и [Rust-обёртки](../../../../tools/estimates-kit/Cargo.lock) привязаны к опубликованным коммитам. AgentHub закреплён на кандидате до проверки остановки Compose и работы OCR. AzGuard закреплён на коммите из PR 133.
+- [Зависимости приложения](../../../../docker/private-vendors.lock.json) и Rust-обёртка (`tools/estimates-kit/Cargo.lock`) привязаны к опубликованным коммитам. AgentHub закреплён на кандидате до проверки остановки Compose и работы OCR. AzGuard закреплён на коммите из PR 133.
 
 Локальные протоколы содержат точные SHA и результаты запусков. Дампы, объектные ключи, учётные данные, журнал станции и реальные документы в репозиторий не включаются.

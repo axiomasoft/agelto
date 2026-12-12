@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Enums\Procurement\Document\ArtifactDeletionState;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
+use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Support\Database\TransactionGuard;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use League\Flysystem\Local\LocalFilesystemAdapter;

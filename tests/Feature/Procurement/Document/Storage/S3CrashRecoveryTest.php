@@ -28,7 +28,7 @@ use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Document\StoredDocumentWriter;
-use App\Services\Procurement\Document\WorkspaceLockHandle;
+use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;

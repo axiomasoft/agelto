@@ -30,11 +30,13 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Parsing\AutoHealMode;
+use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
@@ -42,6 +44,10 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Platform\Platform;
+use App\Models\Procurement\Platform\Registry;
+use App\Models\Procurement\Procurement;
+use App\Models\User;
+use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\DownloadHandler;
@@ -223,12 +229,34 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
         $betaPlatform = Platform::factory()->create(['code' => 'beta', 'name' => 'Beta']);
 
         $seedWork = function (Platform $platform, string $tag): array {
-            $doc = Document::factory()->create(['platform_id' => $platform->id]);
+            $registry = Registry::query()->firstOrCreate(
+                ['platform_id' => $platform->id, 'code' => 'fz44'],
+                ['name' => '44-ФЗ', 'settings' => []],
+            );
+            $procurement = Procurement::factory()->create(['platform_id' => $platform->id, 'registry_id' => $registry->id]);
+            $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $platform->id]);
             $intent = LedgerFixtures::uuid();
+            $runId = LedgerFixtures::uuid();
+            $userId = DB::table('users')->value('id') ?? User::factory()->create()->id;
             $accessHash = LedgerFixtures::hash('access-'.$tag);
             $work = new WorkId(LedgerFixtures::uuid());
             $input = new DownloadInput($doc->id, $intent, 1, $accessHash);
-            DB::transaction(function () use ($doc, $platform, $intent, $accessHash, $work, $input): void {
+            DB::transaction(function () use ($doc, $platform, $intent, $runId, $userId, $accessHash, $work, $input, $tag): void {
+                DB::table('prc_procurement_documents')->insert([
+                    'procurement_id' => $doc->procurement_id,
+                    'document_id' => $doc->id,
+                    'observed_at' => now(),
+                ]);
+                app(RunStoreRepository::class)->storeRun(
+                    id: $runId,
+                    kind: RunKind::Manual,
+                    triggerKey: 'document-analysis:'.$doc->id.':'.$tag,
+                    profileId: null,
+                    configuration: new VersionedPayload(json_encode(['document_id' => (string) $doc->id], JSON_THROW_ON_ERROR), 1),
+                    requestedBy: $userId,
+                    eventId: LedgerFixtures::uuid(),
+                    projectionMessageId: LedgerFixtures::uuid(),
+                );
                 app(WorkStoreRepository::class)->storeIntent(
                     $intent,
                     ContentHash::of('doc-challenge-'.$doc->id),
@@ -247,7 +275,7 @@ test('DownloadHandler, DesktopDownloadController, and ParsingRuleAutoHealer pass
                     intentId: $intent,
                     cohortKey: 'platform:'.$platform->code,
                     platformId: $platform->id,
-                    originRunId: null,
+                    originRunId: $runId,
                     priority: 100,
                     eventId: LedgerFixtures::uuid(),
                     projectionMessageId: LedgerFixtures::uuid(),

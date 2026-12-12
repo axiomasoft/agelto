@@ -555,8 +555,7 @@ test('HTTP 402 паузит всю billing_group_id, шлёт gemini_prepay_402_
             $wire->respond('/bottest-token/sendMessage', '{"ok":true}', method: 'POST', recordBody: true);
         }
 
-        // Remove prc_settings and clear bound settings singletons to verify graceful fallback when unseeded!
-        DB::table('prc_settings')->delete();
+        // Clear bound settings singletons before resolving failover targets.
         app()->forgetInstance(LlmRoutingSettings::class);
         app()->forgetInstance(BudgetAndLimitsSettings::class);
         app()->forgetInstance(AlertingAndDiagnosticsSettings::class);

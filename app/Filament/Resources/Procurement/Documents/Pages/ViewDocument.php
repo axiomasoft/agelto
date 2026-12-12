@@ -73,6 +73,7 @@ final class ViewDocument extends ViewRecord
                 ])
                 ->action(fn (array $data) => $this->launch($data)),
             Action::make('results')->label('Результаты анализа')
+                ->authorize(fn (): bool => AnalysisResource::canViewAny())
                 ->visible(fn (): bool => AnalysisResource::canViewAny())
                 ->url(fn (): string => AnalysisResource::getUrl('index', [
                     'filters' => ['document' => ['value' => $document->id]],
