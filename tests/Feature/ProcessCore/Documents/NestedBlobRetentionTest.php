@@ -1,0 +1,295 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
+use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
+use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\DocumentRange;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
+use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Storage\DocumentRevision;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\ScreeningDecisionReason;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Document\RetentionMode;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
+use App\Exceptions\Procurement\Document\DocumentHeadChanged;
+use App\Models\Procurement\Ai\Analysis;
+use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\BlobRetentionRepository;
+use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\PartitionCoverage;
+use App\Services\Procurement\Document\ArchiveMemberVerification;
+use App\Services\Procurement\Document\BlobRetentionPolicy;
+use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Settings\DocumentAcquisitionSettings;
+use App\Support\Files\PipelineTemporaryFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
+use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\DocumentStorageFixtures;
+use Tests\Support\ProcessCore\Http\TransportFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\StoredDocumentFixtures;
+
+pest()->group('document-storage-and-references');
+
+beforeEach(function (): void {
+    StoredDocumentFixtures::reset();
+    config()->set(['documents.disk' => 'local', 'documents.download.disk' => 'local']);
+});
+
+final readonly class NestedRetentionFixture
+{
+    public Document $document;
+
+    public DocumentRevision $version;
+
+    public DocumentRevision $archive;
+
+    public Document $parent;
+
+    public AnalysisRunSnapshot $run;
+
+    public string $original;
+
+    public function __construct(string $scenario = 'ignore')
+    {
+        $procurement = Procurement::factory()->create();
+        expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
+        $profile = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null]);
+        app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions('eis', [
+            new SourceTargetDefinition('card', 'download', CanonicalOrigin::fromUrl('https://zakupki.gov.ru/'), [$profile], new OriginBudgetPolicy(600, 1, 2)),
+        ]));
+        $this->parent = Document::factory()->create([
+            'procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id,
+            'title' => 'docs.zip', 'source_url' => null, 'source_document_key' => 'eis:document:'.$procurement->id,
+            'source_key_version' => 1, 'access_schema_version' => 1, 'access_descriptor_version' => 1,
+            'reference_observed_at' => now(), 'acquisition_cycle_seq' => 1,
+            'access_descriptor' => json_encode([
+                'url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid='.$procurement->id,
+                'expires_at' => null,
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        $id = $this->parent->id;
+        DB::table('prc_procurement_documents')->insert(['procurement_id' => $procurement->id, 'document_id' => $id, 'observed_at' => now()]);
+        $key = ContentHash::of("document-acquisition:{$id}:1");
+        DB::transaction(fn () => app(WorkStoreRepository::class)->storeIntent(
+            ProcessUuid::derived('document-intent:'.$key->hex), $key, StageCode::Download,
+            new SubjectKey(SubjectKind::Document, $id), ContentHash::of('document-reference:v1'), LedgerFixtures::hash('access'),
+            1, 1, IntentState::Terminal,
+        ));
+
+        $domain = DocumentStorageFixtures::domain();
+        $this->original = '%PDF-retention-'.$id;
+        $path = PipelineTemporaryFile::create(prefix: 'retention_', extension: 'zip');
+        try {
+            $zip = new ZipArchive;
+            expect($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
+            $entry = $scenario === 'missing_path' ? 'docs/another.pdf' : 'docs/protocol.pdf';
+            $bytes = match ($scenario) {
+                'different_hash' => str_replace('PDF', 'pdf', $this->original),
+                'different_size' => $this->original.'extra',
+                default => $this->original,
+            };
+            expect($zip->addFromString($entry, $bytes))->toBeTrue();
+            if ($scenario === 'file_limit') {
+                expect($zip->addFromString('docs/second.txt', 'second'))->toBeTrue();
+            }
+            expect($zip->close())->toBeTrue();
+            $this->archive = DocumentStorageFixtures::observe(new DocumentHead($id, 1, null),
+                DocumentStorageFixtures::upload($scenario === 'invalid' ? 'not a zip' : (string) file_get_contents($path), $domain),
+                new SourceDocumentMetadata('docs.zip', 'application/zip', detectedExtension: 'zip'));
+        } finally {
+            @unlink($path);
+        }
+        DB::table('prc_documents')->where('id', $id)->update(['status' => 'expanded']);
+        $this->document = Document::factory()->create([
+            'procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id,
+            'parent_document_id' => $id, 'archive_depth' => 1, 'source_url' => null, 'title' => 'protocol.pdf',
+        ]);
+        $id = $this->document->id;
+        DB::table('prc_procurement_documents')->insert(['procurement_id' => $procurement->id, 'document_id' => $id, 'observed_at' => now()]);
+        $this->version = DocumentStorageFixtures::observe(new DocumentHead($id, 1, null),
+            DocumentStorageFixtures::upload($this->original, $domain),
+            new SourceDocumentMetadata('protocol.pdf', 'application/pdf', parentVersionId: $this->archive->id,
+                normalizedEntryPath: 'docs/protocol.pdf', childOrdinal: 0));
+        $text = DocumentStorageFixtures::upload("[page:1]\nПротокол {$id}", $domain);
+        $representationId = DB::transaction(function () use ($domain, $text): int {
+            app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+            return app(DocumentRepresentationRepository::class)->storeLocked(
+                $this->version->head, $text, LedgerFixtures::hash('prepare'), RepresentationKind::Text,
+                'complete', 'fixture/1', 'text/plain', new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], []),
+            );
+        });
+        DB::table('prc_documents')->where('id', $id)->update(['status' => 'prepared']);
+        $this->run = AiFixtures::pinScreening($representationId);
+        $decision = new ScreeningDecision(ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule, false);
+        $result = (new StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1, $decision))->toArray();
+        DB::table('prc_analysis_runs')->where('id', $this->run->id->value)->update([
+            'screening_result' => json_encode($scenario === 'candidate' ? [
+                'document_type' => 'protocol', 'estimate_cardinality' => 'none', 'is_estimate_candidate' => true,
+            ] : $result, JSON_THROW_ON_ERROR),
+            'screening_result_schema_version' => 2, 'screening_disposition' => 'ignore',
+        ]);
+        Analysis::factory()->create([
+            'document_version_id' => $this->version->id, 'analysis_run_id' => $this->run->id->value,
+            'document_type' => 'protocol', 'result' => $result, 'finished_at' => now(),
+        ]);
+    }
+
+    public function assertRetained(): void
+    {
+        $blob = $this->version->blob;
+        expect(Storage::disk($blob->disk)->get($blob->objectKey))->toBe($this->original);
+        $row = DB::table('prc_document_blobs')->where('id', $blob->id->value)->sole();
+        expect($row->deletion_marked_at)->toBeNull()->and($row->evicted_at)->toBeNull();
+    }
+
+    public function close(Carbon $at): void
+    {
+        DB::table('prc_procurements')->where('id', $this->document->procurement_id)->update(['status' => 'completed']);
+        app(PartitionCoverage::class)->ensureMonths('prc_events', [$at]);
+        DB::table('prc_events')->insert([
+            'procurement_id' => $this->document->procurement_id, 'event_type' => 'status_changed',
+            'field' => 'status', 'new_value' => 'completed', 'occurred_at' => $at->toIso8601String(),
+        ]);
+    }
+}
+
+test('очистка удаляет только разобранное вложение и сохраняет архив и анализ', function (bool $candidate): void {
+    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new NestedRetentionFixture($candidate ? 'candidate' : 'ignore');
+    $service = app(DocumentBlobEviction::class);
+    if (! $candidate) {
+        $item = app(BlobRetentionRepository::class)->forScreening($f->version->id, new BlobRetentionPolicy(RetentionMode::AfterProcessing));
+        $verification = app(ArchiveMemberVerification::class);
+        expect($item?->archiveMemberPath)->toBe('docs/protocol.pdf')
+            ->and(fn () => DB::transaction(fn () => $verification->verify($item)))->toThrow(DomainException::class)
+            ->and($verification->verify($item))->toBeTrue();
+        $f->assertRetained();
+    }
+    $service->afterScreening($f->version->id);
+    if ($candidate) {
+        $f->assertRetained();
+        $policy = new BlobRetentionPolicy(RetentionMode::Combined);
+        $repo = app(BlobRetentionRepository::class);
+        expect($repo->candidates($policy)->current())->toBeNull();
+        $f->close(Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
+        $item = $repo->candidates($policy)->current();
+        expect($item?->archive)->toEqual($f->archive->blob)
+            ->and($service->evict($item, $policy))->toBeTrue();
+    }
+    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
+    $archive = $f->archive->blob;
+    expect(hash('sha256', Storage::disk($archive->disk)->get($archive->objectKey)))->toBe($archive->hash->hex);
+    $this->assertDatabaseHas('prc_analysis_runs', ['id' => $f->run->id->value]);
+    $this->assertDatabaseHas('prc_document_versions', ['id' => $f->version->id, 'parent_version_id' => $f->archive->id]);
+    $this->assertDatabaseHas('prc_document_blobs', ['id' => $archive->id->value, 'deletion_marked_at' => null]);
+})->with([false, true]);
+
+test('повреждённая копия архива не даёт разрешения удалить вложение', function (): void {
+    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
+    $f = new NestedRetentionFixture;
+    $archive = $f->archive->blob;
+    $disk = Storage::disk($archive->disk);
+    $bytes = $disk->get($archive->objectKey);
+    $bytes[30] = chr(ord($bytes[30]) ^ 1);
+    $disk->put($archive->objectKey, $bytes);
+    expect(fn () => app(DocumentBlobEviction::class)->afterScreening($f->version->id))
+        ->toThrow(BlobIntegrityMismatchException::class);
+    $f->assertRetained();
+});
+
+test('изменения источника и общие ссылки отменяют разрешение на очистку вложения', function (string $change): void {
+    $f = new NestedRetentionFixture;
+    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+    $repo = app(BlobRetentionRepository::class);
+    $item = $repo->forScreening($f->version->id, $policy);
+    expect($item?->archive)->toEqual($f->archive->blob);
+    $parent = DB::table('prc_documents')->where('id', $f->parent->id);
+    match ($change) {
+        'replace' => DocumentStorageFixtures::observe($f->archive->head, DocumentStorageFixtures::upload('replacement', $f->archive->blob->domainId)),
+        'depth_limit' => config()->set('ai.prepare.archive.max_depth', 0),
+        'pin' => $parent->update(['retention_pinned_at' => now()]),
+        'removed' => $parent->update(['removed_at' => now()]),
+        'nested' => $parent->update(['archive_depth' => 1, 'parent_document_id' => Document::factory()->create()->id]),
+        'expired' => $parent->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru/archive.zip","expires_at":"2000-01-01T00:00:00Z"}']),
+        'host' => $parent->update(['access_descriptor' => '{"url":"https://example.test/archive.zip","expires_at":null}']),
+        'shared' => DocumentStorageFixtures::observe(new DocumentHead(Document::factory()->create()->id, 1, null),
+            DocumentStorageFixtures::upload($f->original, $f->version->blob->domainId)),
+    };
+    expect($repo->claim($item, $policy))->toBeNull()
+        ->and($repo->forScreening($f->version->id, $policy))->toBeNull();
+    $f->assertRetained();
+})->with(['replace', 'depth_limit', 'pin', 'removed', 'nested', 'expired', 'host', 'shared']);
+
+test('отказ пробного восстановления защищает вложение даже при верном SHA-256 самого архива', function (string $scenario): void {
+    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
+    $f = new NestedRetentionFixture($scenario);
+    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+    $candidate = app(BlobRetentionRepository::class)->forScreening($f->version->id, $policy);
+    expect($candidate?->archiveMemberPath)->toBe('docs/protocol.pdf');
+    if ($scenario === 'file_limit') {
+        config()->set('ai.prepare.archive.max_files', 1);
+    }
+    if ($scenario === 'missing_settings') {
+        app()->forgetInstance(DocumentAcquisitionSettings::class);
+        app()->bind(DocumentAcquisitionSettings::class, static function (): never {
+            throw MissingSettings::create(DocumentAcquisitionSettings::class, ['archive_max_files'], 'loading');
+        });
+    }
+    $workspace = PipelineTemporaryFile::createDirectory('nested_retention_test_');
+    $originalRoot = config('documents.temporary_directory');
+    try {
+        config()->set('documents.temporary_directory', $workspace);
+        expect(app(DocumentBlobEviction::class)->evict($candidate, $policy))->toBeFalse()
+            ->and(DB::table('prc_document_versions')->where('parent_version_id', $f->archive->id)->count())->toBe(1)
+            ->and(DB::table('prc_process_work')->count())->toBe(0)
+            ->and(glob($workspace.'/archive_verification_*'))->toBe([]);
+    } finally {
+        config()->set('documents.temporary_directory', $originalRoot);
+        PipelineTemporaryFile::deleteDirectory($workspace);
+    }
+    $f->assertRetained();
+})->with(['invalid', 'different_hash', 'different_size', 'missing_path', 'file_limit', 'missing_settings']);
+
+test('после очистки вложения плановая перепроверка не заменяет единственную версию архива', function (): void {
+    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new NestedRetentionFixture;
+    DB::table('prc_documents')->where('id', $f->parent->id)->update(['next_revalidation_due_at' => now()->subDay()]);
+    $repository = app(DocumentWorkRepository::class);
+    expect($repository->dueRevalidationDocumentIds())->toContain($f->parent->id);
+    app(DocumentBlobEviction::class)->afterScreening($f->version->id);
+    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
+    expect($repository->dueRevalidationDocumentIds())->not->toContain($f->parent->id);
+    $allocated = DB::transaction(fn () => $repository->allocateRevalidationLocked(
+        $f->parent->id, ProcessUuid::derived('revalidate-parent'),
+    ));
+    expect($allocated)->toBeNull();
+    $replacement = DocumentStorageFixtures::upload('different archive', $f->archive->blob->domainId);
+    expect(fn () => DocumentStorageFixtures::observe($f->archive->head, $replacement))->toThrow(DocumentHeadChanged::class);
+    $this->assertDatabaseHas('prc_documents', ['id' => $f->parent->id, 'current_version_id' => $f->archive->id]);
+});

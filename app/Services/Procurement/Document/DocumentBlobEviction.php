@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Document;
+
+use App\Dto\Procurement\Document\Storage\BlobDeletion;
+use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
+use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Document\BlobRetentionRepository;
+use App\Support\Database\TransactionGuard;
+use Illuminate\Support\Facades\Config;
+
+final readonly class DocumentBlobEviction
+{
+    public function __construct(
+        private BlobStore $blobs,
+        private BlobRetentionRepository $repository,
+        private ArchiveMemberVerification $members,
+    ) {}
+
+    /** Called after durable screening. A missing candidate will be checked by the scheduled sweep. */
+    public function afterScreening(int $versionId): void
+    {
+        if (! Config::boolean('documents.retention.enabled') || ! $this->enabled(RetentionMode::AfterProcessing)) {
+            return;
+        }
+        TransactionGuard::forbidActive('Document screening retention');
+        $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+        $candidate = $this->repository->forScreening($versionId, $policy);
+        if ($candidate !== null) {
+            $this->evict($candidate, $policy);
+        }
+    }
+
+    private function enabled(RetentionMode $requested): bool
+    {
+        $mode = RetentionMode::tryFrom(Config::string('documents.retention.policy'));
+
+        return $mode === $requested || ($mode === RetentionMode::Combined && $requested === RetentionMode::AfterProcessing);
+    }
+
+    /** Только ручная сверка после остановки очистки и завершения всех отправленных запросов. */
+    public function reconcileStopped(BlobDeletion $ticket): void
+    {
+        TransactionGuard::forbidActive('Document blob reconciliation');
+        if (Config::boolean('documents.retention.enabled')) {
+            throw new \LogicException('Stop document retention before reconciliation.');
+        }
+        $blob = $ticket->blob;
+        $disk = GarbageCollectionDisk::for($blob->disk);
+        if ($disk->exists($blob->objectKey)) {
+            $this->blobs->verifyBlobReference($blob);
+            $this->repository->releaseVerified($ticket);
+
+            return;
+        }
+        // Никакой повторной посылки DELETE. Ошибка проверки оставляет объект в карантине.
+        $this->repository->finish($ticket);
+    }
+
+    /** false означает, что объект изменился после выборки, и мы его пропустили. */
+    public function evict(BlobRetentionCandidate $candidate, BlobRetentionPolicy $policy): bool
+    {
+        TransactionGuard::forbidActive('Document blob eviction');
+        if (! Config::boolean('documents.retention.enabled') || ! $this->enabled($policy->mode)) {
+            throw new \LogicException('The requested document retention policy is not enabled.');
+        }
+
+        $blob = $candidate->blob;
+        $disk = GarbageCollectionDisk::for($blob->disk);
+        $signals = new RepresentationEstimateSignals;
+        $this->blobs->verifyBlobReference($candidate->representation, observe: $signals->observe(...));
+        if (! $signals->allowsRemoval($candidate->closureDue)) {
+            return false;
+        }
+        $this->blobs->verifyBlobReference($blob);
+        if ($candidate->archive !== null && ! $this->members->verify($candidate)) {
+            return false;
+        }
+        $ticket = $this->repository->claim($candidate, $policy);
+        if ($ticket === null) {
+            return false;
+        }
+        // Нельзя повторно посылать DELETE по тому же ключу после возможного восстановления.
+        if (! $disk->delete($blob->objectKey) || $disk->exists($blob->objectKey)) {
+            throw new \RuntimeException('Document deletion was not confirmed.');
+        }
+        $this->repository->finish($ticket);
+
+        return true;
+    }
+}

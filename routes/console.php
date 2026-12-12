@@ -19,6 +19,7 @@ Artisan::command('inspire', function () {
 
 Schedule::command('partitions:maintain')->daily()->withoutOverlapping(60);
 Schedule::call(ApplicationReadiness::recordSchedulerHeartbeat(...))->everyMinute();
+Schedule::command('browsehub:legacy-observation --sample')->everyMinute()->onOneServer();
 
 // `$hasTable` — ленивый schema-guard внутри `when()`, который не обращается к БД при загрузке
 // `routes/console.php` (на `composer install`, `package:discover` и старт воркеров) и не роняет
@@ -67,6 +68,11 @@ Schedule::command('process:retention --batches=20')
     ->hourly()
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::command('documents:blobs:gc --apply --limit=100')
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->when(static fn (): bool => Config::boolean('documents.retention.enabled'));
 // Garbage collection of stale /pipeline-tmp/tool_ctl_* files.
 Schedule::command('documents:purge-temp')
     ->hourly()

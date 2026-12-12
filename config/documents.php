@@ -15,6 +15,11 @@ return [
     ],
     // Canonical storage addresses; immutable rows retain their recorded disk.
     'disk' => $documentsDisk,
+    'retention' => [
+        'platform' => 'eis',
+        'enabled' => env('BLOB_RETENTION_ENABLED', false),
+        'policy' => env('BLOB_RETENTION_POLICY', 'combined'),
+    ],
     'fallback_disks' => [],
     'allowed_hosts' => [
         'zakupki.gov.ru',
