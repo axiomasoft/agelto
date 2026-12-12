@@ -6,10 +6,9 @@ namespace App\Services\Procurement\Tuning;
 
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
+use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use ControLlm\Infrastructure\Repositories\LlmCallReadRepository;
-use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -36,6 +35,7 @@ final readonly class EvalRunComparator
     public function __construct(
         private LlmCallReadRepository $llmCalls,
         private EvalGateEvaluator $gateEvaluator = new EvalGateEvaluator,
+        private EvalRunReadRepository $records = new EvalRunReadRepository,
     ) {}
 
     /**
@@ -195,11 +195,7 @@ final readonly class EvalRunComparator
      */
     private function loadResults(EvalRun $run): array
     {
-        $results = EvalResult::query()
-            ->where('eval_run_id', $run->id)
-            ->where('metric', 'f1')
-            ->with('datasetExample.fixture')
-            ->get();
+        $results = $this->records->f1Results($run);
 
         $rows = $results->map(fn (EvalResult $result): array => $this->gateEvaluator->parseResultRow(
             resultId: $result->id,
@@ -279,18 +275,7 @@ final readonly class EvalRunComparator
         }
 
         // Durable eval calls must carry this consumer correlation. Dry runs have no provider requests.
-        $requests = DB::table('llm_provider_requests')
-            ->where(column: 'consumer_correlation_id', operator: "eval-run:{$run->id}")
-            ->select('logical_request_id');
-        $query = $this->llmCalls->query()->toBase()
-            ->whereIn(column: 'logical_request_id', values: $requests)
-            ->where(column: 'called_at', operator: '>=', value: $run->started_at->format('Y-m-d H:i:s.uP'))
-            ->where(column: 'called_at', operator: '<', value: $run->finished_at->format('Y-m-d H:i:s.uP'))
-            ->where(column: 'currency', operator: 'USD')
-            ->selectRaw('count(*) as calls, coalesce(sum(prompt_tokens), 0) as prompt_tokens,
-                coalesce(sum(completion_tokens), 0) as completion_tokens, coalesce(sum(cost_micros), 0) as cost_micros');
-        $row = ProviderRow::one(sql: $query->toSql(), bindings: $query->getBindings())
-            ?? throw new \LogicException('Агрегат расхода EvalRun не вернул строку.');
+        $row = $this->records->usage($run, $this->llmCalls);
         $calls = $row->int('calls');
         $promptTokens = $row->int('prompt_tokens');
 

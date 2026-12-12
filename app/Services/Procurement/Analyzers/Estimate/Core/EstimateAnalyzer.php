@@ -10,6 +10,7 @@ use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
+use App\Repositories\Procurement\Estimate\EstimateDetailRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
@@ -31,6 +32,7 @@ final readonly class EstimateAnalyzer implements DocumentAnalyzer, SupportsResul
 {
     public function __construct(
         private EvalMetrics $metrics,
+        private EstimateDetailRepository $details = new EstimateDetailRepository,
     ) {}
 
     public function hasExtraction(): bool
@@ -80,7 +82,7 @@ final readonly class EstimateAnalyzer implements DocumentAnalyzer, SupportsResul
      */
     public function summarize(Analysis $analysis): AnalysisSummary
     {
-        $estimates = $analysis->estimates()->orderBy('ordinal')->get();
+        $estimates = $this->details->byOrdinal($analysis);
 
         $rows = 0;
         $total = '0.00';

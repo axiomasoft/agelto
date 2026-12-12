@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
@@ -38,12 +39,14 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
@@ -82,6 +85,7 @@ final readonly class ExtractionHandler implements StageHandler
         private ?AnalysisRequestRepository $requests = null,
         private ?AnalysisPlanRepository $plans = null,
         private ?VerificationContextBuilder $contextBuilder = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -99,6 +103,20 @@ final readonly class ExtractionHandler implements StageHandler
         if ($progress->blocked !== null) {
             return new StageBlocked($progress->blocked);
         }
+        $separate = $input->repairKey !== null;
+        if ($separate && $progress->checkpoint === null && $progress->repairPayload === null) {
+            $window = $this->analyses->windowFor($input);
+            $base = $this->resolveChunkRepository()?->forWindow($window) ?? [];
+            if (count($base) !== 1 || $base[0]->range != $window->range) {
+                return new StageBlocked(BlockedReason::ChunkConflict);
+            }
+
+            return new StagePartial(new ExtractionProgress(
+                repairAttempts: 1,
+                repairPayload: (new AssembledRepairRepository)->payload($input),
+                pendingFallbackChunkJson: $base[0]->canonicalRows,
+            ), new MissingParts(['remaining_window_work']));
+        }
         $isRepair = $progress->repairPayload !== null;
         try {
             $window = $this->analyses->windowFor($input);
@@ -109,6 +127,9 @@ final readonly class ExtractionHandler implements StageHandler
         $checkpoint = $progress->checkpoint ?? new ExtractionCheckpoint([$window->range], []);
         if ($checkpoint->pending === []) {
             return new StageSucceeded(new ExtractionCompleted($checkpoint));
+        }
+        if ($separate && ! $isRepair) {
+            return new StageBlocked(BlockedReason::ChunkConflict);
         }
         $range = $checkpoint->pending[0];
         $key = $window->subrangeKey($range)->hex;
@@ -125,6 +146,11 @@ final readonly class ExtractionHandler implements StageHandler
                 ? $this->generation->repairReceipt($window, $range, $ordinal, $task, $execution, $progress->repairPayload ?? [])
                 : $this->generation->receipt($window, $range, $ordinal, $task, $execution);
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            if ($input->repairKey !== null && $failure instanceof OperationDenied
+                && $execution->lease()->checkpoint?->providerRecoveryPlan === null
+                && in_array($failure->getMessage(), RepairDeclined::REASONS, true)) {
+                return new StageSucceeded(new RepairDeclined($input->repairKey, $failure->getMessage()));
+            }
             if ($failure instanceof OperationDenied && ! $isRepair) {
                 if ($failure->getMessage() === 'context_length_exceeded') {
                     return $this->splitSubrangeOnContextOverflow($window, $checkpoint, $range, $key, $progress);
@@ -202,10 +228,16 @@ final readonly class ExtractionHandler implements StageHandler
         $nextRepairPayload = null;
         $nextFallbackJson = null;
 
+        if ($separate && $result->disposition === StructuredDisposition::Accepted) {
+            $base = $progress->pendingFallbackChunkJson;
+            if ($base === null || ! $this->validRevision($window, $base, $result, $progress->repairPayload ?? [])) {
+                $result = new StructuredResult(StructuredDisposition::Unsupported);
+            }
+        }
         if ($result->disposition === StructuredDisposition::Accepted) {
             /** @var PageExtractionOutput|PageExtractionOutputV2|ExtractionOutput|ExtractionOutputV2 $data */
             $data = $result->data;
-            $decision = count($pending) === 1 && $this->hasRepairTask($window)
+            $decision = ! $separate && count($pending) === 1 && $this->hasRepairTask($window)
                 ? $this->evaluateWindowRepair(
                     $window,
                     $range,
@@ -228,12 +260,24 @@ final readonly class ExtractionHandler implements StageHandler
                         : $decision->reason;
                 }
                 $bytes = CanonicalJson::encode($data->toArray());
-                $id = ProcessUuid::derived('analysis-chunk:'.$window->run->id->value.':'.$window->windowKey.':'.$window->run->recipe->hash->hex.':'.$key.':0');
+                $revision = $separate ? 1 : 0;
+                if ($separate) {
+                    $repairReason = 'repair_succeeded';
+                }
+                $id = ProcessUuid::derived('analysis-chunk:'.$window->run->id->value.':'.$window->windowKey.':'.$window->run->recipe->hash->hex.':'.$key.':'.$revision);
                 $artifact = $this->outputs->put($bytes, $execution);
-                $chunk = new ValidatedChunk($id, $window, $range, 0, $artifact, $result);
+                $chunk = new ValidatedChunk($id, $window, $range, $revision, $artifact, $result);
                 $accepted[] = new ChunkReference($id, $chunk->outputHash);
                 array_shift($pending);
             }
+        } elseif ($separate) {
+            $base = $this->resolveChunkRepository()?->forWindow($window) ?? [];
+            if (count($base) !== 1 || $base[0]->canonicalRows !== $progress->pendingFallbackChunkJson) {
+                return new StageBlocked(BlockedReason::ChunkConflict);
+            }
+            $accepted[] = new ChunkReference($base[0]->id, $base[0]->outputHash);
+            array_shift($pending);
+            $repairReason = 'repair_response_invalid';
         } elseif ($isRepair && $progress->pendingFallbackChunkJson !== null) {
             $fallbackData = $this->restoreFallbackOutput($range, $progress->pendingFallbackChunkJson);
             $fallbackResult = new StructuredResult(StructuredDisposition::Accepted, $fallbackData);
@@ -381,25 +425,14 @@ final readonly class ExtractionHandler implements StageHandler
         );
 
         $estimatePlan = $this->resolveEstimatePlan($window);
-        $siblingChunks = [];
-        if ($chunksRepo !== null && count($estimatePlan->windows) > 1) {
-            foreach ($estimatePlan->windows as $sibling) {
-                if ($sibling->id->value === $window->id->value) {
-                    continue;
-                }
-                $forSibling = $chunksRepo->forWindow($sibling);
-                if (! $this->isWindowRangeCovered($sibling, $forSibling)) {
-                    // Sibling windows of this estimate are still in flight: do not run whole-estimate
-                    // verification or fail on a partial totals-only window before assembly completes.
-                    return null;
-                }
-                foreach ($forSibling as $chunk) {
-                    $siblingChunks[] = $chunk;
-                }
-            }
+        if ($estimatePlan === null || $chunksRepo === null) {
+            return null;
         }
-
-        $allChunks = [...$siblingChunks, ...$existingChunks, $proposedChunk];
+        // A multi-window estimate is reviewed by the single publication successor.
+        if (count($estimatePlan->windows) > 1) {
+            return null;
+        }
+        $allChunks = [...$existingChunks, $proposedChunk];
         if (! $this->hasAnyRows($allChunks)) {
             // Partial totals-only output without assembled item rows yet.
             return null;
@@ -441,8 +474,7 @@ final readonly class ExtractionHandler implements StageHandler
         ));
 
         if ($decision->shouldReask && $range instanceof PageRange && $decision->targets !== []) {
-            $firstRange = $decision->targets[0]->toZeroBasedPageRange();
-            if ($firstRange !== null && ($firstRange->end <= $range->start || $firstRange->start >= $range->end)) {
+            if (! SectionRepairTarget::allWithin($decision->targets, $range, count($allChunks) === 1)) {
                 return new ReaskDecision(
                     shouldReask: false,
                     targets: $decision->targets,
@@ -455,7 +487,7 @@ final readonly class ExtractionHandler implements StageHandler
         return $decision;
     }
 
-    private function resolveEstimatePlan(AnalysisWindowSnapshot $window): AnalysisWindowPlan
+    private function resolveEstimatePlan(AnalysisWindowSnapshot $window): ?AnalysisWindowPlan
     {
         try {
             $plansRepo = $this->plans ?? Container::getInstance()->make(AnalysisPlanRepository::class);
@@ -465,29 +497,50 @@ final readonly class ExtractionHandler implements StageHandler
                 }
             }
         } catch (\Throwable) {
-            // Fall back to current single-window plan if plan metadata is unavailable.
+            // Do not grant a paid repair on an unverified single-window substitute.
         }
 
-        return new AnalysisWindowPlan($window->run, $window->estimateOrdinal, $window->range, [$window]);
+        return null;
     }
 
-    /** @param list<ValidatedChunk> $chunks */
-    private function isWindowRangeCovered(AnalysisWindowSnapshot $window, array $chunks): bool
+    /**
+     * @param  StructuredResult<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2>  $result
+     * @param  array<string,mixed>  $payload
+     */
+    private function validRevision(AnalysisWindowSnapshot $window, string $base, StructuredResult $result, array $payload): bool
     {
-        if ($chunks === []) {
+        $plan = $this->resolveEstimatePlan($window);
+        $repo = $this->resolveChunkRepository();
+        if ($plan === null || $repo === null || $result->data === null) {
             return false;
         }
-        $ranges = array_map(static fn (ValidatedChunk $c): PageRange|RowRange => $c->range, $chunks);
-        usort($ranges, static fn ($a, $b): int => ($a->start <=> $b->start) ?: ($a->end <=> $b->end));
-        $cursor = $window->range->start;
-        foreach ($ranges as $r) {
-            if ($r->start > $cursor) {
+        try {
+            $bytes = CanonicalJson::encode($result->data->toArray());
+            if (! AssembledRepairGuard::preservesOutsidePages($base, $bytes, $payload, $window->sourceAnchors, $window->range instanceof RowRange)) {
                 return false;
             }
-            $cursor = max($cursor, $r->end);
-        }
+            $chunks = [];
+            foreach ($plan->windows as $sibling) {
+                if ($sibling->id == $window->id) {
+                    $chunks[] = new ValidatedChunk(ProcessUuid::derived('revision:'.$window->id->value), $window,
+                        $window->range, 0, new ArtifactRef('local', 'pending', ContentHash::of($bytes)), $result);
+                } else {
+                    array_push($chunks, ...$repo->forWindow($sibling));
+                }
+            }
+            $stitched = ($this->stitcher ?? new ChunkStitcher)->stitch($plan, $chunks);
+            $estimate = VerifiableEstimate::fromStitched($stitched);
+            $ctx = $this->resolveContextBuilder()->buildForDocumentVersion(
+                documentVersionId: $window->run->documentVersionId,
+                arithmetic: $window->run->recipe->arithmetic,
+                currentEstimateType: $estimate->passport->estimateType,
+                currentPeriodStart: $estimate->passport->periodStart,
+            );
 
-        return $cursor >= $window->range->end;
+            return ! ($this->verifier ?? new EstimateArithmeticVerifier)->verify($estimate, $ctx)->hasMonetaryDiscrepancy();
+        } catch (PublicationBlocked|\InvalidArgumentException|\JsonException) {
+            return false;
+        }
     }
 
     /** @param list<ValidatedChunk> $chunks */
@@ -570,7 +623,7 @@ final readonly class ExtractionHandler implements StageHandler
     private function analysisTrack(string $runId): ?string
     {
         try {
-            return LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$runId])?->nullableString('analysis_track');
+            return $this->inputs->analysisTrack($runId);
         } catch (\Throwable) {
             return null;
         }

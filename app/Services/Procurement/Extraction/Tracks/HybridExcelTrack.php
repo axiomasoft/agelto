@@ -40,7 +40,7 @@ use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
@@ -129,6 +129,7 @@ final readonly class HybridExcelTrack
         private ?AnalysisSendPolicy $sendPolicy = null,
         private ?AnalysisRequestRepository $requests = null,
         private ?ParsingDictionaryRepository $dictionaries = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function supports(AnalysisRunSnapshot $run): bool
@@ -137,10 +138,7 @@ final readonly class HybridExcelTrack
             return false;
         }
 
-        $row = LedgerRow::one(
-            'SELECT kind FROM prc_document_representations WHERE id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->kind($run->representationId);
 
         return $row?->string('kind') === RepresentationKind::TextGrid->value;
     }
@@ -178,13 +176,7 @@ final readonly class HybridExcelTrack
      */
     public function buildMapperPreviewForRun(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
-        $row = LedgerRow::one(
-            'SELECT r.meta::text AS meta, v.filename
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             WHERE r.id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->spreadsheetMetadata($run->representationId);
 
         $textGrid = $this->representation->text(run: $run, context: $context);
         $meta = $this->decodeJsonObject($row?->nullableString('meta'));
@@ -401,13 +393,7 @@ final readonly class HybridExcelTrack
             );
         }
 
-        $rowMeta = LedgerRow::one(
-            'SELECT r.meta::text AS meta, v.filename
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             WHERE r.id = ?',
-            [$run->representationId],
-        );
+        $rowMeta = $this->inputs->spreadsheetMetadata($run->representationId);
         $meta = $this->decodeJsonObject($rowMeta?->nullableString('meta'));
         $textGrid = $this->representation->text(run: $run, context: $execution);
         $outcome = $this->extractFromTextGrid(
@@ -1585,14 +1571,7 @@ final readonly class HybridExcelTrack
 
     private function loadRoutingMetrics(int $representationId): PrepareRoutingMetrics
     {
-        $row = LedgerRow::one(
-            'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
-                    r.coverage_manifest::text AS coverage_manifest, v.filename
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             WHERE r.id = ?',
-            [$representationId],
-        );
+        $row = $this->inputs->routingMetrics($representationId);
 
         return PrepareRoutingMetrics::fromRepresentationRow($row);
     }

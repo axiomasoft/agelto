@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Tables;
 use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions\ParsingDictionaryActions;
 use App\Models\Llm\ParsingDictionary;
+use App\Repositories\Procurement\Parsing\DictionaryOptionsRepository;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -74,11 +75,7 @@ class ParsingDictionariesTable
                     ->options(ParsingDictionary::KINDS),
                 SelectFilter::make('document_type')
                     ->label('Для документов')
-                    ->options(static fn (): array => ParsingDictionary::query()
-                        ->distinct()
-                        ->orderBy('document_type')
-                        ->pluck('document_type', 'document_type')
-                        ->all()),
+                    ->options(static fn (): array => app(DictionaryOptionsRepository::class)->documentTypes()),
                 TernaryFilter::make('is_active')
                     ->label('Активность'),
             ])

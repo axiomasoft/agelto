@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Procurement\Ai\Execution;
+
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+
+final readonly class AnalysisInputRepository
+{
+    public function textSource(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one("SELECT disk,storage_path,encode(content_hash,'hex') AS hash,size_bytes FROM prc_document_representations WHERE id=?", [$representationId]);
+    }
+
+    public function textCoverage(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT coverage_manifest::text AS coverage,coverage_manifest_schema_version AS version FROM prc_document_representations WHERE id=?',
+            [$representationId],
+        );
+    }
+
+    public function attachedDocument(int $versionId, int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT v.filename, v.mime, r.page_count
+             FROM prc_document_versions v
+             JOIN prc_document_representations r ON r.document_version_id = v.id
+             WHERE v.id = ? AND r.id = ?',
+            [$versionId, $representationId],
+        );
+    }
+
+    public function kind(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT kind FROM prc_document_representations WHERE id = ?',
+            [$representationId],
+        );
+    }
+
+    public function spreadsheetMetadata(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT r.meta::text AS meta, v.filename
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             WHERE r.id = ?',
+            [$representationId],
+        );
+    }
+
+    public function routingMetrics(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
+                    r.coverage_manifest::text AS coverage_manifest, v.filename
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             WHERE r.id = ?',
+            [$representationId],
+        );
+    }
+
+    public function nativeMetadata(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT r.kind, r.meta::text AS meta, v.filename
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             WHERE r.id = ?',
+            [$representationId],
+        );
+    }
+
+    public function screeningForPassport(string $runId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT screening_result::text AS screening_result, analysis_track FROM prc_analysis_runs WHERE id = ?',
+            [$runId],
+        );
+    }
+
+    public function analysisTrack(string $runId): ?string
+    {
+        return LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$runId])?->nullableString('analysis_track');
+    }
+
+    public function publicationCoverage(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT coverage_manifest,coverage_manifest_schema_version FROM prc_document_representations WHERE id=?', [$representationId]);
+    }
+
+    public function hasWindows(string $runId): bool
+    {
+        return LedgerRow::one('SELECT 1 AS ok FROM prc_analysis_windows WHERE run_id = ? LIMIT 1', [$runId]) !== null;
+    }
+
+    public function sourceBlob(int $documentVersionId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            "SELECT v.filename, b.disk, b.object_key, b.size_bytes, encode(b.content_hash, 'hex') AS blob_hash
+             FROM prc_document_versions v
+             JOIN prc_document_blobs b ON b.id = v.blob_id
+             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
+            [$documentVersionId],
+        );
+    }
+
+    public function pdfSource(int $documentVersionId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            "SELECT v.filename, b.disk, b.object_key, encode(b.content_hash, 'hex') AS blob_hash
+             FROM prc_document_versions v
+             JOIN prc_document_blobs b ON b.id = v.blob_id
+             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
+            [$documentVersionId],
+        );
+    }
+
+    public static function preparedReference(int $documentVersionId, ?int $representationId = null): ?LedgerRow
+    {
+        if ($representationId !== null) {
+            return LedgerRow::one(
+                "SELECT r.kind, b.disk, b.object_key AS storage_path, b.size_bytes, encode(b.content_hash, 'hex') AS hash
+                 FROM prc_document_representations r JOIN prc_document_blobs b ON b.id = r.blob_id
+                 WHERE r.document_version_id = ? AND r.id = ? AND b.deletion_marked_at IS NULL
+                   AND r.content_hash = b.content_hash AND r.size_bytes = b.size_bytes
+                   AND r.kind IN ('text', 'text_grid', 'structured_xml')",
+                [$documentVersionId, $representationId],
+            );
+        }
+
+        return LedgerRow::one(
+            "SELECT kind, disk, storage_path FROM prc_document_representations
+             WHERE document_version_id = ? AND kind IN ('text', 'text_grid', 'structured_xml') AND storage_path IS NOT NULL
+             ORDER BY CASE kind WHEN 'text' THEN 0 WHEN 'text_grid' THEN 1 ELSE 2 END, id DESC LIMIT 1",
+            [$documentVersionId],
+        );
+    }
+
+    public function screeningMetrics(int $representationId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT kind, page_count, token_estimate, size_bytes, coverage_manifest_schema_version, coverage_manifest::text AS coverage_manifest, meta::text AS meta FROM prc_document_representations WHERE id = ?',
+            [$representationId],
+        );
+    }
+
+    public function hasActiveRequest(string $id): bool
+    {
+        return LedgerRow::one(
+            'SELECT 1 AS ok FROM prc_analysis_llm_requests WHERE work_id=? AND recovery_active LIMIT 1',
+            [$id],
+        ) !== null;
+    }
+
+    public function preview(int $id): ?LedgerRow
+    {
+        return LedgerRow::one(
+            'SELECT r.kind, r.mime, r.size_bytes, r.page_count, r.meta::text AS meta,
+                    r.coverage_manifest::text AS coverage, v.filename, b.size_bytes AS file_size_bytes
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             JOIN prc_document_blobs b ON b.id = v.blob_id
+             WHERE r.id = ?',
+            [$id],
+        );
+    }
+}

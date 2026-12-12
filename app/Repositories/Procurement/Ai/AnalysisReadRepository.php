@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Analysis;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Чтение `prc_ai_analyses`, рядом с `AnalysisStoreRepository`.
@@ -41,5 +42,11 @@ final readonly class AnalysisReadRepository
     public function lastForRun(string $runId): ?Analysis
     {
         return Analysis::query()->where('analysis_run_id', $runId)->orderByDesc('id')->first();
+    }
+
+    /** @return Builder<Analysis> */
+    public function publicAnalyses(): Builder
+    {
+        return Analysis::query()->publicPlatform();
     }
 }

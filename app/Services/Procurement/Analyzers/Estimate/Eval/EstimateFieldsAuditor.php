@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 
 final readonly class EstimateFieldsAuditor
 {
+    public function __construct(private EvaluationRepository $evaluations = new EvaluationRepository) {}
+
     private const array REQUIRED_FIELDS = [
         'source_position_number',
         'code',
@@ -117,10 +120,7 @@ final readonly class EstimateFieldsAuditor
     {
         $tree = [];
 
-        Estimate::query()
-            ->select(['id', 'passport'])
-            ->with(['items:id,estimate_id,source_position_number,code,name,unit,quantity'])
-            ->lazy()
+        $this->evaluations->forFieldAudit()
             ->each(function (Estimate $estimate) use (&$tree): void {
                 $passport = $estimate->passport?->all();
 

@@ -24,7 +24,7 @@ use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
@@ -45,7 +45,9 @@ final readonly class DiscoveryStep
         private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assets,
         private AnalysisSendPolicy $sendPolicy,
         private ?AnalysisRequestRepository $requests = null,
-        private ?ComplexityGuard $complexityGuard = null) {}
+        private ?ComplexityGuard $complexityGuard = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+    ) {}
 
     public function execute(AnalysisRunSnapshot $run, ScreeningProgress $progress, ExecutionContext $execution): StageOutcome
     {
@@ -160,14 +162,7 @@ final readonly class DiscoveryStep
         if (! $screening instanceof ScreeningOutputV2 && ! $screening instanceof ScreeningResult) {
             return false;
         }
-        $row = LedgerRow::one(
-            'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
-                    r.coverage_manifest::text AS coverage_manifest, v.filename
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             WHERE r.id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->routingMetrics($run->representationId);
         if ($row === null) {
             return false;
         }

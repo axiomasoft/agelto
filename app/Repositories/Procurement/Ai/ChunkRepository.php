@@ -53,6 +53,12 @@ final class ChunkRepository
             $ranges[] = $this->acceptedRange(window: $window, reference: $reference);
         }
         $stored = LedgerRow::one('SELECT count(*) AS count FROM prc_analysis_chunks WHERE window_id=?', [$window->id->value]);
+        if ($stored?->int('count') === 2 && count($references) === 1) {
+            $effective = $this->forWindow($window);
+            if (count($effective) === 1 && $effective[0]->id == $references[0]->id && $effective[0]->outputHash == $references[0]->outputHash) {
+                return ['ranges' => $ranges, 'storedChunkCount' => 1];
+            }
+        }
 
         return ['ranges' => $ranges, 'storedChunkCount' => $stored?->int('count')];
     }
@@ -101,6 +107,23 @@ final class ChunkRepository
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
             $chunks[] = $chunk;
+        }
+
+        // Preserve ordinal zero as immutable evidence. A successfully reverified
+        // repair is a second physical row, exposed as one effective source range.
+        if (count($chunks) === 2 && $chunks[0]->outputOrdinal === 0 && $chunks[1]->outputOrdinal === 1
+            && $chunks[0]->range == $window->range && $chunks[1]->range == $window->range
+            && LedgerRow::one("SELECT 1 FROM prc_analysis_run_states WHERE analysis_run_id=? AND namespace='assembled_repair_v1'
+                AND locked AND payload->>'fragment'=?", [$window->run->id->value, 'window:'.$window->id->value]) !== null) {
+            $revision = $chunks[1];
+            $decoded = CanonicalJson::decodeAssocObject($revision->canonicalRows);
+            $v2 = array_key_exists('estimate_number', $decoded) || array_key_exists('passport', $decoded);
+            $type = $window->range instanceof PageRange
+                ? ($v2 ? PageExtractionOutputV2::class : PageExtractionOutput::class)
+                : ($v2 ? ExtractionOutputV2::class : ExtractionOutput::class);
+
+            return [new ValidatedChunk($revision->id, $window, $revision->range, 0, $revision->outputRef,
+                new StructuredResult(StructuredDisposition::Accepted, $type::from($decoded)))];
         }
 
         return $chunks;

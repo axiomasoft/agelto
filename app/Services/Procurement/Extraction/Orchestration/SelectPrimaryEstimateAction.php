@@ -11,7 +11,6 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Exceptions\Procurement\Ai\PrimarySelectionConflict;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 
@@ -34,8 +33,8 @@ final readonly class SelectPrimaryEstimateAction
 
         return $this->transactions->run(function () use ($command, $commandId, $target): SelectPrimaryResult {
             $versionId = $command->documentVersionId;
-            $document = LedgerRow::one('SELECT d.id, d.procurement_id, d.current_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
-            $version = LedgerRow::one('SELECT published_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
+            $document = $this->promotions->lockSelectionDocument($versionId);
+            $version = $this->promotions->lockSelectionVersion($versionId);
             $previous = $this->promotions->findByCommandId($commandId);
             if ($previous !== null) {
                 if ($previous->documentVersionId !== $versionId || $previous->activeRunId !== $target->value) {
@@ -47,9 +46,7 @@ final readonly class SelectPrimaryEstimateAction
             if ($version === null || $document?->nullableInt('current_version_id') !== $versionId) {
                 throw new \InvalidArgumentException('Версия документа устарела.');
             }
-            $run = LedgerRow::one("SELECT encode(r.publication_digest,'hex') AS digest FROM prc_analysis_runs r
-                WHERE r.id=? AND r.document_version_id=? AND r.publication_status='published'
-                AND EXISTS (SELECT 1 FROM prc_estimates e WHERE e.analysis_run_id=r.id) FOR UPDATE OF r", [$target->value, $versionId]);
+            $run = $this->promotions->lockPublishedEstimate($target, $versionId);
             if ($run === null) {
                 throw new \InvalidArgumentException('Для этой версии требуется готовая смета.');
             }
@@ -67,10 +64,7 @@ final readonly class SelectPrimaryEstimateAction
             if ($primaryProcId !== null && $primaryProcId > 0) {
                 $procurementIds[$primaryProcId] = true;
             }
-            foreach (LedgerRow::all(
-                'SELECT procurement_id FROM prc_procurement_documents WHERE document_id=? AND removed_at IS NULL ORDER BY procurement_id',
-                [$documentId],
-            ) as $link) {
+            foreach ($this->promotions->activeMemberships($documentId) as $link) {
                 $linkedProcId = $link->int('procurement_id');
                 if ($linkedProcId > 0) {
                     $procurementIds[$linkedProcId] = true;

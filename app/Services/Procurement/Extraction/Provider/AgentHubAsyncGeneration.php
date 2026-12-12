@@ -20,6 +20,7 @@ use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
@@ -89,6 +90,12 @@ final readonly class AgentHubAsyncGeneration
         $link = $this->mapping->active($execution->lease()->workId);
 
         return $link === null ? null : $this->operations->get($link->physicalCallId)?->nullableString('remote_file_id');
+    }
+
+    /** The original upload pinned at submit, never the active link of a later retry. */
+    public function documentIdForReceipt(VerifiedReceipt $receipt): ?string
+    {
+        return $this->operations->get($receipt->call->authorization->physicalCallId)?->nullableString('remote_file_id');
     }
 
     public function resume(AnalysisRunSnapshot $run, ExecutionContext $execution, ContentHash $inputHash): ?VerifiedReceipt
@@ -672,22 +679,7 @@ final readonly class AgentHubAsyncGeneration
             return null;
         }
 
-        if ($context->catalogAccountId !== null && $context->catalogAccountId !== '') {
-            $exact = LlmAccount::query()->with('provider')->find($context->catalogAccountId);
-            if ($exact !== null) {
-                return $exact;
-            }
-        }
-
-        $remoteAccountId = $context->options['remote_account_id'] ?? null;
-        if (is_string($remoteAccountId) && $remoteAccountId !== '') {
-            $byRemote = LlmAccount::query()->with('provider')->where('remote_account_id', $remoteAccountId)->first();
-            if ($byRemote !== null) {
-                return $byRemote;
-            }
-        }
-
-        return LlmAccount::query()->with('provider')->where('budget_account_id', $context->account)->orderBy('id')->first();
+        return app(ProviderCatalogRepository::class)->accountForRequest($context);
     }
 
     private static function httpStatusForHubErrorCode(string $errorCode): int

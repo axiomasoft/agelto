@@ -13,6 +13,7 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
+use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
 use App\Services\Procurement\Contracts\Dto\SummaryMetric;
@@ -233,10 +234,7 @@ final class RunResultSchema
             : AnalysisStep::Extraction;
 
         /** @var DatasetExample|null $example */
-        $example = $fixture->datasetExamples()
-            ->where('task', $task->value)
-            ->orderByDesc('version')
-            ->first();
+        $example = app(DatasetExampleReadRepository::class)->latestForTask($fixture, $task);
 
         return $example;
     }

@@ -15,8 +15,8 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
-use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
@@ -135,7 +135,7 @@ class AnalysisInfolist
         return $document !== null
             && DocumentResource::canViewAny()
             && DocumentResource::getAuthorizationResponse('view')->allowed()
-            && Document::query()->procurementCatalog()->whereKey($document->id)->exists()
+            && app(DocumentActionRepository::class)->inCatalog($document->id)
             ? DocumentResource::getUrl('view', ['record' => $document])
             : null;
     }

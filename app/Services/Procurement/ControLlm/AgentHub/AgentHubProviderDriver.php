@@ -142,6 +142,9 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
             'failover_policy' => 'none',
             'input_mode' => $resolved->inputMode,
         ];
+        if ($resolved->inputMode === 'attached_document_dialogue') {
+            $options += AgentHubDocumentOptions::pin($resolved->target, $connectionId, $this->agentHubOptions->defaultPreset);
+        }
         if ($hubOrigin !== '') {
             $options['origin'] = $hubOrigin;
         }

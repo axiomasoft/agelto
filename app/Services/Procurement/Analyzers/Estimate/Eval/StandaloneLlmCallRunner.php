@@ -20,11 +20,14 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentRead;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\OutboundPolicy;
@@ -92,6 +95,7 @@ final readonly class StandaloneLlmCallRunner
         private ?AgeltoAgentHubClient $agentHubJobClient = null,
         private ?AgentHubWireCodec $agentHubCodec = null,
         private ?ReceiptStore $receiptStore = null,
+        private EvaluationRepository $evaluation = new EvaluationRepository,
     ) {}
 
     /**
@@ -196,11 +200,13 @@ final readonly class StandaloneLlmCallRunner
             urlPolicy: $connection->urlPolicy,
             asyncOps: $asyncOps,
             startedNs: $startedNs,
+            attached: $attachment !== null,
         );
         if ($existingResult !== null) {
             return $existingResult;
         }
 
+        (new SafeLlmSettings)->assertSpendEnabled($plan->pricing->upperBound);
         $fileId = null;
         $agentHubRequestHash = null;
         if ($hub !== null) {
@@ -352,7 +358,7 @@ final readonly class StandaloneLlmCallRunner
             throw new OperationDenied("eval_provider_failed: {$call->outcome}");
         }
 
-        return $this->buildExecutionResult($receipt, $operation->reservationId, $startedNs);
+        return $this->buildExecutionResult($receipt, $operation->reservationId, $startedNs, $attachment !== null);
     }
 
     /**
@@ -372,13 +378,9 @@ final readonly class StandaloneLlmCallRunner
         UrlPolicy $urlPolicy,
         AsyncOperationRepository $asyncOps,
         int|float $startedNs,
+        bool $attached,
     ): ?array {
-        $existingRequest = ProviderRow::one(
-            "SELECT logical_request_id, state, consumer_correlation_id, context_json::text AS context_json
-             FROM llm_provider_requests
-             WHERE logical_key = decode(?, 'hex')",
-            [$plan->identity->logicalKey],
-        );
+        $existingRequest = $this->evaluation->logicalRequest($plan->identity->logicalKey);
         if ($existingRequest === null) {
             return null;
         }
@@ -391,10 +393,7 @@ final readonly class StandaloneLlmCallRunner
             throw new OperationDenied('pinned_context_conflict');
         }
 
-        $priorCallRow = ProviderRow::one(
-            'SELECT physical_call_id FROM llm_provider_calls WHERE logical_request_id = ? ORDER BY ordinal DESC LIMIT 1',
-            [$existingRequest->string('logical_request_id')],
-        );
+        $priorCallRow = $this->evaluation->latestCall($existingRequest->string('logical_request_id'));
         if ($priorCallRow === null) {
             return null;
         }
@@ -408,7 +407,7 @@ final readonly class StandaloneLlmCallRunner
                     throw new OperationDenied('provider_result_unknown');
                 }
 
-                return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs);
+                return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs, $attached);
             }
 
             if ($existingCall->recordedAssessment?->outcome === ReceiptOutcome::BilledError) {
@@ -441,7 +440,7 @@ final readonly class StandaloneLlmCallRunner
                 throw new OperationDenied("eval_provider_failed: {$refreshed->outcome}");
             }
 
-            return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs);
+            return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs, $attached);
         }
 
         if ($existingRequest->string('state') === 'completed') {
@@ -521,13 +520,21 @@ final readonly class StandaloneLlmCallRunner
      *     latency_ms: int,
      * }
      */
-    private function buildExecutionResult(VerifiedReceipt $receipt, string $reservationId, int|float $startedNs): array
+    private function buildExecutionResult(VerifiedReceipt $receipt, string $reservationId, int|float $startedNs, bool $attached): array
     {
+        if ($attached && AgentHubDocumentRead::required($receipt->call->context)) {
+            $operation = $this->asyncRepo()->get($receipt->call->authorization->physicalCallId);
+            $remote = $this->codec()->remoteReceipt($receipt);
+            $reason = AgentHubDocumentRead::rejection($operation?->nullableString('remote_file_id'), $remote['usage'] ?? null);
+            if ($reason !== null) {
+                throw new OperationDenied('ungrounded_response:'.$reason);
+            }
+        }
         $decoded = $this->executor->decodeGeneration($receipt);
         $usage = $receipt->assessment->usage;
         $promptTokens = $usage !== null ? ($usage->uncachedInput + $usage->cachedInput) : 0;
         $completionTokens = $usage !== null ? ($usage->output + $usage->thinking) : 0;
-        $settledUsd = DB::table('llm_budget_reservations')->where('id', $reservationId)->value('settled_amount');
+        $settledUsd = $this->evaluation->settledAmount($reservationId);
         $costMicros = is_string($settledUsd) && is_numeric($settledUsd)
             ? (int) bcround(bcmul($settledUsd, '1000000', 4), 0, \RoundingMode::HalfAwayFromZero)
             : 0;

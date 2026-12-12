@@ -34,8 +34,9 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
@@ -82,12 +83,10 @@ use ControLlm\Domain\Enums\ProviderErrorKind;
 use ControLlm\Domain\Enums\ReceiptOutcome;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
@@ -108,6 +107,8 @@ final readonly class AnalysisGeneration
         private ?ScreeningPreviewBuilder $previewBuilder = null,
         private ?PdfPageSlicer $pdfSlicer = null,
         private ?AssetRepository $assets = null,
+        private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     /** @param StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $task */
@@ -626,13 +627,7 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('gemini4_requires_ga_v1');
         }
 
-        $blob = LedgerRow::one(
-            "SELECT v.filename, b.disk, b.object_key, b.size_bytes, encode(b.content_hash, 'hex') AS blob_hash
-             FROM prc_document_versions v
-             JOIN prc_document_blobs b ON b.id = v.blob_id
-             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
-            [$run->documentVersionId],
-        );
+        $blob = $this->inputs->sourceBlob($run->documentVersionId);
         if ($blob === null) {
             return null;
         }
@@ -899,13 +894,7 @@ final readonly class AnalysisGeneration
         ?float $deadlineAt = null,
         ?ExecutionContext $execution = null,
     ): ?InlineFileAttachment {
-        $blob = LedgerRow::one(
-            "SELECT v.filename, b.disk, b.object_key, encode(b.content_hash, 'hex') AS blob_hash
-             FROM prc_document_versions v
-             JOIN prc_document_blobs b ON b.id = v.blob_id
-             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
-            [$documentVersionId],
-        );
+        $blob = $this->inputs->pdfSource($documentVersionId);
         if ($blob === null || strtolower(pathinfo($blob->string('filename'), PATHINFO_EXTENSION)) !== 'pdf') {
             return null;
         }
@@ -1352,13 +1341,7 @@ final readonly class AnalysisGeneration
 
     private function extractPredecessorFromCallWire(string $physicalCallId): ?string
     {
-        $row = LedgerRow::one(
-            'SELECT q.sealed_wire_json::text AS wire_json
-             FROM llm_provider_calls c
-             JOIN llm_provider_requests q ON q.logical_request_id = c.logical_request_id
-             WHERE c.physical_call_id = ?',
-            [$physicalCallId],
-        );
+        $row = $this->catalog->requestWire($physicalCallId);
         $rawWire = $row?->nullableString('wire_json');
         if ($rawWire === null || $rawWire === '') {
             return null;
@@ -1398,7 +1381,7 @@ final readonly class AnalysisGeneration
 
         $container = Container::getInstance();
         $model = $container->bound('db')
-            ? LlmModel::query()->where('model_key', $context->model)->first()
+            ? $this->catalog->model($context)
             : null;
         if ($model === null && ! $hasPinnedBreakpoints && ! $hasPinnedTtls) {
             return null;
@@ -1693,21 +1676,7 @@ final readonly class AnalysisGeneration
             return null;
         }
 
-        if ($context->catalogAccountId !== null && $context->catalogAccountId !== '') {
-            $exact = LlmAccount::query()->with('provider')->find($context->catalogAccountId);
-            if ($exact !== null) {
-                return $exact;
-            }
-        }
-
-        return LlmAccount::query()
-            ->with('provider')
-            ->where('budget_account_id', $context->account)
-            ->whereHas('provider', static function ($query) use ($context): void {
-                $query->where('driver', $context->provider);
-            })
-            ->orderBy('id')
-            ->first();
+        return $this->catalog->account($context);
     }
 
     /**
@@ -1779,11 +1748,7 @@ final readonly class AnalysisGeneration
         $prior = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
         $docType = $prior['doc_type'] ?? 'estimate';
 
-        $hasActivePolicy = DB::table('llm_routing_policies')
-            ->where('purpose', TaskPurpose::ColumnMapper->value)
-            ->whereIn('document_type', [$docType, 'any'])
-            ->where('is_active', true)
-            ->exists();
+        $hasActivePolicy = $this->catalog->hasColumnMapperPolicy($docType);
 
         if (! $hasActivePolicy) {
             return;

@@ -25,9 +25,11 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningPolicy;
@@ -35,6 +37,7 @@ use ControLlm\Application\Cache\ProviderAssetManager;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
 use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
@@ -137,7 +140,8 @@ final readonly class AnalysisCallCoordinator
                         : null;
                     if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                         || $plan->identity->inputHash !== $lease->inputHash->hex
-                        || $expectedOrdinal < 0 || $expectedOrdinal > 2
+                        || $expectedOrdinal < 0 || $expectedOrdinal > 1
+                        || ($isAttachedRepair && $expectedTargetIdentity === null)
                         || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
                         || $plan->identity->taskPurpose !== $expectedTaskPurpose
                         || $plan->identity->targetIdentity !== $expectedTargetIdentity) {
@@ -225,13 +229,29 @@ final readonly class AnalysisCallCoordinator
                 && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
             }
+            if (($snapshot->input instanceof DocumentExtractionInput || $snapshot->input instanceof ExtractionWindowInput)
+                && $snapshot->input->repairKey !== null && $plan->identity->purpose === OperationPurpose::Generate) {
+                $sealed = (new AssembledRepairRepository)->payload($snapshot->input);
+                $saved = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
+                $payload = $saved instanceof AttachedDocumentUpload ? $saved->pendingRepairPayload
+                    : ($saved instanceof ExtractionProgress ? $saved->repairPayload : null);
+                if ($plan->identity->taskPurpose !== TaskPurpose::Repair->value || $plan->identity->semanticReaskOrdinal !== 1
+                    || $plan->identity->targetIdentity !== SectionRepairTarget::payloadTargetIdentity($sealed)
+                    || $payload === null || CanonicalJson::hash($payload) !== CanonicalJson::hash($sealed)) {
+                    throw new OperationDenied('analysis_subrange_drift');
+                }
+            }
+            $settings = new SafeLlmSettings;
+            $settings->assertSpendEnabled($plan->pricing->upperBound);
             if ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
+                $limits = $settings->repairLimits();
                 $reservation = $this->mapping->authorizeAndReserveRepair(
                     documentVersionId: $run->documentVersionId,
                     repairKey: $plan->identity->logicalKey,
                     primaryCostUsd: $this->mapping->settledPrimaryCostUsd($run->documentVersionId),
                     repairUpperBoundUsd: $plan->pricing->upperBound,
-                    maxReasks: 1,
+                    maxReasks: $limits['attempts'],
+                    budgetFraction: $limits['fraction'],
                 );
                 if (! $reservation['allowed']) {
                     throw new OperationDenied($reservation['reason']);

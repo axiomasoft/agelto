@@ -267,7 +267,7 @@ test('compose() включает переиспользуемые коррекц
         'is_reusable' => false,
     ]);
     Correction::factory()->create([
-        'document_type' => 'other_doc_type',
+        'document_type' => AiDocumentType::TechSpec->value,
         'field_path' => null,
         'content' => 'Чужой тип документа',
         'hint' => null,
@@ -293,4 +293,20 @@ test('compose() включает переиспользуемые коррекц
         ->not->toContain('Reusable operator corrections:')
         ->not->toContain('Неверная сумма без НДС')
         ->not->toContain('Всегда различай базисные и текущие цены');
+});
+
+test('область вне реестра Agelto не попадает в промпт и отклоняется при предпросмотре', function (): void {
+    $foreign = PromptFactory::new()->create([
+        'scope_key' => 'not-a-real-type',
+        'key' => 'foreign-rule',
+        'step' => EstimatePromptStep::ExtractionRows->value,
+        'content' => 'Не применять в сметах',
+    ]);
+
+    $step = EstimatePromptStep::ExtractionRows;
+    $composed = promptComposer()->compose($step);
+    expect($composed->systemPart)->not->toContain($foreign->content)
+        ->and($composed->promptVersionSet)->not->toHaveKey($foreign->key)
+        ->and(fn () => promptComposer()->compose($step, candidatePrompt: $foreign))
+        ->toThrow(InvalidArgumentException::class, "scope_key 'not-a-real-type'");
 });

@@ -9,6 +9,7 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\DatasetExampleStoreRepository;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 
 /**
@@ -21,6 +22,7 @@ final readonly class GoldExampleRecorder
     public function __construct(
         private EstimateToContractMapper $mapper,
         private DatasetExampleStoreRepository $examples,
+        private EvaluationRepository $evaluations = new EvaluationRepository,
     ) {}
 
     /**
@@ -36,10 +38,7 @@ final readonly class GoldExampleRecorder
             return;
         }
 
-        $estimates = $analysis->estimates()
-            ->with(['sections', 'items.resources', 'totals'])
-            ->orderBy('ordinal')
-            ->get();
+        $estimates = $this->evaluations->orderedEstimates($analysis);
 
         if ($estimates->isEmpty()) {
             return;
@@ -63,9 +62,6 @@ final readonly class GoldExampleRecorder
             return false;
         }
 
-        return Correction::query()
-            ->where('analysis_id', $analysis->parent_analysis_id)
-            ->whereNotNull('applied_at')
-            ->exists();
+        return $this->evaluations->hasAppliedCorrection($analysis);
     }
 }

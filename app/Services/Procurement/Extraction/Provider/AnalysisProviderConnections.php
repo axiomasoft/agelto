@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
@@ -28,6 +29,8 @@ use Illuminate\Support\Str;
 #[Singleton]
 final class AnalysisProviderConnections
 {
+    public function __construct(private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository) {}
+
     /** @var array<string,AnalysisProviderConnection> */
     private array $connections = [];
 
@@ -135,33 +138,16 @@ final class AnalysisProviderConnections
             if (! Str::isUuid($context->catalogAccountId)) {
                 return null;
             }
-            $account = LlmAccount::query()
-                ->with('provider')
-                ->whereKey($context->catalogAccountId)
-                ->whereHas('provider', static function ($query) use ($context): void {
-                    $query->where('driver', $context->provider)->where('is_active', true);
-                })
-                ->first();
+            $account = $this->catalog->pinnedAccount($context);
             if ($account === null || $account->budget_account_id !== $context->account) {
                 return null;
             }
         } else {
-            $account = LlmAccount::query()
-                ->with('provider')
-                ->where('budget_account_id', $context->account)
-                ->whereHas('provider', static function ($query) use ($context): void {
-                    $query->where('driver', $context->provider)->where('is_active', true);
-                })
-                ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
-                ->orderBy('id')
-                ->first();
+            $account = $this->catalog->preferredAccount($context);
         }
 
         /** @var LlmModel|null $model */
-        $model = LlmModel::query()
-            ->where('model_key', $context->model)
-            ->where('is_active', true)
-            ->first();
+        $model = $this->catalog->activeModel($context);
 
         if ($account === null || $model === null || ! $account->locally_enabled || ! $account->is_available_remote) {
             return null;
@@ -172,10 +158,7 @@ final class AnalysisProviderConnections
         }
 
         /** @var ExecutionTarget|null $target */
-        $target = ExecutionTarget::query()
-            ->where('account_id', $account->id)
-            ->where('model_id', $model->id)
-            ->first();
+        $target = $this->catalog->executionTarget($account, $model);
 
         if ($target !== null && (! $target->locally_enabled || ! $target->is_available_remote)) {
             throw new OperationDenied('paused');

@@ -6,17 +6,17 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\User;
+use ControLlm\Application\Prompts\PromptCanonReader;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
+use Tests\Support\IsolatedPromptCanon;
 
-/**
- * `ai:prompts:apply`: работает ТОЛЬКО со `status=approved`. Тесты, пишущие в реальные
- * файлы-канон (не фейковый диск — README «файл под git — канон») в ОБОИХ корнях (ядро
- * `resources/ai/prompts/**`, домен `resources/estimates/ai/prompts/**`), ОБЯЗАНЫ восстановить
- * исходное содержимое в `finally`, иначе рабочее дерево репозитория останется грязным после
- * прогона тестов.
- */
+beforeEach(function (): void {
+    IsolatedPromptCanon::install();
+});
+
 function promptApplyTargetPath(): string
 {
-    return base_path('resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md');
+    return IsolatedPromptCanon::root().'/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md';
 }
 
 /**
@@ -26,7 +26,7 @@ function promptApplyTargetPath(): string
  */
 function promptApplyCoreTargetPath(): string
 {
-    return base_path('resources/ai/prompts/global/0-global.md');
+    return IsolatedPromptCanon::root().'/ai/prompts/global/0-global.md';
 }
 
 test('apply на pending отказывается и не трогает файл', function (): void {
@@ -56,8 +56,18 @@ test('apply на approved (prompt_patch) поднимает версию, сох
             'proposed_content' => 'Обновлённый (тестовый) текст правил итогов сметы.',
         ]);
 
+        // Interleave seeding and drift detection with a writer, as in a parallel run.
+        $reader = app(PromptCanonReader::class);
+        $this->app->forgetInstance(PromptCanonReader::class);
+        $observer = app(PromptCanonSynchronizer::class);
+        $this->instance(PromptCanonReader::class, $reader);
+        $observer->sync();
+
         $this->artisan('ai:prompts:apply', ['id' => $suggestion->id])->assertExitCode(0);
 
+        expect($observer->drift())->toBe([])
+            ->and(app(PromptCanonSynchronizer::class)->drift())->not->toBeEmpty();
+        expect(file_get_contents(resource_path('estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md')))->toBe($original);
         $rewritten = file_get_contents(promptApplyTargetPath());
         expect($rewritten)->toContain('key: extraction:discovery')
             ->toContain('step: extraction:discovery')
@@ -89,6 +99,7 @@ test('apply на approved (prompt_patch) находит файл кросс-до
 
         $this->artisan('ai:prompts:apply', ['id' => $suggestion->id])->assertExitCode(0);
 
+        expect(file_get_contents(resource_path('ai/prompts/global/0-global.md')))->toBe($original);
         $rewritten = file_get_contents(promptApplyCoreTargetPath());
         expect($rewritten)->toContain('key: global')
             ->toContain('version: 4')

@@ -573,24 +573,29 @@ final readonly class EvalRowMatcher
             return $pairs;
         }
 
-        $useBand = ($n * $m) > 2_500_000;
-        $bandRadius = $useBand ? (abs($n - $m) + 200) : max($n, $m);
+        $bandRadius = $n * $m > 2_500_000 ? abs($n - $m) + 200 : max($n, $m);
+        if (($n + 1) * min($m + 1, 2 * $bandRadius + 1) > 5_000_000) {
+            return $this->alignByUniqueAnchors($goldRows, $predictedRows);
+        }
 
+        $goldRows = $this->normalizeAlignmentFields($goldRows);
+        $predictedRows = $this->normalizeAlignmentFields($predictedRows);
         /** @var array<int, array<int, float>> $dp */
         $dp = [];
-        /** @var array<int, array<int, int>> $choice */
-        $choice = []; // 1 = match, 2 = skip gold (i-1), 3 = skip pred (j-1)
+        /** @var array<int, string> $choice */
+        $choice = []; // One byte per cell: match, skip gold or skip predicted.
 
         for ($i = 0; $i <= $n; $i++) {
+            unset($dp[$i - 2]);
             $dp[$i] = [];
-            $choice[$i] = [];
-            $jMin = $useBand ? max(0, $i - $bandRadius) : 0;
-            $jMax = $useBand ? min($m, $i + $bandRadius) : $m;
+            $choice[$i] = '';
+            $jMin = max(0, $i - $bandRadius);
+            $jMax = min($m, $i + $bandRadius);
 
             for ($j = $jMin; $j <= $jMax; $j++) {
                 if ($i === 0 && $j === 0) {
                     $dp[0][0] = 0.0;
-                    $choice[0][0] = 0;
+                    $choice[0] = '0';
 
                     continue;
                 }
@@ -620,7 +625,7 @@ final readonly class EvalRowMatcher
                 }
 
                 $dp[$i][$j] = $best;
-                $choice[$i][$j] = $bestChoice;
+                $choice[$i] .= (string) $bestChoice;
             }
         }
 
@@ -628,7 +633,7 @@ final readonly class EvalRowMatcher
         $i = $n;
         $j = $m;
         while ($i > 0 || $j > 0) {
-            $c = $choice[$i][$j] ?? ($i > 0 ? 2 : 3);
+            $c = (int) $choice[$i][$j - max(0, $i - $bandRadius)];
             if ($c === 1) {
                 $aligned[] = [$i - 1, $j - 1];
                 $i--;
@@ -646,6 +651,82 @@ final readonly class EvalRowMatcher
     }
 
     /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeAlignmentFields(array $rows): array
+    {
+        foreach ($rows as $index => $row) {
+            foreach (['name', 'code', 'source_position_number', 'row_type', 'unit'] as $field) {
+                if ($this->isPresent($row[$field] ?? null)) {
+                    $rows[$index][$field] = $this->normalizeText($this->scalarString($row[$field]));
+                }
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * При слишком широкой полосе подтверждаем только уникальные совпадения
+     * в порядке документа. Пропуски и неоднозначные дубли остаются в метрике.
+     *
+     * @param  list<array<string, mixed>>  $goldRows
+     * @param  list<array<string, mixed>>  $predictedRows
+     * @return list<array{0: int|null, 1: int|null}>
+     */
+    private function alignByUniqueAnchors(array $goldRows, array $predictedRows): array
+    {
+        $gold = $this->uniqueAnchors($goldRows);
+        $predicted = $this->uniqueAnchors($predictedRows);
+        $pairs = [];
+        $i = $j = 0;
+        foreach ($gold as $key => $goldIndex) {
+            $predictedIndex = $predicted[$key] ?? -1;
+            if ($goldIndex < $i || $predictedIndex < $j) {
+                continue;
+            }
+            while ($i < $goldIndex) {
+                $pairs[] = [$i++, null];
+            }
+            while ($j < $predictedIndex) {
+                $pairs[] = [null, $j++];
+            }
+            $pairs[] = [$i++, $j++];
+        }
+        while ($i < count($goldRows)) {
+            $pairs[] = [$i++, null];
+        }
+        while ($j < count($predictedRows)) {
+            $pairs[] = [null, $j++];
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return array<string, int>
+     */
+    private function uniqueAnchors(array $rows): array
+    {
+        $anchors = [];
+        foreach ($rows as $index => $row) {
+            $identity = [];
+            foreach (['source_position_number', 'code', 'name'] as $field) {
+                $identity[] = $this->normalizeText($this->scalarString($row[$field] ?? ''));
+            }
+            if ($identity === ['', '', '']) {
+                continue;
+            }
+            $key = json_encode($identity, JSON_THROW_ON_ERROR);
+            $anchors[$key] = isset($anchors[$key]) ? -1 : $index;
+        }
+
+        return $anchors;
+    }
+
+    /**
      * @param  array<string, mixed>  $gold
      * @param  array<string, mixed>  $predicted
      */
@@ -653,8 +734,8 @@ final readonly class EvalRowMatcher
     {
         $score = 0.0;
 
-        $gName = $this->isPresent($gold['name'] ?? null) ? $this->normalizeText($this->scalarString($gold['name'])) : '';
-        $pName = $this->isPresent($predicted['name'] ?? null) ? $this->normalizeText($this->scalarString($predicted['name'])) : '';
+        $gName = $this->scalarString($gold['name'] ?? '');
+        $pName = $this->scalarString($predicted['name'] ?? '');
         if ($gName !== '' && $pName !== '') {
             if ($gName === $pName) {
                 $score += 4.0;
@@ -667,12 +748,12 @@ final readonly class EvalRowMatcher
         }
 
         $bothCoded = $this->isPresent($gold['code'] ?? null) && $this->isPresent($predicted['code'] ?? null);
-        if ($bothCoded && $this->valuesMatch($gold['code'], $predicted['code'], false)) {
+        if ($bothCoded && $gold['code'] === $predicted['code']) {
             $score += 2.0;
         }
 
         if ($this->isPresent($gold['source_position_number'] ?? null) && $this->isPresent($predicted['source_position_number'] ?? null)
-            && $this->valuesMatch($gold['source_position_number'], $predicted['source_position_number'], false)) {
+            && $gold['source_position_number'] === $predicted['source_position_number']) {
             $score += 1.5;
         }
 
@@ -682,12 +763,12 @@ final readonly class EvalRowMatcher
         }
 
         if ($this->isPresent($gold['row_type'] ?? null) && $this->isPresent($predicted['row_type'] ?? null)
-            && $this->valuesMatch($gold['row_type'], $predicted['row_type'], false)) {
+            && $gold['row_type'] === $predicted['row_type']) {
             $score += 1.0;
         }
 
         if ($this->isPresent($gold['unit'] ?? null) && $this->isPresent($predicted['unit'] ?? null)
-            && $this->valuesMatch($gold['unit'], $predicted['unit'], false)) {
+            && $gold['unit'] === $predicted['unit']) {
             $score += 0.5;
         }
 

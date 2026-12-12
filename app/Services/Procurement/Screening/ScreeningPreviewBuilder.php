@@ -8,7 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Settings\EstimateParsingSettings;
@@ -37,19 +37,12 @@ final readonly class ScreeningPreviewBuilder
     public function __construct(
         private AnalysisRepresentation $representation,
         private ?EstimateParsingSettings $settings = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function buildForRun(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
-        $row = LedgerRow::one(
-            'SELECT r.kind, r.mime, r.size_bytes, r.page_count, r.meta::text AS meta,
-                    r.coverage_manifest::text AS coverage, v.filename, b.size_bytes AS file_size_bytes
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             JOIN prc_document_blobs b ON b.id = v.blob_id
-             WHERE r.id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->preview($run->representationId);
 
         $rawText = $this->representation->text(run: $run, context: $context);
 
@@ -219,8 +212,9 @@ final readonly class ScreeningPreviewBuilder
         ];
 
         $body = $this->buildExcelBody($parsedSheets, $rawManifest, $headRows, $tailRows);
+        $samples = $this->additionalSheetSamples($parsedSheets, $rawManifest);
 
-        return $this->formatEnvelope($headerMeta, $body);
+        return $this->formatEnvelope($headerMeta, $samples === '' ? $body : $samples."\n\n".$body);
     }
 
     /**
@@ -441,7 +435,8 @@ final readonly class ScreeningPreviewBuilder
             return 'totals';
         }
 
-        if (preg_match('/^(?:раздел|подраздел|глава|секция|часть|локальн(?:ая|ый)\s+смет[а-я]*|объектн(?:ая|ый)\s+смет[а-я]*|сводн(?:ый|ая)\s+сметн[а-я]*|ведомость\s+объ[её]мов|смет[аы]\s*№|section|chapter)\b/iu', $line) === 1
+        if ($this->hasEstimateSignal($line)
+            || preg_match('/^(?:раздел|подраздел|глава|секция|часть|локальн(?:ая|ый)\s+смет[а-я]*|объектн(?:ая|ый)\s+смет[а-я]*|сводн(?:ый|ая)\s+сметн[а-я]*|ведомость\s+объ[её]мов|смет[аы]\s*№|section|chapter)\b/iu', $line) === 1
             || preg_match('/^(?:\d+\.(?:\d+\.)*)\s+\p{Lu}/u', $line) === 1) {
             return 'section';
         }
@@ -775,6 +770,61 @@ final readonly class ScreeningPreviewBuilder
         }
 
         return $sheets;
+    }
+
+    private function hasEstimateSignal(string $line): bool
+    {
+        return preg_match('/(?<![\p{L}\d])(?:ЛСР|ССРСС|сметн(?:ая|ой)\s+стоимост[ьи]?|(?:ГЭСН|ФЕР|ТЕР)[а-я]{0,2}\s*\d{2}[-.]\d{2})(?!\p{L})/iu', $line) === 1;
+    }
+
+    /**
+     * Preserve one bounded example from later sheets even if the full previews are truncated.
+     *
+     * @param  list<array{name: string, rows: list<string>, cols: int}>  $parsedSheets
+     * @param  array<string, mixed>  $rawManifest
+     */
+    private function additionalSheetSamples(array $parsedSheets, array $rawManifest): string
+    {
+        if ($parsedSheets === [] && is_array($rawManifest['previews'] ?? null)) {
+            foreach ($rawManifest['previews'] as $entry) {
+                if (is_array($entry)) {
+                    $parsedSheets[] = [
+                        'name' => is_string($entry['sheet'] ?? null) ? $entry['sheet'] : 'Sheet',
+                        'rows' => [...$this->stringList($entry['head_rows'] ?? []), ...$this->stringList($entry['tail_rows'] ?? [])],
+                        'cols' => 0,
+                    ];
+                }
+            }
+        }
+        $later = array_slice($parsedSheets, self::EXCEL_PREVIEW_SHEETS);
+        $signals = [];
+        $examples = [];
+        foreach ($later as $sheet) {
+            $sample = null;
+            $signal = false;
+            foreach ($sheet['rows'] as $row) {
+                $sample ??= $row;
+                if (in_array($this->classifyMiddleHintLine(trim($row)), ['section', 'totals'], true)) {
+                    $sample = $row;
+                    $signal = true;
+                    break;
+                }
+            }
+            if ($sample === null) {
+                continue;
+            }
+            $line = '[sheet '.mb_substr($sheet['name'], 0, 64).'] '.mb_substr($sample, 0, 200);
+            if ($signal) {
+                $signals[] = $line;
+            } elseif (count($examples) < 32) {
+                $examples[] = $line;
+            }
+            if (count($signals) >= 32) {
+                break;
+            }
+        }
+
+        return mb_substr(implode("\n", [...$signals, ...$examples]), 0, 4096);
     }
 
     /**

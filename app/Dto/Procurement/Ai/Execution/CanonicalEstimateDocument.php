@@ -27,6 +27,7 @@ use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Verification\AssembledRepairTargets;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -47,7 +48,7 @@ final readonly class CanonicalEstimateDocument
      * @param  list<array{row_index:int, ...<string,mixed>}>  $resources
      * @param  list<array{source_node_id:string,source_parent_node_id:string|null, ...<string,mixed>}>  $totals
      */
-    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null) {}
+    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null, public ?VerificationResult $verification = null) {}
 
     public static function fromStitched(
         StitchedEstimate $estimate,
@@ -113,6 +114,7 @@ final readonly class CanonicalEstimateDocument
             reaskReason: $reaskReason,
             deterministicNative: true,
             includeCoverageNote: false,
+            assembled: AssembledRepairTargets::windows($estimate->plan),
         );
 
         $header = [
@@ -193,7 +195,7 @@ final readonly class CanonicalEstimateDocument
                 ...self::provenance($estimate, array_map(static fn ($id): string => $id->value, $estimate->totalChunks[$node->node_id]), $node->source_anchor)];
         }
 
-        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows, CanonicalJson::encode($estimate->payload()));
+        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows, CanonicalJson::encode($estimate->payload()), $verificationResult);
     }
 
     /**
@@ -334,6 +336,9 @@ final readonly class CanonicalEstimateDocument
             if (is_int($entry['slice_index'] ?? null)) {
                 $sliceReceipts[$entry['slice_index']] = $entry;
             }
+        }
+        if (! is_int($estimate['ordinal'])) {
+            throw new \InvalidArgumentException('An estimate ordinal must be an integer.');
         }
         $estimateOrdinalKey = (string) $estimate['ordinal'];
         $rowSliceMap = $sliceProvenance['row_provenance'][$estimateOrdinalKey] ?? [];
@@ -522,6 +527,7 @@ final readonly class CanonicalEstimateDocument
             reaskReason: $reaskReason,
             deterministicNative: $deterministicNative,
             includeCoverageNote: ! $deterministicNative,
+            assembled: AssembledRepairTargets::slices($sliceReceipts, $estimate['ordinal']),
         );
 
         $header = [
@@ -552,7 +558,7 @@ final readonly class CanonicalEstimateDocument
             ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
-        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals, CanonicalJson::encode($estimate));
+        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals, CanonicalJson::encode($estimate), $verificationResult);
     }
 
     /**
@@ -567,6 +573,7 @@ final readonly class CanonicalEstimateDocument
         ?string $reaskReason,
         bool $deterministicNative,
         bool $includeCoverageNote,
+        ?AssembledRepairTargets $assembled,
     ): array {
         $hasDiscrepancy = $verificationResult->hasMonetaryDiscrepancy();
         $isNonAdditiveKs3 = ($verificationResult->metadata['non_additive_with_estimates'] ?? false) === true;
@@ -587,6 +594,19 @@ final readonly class CanonicalEstimateDocument
                 reaskReason: $reaskReason ?? $decision->reason,
                 reaskAttempts: $effectiveAttempts,
             );
+            if ($assembled !== null && $verificationResult->repairTargets !== []) {
+                $fragments = $assembled->fragments($verificationResult->repairTargets);
+                $notes['repair_target_fragments'] = $fragments;
+                $notes['verifier_version'] = EstimateArithmeticVerifier::VERSION;
+                // Publication owns the assembled estimate, not the closed extraction
+                // leases. Never authorize a different fragment under the last lease.
+                if ($effectiveAttempts === 0 && $decision->reason === 'budget_pricing_unavailable'
+                    && ($reaskReason === null || $reaskReason === 'reask_target_outside_range')) {
+                    $reaskReason = in_array([], $fragments, true)
+                        ? 'repair_target_unresolved'
+                        : 'repair_requires_separate_work';
+                }
+            }
             if ($reaskReason !== null) {
                 $notes['reask_reason'] = $reaskReason;
             }

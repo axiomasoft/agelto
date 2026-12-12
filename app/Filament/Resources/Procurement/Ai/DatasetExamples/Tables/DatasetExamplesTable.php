@@ -9,6 +9,7 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\DatasetExample;
+use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -80,11 +81,7 @@ class DatasetExamplesTable
                     ->options(LlmPresentation::documentTypeOptions()),
                 SelectFilter::make('source')
                     ->label('Источник')
-                    ->options(fn (): array => DatasetExample::query()
-                        ->distinct()
-                        ->orderBy('source')
-                        ->pluck('source', 'source')
-                        ->all()),
+                    ->options(fn (): array => app(DatasetExampleReadRepository::class)->sources()),
                 SelectFilter::make('fixture_id')
                     ->label('Связан с образцом')
                     ->options(['yes' => 'Да', 'no' => 'Нет'])

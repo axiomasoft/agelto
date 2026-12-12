@@ -843,8 +843,9 @@ final class AnalysisRequestRepository
         ?string $repairUpperBoundUsd,
         int $maxReasks = 1,
         ?string $physicalCallId = null,
+        string $budgetFraction = self::BUDGET_FRACTION,
     ): array {
-        $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId): array {
+        $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId, $budgetFraction): array {
             if (DB::connection()->getDriverName() === 'pgsql') {
                 DB::statement('SELECT pg_advisory_xact_lock(?)', [7_100_000_000 + $documentVersionId]);
             }
@@ -853,21 +854,8 @@ final class AnalysisRequestRepository
             $effectiveLimit = min(1, max(0, $maxReasks));
             $cumulative = $this->cumulativeRepairCostUsd($documentVersionId);
 
-            if ($repairKey !== '' && in_array($repairKey, $state['reserved_keys'], true)) {
-                if ($physicalCallId !== null && $physicalCallId !== '' && ! in_array($physicalCallId, $state['physical_call_ids'], true)) {
-                    $state['physical_call_ids'][] = $physicalCallId;
-                    $this->persistDocRepairState($documentVersionId, $state);
-                }
-
-                return [
-                    'allowed' => true,
-                    'reason' => 'reask_approved',
-                    'attempts' => $state['attempts'],
-                    'cumulative_cost_usd' => $cumulative,
-                ];
-            }
-
-            if ($state['attempts'] >= $effectiveLimit) {
+            $replay = $repairKey !== '' && in_array($repairKey, $state['reserved_keys'], true);
+            if ($effectiveLimit === 0 || (! $replay && $state['attempts'] >= $effectiveLimit)) {
                 $state['last_reason'] = 'reask_exhausted';
                 $this->persistDocRepairState($documentVersionId, $state);
 
@@ -879,10 +867,11 @@ final class AnalysisRequestRepository
                 ];
             }
 
-            if ($primaryCostUsd === null || $repairUpperBoundUsd === null
-                || ! is_numeric($primaryCostUsd) || ! is_numeric($repairUpperBoundUsd)
-                || bccomp($primaryCostUsd, '0', 8) < 0 || bccomp($repairUpperBoundUsd, '0', 8) < 0
-                || (bccomp($primaryCostUsd, '0', 8) === 0 && bccomp($repairUpperBoundUsd, '0', 8) === 0)) {
+            if ($repairKey === '' || ! is_numeric($primaryCostUsd) || ! is_numeric($repairUpperBoundUsd)
+                || ! is_numeric($budgetFraction) || preg_match('/^\d+(?:\.\d{1,8})?$/D', $budgetFraction) !== 1
+                || preg_match('/^\d+(?:\.\d{1,8})?$/D', $primaryCostUsd) !== 1
+                || preg_match('/^\d+(?:\.\d{1,8})?$/D', $repairUpperBoundUsd) !== 1
+                || bccomp($primaryCostUsd, '0', 8) <= 0 || bccomp($repairUpperBoundUsd, '0', 8) <= 0) {
                 $state['last_reason'] = 'budget_pricing_unavailable';
                 $this->persistDocRepairState($documentVersionId, $state);
 
@@ -894,9 +883,11 @@ final class AnalysisRequestRepository
                 ];
             }
 
-            $allowance = bcmul($primaryCostUsd, self::BUDGET_FRACTION, 8);
-            $projected = bcadd($cumulative, $repairUpperBoundUsd, 8);
-            if (bccomp($projected, $allowance, 8) > 0) {
+            $fraction = bccomp($budgetFraction, self::BUDGET_FRACTION, 8) < 0 ? $budgetFraction : self::BUDGET_FRACTION;
+            $allowance = bcmul($primaryCostUsd, $fraction, 8);
+            $projected = $replay ? $cumulative : bcadd($cumulative, $repairUpperBoundUsd, 8);
+            if (bccomp($projected, $allowance, 8) > 0
+                || ($replay && bccomp($repairUpperBoundUsd, $state['reserved_cost_usd'], 8) > 0)) {
                 $state['last_reason'] = 'budget_cap_exceeded';
                 $this->persistDocRepairState($documentVersionId, $state);
 
@@ -908,13 +899,24 @@ final class AnalysisRequestRepository
                 ];
             }
 
+            if ($replay) {
+                if ($physicalCallId !== null && $physicalCallId !== '') {
+                    $this->recordRepairPhysicalCall($documentVersionId, $physicalCallId);
+                }
+
+                return [
+                    'allowed' => true,
+                    'reason' => 'reask_approved',
+                    'attempts' => $state['attempts'],
+                    'cumulative_cost_usd' => $cumulative,
+                ];
+            }
+
             $state['attempts']++;
             $state['reserved_cost_usd'] = $projected;
             $state['reserved_by_key_cost_usd'] = $projected;
             $state['last_reason'] = 'reask_approved';
-            if ($repairKey !== '') {
-                $state['reserved_keys'][] = $repairKey;
-            }
+            $state['reserved_keys'][] = $repairKey;
             if ($physicalCallId !== null && $physicalCallId !== '' && ! in_array($physicalCallId, $state['physical_call_ids'], true)) {
                 $state['physical_call_ids'][] = $physicalCallId;
             }
@@ -933,14 +935,28 @@ final class AnalysisRequestRepository
 
     public function recordRepairPhysicalCall(int $documentVersionId, string $physicalCallId): void
     {
-        if ($physicalCallId === '') {
+        CallerTransaction::require('Repair call binding');
+        $state = $this->docRepairState($documentVersionId);
+        if ($state['attempts'] !== 1 || $physicalCallId === '') {
+            throw new OperationDenied('reask_exhausted');
+        }
+        if (in_array($physicalCallId, $state['physical_call_ids'], true)) {
             return;
         }
-        $state = $this->docRepairState($documentVersionId);
-        if (! in_array($physicalCallId, $state['physical_call_ids'], true)) {
-            $state['physical_call_ids'][] = $physicalCallId;
-            $this->persistDocRepairState($documentVersionId, $state);
+        // A logical replay is not a second paid allowance. Only proven free attempts
+        // may be replaced. A missing or unresolved ledger row is not evidence.
+        if ($state['physical_call_ids'] !== []) {
+            $free = DB::table('llm_provider_calls')
+                ->whereIn('physical_call_id', $state['physical_call_ids'])
+                ->whereIn('outcome', ['not_sent', 'known_retryable_nonbillable', 'known_nonbillable_cache_miss'])
+                ->where('cost_actual', 0)
+                ->count();
+            if ($free !== count($state['physical_call_ids'])) {
+                throw new OperationDenied('reask_exhausted');
+            }
         }
+        $state['physical_call_ids'][] = $physicalCallId;
+        $this->persistDocRepairState($documentVersionId, $state);
     }
 
     public function recordRunRepairState(ProcessUuid $runId, int $attempts, ?string $reason): void
@@ -1047,7 +1063,7 @@ final class AnalysisRequestRepository
      */
     private function persistDocRepairState(int $documentVersionId, array $state): void
     {
-        $this->runStates->putDocumentVersionState($documentVersionId, self::DOC_REPAIR_STATE_GROUP, json_encode($state, JSON_THROW_ON_ERROR));
+        $this->runStates->putDocumentVersionState($documentVersionId, self::DOC_REPAIR_STATE_GROUP, json_encode($state, JSON_THROW_ON_ERROR), ttlDays: null);
     }
 
     /**

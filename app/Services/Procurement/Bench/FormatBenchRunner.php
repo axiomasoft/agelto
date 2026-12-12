@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Bench;
 
 use App\Dto\Procurement\Bench\BenchCellResult;
-use App\Models\Procurement\Ai\DatasetExample;
-use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use ControLlm\Errors\UnsupportedConsumer;
 
 /** Read-only planning matrix. Live benchmarking requires its own durable paid-operation owner. */
 final readonly class FormatBenchRunner
 {
+    public function __construct(private EvaluationRepository $evaluations = new EvaluationRepository) {}
+
     public const array VARIANTS = ['default', 'text', 'text_grid', 'structured_xml', 'pdf_alt'];
 
     /**
@@ -19,22 +20,16 @@ final readonly class FormatBenchRunner
      * @param  list<string>  $onlyVariants
      * @return array{mode:string,generated_at:string,route:array{provider:string,model:string},prompt_version_set:array<string,int>,cells:list<array<string,mixed>>,rejected:list<string>}
      */
-    public function run(array $onlyCodes, array $onlyVariants, bool $dryRun, ?int $limit): array
+    public function run(array $onlyCodes, array $onlyVariants, bool $dryRun, ?int $limit = null): array
     {
         if (! $dryRun) {
             throw new UnsupportedConsumer;
         }
-        $query = DatasetExample::query()->where('task', 'extraction')->with(['fixture', 'documentVersion']);
-        if ($onlyCodes !== []) {
-            $query->whereHas('fixture', fn ($q) => $q->whereIn('code', $onlyCodes));
-        }
-        if ($limit !== null) {
-            $query->limit(max(0, $limit));
-        }
+
         $variants = $onlyVariants === [] ? self::VARIANTS : $onlyVariants;
         $cells = [];
         $rejected = [];
-        foreach ($query->orderBy('id')->get() as $example) {
+        foreach ($this->evaluations->extractionExamples($onlyCodes, $limit) as $example) {
             if ($example->fixture === null || $example->documentVersion === null) {
                 $rejected[] = (string) $example->id.': fixture/document_version missing';
 
@@ -51,7 +46,7 @@ final readonly class FormatBenchRunner
                 continue;
             }
             foreach ($variants as $variant) {
-                $representation = DocumentRepresentation::query()->where('document_version_id', $version->id)->where('kind', $variant)->orderByDesc('id')->first();
+                $representation = $this->evaluations->latestRepresentation($version->id, $variant);
                 if ($representation === null) {
                     $cells[] = BenchCellResult::notApplicable($fixture->code, $variant)->toArray();
 

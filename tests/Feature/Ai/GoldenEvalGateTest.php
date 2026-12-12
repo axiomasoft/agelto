@@ -32,6 +32,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\User;
+use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetExporter;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetInputBuilder;
@@ -308,6 +309,20 @@ test('GoldenEvalGateService выполняет live eval через SmartTargetR
     expect($second['deduplicated'])->toBeTrue()
         ->and($second['run']->id)->toBe($result['run']->id)
         ->and(EvalRun::query()->count())->toBe(1);
+
+    $legacy = EvalRun::factory()->create([
+        'provider' => 'fixture', 'model' => 'fixture', 'prompt_version_set' => ['global' => 1],
+        'metrics' => ['metrics_version' => 'estimate-metrics/2'],
+        'document_type' => $result['run']->document_type,
+        'dataset_version' => $result['run']->dataset_version,
+        'task' => 'extraction', 'ci_status' => 'pass', 'finished_at' => now(),
+    ]);
+    EvalResult::factory()->create(['eval_run_id' => $legacy->id, 'dataset_example_id' => $holdout->id]);
+    expect(fn () => app(GoldenEvalGateService::class)->run(task: 'extraction', force: true))
+        ->toThrow(UnexpectedValueException::class, '--dataset-version');
+    $comparison = app(GoldenEvalGateService::class)->evaluateRun($result['run'], $legacy);
+    expect($comparison['passed'])->toBeFalse()
+        ->and(implode(' ', $comparison['reasons']))->toContain('версии метрик');
 });
 
 test('GoldenEvalGateService закрывается fail-closed при dry-run, пустом датасете, утечке holdout и регрессии на holdout', function (): void {
@@ -896,7 +911,9 @@ test('GoldenEvalGateService: явный evaluation_outcome разделяет un
     expect($zeroHoldResult->details->get('evaluation_outcome'))->toBe('supported')
         ->and($zeroHoldResult->details->get('f1'))->toBe('0.0000')
         ->and($zeroRun['gate']['metrics']['holdout']['supported_examples'])->toBe(1)
-        ->and($zeroRun['gate']['metrics']['holdout']['f1'])->toBe('0.0000');
+        ->and($zeroRun['gate']['metrics']['holdout']['f1'])->toBe('0.0000')
+        ->and($zeroRun['gate']['passed'])->toBeFalse()
+        ->and(implode(' ', $zeroRun['gate']['reasons']))->toContain('положительный F1');
 });
 
 test('GoldenEvalGateService: tracked cache-hit связывается с canonical_eval_run_id и не ломает повторные hit и baseline для регрессии', function (): void {
@@ -1253,4 +1270,50 @@ test('EvalRunJob выполняет ограниченные возобновл�
         ->and($interruptedRun->metrics?->get('interrupted'))->toBeTrue()
         ->and($interruptedRun->metrics?->get('error'))->toBe('worker killed')
         ->and($interruptedRun->metrics?->get('gate')['passed'] ?? null)->toBeFalse();
+});
+
+test('копия holdout с другим идентификатором документа исключается из tune и блокирует допуск', function (): void {
+    Storage::fake('s3');
+    $gold = sampleGoldEstimatePayload('Монтаж');
+    $original = seedGoldenExample('HASH-HOLD', 'Текст', $gold);
+    $copy = DocumentVersion::factory()->create([
+        'content_hash' => hash('sha256', 'HASH-HOLD:Текст'),
+        'size_bytes' => $original->documentVersion()->firstOrFail()->size_bytes,
+    ]);
+    seedGoldenExample('HASH-COPY', 'Текст', $gold, reuseVersion: $copy);
+    $other = seedGoldenExample('HASH-OTHER', 'Иное', $gold);
+    $repository = app(DatasetExampleReadRepository::class);
+
+    expect($repository->forTask('extraction', 'tune', ['HASH-HOLD'], null)->pluck('id')->all())
+        ->toBe([$other->id])
+        ->and($repository->crossSplitDocumentVersionIds([$original->document_version_id], ['HASH-HOLD']))
+        ->toBe([$original->document_version_id])
+        ->and($repository->crossSplitDocumentVersionIds([$copy->id], ['HASH-HOLD']))
+        ->toBe([$copy->id])
+        ->and($repository->crossSplitDocumentVersionIds([$other->document_version_id], ['HASH-HOLD']))
+        ->toBe([]);
+});
+
+test('успешная оценка не скрывает ошибку извлечения на другом holdout', function (): void {
+    Storage::fake('s3');
+    $run = EvalRun::factory()->create([
+        'provider' => 'fixture', 'model' => 'fixture', 'prompt_version_set' => ['global' => 1],
+        'metrics' => ['rules_hash' => 'abc', 'examples_evaluated' => 1],
+    ]);
+    foreach (['supported', 'failed'] as $outcome) {
+        $example = seedGoldenExample($outcome, $outcome, sampleGoldEstimatePayload('Монтаж'));
+        EvalResult::factory()->create([
+            'eval_run_id' => $run->id, 'dataset_example_id' => $example->id,
+            'metric' => 'f1', 'value' => $outcome === 'failed' ? 0.0 : 1.0,
+            'details' => ['evaluation_outcome' => $outcome],
+        ]);
+    }
+    File::put((string) config('ai.fixtures.splits_path'), json_encode([
+        'holdout' => ['supported', 'failed'], 'tune' => [],
+    ], JSON_THROW_ON_ERROR));
+
+    $gate = app(GoldenEvalGateService::class)->evaluateRun($run);
+    expect($gate['passed'])->toBeFalse()
+        ->and($gate['metrics']['holdout']['failed_examples'])->toBe(1)
+        ->and(implode(' ', $gate['reasons']))->toContain('ошибки извлечения');
 });

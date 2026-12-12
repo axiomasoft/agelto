@@ -18,7 +18,7 @@ use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisWorkRepository;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -40,6 +40,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
         private RequestRepository $requests,
         private ReceiptStore $receipts,
         private AsyncOperationRepository $async = new AsyncOperationRepository,
+        private AnalysisWorkRepository $work = new AnalysisWorkRepository,
     ) {}
 
     public function inspect(WorkId $workId, ?ProviderRecoveryPlan $pinned): ?ProviderRecoveryPlan
@@ -67,7 +68,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
         try {
             $receipt = $this->receipts->inspect($call);
             if ($receipt === null && $call->claimed && $async !== null && $pinned !== null) {
-                $work = LedgerRow::one('SELECT state, reason_code FROM prc_process_work WHERE id=?', [$workId->value->value]);
+                $work = $this->work->state($workId->value->value);
                 $recoverResult = $work?->string('state') === WorkState::Blocked->value
                     && $work->nullableString('reason_code') === BlockedReason::ProviderResultUnknown->value;
                 $remoteRecovery = $recoverResult || in_array($work?->string('state'), [WorkState::Cancelled->value, WorkState::Superseded->value], true);

@@ -228,3 +228,22 @@ test('ScreeningPreviewBuilder дедуплицирует повторяющие�
         ->and($overflowPreview)->toContain('[page:180] Оглавление сметы ............. 180')
         ->and($overflowPreview)->toContain('[page:180] Раздел 99. Изолированный раздел');
 });
+
+test('превью сохраняет признак единственной сметы на четвёртом листе и в середине PDF', function (): void {
+    $builder = new ScreeningPreviewBuilder(new AnalysisRepresentation, makePreviewSettings());
+    $content = '';
+    for ($i = 1; $i <= 3; $i++) {
+        $content .= "## SHEET: Лист {$i}\n".str_repeat("Строка справочника\t1234\n", 800);
+    }
+    $content .= "## SHEET: Работы\nОписание\n12\tГЭСН01-01-001\tЗемляные работы\n";
+    $sheet = $builder->buildFromRepresentation(kind: 'text_grid', content: $content, filename: 'book.xlsx');
+    expect($sheet)->toContain('[sheet Работы]', 'ГЭСН01-01-001')
+        ->and(mb_strlen($sheet))->toBeLessThanOrEqual(ScreeningPreviewBuilder::MAX_PREVIEW_CHARS);
+
+    $pages = '';
+    foreach (range(1, 10) as $page) {
+        $pages .= "[page:{$page}]\n".($page === 7 ? 'ФЕР01-01-001 Земляные работы' : 'Пояснения')."\n";
+    }
+    expect($builder->buildFromRepresentation(kind: 'text', content: $pages, filename: 'book.pdf', pageCount: 10))
+        ->toContain('[page:7] ФЕР01-01-001 Земляные работы');
+});

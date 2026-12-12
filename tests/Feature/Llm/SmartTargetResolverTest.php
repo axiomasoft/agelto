@@ -63,6 +63,7 @@ use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Contracts\Events\LlmAlertNotifier;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use ControLlm\Domain\Dto\Requests\PromptSnapshot;
@@ -733,10 +734,32 @@ test('toPinnedContext производит строго валидные опц�
         $oaiCachedCtx,
         $oaiCached->pricing,
         'corr-2',
-        generation: $generation,
+        generation: new ProviderGenerationInput(
+            $generation->system,
+            $generation->user,
+            $generation->schema,
+            capabilities: new ProviderCapabilities(
+                context: $oaiCachedCtx,
+                apiSurface: 'responses',
+                version: 'catalog/2',
+                validUntil: gmdate('c', time() + 86400),
+                files: false,
+                explicitCache: false,
+                implicitCache: false,
+                minimumCacheTokens: $sol->capabilities['prompt_cache_min_tokens'],
+                maximumFileBytes: ProviderCapabilities::MAX_ALLOWED_FILE_BYTES,
+                maximumTtlSeconds: 43200,
+                evidence: 'catalog:'.$sol->model_key,
+                promptCacheTtls: explode(',', $oaiCachedCtx->options['prompt_cache_ttls']),
+                promptCacheBreakpoints: $oaiCachedCtx->options['prompt_cache_breakpoints'],
+            ),
+            purpose: TaskPurpose::Rows,
+        ),
     );
     $oaiWire2 = $codecs->for('openai')->compileGeneration($oaiPlan2, 'https://api.openai.com');
-    expect(json_decode($oaiWire2->body, true)['reasoning']['effort'])->toBe('medium');
+    $body = json_decode($oaiWire2->body, true, flags: JSON_THROW_ON_ERROR);
+    expect($body['reasoning']['effort'])->toBe('medium')
+        ->and($body['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['mode' => 'explicit', 'ttl' => '30m']);
 
     // 3. Gemini GenerateContent (screening windowed_structured)
     $oaiLunaAccount = LlmAccount::query()->where('label', 'oai-luna')->sole();

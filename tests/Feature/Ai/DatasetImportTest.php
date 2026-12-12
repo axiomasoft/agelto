@@ -210,3 +210,37 @@ test('осиротевший *.gold.json без файла-источника о
 
     File::deleteDirectory($folder);
 });
+
+test('импорт неизвестного типа отклоняет пару до записи документа и эталона', function (): void {
+    $folder = datasetFixtureFolder();
+    try {
+        file_put_contents("{$folder}/bad-type.pdf", 'PDF-DUMMY-CONTENT');
+        file_put_contents("{$folder}/bad-type.gold.json", validGoldJson());
+        $before = DatasetExample::query()->count();
+
+        $this->artisan('estimate:dataset:import', ['path' => $folder, '--document-type' => 'not-a-real-type'])
+            ->expectsOutputToContain('Неизвестный --document-type=not-a-real-type')
+            ->assertExitCode(1);
+        expect(DatasetExample::query()->count())->toBe($before)
+            ->and(Document::query()->where('external_id', 'gold:bad-type')->exists())->toBeFalse();
+    } finally {
+        File::deleteDirectory($folder);
+    }
+});
+
+test('импорт неизвестной задачи отклоняет пару до записи документа и эталона', function (): void {
+    $folder = datasetFixtureFolder();
+    try {
+        file_put_contents("{$folder}/bad-task.pdf", 'PDF-DUMMY-CONTENT');
+        file_put_contents("{$folder}/bad-task.gold.json", validGoldJson());
+        $before = DatasetExample::query()->count();
+
+        $this->artisan('estimate:dataset:import', ['path' => $folder, '--task' => 'not-a-real-step'])
+            ->expectsOutputToContain('Неизвестный --task=not-a-real-step')
+            ->assertExitCode(1);
+        expect(DatasetExample::query()->count())->toBe($before)
+            ->and(Document::query()->where('external_id', 'gold:bad-task')->exists())->toBeFalse();
+    } finally {
+        File::deleteDirectory($folder);
+    }
+});

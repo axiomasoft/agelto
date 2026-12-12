@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Ai\Analyses\Schemas\AnalysisInfolist;
 use App\Filament\Resources\Procurement\Ai\Analyses\Tables\AnalysesTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Ai\Analysis;
+use App\Repositories\Procurement\Ai\AnalysisReadRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -78,7 +79,7 @@ class AnalysisResource extends Resource implements HasOwnerVisibilityQuery
      */
     public static function ownerVisibilityQuery(): Builder
     {
-        return FilamentGate::visible(static::class, Analysis::query()->publicPlatform());
+        return FilamentGate::visible(static::class, app(AnalysisReadRepository::class)->publicAnalyses());
     }
 
     public static function getRelations(): array

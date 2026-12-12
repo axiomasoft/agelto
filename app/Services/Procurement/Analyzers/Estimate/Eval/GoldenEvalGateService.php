@@ -126,7 +126,7 @@ final readonly class GoldenEvalGateService
 
             $runOutcome = DB::transaction(function () use ($runId, $documentType, $task, $resolvedDatasetVersion, $providerLabel, $modelLabel, $baseMetrics, $nonPassingStatus): array {
                 if ($runId !== null) {
-                    $existing = EvalRun::query()->whereKey($runId)->lockForUpdate()->first()
+                    $existing = $this->evalRunReads->lockRun($runId)
                         ?? throw new RuntimeException("EvalRun #{$runId} не найден.");
 
                     if ($this->isFinalizedRun($existing)) {
@@ -145,7 +145,7 @@ final readonly class GoldenEvalGateService
                         'finished_at' => now(),
                     ]);
 
-                    return ['run' => $existing->refresh(), 'already_finalized' => false];
+                    return ['run' => $this->evalRunReads->refresh($existing), 'already_finalized' => false];
                 }
 
                 $created = $this->evalRuns->start([
@@ -190,7 +190,7 @@ final readonly class GoldenEvalGateService
             ]);
 
             return [
-                'run' => $run->refresh(),
+                'run' => $this->evalRunReads->refresh($run),
                 'gate' => $gate,
                 'deduplicated' => false,
                 'completed' => true,
@@ -198,6 +198,13 @@ final readonly class GoldenEvalGateService
         }
 
         try {
+            if ($task === 'extraction') {
+                $baseline = $this->evalRunReads->latestPassedBaseline($task, $documentType, $resolvedDatasetVersion, $runId ?? 0);
+                if ($baseline !== null && $baseline->metrics?->get('metrics_version') !== EvalMetrics::VERSION) {
+                    throw new UnexpectedValueException('Разные версии метрик. Для нового эталона задайте отдельный --dataset-version.');
+                }
+            }
+
             $composed = $this->composePinnedPrompt($task, $promptId, $dictionaryId);
 
             /** @var array<int, array{representation_kind: RepresentationKind, text: string}|array{skip: string}> $resolvedInputs */
@@ -212,7 +219,7 @@ final readonly class GoldenEvalGateService
         } catch (\Throwable $failure) {
             if ($runId !== null) {
                 DB::transaction(function () use ($runId, $failure): void {
-                    $preRun = EvalRun::query()->whereKey($runId)->lockForUpdate()->first();
+                    $preRun = $this->evalRunReads->lockRun($runId);
                     if ($preRun !== null && ! $this->isFinalizedRun($preRun)) {
                         $existingMetrics = $preRun->metrics?->all() ?? [];
                         $existingMetrics['error'] = $failure->getMessage();
@@ -251,7 +258,7 @@ final readonly class GoldenEvalGateService
             routingPolicyId: $routingPolicyId,
         );
 
-        DB::selectOne('SELECT pg_advisory_lock(hashtext(?))', ['eval_gate:'.$fingerprint]);
+        $this->evalRunReads->lockFingerprint($fingerprint);
 
         try {
             $allocation = $this->resolveOrAllocateRun(
@@ -281,10 +288,7 @@ final readonly class GoldenEvalGateService
             $trackedToLink = $allocation['tracked_to_link'];
 
             /** @var Collection<int, EvalResult> $existingResultsByExample */
-            $existingResultsByExample = EvalResult::query()
-                ->where('eval_run_id', $run->id)
-                ->get()
-                ->keyBy('dataset_example_id');
+            $existingResultsByExample = $this->evalRunReads->resultsByExample($run);
 
             $evaluatedCount = 0;
             $unsupportedCount = 0;
@@ -346,7 +350,7 @@ final readonly class GoldenEvalGateService
                     ]);
 
                     return [
-                        'run' => $run->refresh(),
+                        'run' => $this->evalRunReads->refresh($run),
                         'gate' => [
                             'verdict' => 'reject',
                             'passed' => false,
@@ -525,7 +529,7 @@ final readonly class GoldenEvalGateService
                 return $evaluated;
             });
 
-            $canonicalRun = $run->refresh();
+            $canonicalRun = $this->evalRunReads->refresh($run);
 
             if ($trackedToLink !== null && $trackedToLink->id !== $canonicalRun->id) {
                 $linked = $this->linkTrackedRunToCanonical($trackedToLink, $canonicalRun, $gate, $fingerprint);
@@ -546,7 +550,7 @@ final readonly class GoldenEvalGateService
             ];
         } finally {
             try {
-                DB::selectOne('SELECT pg_advisory_unlock(hashtext(?))', ['eval_gate:'.$fingerprint]);
+                $this->evalRunReads->unlockFingerprint($fingerprint);
             } catch (\Throwable) {
             }
         }
@@ -594,11 +598,7 @@ final readonly class GoldenEvalGateService
             $reasons[] = 'Отсутствует закреплённый rules_hash.';
         }
 
-        $results = EvalResult::query()
-            ->where('eval_run_id', $resultsRun->id)
-            ->with('datasetExample.fixture')
-            ->orderBy('id')
-            ->get();
+        $results = $this->evalRunReads->orderedResults($resultsRun);
 
         if ($results->isEmpty()) {
             $reasons[] = 'Датасет эталонов пуст — нет ни одного результата оценки.';
@@ -623,12 +623,16 @@ final readonly class GoldenEvalGateService
                 $reasons[] = 'В прогоне нет ни одного результата на holdout-подвыборке — допуск запрещён.';
             } elseif ($aggregated['holdout']['succeeded_examples'] <= 0 || $aggregated['holdout']['supported_examples'] <= 0) {
                 $reasons[] = 'На holdout-подвыборке нет ни одной успешной поддержанной оценки — допуск запрещён.';
+            } elseif ($aggregated['holdout']['failed_examples'] > 0) {
+                $reasons[] = 'На holdout есть ошибки извлечения — допуск запрещён.';
+            } elseif (bccomp($aggregated['holdout']['f1'] ?? '0', '0', 4) <= 0) {
+                $reasons[] = 'Для допуска требуется положительный F1 на holdout.';
             }
         }
 
         $leakageVersions = $this->detectVersionLeakage($results, $splitMeta['holdout']);
         if ($leakageVersions !== []) {
-            $reasons[] = 'Утечка holdout через общие document_version_id в tune: ['.implode(', ', $leakageVersions).'].';
+            $reasons[] = 'Утечка holdout через общие document_version_id или одинаковое содержимое в tune: ['.implode(', ', $leakageVersions).'].';
         }
 
         if (($candidateMetrics['examples_evaluated'] ?? $aggregated['overall']['succeeded_examples']) <= 0
@@ -641,14 +645,13 @@ final readonly class GoldenEvalGateService
         if ($baseline !== null) {
             $baselineRun = $this->resolveCanonicalRun($baseline);
             $baselineReasons = $this->validateBaseline($baselineRun);
+            if ($resultsRun->metrics?->get('metrics_version') !== $baselineRun->metrics?->get('metrics_version')) {
+                $baselineReasons[] = 'Разные версии метрик. Для нового эталона задайте отдельный --dataset-version.';
+            }
             if ($baselineReasons !== []) {
                 array_push($reasons, ...$baselineReasons);
             } else {
-                $baselineResults = EvalResult::query()
-                    ->where('eval_run_id', $baselineRun->id)
-                    ->with('datasetExample.fixture')
-                    ->orderBy('id')
-                    ->get();
+                $baselineResults = $this->evalRunReads->orderedResults($baselineRun);
                 $baselineMetrics = $baselineRun->metrics?->all() ?? [];
                 $baselineAgg = $this->aggregateResults($baselineResults, $splitMeta['holdout'], $baselineMetrics);
 
@@ -883,11 +886,7 @@ final readonly class GoldenEvalGateService
                 $holdout = is_array($splitSnap['holdout'] ?? null)
                     ? array_values(array_filter($splitSnap['holdout'], is_string(...)))
                     : $this->loadSplitMetadata()['holdout'];
-                $results = EvalResult::query()
-                    ->where('eval_run_id', $canonical->id)
-                    ->with('datasetExample.fixture')
-                    ->orderBy('id')
-                    ->get();
+                $results = $this->evalRunReads->orderedResults($canonical);
                 $metrics = $this->aggregateResults($results, $holdout, $storedMetrics);
             }
 
@@ -941,9 +940,7 @@ final readonly class GoldenEvalGateService
 
         if ($routingPolicyId !== null) {
             /** @var LlmRoutingPolicy|null $policy */
-            $policy = LlmRoutingPolicy::query()
-                ->with(['model', 'pinnedAccount.provider', 'pinnedAccount.quotaSnapshots'])
-                ->find($routingPolicyId);
+            $policy = $this->evalRunReads->routingPolicy($routingPolicyId);
 
             if ($policy === null) {
                 throw new RuntimeException("Политика маршрутизации #{$routingPolicyId} не найдена.");
@@ -995,13 +992,9 @@ final readonly class GoldenEvalGateService
 
     private function composePinnedPrompt(string $task, ?int $promptId, ?int $dictionaryId): ComposedPrompt
     {
-        $candidatePrompt = $promptId !== null ? Prompt::query()->findOrFail($promptId) : null;
+        $candidatePrompt = $promptId !== null ? $this->evalRunReads->candidatePrompt($promptId) : null;
         $candidateDictionary = $dictionaryId !== null
-            ? ParsingDictionary::query()
-                ->with(['entries' => static function ($query): void {
-                    $query->where('is_active', true)->orderBy('sort_order')->orderBy('canonical_key');
-                }])
-                ->findOrFail($dictionaryId)
+            ? $this->evalRunReads->candidateDictionary($dictionaryId)
             : null;
 
         $step = $this->resolvePromptStepForCandidate($task, $candidatePrompt, $candidateDictionary);
@@ -1073,12 +1066,14 @@ final readonly class GoldenEvalGateService
     private function deriveWorkloadRoutingInputs(ComposedPrompt $composed, Collection $examples, array $resolvedInputs): array
     {
         $systemTokens = $composed->systemPart === '' ? 0 : (int) ceil(strlen($composed->systemPart) / 4);
-        $versionIds = $examples->pluck('document_version_id')->filter()->unique()->values()->all();
+        $versionIds = $examples
+            ->map(static fn (DatasetExample $example): int => (int) $example->document_version_id)
+            ->filter()->unique()->values()->all();
 
         /** @var array<int, list<DocumentRepresentation>> $repsByVersion */
         $repsByVersion = [];
         if ($versionIds !== []) {
-            foreach (DocumentRepresentation::query()->whereIn('document_version_id', $versionIds)->orderByDesc('id')->get() as $repRow) {
+            foreach ($this->evalRunReads->representations($versionIds) as $repRow) {
                 $repsByVersion[(int) $repRow->document_version_id][] = $repRow;
             }
         }
@@ -1327,7 +1322,7 @@ final readonly class GoldenEvalGateService
                 $force,
                 $runId,
             ): array {
-                $tracked = EvalRun::query()->whereKey($runId)->lockForUpdate()->first()
+                $tracked = $this->evalRunReads->lockRun($runId)
                     ?? throw new RuntimeException("EvalRun #{$runId} не найден.");
 
                 $boundFingerprint = $tracked->metrics?->get('run_fingerprint');
@@ -1367,7 +1362,7 @@ final readonly class GoldenEvalGateService
                             'finished_at' => null,
                         ]);
 
-                        return ['finalized' => null, 'run' => $tracked->refresh(), 'tracked_to_link' => null];
+                        return ['finalized' => null, 'run' => $this->evalRunReads->refresh($tracked), 'tracked_to_link' => null];
                     }
 
                     // Unfinished tracked run already bound to a different fingerprint: allocate a new canonical run.
@@ -1410,7 +1405,7 @@ final readonly class GoldenEvalGateService
                     'finished_at' => null,
                 ]);
 
-                return ['finalized' => null, 'run' => $tracked->refresh(), 'tracked_to_link' => null];
+                return ['finalized' => null, 'run' => $this->evalRunReads->refresh($tracked), 'tracked_to_link' => null];
             });
         }
 
@@ -1500,7 +1495,7 @@ final readonly class GoldenEvalGateService
             'finished_at' => now(),
         ]);
 
-        return $tracked->refresh();
+        return $this->evalRunReads->refresh($tracked);
     }
 
     private function resolveCanonicalRun(EvalRun $run): EvalRun

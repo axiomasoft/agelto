@@ -76,6 +76,8 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
 
     public function withRecoveredAsset(RecoveredProviderAsset $recovery): self
     {
-        return new self($this->checkpoint, $this->depths, $this->reasks, $this->blocked, physicalCallId: new ProcessUuid($recovery->receipt->call->authorization->physicalCallId), receipt: $recovery->receipt, recoveredAsset: $recovery, geminiContinuation: $this->geminiContinuation);
+        return new self($this->checkpoint, $this->depths, $this->reasks, $this->blocked, physicalCallId: new ProcessUuid($recovery->receipt->call->authorization->physicalCallId), receipt: $recovery->receipt, recoveredAsset: $recovery, geminiContinuation: $this->geminiContinuation,
+            repairAttempts: $this->repairAttempts, primaryCostUsd: $this->primaryCostUsd, cumulativeRepairCostUsd: $this->cumulativeRepairCostUsd,
+            repairReason: $this->repairReason, repairPayload: $this->repairPayload, pendingFallbackChunkJson: $this->pendingFallbackChunkJson);
     }
 }

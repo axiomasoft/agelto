@@ -17,6 +17,7 @@ use App\Models\Procurement\Estimate\Resource;
 use App\Models\Procurement\Estimate\Section;
 use App\Models\Procurement\Estimate\Total;
 use App\Models\Procurement\Estimate\WorkType;
+use App\Repositories\Procurement\Estimate\EstimateDetailRepository;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Collection;
 
@@ -38,15 +39,14 @@ use Illuminate\Support\Collection;
  */
 final readonly class EstimateToContractMapper
 {
+    public function __construct(private EstimateDetailRepository $details = new EstimateDetailRepository) {}
+
     /**
      * @return array<string, mixed>
      */
     public function toContract(Estimate $estimate): array
     {
-        $estimate->loadMissing(['sections', 'items.resources', 'totals']);
-        if ($estimate->exists) {
-            $estimate->loadMissing(['items.workType']);
-        }
+        $this->details->loadForContract($estimate);
 
         $passportData = $estimate->passport;
         $passport = PassportResponse::from([

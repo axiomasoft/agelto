@@ -11,13 +11,12 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Repositories\Procurement\Ai\Execution\AnalysisWorkRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use ControLlm\Contracts\Async\AsyncOperationWake;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Wakes deferred or blocked-unknown Process Core work associated with an AgentHub async call
@@ -29,20 +28,14 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
         private TransitionRepository $transitions,
         private OutboxRepository $outbox,
         private ProcessPolicy $policy,
+        private AnalysisWorkRepository $work = new AnalysisWorkRepository,
     ) {}
 
     public function wakeForPhysicalCall(string $physicalCallId): bool
     {
         CallerTransaction::require('AgentHub webhook process wake');
 
-        $work = LedgerRow::one(
-            'SELECT w.id, w.stage, w.state, w.reason_code, w.generation
-             FROM prc_analysis_llm_requests r
-             JOIN prc_process_work w ON w.id = r.work_id
-             WHERE r.physical_call_id = ? AND r.recovery_active = true
-             FOR UPDATE OF w',
-            [$physicalCallId],
-        );
+        $work = $this->work->lockForRecovery($physicalCallId);
 
         if ($work === null) {
             return false;
@@ -54,14 +47,7 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
         $stage = StageCode::from($work->string('stage'));
 
         if ($state === WorkState::Deferred->value && $reasonCode === DeferralReason::WaitingRemoteJob->value) {
-            $updated = LedgerRow::one(
-                "UPDATE prc_process_work
-                 SET state = 'ready', reason_code = NULL, due_at = NULL,
-                     transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-                 WHERE id = ? AND state = 'deferred' AND reason_code = 'waiting_remote_job'
-                 RETURNING transition_seq",
-                [$workId],
-            );
+            $updated = $this->work->wakeRemoteWait($workId);
 
             if ($updated === null) {
                 return false;
@@ -89,12 +75,7 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
         }
 
         if ($state === WorkState::Blocked->value && $work->nullableString('reason_code') === 'provider_result_unknown') {
-            return DB::update(
-                "UPDATE prc_process_work
-                 SET provider_recovery_due_at = clock_timestamp(), updated_at = clock_timestamp()
-                 WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown'",
-                [$workId],
-            ) === 1;
+            return $this->work->scheduleProviderRecovery($workId);
         }
 
         return false;

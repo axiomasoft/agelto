@@ -11,7 +11,7 @@ use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
@@ -40,6 +40,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         private StructuredTaskValidator $validator,
         private AttachedEstimateContract $attachedContract = new AttachedEstimateContract,
         private ?FileLocationResolver $locationResolver = null,
+        private EvaluationRepository $evaluation = new EvaluationRepository,
     ) {}
 
     public function predictExtraction(
@@ -342,12 +343,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         $filename = $extension === '' ? 'document' : 'document.'.$extension;
 
         if ($version->blob_id !== null) {
-            $blob = LedgerRow::one(
-                "SELECT disk, object_key, size_bytes, encode(content_hash, 'hex') AS blob_hash
-                 FROM prc_document_blobs
-                 WHERE id = ? AND deletion_marked_at IS NULL",
-                [$version->blob_id],
-            );
+            $blob = $this->evaluation->activeBlob($version->blob_id);
             if ($blob !== null && Storage::disk($blob->string('disk'))->exists($blob->string('object_key'))) {
                 return [
                     'filename' => $filename,

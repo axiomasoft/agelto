@@ -24,7 +24,9 @@ final readonly class PublicationHandler implements StageHandler
         }
         $execution->tick();
         try {
-            return new StageSucceeded($this->publisher->result($input));
+            $result = $this->publisher->result($input);
+
+            return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $this->publisher));
         } catch (PublicationBlocked $blocked) {
             return new StageBlocked($blocked->reason);
         }

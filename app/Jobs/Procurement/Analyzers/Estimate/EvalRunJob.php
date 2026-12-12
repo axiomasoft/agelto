@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Jobs\Procurement\Analyzers\Estimate;
 
-use App\Models\Procurement\Ai\EvalRun;
+use App\Repositories\Procurement\Ai\EvalRunReadRepository;
+use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -86,7 +87,7 @@ final class EvalRunJob implements ShouldQueue
         }
 
         DB::transaction(function () use ($exception): void {
-            $run = EvalRun::query()->whereKey($this->runId)->lockForUpdate()->first();
+            $run = app(EvalRunReadRepository::class)->lockRun($this->runId);
             if ($run === null || $run->finished_at !== null || ! in_array($run->ci_status, ['queued', 'running'], true)) {
                 return;
             }
@@ -103,7 +104,7 @@ final class EvalRunJob implements ShouldQueue
                 'deltas' => [],
             ];
 
-            $run->update([
+            app(EvalRunStoreRepository::class)->finish($run, [
                 'ci_status' => 'fail',
                 'finished_at' => now(),
                 'metrics' => $metrics,

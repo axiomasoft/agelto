@@ -7,18 +7,16 @@ namespace App\Services\Procurement\Extraction\Provider;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlChangeStatus;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Models\Procurement\Document\Document;
-use App\Models\Procurement\Process\ControlScope;
+use App\Repositories\Procurement\Ai\Execution\AnalysisIncidentReadRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Contracts\Events\LlmIncidentGateway;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Bridges LLM routing exhaustion/recovery incidents to prc_process_incidents and document backlog counts.
@@ -37,6 +35,7 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
         private IncidentRepository $incidents,
         private ProcessTransaction $transactions,
         private ControlRepository $controls,
+        private AnalysisIncidentReadRepository $reads = new AnalysisIncidentReadRepository,
     ) {}
 
     public function openAllRoutesExhausted(array $evidence): void
@@ -60,10 +59,7 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
     {
         $fingerprint = ContentHash::of(self::EXHAUSTED_FINGERPRINT_KEY);
 
-        $hasUnresolved = DB::table('prc_process_incidents')
-            ->whereRaw("fingerprint = decode(?, 'hex')", [$fingerprint->hex])
-            ->where('state', '<>', 'resolved')
-            ->exists();
+        $hasUnresolved = $this->reads->unresolved($fingerprint);
 
         if (! $hasUnresolved) {
             return false;
@@ -79,18 +75,17 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
 
     public function countPendingDocuments(): int
     {
-        return Document::query()
-            ->whereIn('status', [
-                DocumentStatus::Discovered->value,
-                DocumentStatus::Downloaded->value,
-                DocumentStatus::Prepared->value,
-            ])
-            ->where('failed_permanently', false)
-            ->count();
+        return $this->reads->pendingDocuments();
     }
 
     public function pauseAnalysisScopes(string $reason): array
     {
+        // Routing probes can fail during a short cooldown. A durable stage pause
+        // would prevent the next launch and cannot safely be undone over an operator pause.
+        if ($reason === 'No active LLM accounts available; automatic pause.') {
+            return [];
+        }
+
         $definitions = [
             new ScopeDefinition(ScopeKind::System, ScopeKind::System->value, null),
             new ScopeDefinition(ScopeKind::Documents, ScopeKind::Documents->value, ScopeKind::System->value),
@@ -111,7 +106,7 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
         return $this->transactions->run(function () use ($stageScopeKeys, $safeReason): array {
             $paused = [];
             foreach ($stageScopeKeys as $scopeKey) {
-                $row = ControlScope::query()->where('scope_key', $scopeKey)->first();
+                $row = $this->reads->scope($scopeKey);
                 if ($row === null || $row->desired_mode === ControlMode::Paused) {
                     continue;
                 }
@@ -147,7 +142,7 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
         return $this->transactions->run(function () use ($stageScopeKeys, $safeReason, $changedBy): array {
             $resumed = [];
             foreach ($stageScopeKeys as $scopeKey) {
-                $row = ControlScope::query()->where('scope_key', $scopeKey)->first();
+                $row = $this->reads->scope($scopeKey);
                 if ($row === null || $row->desired_mode !== ControlMode::Paused) {
                     continue;
                 }

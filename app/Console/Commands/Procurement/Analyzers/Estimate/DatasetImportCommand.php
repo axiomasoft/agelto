@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetImporter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -40,6 +41,14 @@ final class DatasetImportCommand extends Command
 
         if (! is_dir($folder)) {
             $this->error("Папка не найдена: {$folder}");
+
+            return self::FAILURE;
+        }
+
+        $task = AnalysisStep::tryFrom((string) $this->option('task'));
+
+        if ($task === null) {
+            $this->error("Неизвестный --task={$this->option('task')}.");
 
             return self::FAILURE;
         }
@@ -106,7 +115,7 @@ final class DatasetImportCommand extends Command
                 sourceFile: $sourceFile,
                 normalizedGold: $normalizedGold,
                 documentType: $documentType,
-                task: (string) $this->option('task'),
+                task: $task->value,
                 source: (string) $this->option('source'),
                 goldVersion: (int) $this->option('gold-version'),
                 verified: $verified,

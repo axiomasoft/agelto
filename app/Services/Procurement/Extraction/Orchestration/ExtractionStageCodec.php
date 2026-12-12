@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -289,6 +290,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
     {
+        if ($result instanceof RepairDeclined) {
+            return new VersionedPayload(CanonicalJson::encode(['repair_key' => $result->repairKey->hex, 'reason' => $result->reason]), 4);
+        }
         if ($result instanceof DocumentExtractionCompleted) {
             if ($result->reaskAttempts === 0 && $result->reaskReason === null) {
                 return new VersionedPayload(CanonicalJson::encode([
@@ -317,6 +321,12 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
+        if ($payload->schemaVersion === 4 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $r->keys(['repair_key', 'reason']);
+
+            return new RepairDeclined(new ContentHash($r->string('repair_key')), $r->string('reason'));
+        }
         if ($payload->schemaVersion === 2 && $payload->json !== null) {
             $r = PayloadReader::json($payload->json);
             $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json']);

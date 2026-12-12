@@ -30,4 +30,10 @@ final readonly class AnalysisCallReadRepository
 
         return $this->forRun($analysisRunId)->where('physical_call_id', $callId)->first();
     }
+
+    /** @return Builder<LlmCall> */
+    public function inaccessible(): Builder
+    {
+        return LlmCall::query()->whereRaw('false');
+    }
 }

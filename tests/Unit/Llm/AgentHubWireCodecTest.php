@@ -7,6 +7,7 @@ use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 
@@ -79,4 +80,17 @@ test('AgentHubWireCodec шлёт v1.1-поля только при api_version >
     $bodyV11 = json_decode($codec->compile($planV11, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body, true);
     expect($bodyV11['capability_packs'])->toBe(['document-analysis', 'agelto-estimates-kit'])
         ->and($bodyV11['validator_config'])->toBe(['mode' => 'strict', 'schema_version' => 1]);
+});
+
+test('AgentHub не позволяет выдать исходный документ за reference с тем же идентификатором', function (): void {
+    $context = new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT, 'failover_policy' => 'none',
+    ], []);
+    $plan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB),
+        $context, FinancialFixtures::pricing(), 'fixture',
+    );
+    expect(fn () => (new AgentHubWireCodec)->compile($plan, 'https://agenthub.example', 'sys', 'usr',
+        (object) ['type' => 'object'], AgentHubFixtures::FILE, [['file_id' => AgentHubFixtures::FILE, 'role' => 'reference']]))
+        ->toThrow(OperationDenied::class, 'invalid_agenthub_attachment');
 });

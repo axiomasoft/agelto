@@ -47,7 +47,7 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
     {
         CallerTransaction::require('Validated estimate publication');
-        if (! $input instanceof PublicationInput || ! $result instanceof PublicationCompleted || $this->publisher->result($input) != $result) {
+        if (! $input instanceof PublicationInput || ! $result instanceof PublicationCompleted || $this->publisher->result($input) != new PublicationCompleted($result->runId, $result->recipeHash, $result->generation, $result->digest)) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
         $run = LedgerRow::one("SELECT r.*,v.published_analysis_run_id,d.procurement_id,d.platform_id,encode(publication_digest,'hex') AS digest
@@ -55,6 +55,13 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
             WHERE r.id=? AND d.current_version_id=v.id AND d.head_generation=r.expected_document_head_generation
               AND (r.run_role='candidate' OR (v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation))", [$input->analysisRunId->value])
             ?? throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        $repairs = new AssembledRepairRepository;
+        if ($result->repairPlan !== null && $run->string('publication_status') === 'unpublished') {
+            return [$repairs->scheduleLocked($input, $result)];
+        }
+        if (! $repairs->ready($input)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
         if ($this->materializeLocked($input, $result, $run) && $run->string('run_role') === 'default') {
             $this->activatePrimaryLocked($input, $result, $run);
             $procurementId = $run->nullableInt('procurement_id');
@@ -78,6 +85,7 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
         foreach ($this->publisher->materialization($input, $run->nullableInt('procurement_id'), $run->nullableInt('platform_id')) as $estimate) {
             $this->writer->writeEstimate($estimate);
         }
+        (new PipelineRunStateRepository)->deleteRunState($input->analysisRunId->value, 'attached_slice_result');
         if (DB::update("UPDATE prc_analysis_runs SET publication_status='published',publication_digest=decode(?,'hex') WHERE id=? AND publication_status='unpublished' AND generation=?",
             [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration]) !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);

@@ -237,7 +237,14 @@ function agentHubDialogueReceipt(string $physical, string $requestHash, string $
         'idempotency_key' => $physical, 'result_sha256' => hash('sha256', $raw),
         'actual_account_id' => AgentHubFixtures::ACCOUNT, 'provider' => 'agy', 'requested_model' => 'fixture-model',
         'requested_effort' => 'low', 'cost_confirmed' => true, 'total_cost_usd' => '0.000000', 'billing_mode' => 'subscription_quota',
-        'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
+        'usage' => AgentHubFixtures::documentUsage(),
+        'resolved_route' => 'fixture', 'reported_model' => 'fixture-model',
+        'created_at' => '2026-11-28T14:30:00Z', 'finished_at' => '2026-11-28T14:30:20Z',
+        'attempts' => [[
+            'attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000',
+            'attempt_number' => 1, 'call_index' => 0, 'is_repair' => false, 'status' => 'SUCCEEDED',
+            'usage' => AgentHubFixtures::documentUsage(),
+        ]],
     ];
 }
 
@@ -353,7 +360,19 @@ test('разбор вложения восстанавливает потеря�
             $output = json_decode($parsed, flags: JSON_THROW_ON_ERROR);
         }
         $receipt = agentHubDialogueReceipt($physical, $requestHash, $raw);
+        if ($case === 'valid') {
+            $receiptSchema = json_decode(file_get_contents(base_path('tests/Fixtures/Llm/agenthub_terminal_receipt.v1.schema.json')), flags: JSON_THROW_ON_ERROR);
+            expect($validator->validate(json_decode(json_encode($receipt, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR), $receiptSchema)->isValid())->toBeTrue();
+        }
+        if ($case === 'no_telemetry') {
+            unset($receipt['usage']['tool_calls_count'], $receipt['usage']['read_attachment_ids']);
+        } elseif ($case === 'zero_tools') {
+            $receipt['usage']['tool_calls_count'] = 0;
+        } elseif ($case === 'wrong_document') {
+            $receipt['usage']['read_attachment_ids'] = [ProcessUuid::random()->value];
+        }
         if ($metered) {
+            unset($receipt['usage']['tool_calls_count'], $receipt['usage']['read_attachment_ids'], $receipt['attempts'][0]['usage']);
             $receipt['provider'] = 'gemini';
             $receipt['billing_mode'] = 'metered_api';
             $receipt['total_cost_usd'] = $expectedSpent;
@@ -410,8 +429,10 @@ test('разбор вложения восстанавливает потеря�
             ->and($period->soleValue('reserved'))->toBe('0.00000000')
             ->and($period->soleValue('spent'))->toBe($expectedSpent);
 
-        if (in_array($case, ['json', 'digest'], true)) {
+        if (in_array($case, ['json', 'digest', 'no_telemetry', 'zero_tools', 'wrong_document'], true)) {
             expect($finish($lease, $outcome)->state?->value)->toBe('blocked')
+                ->and(array_count_values(array_column($wire->receipts(), 'path'))['/v1/jobs'])->toBe(1)
+                ->and(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->where('stage', 'publication')->exists())->toBeFalse()
                 ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('reason_code'))->toBe('ai_response_invalid')
                 ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)
                 ->and(json_decode((string) DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint'), true, flags: JSON_THROW_ON_ERROR)['provider_recovery_plan'])->toBe(['variant' => 'none'])
@@ -478,6 +499,9 @@ test('разбор вложения восстанавливает потеря�
 })->with([
     'точные байты JSON с отступами при потере 202' => 'valid',
     'API-цель резервирует лимит задания и списывает сумму всех попыток' => 'metered',
+    'нет телеметрии последнего запуска CLI' => 'no_telemetry',
+    'CLI не вызывал инструменты' => 'zero_tools',
+    'CLI прочитал другое вложение' => 'wrong_document',
     'повреждённый JSON' => 'json',
     'неверный хеш исходного результата' => 'digest',
     'неверная сумма позиции' => 'item',

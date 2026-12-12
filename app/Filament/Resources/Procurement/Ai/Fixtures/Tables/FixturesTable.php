@@ -9,6 +9,7 @@ use App\Exceptions\Procurement\Ai\ManifestUnreadable;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\Fixture;
+use App\Repositories\Procurement\Ai\Fixtures\FixtureReadRepository;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -126,7 +127,7 @@ class FixturesTable
                         // Ключ — операторский ввод, не литерал кода: параметризован через
                         // `whereRaw`, НЕ конкатенирован в путь `column->key` (та форма ушла бы
                         // в SQL без биндинга и открыла бы инъекцию через это самое поле).
-                        return $query->whereRaw('type_profile ->> ? = ?', [$data['key'], $data['value']]);
+                        return app(FixtureReadRepository::class)->filterProfile($query, $data['key'], $data['value']);
                     }),
             ])
             ->recordActions([

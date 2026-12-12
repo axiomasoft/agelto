@@ -11,6 +11,7 @@ use InvalidArgumentException;
 
 final readonly class ExecutionTargetSnapshot
 {
+    /** @param array<string, bool|int|string|null> $documentOptions */
     public function __construct(
         public string $connectionId,
         public string $accountId,
@@ -21,6 +22,7 @@ final readonly class ExecutionTargetSnapshot
         public ?string $effort,
         public ?string $meteredPricing = null,
         public ?string $billingTier = null,
+        public array $documentOptions = [],
     ) {}
 
     public static function select(ExecutionTarget $target, ?string $effort, bool $attached): self
@@ -72,6 +74,7 @@ final readonly class ExecutionTargetSnapshot
             $effort,
             $pricing,
             $account->billing_tier,
+            $attached ? AgentHubDocumentOptions::pin($target, $connectionId, AgentHubOptions::fromConfig()->defaultPreset) : [],
         );
     }
 
@@ -88,6 +91,7 @@ final readonly class ExecutionTargetSnapshot
             'failover_policy' => 'none',
             'input_mode' => $mode,
             ...$contract,
+            ...$this->documentOptions,
             ...($this->meteredPricing === null ? [] : ['agenthub_pricing' => $this->meteredPricing]),
         ];
 

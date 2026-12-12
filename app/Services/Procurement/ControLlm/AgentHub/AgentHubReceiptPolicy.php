@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use Closure;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Contracts\Execution\AsyncReceiptPolicy;
@@ -18,7 +19,6 @@ use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ProviderErrorCode;
 use ControLlm\Domain\Enums\ProviderErrorKind;
 use ControLlm\Domain\Enums\ReceiptOutcome;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
 use Override;
 use Throwable;
 
@@ -314,9 +314,7 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
         }
 
         try {
-            $model = LlmModel::on($this->options->connection)
-                ->where('model_key', $modelKey)
-                ->first(['pricing']);
+            $model = app(ProviderCatalogRepository::class)->pricing($this->options->connection, $modelKey);
 
             return $model?->thinkingIncludedInOutput();
         } catch (Throwable) {

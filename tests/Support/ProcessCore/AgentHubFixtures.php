@@ -24,6 +24,19 @@ final class AgentHubFixtures
 
     public const string FILE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 
+    /** @return array<string, int|list<string>> */
+    public static function documentUsage(): array
+    {
+        return [
+            'input_tokens' => 8385,
+            'cached_read_tokens' => 128,
+            'output_tokens' => 320,
+            'reasoning_tokens' => 64,
+            'tool_calls_count' => 2,
+            'read_attachment_ids' => [self::FILE],
+        ];
+    }
+
     public static function install(WireFixture $fixture): void
     {
         $origin = $fixture->url('/')->origin;

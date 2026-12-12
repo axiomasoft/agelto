@@ -69,7 +69,7 @@ final class AnalysisRepository
         $dedupFilter = $versionId === null
             ? "AND d.status <> 'deduplicated_sibling' AND d.deduplicated_by_document_id IS NULL"
             : '';
-        $analyzedFilter = $includeAnalyzed ? '' : 'AND v.current_analysis_run_id IS NULL';
+        $analyzedFilter = $includeAnalyzed ? '' : 'AND v.current_analysis_run_id IS NULL AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL';
         $versionFilter = $versionId === null
             ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
                 AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
@@ -172,7 +172,9 @@ final class AnalysisRepository
             [$documentId],
         );
         $version = LedgerRow::one(
-            'SELECT document_id,analysis_generation,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE',
+            'SELECT v.document_id,v.analysis_generation,v.current_analysis_run_id FROM prc_document_versions v
+                JOIN prc_document_blobs b ON b.id=v.blob_id
+                WHERE v.id=? AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL FOR UPDATE OF v,b',
             [$run->documentVersionId],
         );
         if ($version === null || $document === null
@@ -211,7 +213,9 @@ final class AnalysisRepository
             [$documentId],
         );
         $version = LedgerRow::one(
-            'SELECT document_id,analysis_generation,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE',
+            'SELECT v.document_id,v.analysis_generation,v.current_analysis_run_id FROM prc_document_versions v
+                JOIN prc_document_blobs b ON b.id=v.blob_id
+                WHERE v.id=? AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL FOR UPDATE OF v,b',
             [$run->documentVersionId],
         );
         if ($version === null || $document === null
@@ -466,6 +470,7 @@ final class AnalysisRepository
             generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id)
             SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint,?,?,?
             FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
+            JOIN prc_document_blobs b ON b.id=v.blob_id AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL
             JOIN prc_document_representations r ON r.document_version_id=v.id
             WHERE v.id=? AND r.id=? AND r.content_hash=decode(?,'hex') AND r.preparation_recipe_hash=decode(?,'hex')
               AND d.current_version_id=v.id AND d.head_generation=? AND v.analysis_generation=?", [
@@ -524,8 +529,9 @@ final class AnalysisRepository
     {
         CallerTransaction::require('Analysis window progress');
         DB::update(
-            'UPDATE prc_analysis_windows SET state=?,checkpoint_version=checkpoint_version+1 WHERE id=?',
-            [$checkpoint->pending === [] ? 'complete' : 'partial', $window->id->value],
+            // Accepting the last chunk still leaves a live extraction lease.
+            "UPDATE prc_analysis_windows SET state='partial',checkpoint_version=checkpoint_version+1 WHERE id=?",
+            [$window->id->value],
         );
     }
 
@@ -533,10 +539,16 @@ final class AnalysisRepository
     public function completeWindowLocked(AnalysisWindowSnapshot $window): bool
     {
         CallerTransaction::require('Analysis window completion');
+        LedgerRow::one('SELECT id FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$window->run->id->value]);
         DB::update("UPDATE prc_analysis_windows SET state='complete' WHERE id=?", [$window->id->value]);
+        // Older checkpoints already marked a window complete before its work succeeded.
         $missing = LedgerRow::one(
-            "SELECT count(*) AS count FROM prc_analysis_windows WHERE run_id=? AND state<>'complete'",
-            [$window->run->id->value],
+            "SELECT count(*) AS count FROM prc_analysis_windows aw
+             WHERE aw.run_id=? AND (aw.state<>'complete' OR (aw.id<>? AND EXISTS (
+                 SELECT 1 FROM prc_process_work w
+                 WHERE w.analysis_window_id=aw.id AND w.stage='extraction' AND w.state<>'succeeded'
+             )))",
+            [$window->run->id->value, $window->id->value],
         );
 
         return $missing?->int('count') === 0;

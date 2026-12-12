@@ -20,9 +20,9 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
@@ -54,6 +54,7 @@ final readonly class EstimatePublisher
         private ?HybridExcelTrack $hybridTrack = null,
         private ?AnalysisRequestRepository $requests = null,
         private ?VerificationContextBuilder $contextBuilder = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     /**
@@ -63,7 +64,7 @@ final readonly class EstimatePublisher
     public function estimates(PublicationInput $input, ?array $pageOrder = null): array
     {
         $run = $this->run($input);
-        $rep = LedgerRow::one('SELECT coverage_manifest,coverage_manifest_schema_version FROM prc_document_representations WHERE id=?', [$run->representationId]);
+        $rep = $this->inputs->publicationCoverage($run->representationId);
         if ($rep === null || $rep->int('coverage_manifest_schema_version') !== 1) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
@@ -390,9 +391,7 @@ final readonly class EstimatePublisher
 
     private function analysisTrack(AnalysisRunSnapshot $run): ?string
     {
-        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
-
-        return $row?->nullableString('analysis_track');
+        return $this->inputs->analysisTrack($run->id->value);
     }
 
     /** @return array{0: int, 1: ?string} */
@@ -435,8 +434,7 @@ final readonly class EstimatePublisher
 
     private function isTrack2aHybrid(AnalysisRunSnapshot $run): bool
     {
-        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
-        $track = $row?->nullableString('analysis_track');
+        $track = $this->analysisTrack($run);
 
         if (! in_array($track, [
             ComplexityGuard::TRACK_2A_HYBRID_EXCEL,
@@ -447,7 +445,7 @@ final readonly class EstimatePublisher
 
         // Select the hybrid reader strictly from committed hybrid completion evidence
         // so legacy Track 2a runs with completed extraction windows publish normally.
-        $hasWindows = LedgerRow::one('SELECT 1 AS ok FROM prc_analysis_windows WHERE run_id = ? LIMIT 1', [$run->id->value]) !== null;
+        $hasWindows = $this->inputs->hasWindows($run->id->value);
         if ($hasWindows) {
             return false;
         }

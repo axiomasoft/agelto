@@ -23,8 +23,8 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Ai\Execution\CandidateAnalysisRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
@@ -41,7 +41,9 @@ final readonly class LaunchCandidateAnalysisAction
     public function __construct(private AnalysisProviderConnections $profiles, private AnalysisRepository $analyses,
         private AnalysisPlanRepository $plans, private AnalysisRunReadRepository $reader, private WorkStoreRepository $works,
         private RunStoreRepository $runs, private ProcessTransaction $transactions, private ExecutionTargetRepository $targets,
-        private ?AttachedDocumentWorkPlanner $attachedPlanner = null) {}
+        private ?AttachedDocumentWorkPlanner $attachedPlanner = null,
+        private CandidateAnalysisRepository $candidates = new CandidateAnalysisRepository,
+    ) {}
 
     public function launch(CandidateLaunchCommand $command): string
     {
@@ -55,10 +57,9 @@ final readonly class LaunchCandidateAnalysisAction
 
         return $this->transactions->run(function () use ($command, $id, $reason, $attached, $contract): string {
             $versionId = $command->documentVersionId;
-            $document = LedgerRow::one('SELECT d.id,d.head_generation,d.current_version_id,d.platform_id,d.procurement_id FROM prc_documents d
-                JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
-            $version = LedgerRow::one('SELECT analysis_generation,published_analysis_run_id,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
-            $existing = LedgerRow::one('SELECT requested_reason FROM prc_analysis_runs WHERE id=?', [$id->value]);
+            $document = $this->candidates->lockDocument($versionId);
+            $version = $this->candidates->lockVersion($versionId);
+            $existing = $this->candidates->requestReason($id);
             if ($existing !== null) {
                 if ($existing->string('requested_reason') !== $reason) {
                     throw new \InvalidArgumentException('Параметры повторной команды отличаются.');
@@ -77,17 +78,13 @@ final readonly class LaunchCandidateAnalysisAction
                     ?? $version->nullableString('published_analysis_run_id')
                     ?? $version->nullableString('current_analysis_run_id')
                     ?? throw new \InvalidArgumentException('Требуется исходный разбор этой версии.'));
-                if (LedgerRow::one(
-                    'SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=? AND representation_id IS NOT NULL FOR UPDATE',
-                    [$basisId->value, $versionId],
-                ) === null) {
+                if ($this->candidates->lockPreparedBasis($basisId, $versionId) === null) {
                     throw new \InvalidArgumentException('Требуется исходный разбор этой версии с подготовленным представлением.');
                 }
             } else {
                 $basisId = new ProcessUuid($command->basisRunId ?? $version->nullableString('published_analysis_run_id')
                     ?? throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.'));
-                if (LedgerRow::one("SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=?
-                    AND publication_status='published' FOR UPDATE", [$basisId->value, $versionId]) === null) {
+                if ($this->candidates->lockPublishedBasis($basisId, $versionId) === null) {
                     throw new \InvalidArgumentException('Требуется опубликованный исходный разбор этой версии.');
                 }
             }
@@ -125,7 +122,7 @@ final readonly class LaunchCandidateAnalysisAction
             $platformId = $document->nullableInt('platform_id');
             $platformCode = $platformId === null
                 ? null
-                : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId);
+                : ($this->candidates->platformCode($platformId) ?? (string) $platformId);
             $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode;
             if ($attached) {
                 $planner = $this->attachedPlanner ?? new AttachedDocumentWorkPlanner;
@@ -196,7 +193,7 @@ final readonly class LaunchCandidateAnalysisAction
 
         $sourcePageCount = $cursor->source !== null ? $cursor->source->pageCount : null;
         $repRow = $sourcePageCount === null
-            ? LedgerRow::one('SELECT page_count FROM prc_document_representations WHERE id = ?', [$basis->representationId])
+            ? $this->candidates->pageCount($basis->representationId)
             : null;
         $pageCount = $sourcePageCount ?? ($repRow !== null ? $repRow->nullableInt('page_count') : null) ?? 0;
         if ($pageCount < 1) {

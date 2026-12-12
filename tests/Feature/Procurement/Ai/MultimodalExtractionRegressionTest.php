@@ -1845,3 +1845,22 @@ test('CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent 
     }
     expect($attachedProp->getValue(null))->toBe($vInst);
 });
+
+test('план PDF сохраняет каждую целевую страницу ровно один раз вокруг границы 20', function (int $pages, array $expected): void {
+    resetTrack3Storage();
+    [, , $run] = makeTrack3WindowRun(pageCount: $pages);
+    $work = (new AttachedDocumentWorkPlanner)->planForRun($run);
+    if ($pages <= 20) {
+        expect($work)->toHaveCount(1)->and($work[0]->sliceIndex)->toBeNull();
+
+        return;
+    }
+    expect(array_map(static fn (DocumentExtractionInput $input): array => [
+        $input->sliceStartPage, $input->targetStartPage, $input->targetEndPage,
+    ], $work))->toBe($expected);
+})->with([
+    [19, []],
+    [20, []],
+    [21, [[1, 1, 20], [19, 21, 21]]],
+    [41, [[1, 1, 20], [19, 21, 38], [37, 39, 41]]],
+]);

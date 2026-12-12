@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -54,9 +56,35 @@ final readonly class DatasetExampleReadRepository
             static fn (mixed $id): int => is_int($id) || is_numeric($id) ? (int) $id : 0,
             [...$fromExamples, ...$fromFixtures],
         )));
-        sort($merged);
 
-        return $merged;
+        return $this->versionsWithSameContent($merged);
+    }
+
+    /**
+     * Одинаковые байты разных документов и доменов хранения принадлежат одной выборке.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private function versionsWithSameContent(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $hashes = DocumentVersion::query()->select('content_hash')->whereIntegerInRaw('id', $ids);
+
+        $versions = DocumentVersion::query()
+            ->whereIn('content_hash', $hashes)
+            ->orderBy('id')
+            ->pluck('id');
+
+        return array_values(array_map(
+            static fn (mixed $id): int => is_int($id) || (is_string($id) && ctype_digit($id))
+                ? (int) $id
+                : throw new \UnexpectedValueException('Invalid document version ID.'),
+            $versions->all(),
+        ));
     }
 
     /**
@@ -74,13 +102,13 @@ final readonly class DatasetExampleReadRepository
         }
 
         $versionIds = array_values(array_unique(array_map('intval', $documentVersionIds)));
-        $holdoutSet = array_intersect($versionIds, $this->holdoutDocumentVersionIds($holdoutCodes));
+        $holdoutSet = array_intersect($this->versionsWithSameContent($versionIds), $this->holdoutDocumentVersionIds($holdoutCodes));
         if ($holdoutSet === []) {
             return [];
         }
 
         $nonHoldoutFromExamples = DatasetExample::query()
-            ->whereIn('document_version_id', $holdoutSet)
+            ->whereIntegerInRaw('document_version_id', $holdoutSet)
             ->where(static function (Builder $query) use ($holdoutCodes): void {
                 $query->whereNull('fixture_id')
                     ->orWhereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
@@ -100,7 +128,7 @@ final readonly class DatasetExampleReadRepository
         $nonHoldoutFromFixtures = $nonHoldoutDocIds === []
             ? []
             : DocumentVersion::query()
-                ->whereIn('id', $holdoutSet)
+                ->whereIntegerInRaw('id', $holdoutSet)
                 ->whereIn('document_id', $nonHoldoutDocIds)
                 ->pluck('id')
                 ->all();
@@ -109,9 +137,8 @@ final readonly class DatasetExampleReadRepository
             static fn (mixed $id): int => is_int($id) || is_numeric($id) ? (int) $id : 0,
             [...$nonHoldoutFromExamples, ...$nonHoldoutFromFixtures],
         )));
-        sort($crossSplit);
 
-        return $crossSplit;
+        return array_values(array_intersect($this->versionsWithSameContent($crossSplit), $versionIds));
     }
 
     /**
@@ -133,7 +160,7 @@ final readonly class DatasetExampleReadRepository
                     $fixtureQuery->whereIn('code', $holdoutCodes);
                 });
                 if ($holdoutVersionIds !== []) {
-                    $holdoutQuery->orWhereIn('document_version_id', $holdoutVersionIds);
+                    $holdoutQuery->orWhereIntegerInRaw('document_version_id', $holdoutVersionIds);
                 }
             });
         } elseif ($split === 'tune') {
@@ -141,7 +168,7 @@ final readonly class DatasetExampleReadRepository
                 $fixtureQuery->whereNotIn('code', $holdoutCodes);
             });
             if ($holdoutVersionIds !== []) {
-                $query->whereNotIn('document_version_id', $holdoutVersionIds);
+                $query->getQuery()->whereIntegerInRaw('document_version_id', $holdoutVersionIds, not: true);
             }
         }
 
@@ -251,7 +278,7 @@ final readonly class DatasetExampleReadRepository
                     $fixtureQuery->whereIn('code', $holdoutCodes);
                 });
                 if ($holdoutVersionIds !== []) {
-                    $holdoutQuery->orWhereIn('document_version_id', $holdoutVersionIds);
+                    $holdoutQuery->orWhereIntegerInRaw('document_version_id', $holdoutVersionIds);
                 }
             });
 
@@ -263,7 +290,7 @@ final readonly class DatasetExampleReadRepository
                 $fixtureQuery->whereIn('code', $holdoutCodes);
             });
             if ($holdoutVersionIds !== []) {
-                $query->whereNotIn('document_version_id', $holdoutVersionIds);
+                $query->getQuery()->whereIntegerInRaw('document_version_id', $holdoutVersionIds, not: true);
             }
         }
     }
@@ -308,5 +335,51 @@ final readonly class DatasetExampleReadRepository
         }
 
         return $query->count();
+    }
+
+    public function fixture(int $fixtureId): ?Fixture
+    {
+        return Fixture::query()->find($fixtureId);
+    }
+
+    /** @param list<int> $holdoutVersionIds */
+    public function hasHoldoutVersion(Fixture $fixture, array $holdoutVersionIds): bool
+    {
+        return DocumentVersion::query()
+            ->where('document_id', $fixture->document_id)
+            ->whereIn('id', $holdoutVersionIds)
+            ->exists();
+    }
+
+    public function analysisWithVersion(int $analysisId): ?Analysis
+    {
+        return Analysis::query()->with('documentVersion')->find($analysisId);
+    }
+
+    /** @param list<string> $holdoutCodes */
+    public function hasHoldoutFixture(int $docId, array $holdoutCodes): bool
+    {
+        return Fixture::query()->where('document_id', $docId)->whereIn('code', $holdoutCodes)->exists();
+    }
+
+    /** @return array<int|string,string> */
+    public function sources(): array
+    {
+        return DatasetExample::query()
+            ->distinct()
+            ->orderBy('source')
+            ->pluck('source', 'source')
+            ->map(static fn (mixed $label): string => is_string($label)
+                ? $label
+                : throw new \UnexpectedValueException('Ожидалось строковое название варианта.'))
+            ->all();
+    }
+
+    public function latestForTask(Fixture $fixture, AnalysisStep $task): ?DatasetExample
+    {
+        return $fixture->datasetExamples()
+            ->where('task', $task->value)
+            ->orderByDesc('version')
+            ->first();
     }
 }

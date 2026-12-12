@@ -13,7 +13,7 @@ use App\Enums\Procurement\Estimate\RowQualityReason;
  */
 final readonly class EvalMetrics
 {
-    public const string VERSION = 'estimate-metrics/2';
+    public const string VERSION = 'estimate-metrics/3';
 
     private const int SCALE = 4;
 

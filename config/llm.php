@@ -38,6 +38,7 @@ return [
         'connections' => [
             'default' => [
                 'origin' => env('AGENTHUB_BASE_URL', ''),
+                'estimate_validator_preset' => env('AGENTHUB_ESTIMATE_VALIDATOR_PRESET'),
                 'credential_key' => 'agenthub_default',
                 'webhook_secret_key' => 'agenthub_webhook_secret',
                 'webhook_url' => env('AGENTHUB_WEBHOOK_URL', ''),

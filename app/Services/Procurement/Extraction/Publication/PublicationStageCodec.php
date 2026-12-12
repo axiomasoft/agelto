@@ -51,16 +51,19 @@ final class PublicationStageCodec implements StagePayloadCodec
         }
 
         return new VersionedPayload(CanonicalJson::encode(['run_id' => $result->runId->value, 'recipe_hash' => $result->recipeHash->hex,
-            'generation' => $result->generation, 'digest' => $result->digest->hex]), 1);
+            'generation' => $result->generation, 'digest' => $result->digest->hex,
+            ...($result->repairPlan !== null ? ['repair_plan' => $result->repairPlan] : []),
+        ]), $result->repairPlan === null ? 1 : 2);
     }
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
-        $r = $this->reader($payload);
-        $r->keys(['run_id', 'recipe_hash', 'generation', 'digest']);
+        $hasPlan = $payload->schemaVersion === 2 && $payload->json !== null;
+        $r = $hasPlan ? PayloadReader::json($payload->json) : $this->reader($payload);
+        $r->keys(['run_id', 'recipe_hash', 'generation', 'digest', ...($hasPlan ? ['repair_plan'] : [])]);
 
         return new PublicationCompleted(new ProcessUuid($r->string('run_id')), new ContentHash($r->string('recipe_hash')),
-            $r->integer('generation'), new ContentHash($r->string('digest')));
+            $r->integer('generation'), new ContentHash($r->string('digest')), $hasPlan ? $r->string('repair_plan') : null);
     }
 
     private function reader(VersionedPayload $payload): PayloadReader

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -18,6 +19,7 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
@@ -79,6 +81,10 @@ final readonly class ChunkCommitter implements StageResultRepository
             if ($progress->chunk->window != $window) {
                 throw new \InvalidArgumentException('Chunk belongs to another window.');
             }
+            if ($progress->chunk->outputOrdinal !== ($input->repairKey === null ? 0 : 1)
+                || ($input->repairKey !== null && $progress->consumedRepairTargetIdentity === null)) {
+                throw new \InvalidArgumentException('Repair revision binding mismatch.');
+            }
             $this->chunks->storeLocked($progress->chunk);
         }
         $this->coverage->assertPartition($window, $progress->checkpoint);
@@ -116,12 +122,22 @@ final readonly class ChunkCommitter implements StageResultRepository
                 reason: $progress->repairReason,
             );
         }
-        $this->analyses->storeWindowProgressLocked(window: $window, checkpoint: $progress->checkpoint);
+        if ($input->repairKey === null) {
+            $this->analyses->storeWindowProgressLocked(window: $window, checkpoint: $progress->checkpoint);
+        }
     }
 
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
     {
         CallerTransaction::require('Extraction completion');
+        if ($result instanceof RepairDeclined && ($input instanceof DocumentExtractionInput || $input instanceof ExtractionWindowInput)
+            && $input->repairKey == $result->repairKey) {
+            (new AssembledRepairRepository)->assertUnsent($input);
+            $run = $this->analyses->getRun($input->analysisRunId);
+            $this->requests->recordRunRepairState($run->id, $this->requests->documentRepairAttempts($run->documentVersionId), $result->reason);
+
+            return [new PublicationInput($run->id, $input->recipeHash, $run->generation, $result->repairKey)];
+        }
         if ($input instanceof DocumentExtractionInput && $result instanceof DocumentExtractionCompleted) {
             $publication = $this->documents->storeLocked($input, $result);
 
@@ -138,6 +154,7 @@ final readonly class ChunkCommitter implements StageResultRepository
                 analysisRunId: $input->analysisRunId,
                 recipeHash: $input->recipeHash,
                 resultGeneration: $window->run->generation,
+                repairKey: $input->repairKey,
             )]
             : [];
     }

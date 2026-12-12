@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Services\Procurement\Screening\ScreeningContract;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
@@ -22,6 +24,7 @@ use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\AuthHeaderScheme;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Domain\Enums\StructuredDisposition;
 
 function makeOpenAiPlan(string $model, array $options, array $thinking): ProviderOperationPlan
 {
@@ -201,3 +204,17 @@ test('клиент декодирует finish_reason, refusal и tool_calls в 
         true,
     ],
 ]);
+
+test('частичный ответ Chat Completions требует разбиения до проверки схемы даже при формально полном JSON', function (string $content): void {
+    $body = json_encode(['choices' => [['finish_reason' => 'length', 'message' => ['content' => $content]]]], JSON_THROW_ON_ERROR);
+    $response = (new OpenAiChatCompletionsClient)->decodeGeneration(makeOpenAiReceipt($body));
+    $task = (new ScreeningContract)->task(new PromptSnapshot('Screening', 1));
+    $result = (new StructuredTaskValidator)->validate(
+        $task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent,
+    );
+
+    expect($response->modelJson)->toBe($content)
+        ->and($response->finishReason)->toBe('MAX_TOKENS')
+        ->and($result->disposition)->toBe(StructuredDisposition::SplitRequired)
+        ->and($result->data)->toBeNull();
+})->with(['{"ok":', '{"ok":true}']);

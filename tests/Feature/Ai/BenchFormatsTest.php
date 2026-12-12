@@ -192,3 +192,26 @@ test('artisan(estimate:bench:formats) без --out пишет артефакт �
 
     File::deleteDirectory($reportsDir);
 });
+
+test('неявная матрица совпадает с явной, выбранный вариант не подменяется соседним', function (): void {
+    $fixture = benchFixture();
+    [, $version] = benchDocumentAndVersion();
+    benchDatasetExample($fixture, $version);
+    foreach ([RepresentationKind::Text, RepresentationKind::TextGrid] as $i => $kind) {
+        DocumentRepresentation::factory()->create([
+            'document_version_id' => $version->id, 'kind' => $kind, 'token_estimate' => 51 + $i,
+        ]);
+    }
+
+    $runner = app(FormatBenchRunner::class);
+    $matrix = $runner->run([$fixture->code], [], dryRun: true)['cells'];
+    $forced = $runner->run([$fixture->code], ['text_grid', 'pdf_alt'], dryRun: true)['cells'];
+    expect($matrix)->toBe($runner->run([$fixture->code], FormatBenchRunner::VARIANTS, dryRun: true)['cells'])
+        ->and(array_column($matrix, 'variant'))->toBe(FormatBenchRunner::VARIANTS)
+        ->and($forced)->toHaveCount(2)
+        ->and($forced[0]['representation']['kind'])->toBe('text_grid')
+        ->and($forced[0]['predicted']['input_tokens'])->toBe(52)
+        ->and($forced[1]['variant'])->toBe('pdf_alt')
+        ->and($forced[1]['applicable'])->toBeFalse()
+        ->and($forced[1]['representation'])->toBeNull();
+});

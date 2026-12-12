@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentOptions;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
 use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
@@ -833,4 +834,60 @@ test('подтверждённый Gemini CLI (subscription_quota) с billing_ti
         ->and($account->locally_enabled)->toBeTrue()
         ->and($target->locally_enabled)->toBeTrue()
         ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeTrue();
+});
+
+test('конверт 1.1 без billing_tier сохраняет возможности ревизии без автоматического допуска CLI', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $payload = AgentHubFixtures::catalog(82);
+    $payload['api_version'] = '1.1';
+    $payload['capability_packs'] = [['id' => 'agelto-estimates-kit', 'version' => '1.2.3', 'enabled' => true]];
+    $payload['server_features'] = ['capability_packs', 'external_validators', 'validator_config'];
+    $payload['validators'] = ['agelto_estimate_v3'];
+    $payload['targets'][0]['pricing'] = null;
+    $payload['targets'][0]['capabilities'] += ['raw_pdf_vision' => false, 'enforces_output_token_cap' => false];
+    unset($payload['targets'][0]['billing_tier']);
+    $sync = app(AgentHubCatalogSynchronizer::class);
+    $sync->sync(catalogPayload: $payload);
+    $target = ExecutionTarget::query()->where('remote_model_id', 'fixture-model')->sole();
+    expect($target->account->billing_tier)->toBe('unknown_unverified')
+        ->and($target->account->locally_enabled)->toBeFalse()
+        ->and($target->locally_enabled)->toBeFalse();
+    config(['llm.agenthub.connections.default.estimate_validator_preset' => 'verified-estimates']);
+    $options = AgentHubDocumentOptions::pin($target, 'default', '');
+    expect($options['agenthub_api_version'])->toBe('1.1')
+        ->and($options['agenthub_catalog_revision'])->toBe(82)
+        ->and($options['agenthub_capability_packs'])->toBe('["agelto-estimates-kit"]')
+        ->and($options['agenthub_pack_version'])->toBe('1.2.3')
+        ->and($options['agenthub_preset'])->toBe('verified-estimates');
+
+    $payload['revision'] = 81;
+    $payload['capability_packs'][0]['enabled'] = false;
+    $sync->sync(catalogPayload: $payload);
+    expect(AgentHubDocumentOptions::pin($target->fresh(), 'default', ''))->toBe($options);
+    $payload['revision'] = 83;
+    $sync->sync(catalogPayload: $payload);
+    expect(fn () => AgentHubDocumentOptions::pin($target->fresh(), 'default', ''))
+        ->toThrow(OperationDenied::class, 'agenthub_estimate_pack_unavailable');
+});
+
+test('обязательный внешний валидатор не деградирует до обычного JSON Schema', function (string $version, array $validators, array $packs): void {
+    config(['llm.agenthub.connections.fixture.estimate_validator_preset' => 'verified-estimates']);
+    $target = (new ExecutionTarget)->forceFill(['catalog_revision' => 1, 'capabilities_override' => ['agenthub_server' => [
+        'api_version' => $version, 'revision' => 1, 'connection' => 'fixture', 'validators' => $validators,
+        'server_features' => ['capability_packs', 'external_validators'], 'capability_packs' => $packs,
+    ]]]);
+    expect(fn () => AgentHubDocumentOptions::pin($target, 'fixture', ''))
+        ->toThrow(OperationDenied::class);
+})->with([
+    ['1.0', ['agelto_estimate_v3'], [['id' => 'agelto-estimates-kit', 'version' => '1', 'enabled' => true]]],
+    ['1.1', ['agelto_estimate_v3'], [['id' => 'agelto-estimates-kit', 'version' => ' ', 'enabled' => true]]],
+    ['1.1', ['agelto_estimate_v3'], []],
+    ['1.1', [], [['id' => 'agelto-estimates-kit', 'version' => '1', 'enabled' => true]]],
+]);
+
+test('обычный пресет с пробелами не может подменить внешний валидатор', function (): void {
+    config(['llm.agenthub.connections.fixture.estimate_validator_preset' => ' structured-document-extractor ']);
+
+    expect(fn () => AgentHubDocumentOptions::pin(new ExecutionTarget, 'fixture', ''))
+        ->toThrow(OperationDenied::class, 'agenthub_estimate_preset_invalid');
 });

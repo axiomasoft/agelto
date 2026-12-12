@@ -11,7 +11,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
@@ -30,12 +30,13 @@ final class AnalysisRepresentation
 
     public function __construct(
         private readonly ?PreparePolicy $policy = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function text(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
         $maxBytes = $this->maxArtifactBytes();
-        $r = LedgerRow::one("SELECT disk,storage_path,encode(content_hash,'hex') AS hash,size_bytes FROM prc_document_representations WHERE id=?", [$run->representationId])
+        $r = $this->inputs->textSource($run->representationId)
             ?? throw new OperationDenied('representation_missing');
         if ($r->int('size_bytes') > $maxBytes || $r->string('hash') !== $run->representationHash->hex) {
             throw new OperationDenied('representation_bounds');
@@ -73,10 +74,7 @@ final class AnalysisRepresentation
 
     public function coverage(AnalysisRunSnapshot $run): string
     {
-        $row = LedgerRow::one(
-            'SELECT coverage_manifest::text AS coverage,coverage_manifest_schema_version AS version FROM prc_document_representations WHERE id=?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->textCoverage($run->representationId);
         if ($row === null || $row->int('version') !== 1) {
             throw new OperationDenied('representation_missing');
         }

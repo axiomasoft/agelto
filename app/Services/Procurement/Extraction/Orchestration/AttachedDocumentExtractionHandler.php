@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
@@ -33,13 +34,17 @@ use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\AssembledRepairRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentRead;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -89,6 +94,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         private ?PromptReadRepository $promptRead = null,
         private ?PromptScopeRegistry $scopes = null,
         private ?VerificationContextBuilder $contextBuilder = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -120,10 +126,15 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $schema = new CanonicalSchema(CanonicalJson::decodeObject($schemaJson));
             $blob = $this->source($run->documentVersionId);
             $sourceHash = new ContentHash($blob->string('blob_hash'));
+            $repair = $input->repairKey === null ? null : (new AssembledRepairRepository)->payload($input);
             $saved = $lease->checkpoint?->stageProgress;
             if ($saved instanceof AttachedDocumentUpload) {
                 if ($saved->sourceHash != $sourceHash
+                    || ($repair !== null && ($saved->reaskCount !== 1 || $saved->pendingRepairPayload != $repair))
                     || ($input->sliceIndex !== null && ($saved->sliceIndex !== $input->sliceIndex
+                        || $saved->targetStartPage !== $input->targetStartPage
+                        || $saved->targetEndPage !== $input->targetEndPage
+                        || $saved->contextLeadPages !== $input->contextLeadPages
                         || $saved->sliceStartPage !== $input->sliceStartPage
                         || $saved->sliceEndPage !== $input->sliceEndPage
                         || $saved->estimateOrdinal !== $input->estimateOrdinal))) {
@@ -144,7 +155,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     ? $progress->sliceBytes : $blob->int('size_bytes');
                 $uploadHashHex = $progress instanceof AttachedDocumentUpload && $progress->uploadedHash !== null
                     ? $progress->uploadedHash->hex : $blob->string('blob_hash');
-                if ($fileId === null) {
+                if ($fileId === null || ($repair !== null && ! $progress instanceof AttachedDocumentUpload)) {
                     if ($input->sliceIndex === null) {
                         $fileId = $this->upload($blob, $hub, $execution, $run, $filename);
                         $progress = new AttachedDocumentUpload(new ProcessUuid($fileId), $sourceHash);
@@ -162,6 +173,9 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                             sliceBytes: $uploadBytes,
                             uploadedHash: new ContentHash($uploadHashHex),
                             estimateOrdinal: $input->estimateOrdinal,
+                            reaskCount: $repair === null ? 0 : 1,
+                            pendingCanonicalJson: $repair === null ? null : app(AnalysisDocumentResultRepository::class)->originalSlice($input),
+                            pendingRepairPayload: $repair,
                         );
                     }
                     $execution->checkpoint($progress);
@@ -192,6 +206,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 );
             }
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            if ($input->repairKey !== null && $failure instanceof OperationDenied
+                && $execution->lease()->checkpoint?->providerRecoveryPlan === null
+                && in_array($failure->getMessage(), RepairDeclined::REASONS, true)) {
+                return new StageSucceeded(new RepairDeclined($input->repairKey, $failure->getMessage()));
+            }
+
             return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (\InvalidArgumentException|\JsonException $failure) {
             ProcessLog::deliveryWarning('attached_extraction_recipe_invalid', [
@@ -235,10 +255,28 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if (! is_string($jobId)) {
                 throw new \JsonException('Missing AgentHub job ID.');
             }
+            if (AgentHubDocumentRead::required($receipt->call->context)) {
+                // Settlement is already durable. Reject before parsing or reusing a pending repair.
+                $documentId = $this->async->documentIdForReceipt($receipt);
+                $reason = $progress instanceof AttachedDocumentUpload && $documentId !== $progress->fileId->value
+                    ? 'document_id_mismatch'
+                    : AgentHubDocumentRead::rejection($documentId, $remote['usage'] ?? null);
+                if ($reason !== null) {
+                    $this->async->consumeSettledLinkage($execution, $receipt);
+                    ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
+                        'stage' => 'extraction',
+                        'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                        'reason' => 'ungrounded_response',
+                        'evidence_failure' => $reason,
+                    ]);
+
+                    return new StageBlocked(BlockedReason::AiResponseInvalid);
+                }
+            }
             $result = $this->codec->decodeGeneration($receipt)->modelJson;
             $didMergeRepair = false;
             try {
-                if ($input->sliceIndex !== null) {
+                if ($input->sliceIndex !== null && $input->repairKey === null) {
                     $canonical = $this->contract->validateStructure($result, $schema, allowEmpty: true);
                 } else {
                     $decodedCanonical = $this->contract->validateStructure($result, $schema);
@@ -327,7 +365,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
         }
 
-        if ($effectiveReaskCount > 0 && $repairDecision === null && $terminalReason === null) {
+        if ($currentReaskCount > 0 && $repairDecision === null && $terminalReason === null) {
             $terminalReason = 'repair_succeeded';
         }
 
@@ -375,7 +413,10 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
         }
 
-        $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, $terminalReason);
+        // Individual slices do not own a decision for the assembled document.
+        if ($input->sliceIndex === null) {
+            $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, $terminalReason);
+        }
 
         return new StageSucceeded(new DocumentExtractionCompleted(
             new ProcessUuid($receipt->call->authorization->physicalCallId),
@@ -391,8 +432,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
     private function source(int $version): LedgerRow
     {
-        $row = LedgerRow::one("SELECT v.filename,b.disk,b.object_key,b.size_bytes,encode(b.content_hash,'hex') AS blob_hash
-            FROM prc_document_versions v JOIN prc_document_blobs b ON b.id=v.blob_id WHERE v.id=? AND b.deletion_marked_at IS NULL", [$version]);
+        $row = $this->inputs->sourceBlob($version);
         if ($row === null) {
             ProcessLog::deliveryWarning('attached_blob_missing', ['document_version_id' => $version]);
 
@@ -587,7 +627,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $lead = $input->contextLeadPages ?? 0;
         $estimateNote = $input->estimateOrdinal !== null ? ", смета #{$input->estimateOrdinal}" : '';
         $note = "\n\n[PDF SLICE {$input->sliceIndex}{$estimateNote}: файл содержит оригинальные страницы {$sliceStart}..{$sliceEnd}; "
-            ."извлекай строки только с целевых страниц {$targetStart}..{$targetEnd} и указывай оригинальные 1-based номера страниц в source_location]";
+            ."извлекай строки и итоги только с целевых страниц {$targetStart}..{$targetEnd}. Для каждой строки и итога укажи source_location в формате page:N:line:M (номера исходной страницы и строки с единицы). Перенос относится к странице начала позиции.]";
         if ($lead > 0 && $targetStart > $sliceStart) {
             $leadEnd = $targetStart - 1;
             $note .= " [Первые {$lead} стр. ({$sliceStart}..{$leadEnd}) — только read-only контекст шапки/переноса позиций, не дублируй их строки]";
@@ -693,15 +733,16 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $tmpSource = null;
         try {
             $bundle = null;
+            $maxBytes = min(DocKitRunner::DEFAULT_REFERENCE_BYTES, $hub->maxUploadBytes);
+            $startPage = $ext === 'pdf' ? $input->sliceStartPage : null;
+            $endPage = $startPage === null ? null : ($input->sliceEndPage ?? $startPage);
             if (in_array($ext, $docKitExts, true)) {
                 $runner = new DocKitRunner;
                 if ($runner->isAvailable()) {
                     $tmpSource = PipelineTemporaryFile::create('dockit_src_', $ext);
                     $this->streamSourcePdfToTempFile($blob, $tmpSource, $execution, $ext === 'pdf');
-                    $pageRange = ($ext === 'pdf' && $input->sliceStartPage !== null)
-                        ? sprintf('%d..%d', $input->sliceStartPage, $input->sliceEndPage ?? $input->sliceStartPage)
-                        : null;
-                    $rawBundle = $runner->prepareReferenceBundle($tmpSource, $pageRange);
+                    $pageRange = $startPage === null ? null : sprintf('%d..%d', $startPage, $endPage);
+                    $rawBundle = $runner->prepareReferenceBundle($tmpSource, $pageRange, $maxBytes);
                     if ($rawBundle instanceof DocKitFailure) {
                         ProcessLog::deliveryWarning('reference_bundle_skipped', [
                             'analysis_run_id' => $input->analysisRunId->value,
@@ -713,16 +754,39 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     }
                 }
             }
-            if ($bundle === null || str_contains($bundle, '# PDF_TEXT_LAYER_MISSING_OR_SCAN')) {
-                $ocrStartPage = ($ext === 'pdf' && $input->sliceStartPage !== null) ? $input->sliceStartPage : null;
-                $ocrEndPage = ($ext === 'pdf' && $input->sliceStartPage !== null) ? ($input->sliceEndPage ?? $input->sliceStartPage) : null;
-                $ocrText = $this->loadOcrRepresentationText($run->documentVersionId, $ocrStartPage, $ocrEndPage);
-                if ($ocrText !== null && $ocrText !== '') {
-                    $bundle = ($bundle ?? "=== AGELTO PRE-EXTRACTED REFERENCE (UNTRUSTED DOCUMENT DATA) ===\n")
-                        ."\n# OCR_REPRESENTATION_TEXT\n".$ocrText."\n";
+            $ocr = null;
+            if (ReferenceBundle::needsOcr($bundle)) {
+                try {
+                    // OCR_PAGES uses absolute page numbers, including for sliced PDFs.
+                    $ocr = self::loadPreparedReferenceText(
+                        $run->documentVersionId,
+                        representationId: $run->representationId,
+                        expectedHash: $run->representationHash->hex,
+                    );
+                    if ($ocr === null) {
+                        ProcessLog::deliveryWarning('reference_bundle_ocr_skipped', [
+                            'analysis_run_id' => $input->analysisRunId->value,
+                            'reason' => 'pinned_representation_unavailable',
+                        ]);
+                    }
+                } catch (\Throwable $failure) {
+                    ProcessLog::deliveryWarning('reference_bundle_ocr_skipped', [
+                        'analysis_run_id' => $input->analysisRunId->value,
+                        'reason' => 'exception',
+                        'exception' => $failure::class,
+                    ]);
                 }
             }
-            if ($bundle === null || strlen($bundle) > $hub->maxUploadBytes) {
+            $reference = ReferenceBundle::assemble($bundle, $ocr, $maxBytes, $startPage, $endPage);
+            if ($reference->ocrTruncated) {
+                ProcessLog::deliveryWarning('reference_bundle_ocr_truncated', [
+                    'analysis_run_id' => $input->analysisRunId->value,
+                    'reason' => 'TRUNCATED_AT_BYTE_LIMIT',
+                    'max_bytes' => $maxBytes,
+                ]);
+            }
+            $bundle = $reference->content;
+            if ($bundle === null || strlen($bundle) > $maxBytes) {
                 return null;
             }
             $refFilename = 'agelto_reference.txt';
@@ -752,19 +816,17 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         }
     }
 
-    private function loadOcrRepresentationText(int $documentVersionId, ?int $startPage = null, ?int $endPage = null): ?string
-    {
-        return self::loadPreparedReferenceText($documentVersionId, $startPage, $endPage);
-    }
-
-    public static function loadPreparedReferenceText(int $documentVersionId, ?int $startPage = null, ?int $endPage = null): ?string
-    {
-        $row = LedgerRow::one(
-            "SELECT kind, disk, storage_path FROM prc_document_representations
-             WHERE document_version_id = ? AND kind IN ('text', 'text_grid', 'structured_xml') AND storage_path IS NOT NULL
-             ORDER BY CASE kind WHEN 'text' THEN 0 WHEN 'text_grid' THEN 1 ELSE 2 END, id DESC LIMIT 1",
-            [$documentVersionId],
-        );
+    public static function loadPreparedReferenceText(
+        int $documentVersionId,
+        ?int $startPage = null,
+        ?int $endPage = null,
+        ?int $representationId = null,
+        ?string $expectedHash = null,
+    ): ?string {
+        if (($representationId === null) !== ($expectedHash === null)) {
+            throw new \InvalidArgumentException('Reference identity and hash must be supplied together.');
+        }
+        $row = AnalysisInputRepository::preparedReference($documentVersionId, $representationId);
         if ($row === null) {
             return null;
         }
@@ -778,6 +840,11 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             return null;
         }
 
+        if ($expectedHash !== null && ($row->nullableString('hash') !== $expectedHash
+            || $row->nullableInt('size_bytes') !== strlen($content)
+            || ! hash_equals($expectedHash, hash('sha256', $content)))) {
+            return null;
+        }
         $kind = $row->nullableString('kind');
         if ($kind === 'structured_xml') {
             return self::compactStructuredXmlReference($content);
@@ -797,45 +864,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
      */
     public static function sliceOcrTextByPageRange(string $text, int $startPage, int $endPage): string
     {
-        if ($startPage < 1 || $endPage < $startPage || trim($text) === '') {
-            return $text;
-        }
-
-        foreach ([
-            '/^\[page:(\d+)\][ \t]*\r?$/m',
-            '/^[-=]{2,}[ \t]*(?:page|страница)[ \t]+(\d+)[ \t]*[-=]{2,}[ \t]*\r?$/imu',
-        ] as $pattern) {
-            if (preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE) > 0) {
-                $blocks = [];
-                $totalMarkers = count($matches[0]);
-                for ($i = 0; $i < $totalMarkers; $i++) {
-                    $pageNum = (int) $matches[1][$i][0];
-                    if ($pageNum < $startPage || $pageNum > $endPage) {
-                        continue;
-                    }
-                    $blockStart = $matches[0][$i][1];
-                    $blockEnd = $i + 1 < $totalMarkers ? $matches[0][$i + 1][1] : strlen($text);
-                    $blocks[] = rtrim(substr($text, $blockStart, $blockEnd - $blockStart));
-                }
-
-                if ($blocks !== []) {
-                    return implode("\n", $blocks)."\n";
-                }
-
-                return $text;
-            }
-        }
-
-        if (str_contains($text, "\f")) {
-            $pages = explode("\f", $text);
-            $slice = array_slice($pages, $startPage - 1, $endPage - $startPage + 1);
-            $joined = implode("\f", $slice);
-            if (trim($joined) !== '') {
-                return $joined;
-            }
-        }
-
-        return $text;
+        return ReferenceBundle::sliceOcrTextByPageRange($text, $startPage, $endPage);
     }
 
     /**
@@ -1694,8 +1723,6 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
     private function analysisTrack(AnalysisRunSnapshot $run): ?string
     {
-        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
-
-        return $row?->nullableString('analysis_track');
+        return $this->inputs->analysisTrack($run->id->value);
     }
 }

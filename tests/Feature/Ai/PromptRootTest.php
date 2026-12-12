@@ -3,6 +3,11 @@
 declare(strict_types=1);
 
 use ControLlm\Application\Prompts\PromptCanonReader;
+use Tests\Support\IsolatedPromptCanon;
+
+beforeEach(function (): void {
+    IsolatedPromptCanon::install();
+});
 
 /**
  * Фальсифицируемость соответствия «корень ↔ document_type» (Implementation Rule 6 ):
@@ -13,7 +18,7 @@ function promptRootProbePath(bool $inDomainRoot): string
 {
     $root = $inDomainRoot ? 'estimates/ai/prompts' : 'ai/prompts';
 
-    return resource_path("{$root}/root-probe/0-root-probe.md");
+    return IsolatedPromptCanon::root()."/{$root}/root-probe/0-root-probe.md";
 }
 
 function writePromptRootProbe(string $path, string $documentType, string $step): void

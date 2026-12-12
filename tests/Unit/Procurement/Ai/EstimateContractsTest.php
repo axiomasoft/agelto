@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
@@ -13,6 +14,7 @@ use App\Enums\Procurement\Estimate\IncompleteReason;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TotalKind;
+use ControLlm\Application\Schema\ContractAttributeReader;
 
 test('гидрирует паспорт сметы из спеки 08 §1.1', function (): void {
     $passport = EstimatePassport::from([
@@ -221,4 +223,18 @@ test('гидрирует ответ discovery-прохода с номерами
     expect($response->pages)->toHaveCount(3)
         ->and($response->pages[2]->estimate_ordinal)->toBe(2)
         ->and($response->ambiguous_pages)->toBe([2]);
+});
+
+test('карта заголовков сохраняет нулевой индекс, пропущенную единицу и индекс итога', function (): void {
+    $columns = ColumnMapperColumns::fromPartial([
+        'position_no' => 0, 'code' => 1, 'name' => 2, 'unit' => null, 'quantity' => 4, 'total_price_curr' => 5,
+    ]);
+    $map = ColumnMapperColumns::from($columns->toArray());
+    $descriptions = (new ContractAttributeReader)->descriptions(ColumnMapperColumns::class);
+    expect($descriptions['position_no'])->toContain('№ п/п')
+        ->and($descriptions['code'])->toContain('Шифр расценки')
+        ->and($map->position_no)->toBe(0)
+        ->and($map->code)->toBe(1)
+        ->and($map->unit)->toBeNull()
+        ->and($map->total_price_curr)->toBe(5);
 });

@@ -61,7 +61,6 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
@@ -72,19 +71,17 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use App\Models\Procurement\Document\Document;
-use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -151,7 +148,6 @@ use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\LaravelData\Data;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -189,6 +185,7 @@ final class ParseEstimateCommand extends Command
         private readonly EstimateArithmeticVerifier $arithmeticVerifier = new EstimateArithmeticVerifier,
         private readonly ChunkStitcher $chunkStitcher = new ChunkStitcher,
         private readonly ReaskPolicy $reaskPolicy = new ReaskPolicy,
+        private readonly EvaluationRepository $evaluation = new EvaluationRepository,
     ) {
         parent::__construct();
     }
@@ -964,7 +961,7 @@ final class ParseEstimateCommand extends Command
             $usageTotals['output'] += $usage->output;
             $usageTotals['thinking'] += $usage->thinking;
         }
-        $settled = DB::table('llm_budget_reservations')->where('id', $operation->reservationId)->value('settled_amount');
+        $settled = $this->evaluation->settledAmount($operation->reservationId);
         $settledCost = is_string($settled) && is_numeric($settled) ? bcadd($settled, '0', 8) : '0.00000000';
 
         $decoded = $this->executor->decodeGeneration($receipt);
@@ -1127,7 +1124,7 @@ final class ParseEstimateCommand extends Command
         $policies = config('documents.storage');
         $ids = [];
         foreach (['durable' => 'documents.originals', 'temporary' => 'documents.temporary'] as $role => $key) {
-            $existing = LedgerRow::one('SELECT id FROM prc_storage_domains WHERE domain_key = ?', [$key]);
+            $existing = $this->evaluation->storageDomain($key);
             if ($existing !== null) {
                 $ids[$role] = new ProcessUuid($existing->string('id'));
 
@@ -1197,24 +1194,7 @@ final class ParseEstimateCommand extends Command
             $authorizedStage,
             $capUsd,
         ): AnalysisRunSnapshot {
-            $platform = Platform::withoutGlobalScopes()->firstOrCreate(
-                ['code' => 'cli_eval'],
-                [
-                    'uuid' => (string) Str::uuid(),
-                    'name' => 'CLI Evaluation',
-                    'base_url' => 'https://localhost',
-                    'is_active' => false,
-                    'is_public' => false,
-                ],
-            );
-            $document = Document::query()->create([
-                'uuid' => (string) Str::uuid(),
-                'procurement_id' => null,
-                'platform_id' => $platform->id,
-                'title' => $filename,
-                'status' => DocumentStatus::Discovered,
-            ]);
-            DB::select('SELECT id FROM prc_documents WHERE id = ? FOR UPDATE', [$document->id]);
+            $document = $this->evaluation->createDocumentLocked($filename);
             $capacity->lockDomains([$domains['durable']]);
             $revision = $versions->observeLocked(
                 new DocumentHead($document->id, 1, null),
@@ -1232,7 +1212,7 @@ final class ParseEstimateCommand extends Command
                 $coverageSpec,
                 pageCount: $manifest->pageCount,
             );
-            DB::select('SELECT id FROM prc_document_versions WHERE id = ? FOR UPDATE', [$revision->id]);
+            $this->evaluation->lockVersion($revision->id);
             $run = new AnalysisRunSnapshot(
                 id: new ProcessUuid((string) Str::uuid()),
                 documentVersionId: $revision->id,
@@ -1345,15 +1325,7 @@ final class ParseEstimateCommand extends Command
             return null;
         }
 
-        $committedRow = LedgerRow::one(
-            "SELECT COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.settled_amount, 0)
-                                       WHEN b.state = 'reserved' THEN b.upper_bound ELSE 0 END), 0) AS committed
-             FROM prc_analysis_llm_requests r
-             JOIN llm_provider_calls c ON c.physical_call_id = r.physical_call_id
-             JOIN llm_budget_reservations b ON b.id = c.reservation_id
-             WHERE r.analysis_run_id = ?",
-            [$run->id->value],
-        );
+        $committedRow = $this->evaluation->committedBudget($run->id->value);
         $rawCommitted = $committedRow?->nullableString('committed') ?? '0';
         /** @var numeric-string $committedUsd */
         $committedUsd = is_numeric($rawCommitted) ? number_format((float) $rawCommitted, 8, '.', '') : '0.00000000';
@@ -1367,8 +1339,7 @@ final class ParseEstimateCommand extends Command
         $policy = app(ProcessPolicy::class);
         $works = app(WorkStoreRepository::class);
         $feeder->admitTargeted($policy->parentLane($stage), [$workId]);
-        $row = LedgerRow::one('SELECT dispatch_generation FROM prc_process_work WHERE id = ?', [$workId->value->value])
-            ?? throw new \RuntimeException('Persisted CLI work item is missing.');
+        $row = $this->evaluation->dispatch($workId->value->value);
         $claim = $works->claim($workId, new DeliveryGeneration($row->int('dispatch_generation')));
 
         return $claim->lease ?? throw new \RuntimeException('Unable to claim CLI work item: '.$claim->status->value);
@@ -1402,7 +1373,7 @@ final class ParseEstimateCommand extends Command
         $cancel = app(CancelWork::class);
         foreach ($workIds as $workId) {
             try {
-                $row = LedgerRow::one('SELECT state FROM prc_process_work WHERE id = ?', [$workId->value->value]);
+                $row = $this->evaluation->work($workId->value->value);
                 if ($row === null) {
                     continue;
                 }

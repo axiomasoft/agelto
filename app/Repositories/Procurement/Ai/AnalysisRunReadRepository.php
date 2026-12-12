@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\AnalysisRun;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** Current execution and financial facts are derived; this reader cannot advance a run. */
@@ -133,5 +134,32 @@ final readonly class AnalysisRunReadRepository
     public function hasActiveForDocument(int $documentId): bool
     {
         return $this->active()->whereIn('document_version_id', DB::table('prc_document_versions')->select('id')->where('document_id', $documentId))->exists();
+    }
+
+    public function stuckScreeningRuns(int $minutes): int
+    {
+        return $this->query()
+            ->whereExists(fn (\Illuminate\Database\Query\Builder $q) => $q->selectRaw('1')->from('prc_process_work as w')
+                ->whereColumn('w.document_version_id', 'prc_analysis_runs.document_version_id')
+                ->whereColumn('w.input_revision', 'prc_analysis_runs.expected_analysis_generation')
+                ->where('w.stage', 'screening')->whereIn('w.state', ['ready', 'admitted', 'running', 'deferred'])
+                ->whereRaw("w.updated_at<clock_timestamp()-(? * interval '1 minute')", [$minutes]))->count();
+    }
+
+    /** @param list<int> $versionIds
+     * @return Collection<int, AnalysisRun>
+     */
+    public function benchmarkRuns(array $versionIds): Collection
+    {
+        return $this->estimateSummary(
+            AnalysisRun::query()->whereIn('prc_analysis_runs.document_version_id', $versionIds)
+        )->orderByRaw('execution.started_at DESC NULLS LAST')->orderBy('prc_analysis_runs.id')->get();
+    }
+
+    /** @return Collection<string, AnalysisRun> */
+    public function forComparison(int $version, string $leftRun, string $rightRun): Collection
+    {
+        return $this->estimateSummary(AnalysisRun::query())
+            ->where('document_version_id', $version)->whereIn('id', [$leftRun, $rightRun])->get()->keyBy('id');
     }
 }

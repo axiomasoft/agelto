@@ -20,12 +20,14 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /** Deterministic merge: read-only overlap context and split boundary reconciliation by (source_position_number, source_anchor). */
 final class ChunkStitcher
 {
+    public function __construct(private AnalysisInputRepository $inputs = new AnalysisInputRepository) {}
+
     /**
      * @param  list<ValidatedChunk>  $chunks
      * @param  array<string, mixed>|null  $passportOverride
@@ -241,10 +243,7 @@ final class ChunkStitcher
         $passport = $passportOverride ?? [];
 
         try {
-            $row = LedgerRow::one(
-                'SELECT screening_result::text AS screening_result, analysis_track FROM prc_analysis_runs WHERE id = ?',
-                [$plan->run->id->value],
-            );
+            $row = $this->inputs->screeningForPassport($plan->run->id->value);
             if ($row !== null) {
                 $rawScreening = $row->nullableString('screening_result');
                 if (is_string($rawScreening) && $rawScreening !== '') {

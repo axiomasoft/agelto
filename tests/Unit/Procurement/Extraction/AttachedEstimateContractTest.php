@@ -1234,7 +1234,7 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
     $insertRep = static function (string $kind, string $path, string $content) use ($verId, $domainId, $prepHash): void {
         Storage::disk('local')->put($path, $content);
         $repBlobId = (string) Str::uuid();
-        $contentHash = hash('sha256', $kind.':'.$content);
+        $contentHash = hash('sha256', $content);
         DB::table('prc_document_blobs')->insert([
             'id' => $repBlobId,
             'storage_domain_id' => $domainId,
@@ -1271,9 +1271,16 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
     expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))
         ->toContain('TEXT_GRID_FORMAT: escaped_v1');
 
+    $gridId = DB::table('prc_document_representations')->where('document_version_id', $verId)->where('kind', 'text_grid')->value('id');
+    $hash = hash('sha256', Storage::disk('local')->get('reps/grid.txt'));
+
     // 3. Появился text -> наивысший приоритет.
     $insertRep('text', 'reps/ocr.txt', 'OCR plain text');
     expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('OCR plain text');
+    $read = static fn () => AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId, representationId: $gridId, expectedHash: $hash);
+    expect($read())->toContain('TEXT_GRID_FORMAT: escaped_v1');
+    Storage::disk('local')->put('reps/grid.txt', str_repeat('x', strlen(Storage::disk('local')->get('reps/grid.txt'))));
+    expect($read())->toBeNull();
 });
 
 test('AttachedDocumentExtractionHandler::sliceOcrTextByPageRange вырезает диапазон страниц по [page:N], --- Page N ---, \\f и безопасно откатывается без маркеров', function (): void {

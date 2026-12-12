@@ -52,6 +52,19 @@ final readonly class SectionRepairTarget
         return null;
     }
 
+    /** @param list<self> $targets */
+    public static function allWithin(array $targets, PageRange $range, bool $wholeEstimate): bool
+    {
+        foreach ($targets as $target) {
+            $pages = $target->toZeroBasedPageRange();
+            if ($pages === null ? ! $wholeEstimate : ($pages->start < $range->start || $pages->end > $range->end)) {
+                return false;
+            }
+        }
+
+        return $targets !== [];
+    }
+
     /**
      * @param  array<string, mixed>  $target
      */

@@ -10,7 +10,7 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Screening\PdfPageSlicer;
 
 /**
@@ -24,7 +24,9 @@ final readonly class AttachedDocumentWorkPlanner
 
     public const int OVERLAP_PAGES = 2;
 
-    public function __construct(private ?PdfPageSlicer $pdfSlicer = null) {}
+    public function __construct(private ?PdfPageSlicer $pdfSlicer = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+    ) {}
 
     /**
      * @param  list<array{page_start: int, page_end: int, estimate_ordinal?: int}>|null  $segmentRanges
@@ -36,13 +38,7 @@ final readonly class AttachedDocumentWorkPlanner
         ?DiscoveryCheckpoint $discovery = null,
         ?array $segmentRanges = null,
     ): array {
-        $doc = LedgerRow::one(
-            'SELECT v.filename, v.mime, r.page_count
-             FROM prc_document_versions v
-             JOIN prc_document_representations r ON r.document_version_id = v.id
-             WHERE v.id = ? AND r.id = ?',
-            [$run->documentVersionId, $run->representationId],
-        );
+        $doc = $this->inputs->attachedDocument($run->documentVersionId, $run->representationId);
 
         if (! $this->isPdf($doc?->string('filename') ?? '', $doc?->nullableString('mime'))) {
             return [new DocumentExtractionInput($run->id, $run->recipe->hash)];

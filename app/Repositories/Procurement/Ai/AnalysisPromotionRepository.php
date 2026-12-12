@@ -52,4 +52,30 @@ final readonly class AnalysisPromotionRepository
 
         return new SelectPrimaryResult($run->documentVersionId, $previous, $run->id->value, $revision, false);
     }
+
+    public function lockSelectionDocument(int $versionId): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT d.id, d.procurement_id, d.current_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
+    }
+
+    public function lockSelectionVersion(int $versionId): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT published_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
+    }
+
+    public function lockPublishedEstimate(ProcessUuid $target, int $versionId): ?LedgerRow
+    {
+        return LedgerRow::one("SELECT encode(r.publication_digest,'hex') AS digest FROM prc_analysis_runs r
+            WHERE r.id=? AND r.document_version_id=? AND r.publication_status='published'
+            AND EXISTS (SELECT 1 FROM prc_estimates e WHERE e.analysis_run_id=r.id) FOR UPDATE OF r", [$target->value, $versionId]);
+    }
+
+    /** @return list<LedgerRow> */
+    public function activeMemberships(int $documentId): array
+    {
+        return LedgerRow::all(
+            'SELECT procurement_id FROM prc_procurement_documents WHERE document_id=? AND removed_at IS NULL ORDER BY procurement_id',
+            [$documentId],
+        );
+    }
 }

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -51,12 +51,12 @@ final class RegisterAgentHubWebhookCommand extends Command
         }
 
         $lockKey = 'agenthub:webhook:register:'.$connectionId.':'.$this->normalizeUrl($webhookUrl);
-        DB::connection($options->connection)->selectOne('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$lockKey]);
+        app(ProviderCatalogRepository::class)->lockRegistration(DB::connection($options->connection), $lockKey);
 
         try {
             return $this->registerUnderLock($transport, $options, $connection, $connectionId, $webhookUrl);
         } finally {
-            DB::connection($options->connection)->selectOne('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$lockKey]);
+            app(ProviderCatalogRepository::class)->unlockRegistration(DB::connection($options->connection), $lockKey);
         }
     }
 
@@ -225,10 +225,7 @@ final class RegisterAgentHubWebhookCommand extends Command
     private function persistEndpointMetadata(ControLlmOptions $options, string $connectionId, string $endpointId, string $url, string $resolvedSecretKey): bool
     {
         return DB::connection($options->connection)->transaction(function () use ($options, $connectionId, $endpointId, $url, $resolvedSecretKey): bool {
-            $providerQuery = Provider::on($options->connection)->where('code', 'agenthub');
-            $providerQuery->getQuery()->lockForUpdate();
-            /** @var Provider|null $provider */
-            $provider = $providerQuery->first();
+            $provider = app(ProviderCatalogRepository::class)->lockAgentHub($options->connection);
             if ($provider === null) {
                 $this->error("Провайдер 'agenthub' не найден в llm_providers.");
 
@@ -254,7 +251,7 @@ final class RegisterAgentHubWebhookCommand extends Command
             $config->forget('webhook_secret');
 
             $provider->connection_config = $config;
-            $provider->save();
+            app(ProviderCatalogRepository::class)->saveProvider($provider);
 
             return true;
         });

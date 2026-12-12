@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Repositories\Health\ReleaseStateRepository;
 use App\Services\Health\ReleaseStateReadiness;
+use ControLlm\Application\Prompts\PromptCanonSynchronizer;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
@@ -98,6 +100,8 @@ test('BaseSeeder запускает LlmCatalogSeeder вместо удалённ
     expect(Provider::query()->where('is_active', true)->count())->toBe(3)
         ->and(LlmModel::query()->where('is_active', true)->count())->toBe(8)
         ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24)
+        ->and(app(ReleaseStateRepository::class)->hasBaseData())->toBeTrue()
+        ->and(app(PromptCanonSynchronizer::class)->drift())->toBe([])
         ->and(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
 });
 

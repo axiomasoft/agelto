@@ -10,6 +10,7 @@ use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\User;
+use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
 use ControLlm\Domain\Enums\DocumentTypeScope;
@@ -131,7 +132,7 @@ final class GoldenEvalGateAction
                         return;
                     }
 
-                    $exactRun = EvalRun::query()->find($trackedRun->id);
+                    $exactRun = app(EvalRunReadRepository::class)->find($trackedRun->id);
 
                     if ($exactRun === null || $exactRun->finished_at === null || $exactRun->ci_status === 'queued') {
                         Notification::make()
@@ -215,7 +216,7 @@ final class GoldenEvalGateAction
                 }
 
                 $body = $output !== '' ? mb_substr($output, 0, 500) : '';
-                $exactRun = EvalRun::query()->find($trackedRun->id);
+                $exactRun = app(EvalRunReadRepository::class)->find($trackedRun->id);
 
                 if ($exitCode !== 0 && ($exactRun === null || $exactRun->finished_at === null)) {
                     if ($exactRun !== null) {

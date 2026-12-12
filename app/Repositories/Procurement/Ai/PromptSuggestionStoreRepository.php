@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
+use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use ControLlm\Domain\Enums\DocumentTypeScope;
 use InvalidArgumentException;
@@ -70,5 +72,18 @@ final readonly class PromptSuggestionStoreRepository
         ]);
 
         return $suggestion->refresh();
+    }
+
+    public function createHint(PromptSuggestion $suggestion): void
+    {
+        Correction::query()->create([
+            'analysis_id' => $suggestion->analysis_id,
+            'document_type' => $suggestion->document_type,
+            'reason' => CorrectionReason::Other,
+            'content' => $suggestion->rationale,
+            'hint' => $suggestion->hint,
+            'is_reusable' => true,
+            'created_by' => $suggestion->decided_by,
+        ]);
     }
 }

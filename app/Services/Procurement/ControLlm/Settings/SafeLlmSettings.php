@@ -6,14 +6,17 @@ namespace App\Services\Procurement\ControLlm\Settings;
 
 use App\Settings\AlertingAndDiagnosticsSettings;
 use App\Settings\BudgetAndLimitsSettings;
+use App\Settings\EstimateParsingSettings;
 use App\Settings\LlmRoutingSettings;
+use App\Support\Numbers\EstimateBcMath;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Container\Container;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Safe reader for LLM routing, budget/limits, and alerting settings.
- * Falls back to baseline migration defaults when prc_settings is unseeded or unavailable.
+ * An unavailable policy must never create a new paid allowance.
  */
 final readonly class SafeLlmSettings
 {
@@ -46,7 +49,7 @@ final readonly class SafeLlmSettings
             'triage_model_key' => 'gpt-6-luna',
             'triage_effort' => 'none',
             'prefer_subscription_quota_over_api' => true,
-            'allow_paid_api_fallback' => true,
+            'allow_paid_api_fallback' => false,
             'max_failover_hops' => 3,
             'min_quota_5h_headroom' => 0.06,
             'min_quota_7d_headroom' => 0.04,
@@ -74,7 +77,7 @@ final readonly class SafeLlmSettings
                 'triage_model_key' => $settings->triage_model_key,
                 'triage_effort' => $settings->triage_effort,
                 'prefer_subscription_quota_over_api' => $settings->prefer_subscription_quota_over_api,
-                'allow_paid_api_fallback' => $settings->allow_paid_api_fallback,
+                'allow_paid_api_fallback' => $settings->allow_paid_api_fallback && $this->availableBudget() !== null,
                 'max_failover_hops' => $settings->max_failover_hops,
                 'min_quota_5h_headroom' => $settings->min_quota_5h_headroom,
                 'min_quota_7d_headroom' => $settings->min_quota_7d_headroom,
@@ -121,9 +124,9 @@ final readonly class SafeLlmSettings
             : 90.0;
 
         $defaults = [
-            'global_daily_spend_cap_usd' => '50.00',
-            'max_cost_per_document_usd' => '2.50',
-            'unknown_exposure_cap_usd' => '5.00',
+            'global_daily_spend_cap_usd' => '0.00',
+            'max_cost_per_document_usd' => '0.00',
+            'unknown_exposure_cap_usd' => '0.00',
             'low_balance_warn_usd' => '20.00',
             'low_balance_critical_usd' => '5.00',
             'gemini_prepay_auto_pause_on_402' => true,
@@ -133,7 +136,12 @@ final readonly class SafeLlmSettings
         ];
 
         try {
-            $settings = $this->resolveSettings(BudgetAndLimitsSettings::class);
+            // Direct metered targets do not necessarily use a fallback route.
+            $routing = $this->resolveSettings(LlmRoutingSettings::class);
+            if (! $routing instanceof LlmRoutingSettings || $routing->triage_model_key === '') {
+                return $defaults;
+            }
+            $settings = $this->availableBudget();
             if (! $settings instanceof BudgetAndLimitsSettings) {
                 return $defaults;
             }
@@ -191,6 +199,68 @@ final readonly class SafeLlmSettings
 
             throw $exception;
         }
+    }
+
+    /** @return array{attempts: int, fraction: numeric-string} */
+    public function repairLimits(): array
+    {
+        $closed = ['attempts' => 0, 'fraction' => '0'];
+        try {
+            $settings = $this->resolveSettings(EstimateParsingSettings::class);
+            if ($settings === null) {
+                return $closed;
+            }
+            $fraction = EstimateBcMath::fromScalar($settings->reask_budget_cap_ratio);
+            if ($fraction === null || bccomp($fraction, '0', 8) <= 0) {
+                return $closed;
+            }
+
+            return [
+                'attempts' => min(1, max(0, $settings->max_reasks_per_document)),
+                'fraction' => EstimateBcMath::min($fraction, '0.35', 8),
+            ];
+        } catch (\Throwable $exception) {
+            if ($this->isMissingOrUnavailable($exception)) {
+                return $closed;
+            }
+
+            throw $exception;
+        }
+    }
+
+    /** Also guard pinned calls which bypass catalog route selection. */
+    public function assertSpendEnabled(string $upperBound): void
+    {
+        if (! is_numeric($upperBound) || preg_match('/^\d+(?:\.\d{1,8})?$/D', $upperBound) !== 1) {
+            throw new OperationDenied('provider_budget');
+        }
+        if (bccomp($upperBound, '0', 8) === 0) {
+            return;
+        }
+
+        $budget = $this->budget();
+        $global = EstimateBcMath::fromScalar($budget['global_daily_spend_cap_usd']);
+        $document = EstimateBcMath::fromScalar($budget['max_cost_per_document_usd']);
+        if ($global === null || $document === null || bccomp($global, '0', 8) <= 0
+            || bccomp($document, '0', 8) <= 0) {
+            throw new OperationDenied('provider_budget');
+        }
+    }
+
+    private function availableBudget(): ?BudgetAndLimitsSettings
+    {
+        $budget = $this->resolveSettings(BudgetAndLimitsSettings::class);
+        // Reading the properties triggers Spatie's lazy load inside the caller's guard.
+        if ($budget === null) {
+            return null;
+        }
+        foreach ([$budget->global_daily_spend_cap_usd, $budget->max_cost_per_document_usd, $budget->unknown_exposure_cap_usd] as $limit) {
+            if (preg_match('/^\d+(?:\.\d{1,4})?$/D', $limit) !== 1) {
+                return null;
+            }
+        }
+
+        return $budget;
     }
 
     /**

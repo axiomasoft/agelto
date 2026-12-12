@@ -14,7 +14,6 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Ai\PromptSuggestion;
-use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
@@ -210,16 +209,13 @@ final readonly class PromptCritic
 
         if ($fixtureId !== null) {
             /** @var Fixture|null $fixture */
-            $fixture = Fixture::query()->find($fixtureId);
+            $fixture = $examplesRepo->fixture($fixtureId);
             if ($fixture !== null) {
                 if (in_array($fixture->code, $holdoutCodes, true)) {
                     throw new OperationDenied('prompt_critic_holdout_forbidden');
                 }
                 if ($fixture->document_id !== null && $holdoutVersionIds !== []) {
-                    $fixtureHasHoldoutVersion = DocumentVersion::query()
-                        ->where('document_id', $fixture->document_id)
-                        ->whereIn('id', $holdoutVersionIds)
-                        ->exists();
+                    $fixtureHasHoldoutVersion = $examplesRepo->hasHoldoutVersion($fixture, $holdoutVersionIds);
                     if ($fixtureHasHoldoutVersion) {
                         throw new OperationDenied('prompt_critic_holdout_forbidden');
                     }
@@ -229,13 +225,13 @@ final readonly class PromptCritic
 
         if ($analysisId !== null) {
             /** @var Analysis|null $analysis */
-            $analysis = Analysis::query()->with('documentVersion')->find($analysisId);
+            $analysis = $examplesRepo->analysisWithVersion($analysisId);
             if ($analysis !== null) {
                 if (in_array($analysis->document_version_id, $holdoutVersionIds, true)) {
                     throw new OperationDenied('prompt_critic_holdout_forbidden');
                 }
                 $docId = $analysis->documentVersion?->document_id;
-                if ($docId !== null && Fixture::query()->where('document_id', $docId)->whereIn('code', $holdoutCodes)->exists()) {
+                if ($docId !== null && $examplesRepo->hasHoldoutFixture($docId, $holdoutCodes)) {
                     throw new OperationDenied('prompt_critic_holdout_forbidden');
                 }
             }

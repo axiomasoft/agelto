@@ -35,7 +35,7 @@ use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Pipeline\DiscoveryStep;
@@ -59,7 +59,9 @@ final readonly class ScreeningHandler implements StageHandler
         private ScreeningContract $contract, private StructuredTaskValidator $validator, private ProcessClock $clock,
         private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy, private DiscoveryStep $discovery, private ScreeningPolicy $policy, private AnalysisRepresentation $representation,
         private ?NativeEstimateTrack $nativeTrack = null,
-        private ?HybridExcelTrack $hybridTrack = null) {}
+        private ?HybridExcelTrack $hybridTrack = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+    ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
@@ -75,7 +77,7 @@ final readonly class ScreeningHandler implements StageHandler
         if ($run->source === null && in_array($run->recipe->analyzerVersion, ['estimate-pages/1', AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER], true)) {
             try {
                 $execution->tick();
-                $row = LedgerRow::one('SELECT coverage_manifest::text AS coverage,coverage_manifest_schema_version AS version FROM prc_document_representations WHERE id=?', [$run->representationId]);
+                $row = $this->inputs->textCoverage($run->representationId);
                 if ($row === null || $row->int('version') !== 1) {
                     return new StageBlocked(BlockedReason::ExtractionIncomplete);
                 }
@@ -219,9 +221,6 @@ final readonly class ScreeningHandler implements StageHandler
 
     private function hasActiveProviderRequest(WorkId $workId): bool
     {
-        return LedgerRow::one(
-            'SELECT 1 AS ok FROM prc_analysis_llm_requests WHERE work_id=? AND recovery_active LIMIT 1',
-            [$workId->value->value],
-        ) !== null;
+        return $this->inputs->hasActiveRequest($workId->value->value);
     }
 }

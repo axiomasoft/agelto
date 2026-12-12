@@ -13,7 +13,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 final readonly class PublicationCompleted implements ValidatedStageResult
 {
     public function __construct(public ProcessUuid $runId, public ContentHash $recipeHash,
-        public int $generation, public ContentHash $digest) {}
+        public int $generation, public ContentHash $digest, public ?string $repairPlan = null) {}
 
     public function stage(): StageCode
     {

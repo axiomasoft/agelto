@@ -27,7 +27,7 @@ use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Exceptions\Procurement\Ai\NativeParseException;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
@@ -64,6 +64,7 @@ final readonly class NativeEstimateTrack
         private AnalysisRepresentation $representation,
         private AttachedEstimateContract $contract = new AttachedEstimateContract,
         private ?EstimateParsingSettings $settings = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
     public function supports(AnalysisRunSnapshot $run): bool
@@ -72,10 +73,7 @@ final readonly class NativeEstimateTrack
             return false;
         }
 
-        $row = LedgerRow::one(
-            'SELECT kind FROM prc_document_representations WHERE id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->kind($run->representationId);
 
         return $row?->string('kind') === RepresentationKind::StructuredXml->value;
     }
@@ -1837,13 +1835,7 @@ final readonly class NativeEstimateTrack
      */
     private function loadRepresentation(AnalysisRunSnapshot $run, ?ExecutionContext $context): array
     {
-        $row = LedgerRow::one(
-            'SELECT r.kind, r.meta::text AS meta, v.filename
-             FROM prc_document_representations r
-             JOIN prc_document_versions v ON v.id = r.document_version_id
-             WHERE r.id = ?',
-            [$run->representationId],
-        );
+        $row = $this->inputs->nativeMetadata($run->representationId);
 
         if ($row === null || $row->string('kind') !== RepresentationKind::StructuredXml->value) {
             throw new NativeParseException('not_structured_xml', 'Representation is not structured_xml.');

@@ -62,7 +62,8 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         foreach ($extraAttachments as $extra) {
             $extraId = $extra['file_id'];
             $extraRole = $extra['role'] ?? 'reference';
-            if (! Str::isUuid($extraId) || ! in_array($extraRole, ['document', 'reference'], true)) {
+            if (! Str::isUuid($extraId) || ! in_array($extraRole, ['document', 'reference'], true)
+                || ($fileId !== null && strcasecmp($fileId, $extraId) === 0)) {
                 throw new OperationDenied('invalid_agenthub_attachment');
             }
             $attachments[] = ['file_id' => $extraId, 'role' => $extraRole];
@@ -77,9 +78,8 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         $schemaName = is_string($context->options['attached_schema_name'] ?? null) && $context->options['attached_schema_name'] !== ''
             ? $context->options['attached_schema_name']
             : ($attachments === [] ? 'agelto_window_v1' : 'agelto_estimates_v1');
-        $preset = is_string($context->options['agenthub_preset'] ?? null) && trim($context->options['agenthub_preset']) !== ''
-            ? trim($context->options['agenthub_preset'])
-            : ($this->agentHubOptions->defaultPreset !== '' ? $this->agentHubOptions->defaultPreset : null);
+        $configuredPreset = $context->options['agenthub_preset'] ?? $this->agentHubOptions->defaultPreset;
+        $preset = is_string($configuredPreset) && trim($configuredPreset) !== '' ? trim($configuredPreset) : null;
         $passThrough = ($context->options['agenthub_pass_through'] ?? false) === true;
 
         $v11Fields = [];

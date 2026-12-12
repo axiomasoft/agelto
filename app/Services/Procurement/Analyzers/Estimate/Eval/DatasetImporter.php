@@ -182,7 +182,7 @@ final readonly class DatasetImporter
                 'downloaded_at' => now(),
             ]);
 
-        $document->refresh();
+        $this->documents->refresh($document);
         if ($document->getAttribute('current_version_id') !== $version->id) {
             $this->documents->update($document, ['current_version_id' => $version->id]);
         }

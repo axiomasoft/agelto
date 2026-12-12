@@ -11,8 +11,10 @@ use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Exceptions\Procurement\Ai\NoSelectableLlmAccounts;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Screening\ScreeningContract;
@@ -28,7 +30,6 @@ use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Container\Container;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -46,14 +47,13 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
         private SmartTargetResolver $resolver,
         private AnalysisRequestRepository $requests,
         private ?PromptComposer $prompts = null,
+        private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+        private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository,
     ) {}
 
     public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
     {
-        $repr = LedgerRow::one(
-            'SELECT kind, page_count, token_estimate, size_bytes, coverage_manifest_schema_version, coverage_manifest::text AS coverage_manifest, meta::text AS meta FROM prc_document_representations WHERE id = ?',
-            [$candidate->representationId],
-        );
+        $repr = $this->inputs->screeningMetrics($candidate->representationId);
 
         return $this->selectForScreeningTriage($repr === null ? null : new RepresentationRoutingMetrics(
             kind: RepresentationKind::tryFrom($repr->nullableString('kind') ?? ''),
@@ -100,7 +100,7 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             $this->requests->storeDocumentRoutingInputs($documentVersionId, $selectionRequest);
         }
 
-        if ($isStructuredNative && ! $this->hasActiveScreeningPolicy()) {
+        if ($isStructuredNative && ! $this->catalog->hasActiveScreeningPolicy()) {
             return $this->deterministicNativeContext();
         }
 
@@ -113,7 +113,11 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
 
             $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
 
-            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+            throw new OperationDenied(
+                'llm_all_routes_exhausted',
+                previous: ($resolved->diagnostics['no_selectable_accounts'] ?? null) === true ? new NoSelectableLlmAccounts : null,
+                retryAfterSeconds: $retryAfterSeconds,
+            );
         }
 
         return AnalysisContextFactory::fromTarget($resolved);
@@ -239,14 +243,6 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
         } catch (MissingSettings|QueryException) {
             return true;
         }
-    }
-
-    private function hasActiveScreeningPolicy(): bool
-    {
-        return DB::table('llm_routing_policies')
-            ->where('purpose', TaskPurpose::Screening->value)
-            ->where('is_active', true)
-            ->exists();
     }
 
     private function deterministicNativeContext(): PinnedLlmContext

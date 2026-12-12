@@ -69,6 +69,15 @@ final readonly class AgentHubCatalogSynchronizer
                 continue;
             }
 
+            // Store alongside the target, under the same transaction and revision watermark.
+            $rawTarget['capabilities']['agenthub_server'] = [
+                'connection' => $connectionId,
+                'revision' => $revision,
+                'api_version' => $payload['api_version'] ?? '1.0',
+                'capability_packs' => $payload['capability_packs'] ?? [],
+                'validators' => $payload['validators'] ?? [],
+                'server_features' => $payload['server_features'] ?? [],
+            ];
             $accepted[] = $rawTarget;
         }
 
