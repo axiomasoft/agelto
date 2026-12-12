@@ -25,6 +25,9 @@ final readonly class EstimatePatchOverlayService
 
         foreach ($ops as $idx => $opSpec) {
             $op = strtolower(trim($opSpec['op']));
+            if ($op !== 'remove' && ! array_key_exists('value', $opSpec)) {
+                throw new InvalidArgumentException('У операции отсутствует value.');
+            }
             $path = $opSpec['path'];
             $tokens = $this->parsePointer($path);
 
@@ -43,7 +46,7 @@ final readonly class EstimatePatchOverlayService
     /** @return non-empty-list<string> */
     private function parsePointer(string $path): array
     {
-        if ($path === '' || $path[0] !== '/') {
+        if ($path === '' || $path[0] !== '/' || preg_match('/~(?![01])/', $path)) {
             throw new InvalidArgumentException("RFC 6902 path must start with '/': '{$path}'.");
         }
 
@@ -71,9 +74,27 @@ final readonly class EstimatePatchOverlayService
             $cursor = $cursor[$key];
         }
 
-        if ($cursor !== $expected) {
+        if (! $this->equal($cursor, $expected)) {
             throw new InvalidArgumentException("RFC 6902 test failed at op #{$opIndex}: value mismatch.");
         }
+    }
+
+    /** PostgreSQL jsonb may reorder object keys, but list order is significant. */
+    private function equal(mixed $actual, mixed $expected): bool
+    {
+        if (! is_array($actual) || ! is_array($expected)) {
+            return $actual === $expected || (is_float($actual) && is_int($expected) || is_int($actual) && is_float($expected)) && $actual == $expected;
+        }
+        if (count($actual) !== count($expected) || array_is_list($actual) !== array_is_list($expected)) {
+            return false;
+        }
+        foreach ($expected as $key => $value) {
+            if (! array_key_exists($key, $actual) || ! $this->equal($actual[$key], $value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -102,6 +123,14 @@ final readonly class EstimatePatchOverlayService
         $key = $this->resolveKey($cursor, $lastToken);
         if ($mustExist && ! array_key_exists($key, $cursor)) {
             throw new InvalidArgumentException("RFC 6902 replace target missing segment '{$lastToken}'.");
+        }
+        if (! $mustExist && is_int($key)) {
+            if ($key > count($cursor)) {
+                throw new InvalidArgumentException('Индекс вставки выходит за границы списка.');
+            }
+            array_splice($cursor, $key, 0, [$value]);
+
+            return;
         }
         $cursor[$key] = $value;
     }
@@ -135,7 +164,11 @@ final readonly class EstimatePatchOverlayService
 
     private function resolveKey(mixed $container, string $token): int|string
     {
-        if (is_array($container) && array_is_list($container) && ctype_digit($token)) {
+        if (is_array($container) && array_is_list($container)) {
+            if (! preg_match('/^(0|[1-9][0-9]*)$/D', $token)) {
+                throw new InvalidArgumentException('Неверный индекс в списке.');
+            }
+
             return (int) $token;
         }
 

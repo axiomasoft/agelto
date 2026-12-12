@@ -1111,6 +1111,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Диагностика попыток, карантин и ожидание прокси."
+        },
+        {
+            "path": "database/migrations/2026_12_12_020100_create_prc_estimate_patches.php",
+            "sha256": "31d2ea8a65ce79a3493519332e0b0ed80249a8961cabd90e992ed9c583ab8d32",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Версии исправлений смет."
         }
     ],
     "baseline": {
@@ -35535,6 +35542,142 @@
                         "indexname": "users_pkey",
                         "schemaname": "public",
                         "tablename": "users"
+                    }
+                ]
+            },
+            "prc_estimate_patches": {
+                "owner": "Procurement",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_estimate_patches (\n    estimate_id bigint NOT NULL,\n    revision integer NOT NULL,\n    actor_id bigint NOT NULL,\n    reason character varying(512) NOT NULL,\n    base_hash character varying(64) NOT NULL,\n    operations jsonb NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_estimate_patches_base_hash_check CHECK (((base_hash)::text ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT prc_estimate_patches_operations_check CHECK (((jsonb_typeof(operations) = 'array'::text) AND ((jsonb_array_length(operations) >= 1) AND (jsonb_array_length(operations) <= 100)))),\n    CONSTRAINT prc_estimate_patches_reason_check CHECK ((btrim((reason)::text) <> ''::text)),\n    CONSTRAINT prc_estimate_patches_revision_check CHECK ((revision > 0))\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "estimate_id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "revision",
+                        "ordinal_position": 2,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "actor_id",
+                        "ordinal_position": 3,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "reason",
+                        "ordinal_position": 4,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "base_hash",
+                        "ordinal_position": 5,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "operations",
+                        "ordinal_position": 6,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "column_name": "created_at",
+                        "ordinal_position": 7,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_actor_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_base_hash_check",
+                        "type": "c",
+                        "definition": "CHECK (((base_hash)::text ~ '^[0-9a-f]{64}$'::text))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_estimate_id_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_operations_check",
+                        "type": "c",
+                        "definition": "CHECK (((jsonb_typeof(operations) = 'array'::text) AND ((jsonb_array_length(operations) >= 1) AND (jsonb_array_length(operations) <= 100))))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (estimate_id, revision)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_reason_check",
+                        "type": "c",
+                        "definition": "CHECK ((btrim((reason)::text) <> ''::text))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_estimate_patches",
+                        "name": "prc_estimate_patches_revision_check",
+                        "type": "c",
+                        "definition": "CHECK ((revision > 0))"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_estimate_patches",
+                        "indexname": "prc_estimate_patches_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_estimate_patches_pkey ON public.prc_estimate_patches USING btree (estimate_id, revision)"
                     }
                 ]
             }

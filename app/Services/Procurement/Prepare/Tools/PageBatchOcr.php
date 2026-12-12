@@ -101,6 +101,27 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             $all = $this->text($ocr, $range->length(), $directory, $execution, $deadline);
         }
 
+        if ($this->policy->paddleBundle !== null) {
+            $retry = [];
+            foreach ($selected as $i => $number) {
+                $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($native[$i]) + 3 : 3;
+                if ($this->nonWhitespaceLength($all[$i]) < $minimum) {
+                    $retry[] = $number;
+                }
+            }
+            if ($retry !== []) {
+                $subset = $prefix.'-layout.pdf';
+                $this->run([$this->toolBin('qpdf_bin', 'qpdf'), '--empty', '--pages', $pdf, implode(',', $retry), '--', $subset], $directory, $execution, $deadline);
+                $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
+                foreach ($layout as $number => $body) {
+                    $i = $number - 1;
+                    if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($all[$i])) {
+                        $all[$i] = $body;
+                    }
+                }
+            }
+        }
+
         $pages = [];
         $text = '';
         foreach ($all as $i => $pageText) {

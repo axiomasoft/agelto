@@ -142,7 +142,6 @@ return [
         'lease_safety_seconds' => 30,
     ],
 
-    // Конечный budget unexpected handler faults на (work, handler_version); fault 3 → blocked(handler_fault_limit).
     'proxy_pool' => [
         'slots' => (int) env('PROCESS_PROXY_SLOTS', 16),
         'aging_seconds' => (int) env('PROCESS_PROXY_AGING_SECONDS', 15),
@@ -152,5 +151,6 @@ return [
         ],
     ],
     'max_consecutive_deferrals' => (int) env('PROCESS_MAX_CONSECUTIVE_DEFERRALS', 12),
+    // Конечный budget unexpected handler faults на (work, handler_version); fault 3 → blocked(handler_fault_limit).
     'max_handler_faults_per_work_version' => 3,
 ];

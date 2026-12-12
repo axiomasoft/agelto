@@ -219,6 +219,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_010300_index_document_retention_ownership.php` | keep | Индексы для повторной сверки задания и использования представления при очистке. |
 | `2026_12_12_010400_add_projection_apply_failures_to_process_outbox.php` | keep | Счётчик ошибок проекции независимо от выдач и переносов. |
 | `2026_12_12_020000_add_process_failure_diagnostics.php` | keep | Диагностика попыток, карантин и ожидание прокси. |
+| `2026_12_12_020100_create_prc_estimate_patches.php` | keep | Версии исправлений смет. |
 
 ### Legacy tables
 
@@ -7430,5 +7431,31 @@ Constraints:
 Indexes:
 - `users_email_unique`: `CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)`
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
+
+#### prc_estimate_patches
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| estimate_id | bigint / int8 | NO | bigint NOT NULL |
+| revision | integer / int4 | NO | integer NOT NULL |
+| actor_id | bigint / int8 | NO | bigint NOT NULL |
+| reason | character varying / varchar | NO | character varying(512) NOT NULL |
+| base_hash | character varying / varchar | NO | character varying(64) NOT NULL |
+| operations | jsonb / jsonb | NO | jsonb NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_estimate_patches_actor_id_fkey`: `FOREIGN KEY (actor_id) REFERENCES users(id)`
+- `prc_estimate_patches_base_hash_check`: `CHECK (((base_hash)::text ~ '^[0-9a-f]{64}$'::text))`
+- `prc_estimate_patches_estimate_id_fkey`: `FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id)`
+- `prc_estimate_patches_operations_check`: `CHECK (((jsonb_typeof(operations) = 'array'::text) AND ((jsonb_array_length(operations) >= 1) AND (jsonb_array_length(operations) <= 100))))`
+- `prc_estimate_patches_pkey`: `PRIMARY KEY (estimate_id, revision)`
+- `prc_estimate_patches_reason_check`: `CHECK ((btrim((reason)::text) <> ''::text))`
+- `prc_estimate_patches_revision_check`: `CHECK ((revision > 0))`
+
+Indexes:
+- `prc_estimate_patches_pkey`: `CREATE UNIQUE INDEX prc_estimate_patches_pkey ON public.prc_estimate_patches USING btree (estimate_id, revision)`
 
 <!-- schema-inventory:end -->

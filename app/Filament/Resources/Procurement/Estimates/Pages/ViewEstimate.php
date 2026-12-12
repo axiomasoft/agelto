@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Estimates\Pages;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Filament\Resources\Procurement\Estimates\EditEstimatePatchAction;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
 use App\Filament\Support\AdminPresentation;
@@ -109,6 +110,7 @@ class ViewEstimate extends ViewRecord
                     Notification::make()->title('Разбор поставлен в очередь')->success()->send();
                     $this->redirect(EstimateResource::getUrl('view', ['record' => $estimate]));
                 }),
+            EditEstimatePatchAction::make($estimate),
             SelectPrimaryAction::make($estimate, $this->selectionRevision, $this->selectionToken, $estimate->analysis_run_id),
         ];
     }

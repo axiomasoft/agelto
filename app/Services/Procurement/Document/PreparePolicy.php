@@ -44,6 +44,8 @@ final class PreparePolicy
 
     public readonly string $toolsVersion;
 
+    public readonly ?string $paddleBundle;
+
     public readonly string $durableDomain;
 
     public readonly string $temporaryDomain;
@@ -93,6 +95,11 @@ final class PreparePolicy
         $this->tmpBytes = $this->integer($config, 'tmp_bytes', 2147483647);
         $this->artifactBytes = $this->integer($config, 'artifact_bytes', 268435456);
         $this->defaultLanguages = $this->text($config, 'languages');
+        $bundle = $config->get('documents.prepare.paddle_bundle');
+        if ($bundle !== null && $bundle !== '' && (! is_string($bundle) || ! preg_match('/^[0-9a-f]{64}$/D', $bundle))) {
+            throw new \InvalidArgumentException('documents.prepare.paddle_bundle');
+        }
+        $this->paddleBundle = $bundle === '' ? null : $bundle;
         $this->toolsVersion = $this->text($config, 'tools_version');
         $this->durableDomain = $this->text($config, 'durable_domain');
         $this->temporaryDomain = $this->text($config, 'temporary_domain');
@@ -158,7 +165,8 @@ final class PreparePolicy
         }
         $hash = ContentHash::of(json_encode(['v' => 1, 'tools' => $this->toolsVersion, 'languages' => $languages, 'tesseract_timeout' => $this->tesseractTimeout,
             'max_pages' => $maxPages, 'setup' => $this->setupSeconds, 'batch' => $this->batchSeconds, 'persistence' => $this->persistenceSeconds, 'chain' => $this->chainSeconds, 'quality_threshold' => $threshold,
-            'allow_degraded' => false, 'split' => 'whole_pages_singleton_two_failures', 'target_seconds' => 150, 'max_batch' => 20], JSON_THROW_ON_ERROR));
+            'allow_degraded' => false, 'split' => 'whole_pages_singleton_two_failures', 'target_seconds' => 150, 'max_batch' => 20,
+            ...($this->paddleBundle === null ? [] : ['paddle_vl_1_8' => $this->paddleBundle])], JSON_THROW_ON_ERROR));
 
         return $this->snapshot = [
             'maxPages' => $maxPages,

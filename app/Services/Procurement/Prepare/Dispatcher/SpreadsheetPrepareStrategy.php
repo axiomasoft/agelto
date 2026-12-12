@@ -211,51 +211,11 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             return null;
         }
 
-        $visibleNonServiceIndices = [];
-        $visibleServiceIndices = [];
-        $smetaRuIndices = [];
-        $smetaRuHiddenIndices = [];
-
-        foreach ($sheetHeaders as $index => $header) {
-            $title = $header['name'];
-            $isVisible = $header['state'] === 'visible';
-            $isService = $filter->isServiceSheet($title);
-            $isSmetaRu = $filter->isSmetaRuStructured($title);
-
-            if ($isVisible && ! $isService) {
-                $visibleNonServiceIndices[] = $index;
-            } elseif ($isVisible) {
-                $visibleServiceIndices[] = $index;
-            }
-
-            if ($isSmetaRu) {
-                $smetaRuIndices[] = $index;
-                if (! $isVisible) {
-                    $smetaRuHiddenIndices[] = $index;
-                }
-            }
-        }
-
-        if ($visibleNonServiceIndices !== []) {
-            $eligibleIndices = $visibleNonServiceIndices;
-            $hasVisibleIneligible = $visibleServiceIndices !== [];
-            $needsUnhide = false;
-        } elseif ($smetaRuIndices !== []) {
-            $eligibleIndices = $smetaRuIndices;
-            $eligibleLookup = array_flip($eligibleIndices);
-            $hasVisibleIneligible = false;
-            foreach ($visibleServiceIndices as $idx) {
-                if (! isset($eligibleLookup[$idx])) {
-                    $hasVisibleIneligible = true;
-                    break;
-                }
-            }
-            $needsUnhide = $smetaRuHiddenIndices !== [];
-        } else {
+        $selection = $filter->forConversion($sheetHeaders);
+        if ($selection === null) {
             return null;
         }
-
-        if (! $hasVisibleIneligible && ! $needsUnhide) {
+        if (! $selection['rewrite']) {
             return $localSource;
         }
 
@@ -268,7 +228,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         return $this->xlsxResourceGuard->filterXlsxSheetsForFallback(
             sourcePath: $localSource,
             targetPath: $filteredSource,
-            eligibleIndices: $eligibleIndices,
+            eligibleIndices: $selection['indices'],
             maxDecodedBytes: $maxDecodedBytes,
         ) ? $filteredSource : null;
     }

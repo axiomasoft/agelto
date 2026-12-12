@@ -49,6 +49,7 @@ return [
         'allow_degraded_representation' => false,
         'languages' => 'rus+eng',
         'tesseract_timeout_seconds' => 60,
+        'paddle_bundle' => env('DOCUMENTS_PADDLE_BUNDLE_SHA256'),
         'tools_version' => 'qpdf version 12.2.0 16.7.0+dfsg1 tesseract 5.5.0 pdftotext version 25.03.0 pdfinfo version 25.03.0',
         'durable_domain' => 'documents.originals',
         'temporary_domain' => 'documents.temporary',

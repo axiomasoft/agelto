@@ -189,6 +189,29 @@ final class SpreadsheetSheetFilter
         ];
     }
 
+    /**
+     * @param  list<array{name:string,state:string}>  $headers
+     * @return array{indices:non-empty-list<int>,rewrite:bool}|null
+     */
+    public function forConversion(array $headers): ?array
+    {
+        $visible = $regular = $structured = [];
+        foreach ($headers as $index => $header) {
+            if ($header['state'] === 'visible') {
+                $visible[] = $index;
+                if (! $this->isServiceSheet($header['name'])) {
+                    $regular[] = $index;
+                }
+            }
+            if ($this->isSmetaRuStructured($header['name'])) {
+                $structured[] = $index;
+            }
+        }
+        $indices = $regular ?: $structured;
+
+        return $indices === [] ? null : ['indices' => $indices, 'rewrite' => $indices !== $visible];
+    }
+
     public function isSmetaRuStructured(string $sheetTitle): bool
     {
         return isset($this->smetaRuLookup[mb_strtolower(trim($sheetTitle), 'UTF-8')]);
