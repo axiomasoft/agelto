@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Execution;
 
 use App\Dto\Procurement\Process\Execution\QueueRoute;
+use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Services\Procurement\Process\Contracts\WorkQueueGroup;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Illuminate\Contracts\Config\Repository;
 
@@ -22,6 +24,9 @@ final readonly class StageQueueMap
 {
     /** @var array<string, QueueRoute> */
     private array $routes;
+
+    /** @var array<string,WorkQueueGroup> */
+    private array $groups;
 
     public function __construct(ProcessPolicy $policy, Repository $config)
     {
@@ -62,6 +67,41 @@ final readonly class StageQueueMap
             throw new \InvalidArgumentException('Invalid process queue map: process.queues');
         }
         $this->routes = $routes;
+        $groups = [];
+        $entries = $config->get('process.queue_groups', []);
+        if (! is_array($entries)) {
+            throw new \InvalidArgumentException('Invalid process.queue_groups');
+        }
+        foreach ($entries as $key => $class) {
+            if (! is_string($key) || ! isset($routes[$key]) || ! is_string($class) || ! is_a($class, WorkQueueGroup::class, true)) {
+                throw new \InvalidArgumentException('Invalid process.queue_groups entry');
+            }
+            $route = $routes[$key];
+            $groups[$key] = new $class;
+            foreach ($class::queues() as $queue) {
+                if (self::horizonTimeout($config, $route->connection, $queue, $key) !== $route->horizonTimeout) {
+                    throw new \InvalidArgumentException('Incompatible queue group timeout for '.$queue);
+                }
+            }
+        }
+        $this->groups = $groups;
+    }
+
+    /** @return list<string> */
+    public function groupQueues(StageCode $stage): array
+    {
+        return isset($this->groups[$stage->value]) ? $this->groups[$stage->value]::queues() : [];
+    }
+
+    public function queueFor(WorkWake $wake): string
+    {
+        $group = $this->groups[$wake->stage->value] ?? null;
+        $queue = $group?->forWork($wake->workId);
+        if ($queue !== null && ! in_array($queue, $group::queues(), true)) {
+            throw new \LogicException('Unregistered process delivery queue.');
+        }
+
+        return $queue ?? $this->forStage($wake->stage)->queue;
     }
 
     /** Маршрут существует у каждой stage: отсутствие — дефект сборки, а не runtime default. */

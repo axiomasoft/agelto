@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Str;
+
+$extractionQueues = env('PROCESS_AI_SUBTYPE_QUEUES', false) ? ExtractionQueueGroup::queues() : [];
 
 return [
 
@@ -134,6 +137,7 @@ return [
         'process_long:process-prepare' => 120,
         'process_download:process-download' => 120,
         'process_ai:process-ai' => 120,
+        ...array_fill_keys(array_map(static fn (string $queue): string => 'process_ai:'.$queue, $extractionQueues), 120),
     ],
 
     /*
@@ -313,7 +317,7 @@ return [
 
         'supervisor-process-ai' => [
             'connection' => 'process_ai',
-            'queue' => ['process-ai'],
+            'queue' => ['process-ai', ...$extractionQueues],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 24),

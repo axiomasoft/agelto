@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
+use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\WorkWakePublisher;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
@@ -25,6 +26,7 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 pest()->group('delivery-and-daemon-lifecycle', 'daemon-reconciliation');
@@ -416,4 +418,22 @@ test('wake payload разбирается строго: чужие ключи, s
         ->and(fn () => $decode([...$valid, 'stage' => 'unknown']))->toThrow(InvalidArgumentException::class, 'Unknown stage code')
         ->and(fn () => $decode([...$valid, 'dispatch_generation' => 0]))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $decode($valid, 2))->toThrow(InvalidArgumentException::class, 'Unsupported or absent process schema version');
+});
+
+test('Horizon partitions extraction by the screened prompt pack and checks every consumer', function (): void {
+    [$work, , $window] = ExtractionRuntimeFixtures::work();
+    $wake = new WorkWake($work, new DeliveryGeneration(1), LedgerFixtures::uuid(), 1, StageCode::Extraction);
+    $class = ExtractionQueueGroup::class;
+    config(['process.queue_groups' => ['extraction' => $class]]);
+    expect(fn () => app(StageQueueMap::class))->toThrow(InvalidArgumentException::class);
+    config(['horizon.defaults.supervisor-process-ai.queue' => ['process-ai', ...$class::queues()]]);
+    $map = app(StageQueueMap::class);
+    expect($map->queueFor($wake))->toBe('process-ai');
+    DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->update([
+        'screening_result' => '{"document_type":"estimate","estimate_subtype":"ks3"}',
+        'screening_result_schema_version' => 2,
+        'screening_disposition' => 'extract',
+    ]);
+    expect($map->queueFor($wake))->toBe('process-ai-ks2_ks3')
+        ->and($map->queueFor(new WorkWake($work, new DeliveryGeneration(1), LedgerFixtures::uuid(), 1, StageCode::Screening)))->toBe('process-ai');
 });

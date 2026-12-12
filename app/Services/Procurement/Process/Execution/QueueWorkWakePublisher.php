@@ -28,6 +28,6 @@ final readonly class QueueWorkWakePublisher implements WorkWakePublisher
             queueSchemaVersion: $wake->queueSchemaVersion,
         );
         $job->timeout = $route->jobTimeout;
-        $this->queues->connection($route->connection)->pushOn($route->queue, $job);
+        $this->queues->connection($route->connection)->pushOn($this->routes->queueFor($wake), $job);
     }
 }

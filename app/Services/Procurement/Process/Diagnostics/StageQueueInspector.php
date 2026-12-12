@@ -90,6 +90,11 @@ final readonly class StageQueueInspector
             $stage = $route->stage->value;
             $processes = $this->routeProcessCount($supervisors, $route);
             $hasActiveConsumer = $processes > 0;
+            foreach ($this->queueMap->groupQueues($route->stage) as $queue) {
+                $active = $this->routeProcessCount($supervisors, $route, $queue);
+                $processes += $active;
+                $hasActiveConsumer = $hasActiveConsumer && $active > 0;
+            }
             $eligibleBacklog = $eligibleByStage[$stage] ?? 0;
             $pausedCount = $pausedByStage[$stage] ?? 0;
             $waitingRemoteCount = $waitingRemoteByStage[$stage] ?? 0;
@@ -254,9 +259,10 @@ final readonly class StageQueueInspector
     /**
      * @param  list<object>  $supervisors
      */
-    private function routeProcessCount(array $supervisors, QueueRoute $route): int
+    private function routeProcessCount(array $supervisors, QueueRoute $route, ?string $queue = null): int
     {
-        $compoundKey = "{$route->connection}:{$route->queue}";
+        $queue ??= $route->queue;
+        $compoundKey = "{$route->connection}:{$queue}";
         $total = 0;
 
         foreach ($supervisors as $supervisor) {
@@ -278,8 +284,8 @@ final readonly class StageQueueInspector
                 continue;
             }
 
-            if ($connection === $route->connection && array_key_exists($route->queue, $processes) && is_numeric($processes[$route->queue])) {
-                $total += max(0, (int) $processes[$route->queue]);
+            if ($connection === $route->connection && array_key_exists($queue, $processes) && is_numeric($processes[$queue])) {
+                $total += max(0, (int) $processes[$queue]);
             }
         }
 

@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Procurement\Ai\Execution;
+
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\EstimateSubtype;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Extraction\Prompts\SubtypePromptPack;
+use App\Services\Procurement\Process\Contracts\WorkQueueGroup;
+
+final class ExtractionQueueGroup implements WorkQueueGroup
+{
+    public static function queues(): array
+    {
+        return array_map(static fn (string $pack): string => 'process-ai-'.$pack, SubtypePromptPack::availablePacks());
+    }
+
+    public function forWork(WorkId $id): ?string
+    {
+        $row = LedgerRow::one("SELECT r.screening_result->>'estimate_subtype' AS subtype
+            FROM prc_process_work w LEFT JOIN prc_analysis_windows a ON a.id=w.analysis_window_id
+            JOIN prc_analysis_runs r ON r.id=coalesce(w.analysis_run_id, a.run_id)
+            WHERE w.id=? AND w.stage='extraction' AND r.screening_result->>'document_type'='estimate'
+                AND r.screening_disposition='extract'", [$id->value->value]);
+        $type = EstimateSubtype::tryFrom($row?->nullableString('subtype') ?? '');
+
+        return $type === null || $type === EstimateSubtype::Other ? null : 'process-ai-'.SubtypePromptPack::resolvePackKey($type->value);
+    }
+}

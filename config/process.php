@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 
 /*
  * Versioned process policy v1. Стартовая
@@ -85,6 +86,9 @@ return [
     // retry_after берутся из фактических config/horizon.php и config/queue.php, `StageQueueMap`
     // проверяет slice < job timeout < Horizon timeout < retry_after < lease. Redis default
     // connection и supervisor-1 остаются для не-Process jobs (notifications/mail).
+    'queue_groups' => env('PROCESS_AI_SUBTYPE_QUEUES', false)
+        ? ['extraction' => ExtractionQueueGroup::class]
+        : [],
     'queues' => [
         'listing' => ['connection' => 'process_long', 'queue' => 'process-listing', 'job_timeout' => 260],
         'detail' => ['connection' => 'process_short', 'queue' => 'process-acquisition', 'job_timeout' => 110],
