@@ -15,7 +15,7 @@ const SERVICE_SHEETS: &[&str] = &[
     "config",
 ];
 
-fn service_sheets() -> Vec<String> {
+pub(crate) fn service_sheets() -> Vec<String> {
     SERVICE_SHEETS.iter().map(|s| (*s).to_string()).collect()
 }
 
@@ -90,13 +90,14 @@ pub fn build_reference_bundle(
     path: &Path,
     max_bytes: usize,
     pages: Option<(usize, usize)>,
+    max_rows: usize,
 ) -> Result<String> {
     Ok(reference::build_reference_bundle(
         path,
         max_bytes,
         pages,
         &service_sheets(),
-        20_000,
+        max_rows,
     )?)
 }
 

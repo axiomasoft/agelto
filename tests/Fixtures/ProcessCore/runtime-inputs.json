@@ -291,43 +291,43 @@
     "format": "process-core-runtime-inputs/v1",
     "repositories": {
         "azguard": {
-            "commit": "ebd613cb99b1d72b7b303032e0d7ed0dd7774f4f",
+            "commit": "acf8130e345953b3729609fc6b577681aa8edd6e",
             "packages": {
-                "packages/core": "d29108a6bcaa49f434d9a391bcdab28f75fa3800af4145eedbd6221ef0e586a7",
-                "packages/filament": "b72245c8977039b4f299c9e41e221704c02702bd081509923388cbe7390e8af8"
-            }
-        },
-        "proxyma": {
-            "commit": "9eef757654828e4e641cfcffaf38f90bf021b191",
-            "packages": {
-                "packages/core": "ab728f70b67621e981217dfcbe960fc8178c6de0485c88bc4edcdd3aa1dd9a95",
-                "packages/filament": "708b78b8896eee0134355ef35984ae4e97cf1c10acf586ec9081be67e1f244a8"
-            }
-        },
-        "packman": {
-            "commit": "3b432693f3a16b4f08569849c94fc5ff9cc9291b",
-            "packages": {
-                "packages/core": "28ac6e5e470b162ae17e22aee48ae81940ee022bd8afd2ddbe083ada04d525e5",
-                "packages/schema": "6ad4d5ac16a64593aa9f658f6a5dbda529347fbddfde922b21fe0a21b49d6e79",
-                "packages/plugins": "f0b2f413ad0e5c4a95eb2776433a29de29d52f967c496883be9ac22b2077c0cb",
-                "packages/panels": "f62843c2f9f0d979dae7facb93c192c800647daa5d5a652e06e3dda51866f3df",
-                "packages/filament": "f369cd9107647f5883300b7d4bac1b1d97da1f71e20ef84ef2ea1c40eec31ec3"
-            }
-        },
-        "controllm": {
-            "commit": "340e708ad86e08d4d8bf0784e6069cf23e798492",
-            "packages": {
-                "packages/core": "fad1e77593bad16077b897ad16aea72592219e548ca62fe2f53b7d30dae76404",
-                "packages/filament": "95754867efd0301dca23defe8351ab587f8493fa291d97257592c89a74a0cb6d",
-                "packages/proxyma-bridge": "3d43b0fce78170f54feb45b60db1c9b4656b1331a4f1c472866cb4b60873c1d5"
+                "packages/core": "9ee6c6a4b785adc378ce017cf330704c4c576f6ed3582c9e439442a643905365",
+                "packages/filament": "c176ddfaab039dc0a4b23ee1797b3ee6d0f4cd965b28cae6b85f7a3206f68374"
             }
         },
         "browsehub": {
-            "commit": "96949df08e9dec53c9d15d5c5da18d5ea78b08bf",
+            "commit": "992261dc578e15aa91252d315de8d1b85b6c341e",
             "packages": {
-                "packages/core": "13325ca8f4533c9560b444d8e5e86e8d741e6e20eb696f7bb33d46770dcdbe96",
+                "packages/core": "5c1043e64e202195e1da140c4638b747faa3a938b7dc402d8aba43cc9d0d3721",
                 "packages/filament": "68668f87ae0d42ab51e6d26e061be23487c8edd6fc0a8f3069e172a415be2949",
-                "packages/proxyma-bridge": "ce5cd3cc14a22ccc5c1328b970e93f746544a5a167c5fce7cb0239a3c0a3a593"
+                "packages/proxyma-bridge": "9ff90bb54209c2ea91ab9072025fbdc4a866d2e280202e3f9fd63d4e83cc1c3c"
+            }
+        },
+        "controllm": {
+            "commit": "9f0f487a667194fac8315e1cbea32a387f89442f",
+            "packages": {
+                "packages/core": "f7c1d7cd60fc9329c1d8958509947f35f7ecfd039900bce8f2b550541f625772",
+                "packages/filament": "aaff904ca4dde62cfa06f819a587e3c8a7c6221a2df244f5b75ae0a92a847cf6",
+                "packages/proxyma-bridge": "3d43b0fce78170f54feb45b60db1c9b4656b1331a4f1c472866cb4b60873c1d5"
+            }
+        },
+        "packman": {
+            "commit": "d4d4d0bac14eec51a335b3ed213e2a6a6dc90881",
+            "packages": {
+                "packages/core": "df2ac900ad380c140eb679f73bf4ce6f290c521b6f6848ae7e173a0efff3bfb4",
+                "packages/filament": "570b96fd2122c8e363d1437fc4117488b07da104ca2c1f4077fbf8e2b85b6073",
+                "packages/panels": "571669cf3c377eb596fd5fe45bb2ed0d9b569e3695c74e821cab4fcc6c265a55",
+                "packages/plugins": "f6e5095bb6b5d5f0fba50cdcf6e8c28219417a394945711881ba9fee7d94c9d3",
+                "packages/schema": "f71f6b20eeda86a52b709ac33ea718443c86ace6666ff2741e0711b67c4ab6c5"
+            }
+        },
+        "proxyma": {
+            "commit": "68e3c896b906815b63b72ee7068133ee5a10c29c",
+            "packages": {
+                "packages/core": "2b5a0ede8f9498bdec62a313a4f78dcfa3eb3a0f31401762f5f9523f3ee1a886",
+                "packages/filament": "0526565f126f16769d76dd8755f4c2f7be8cabc201bb3ec83ec2d25137531b97"
             }
         }
     }

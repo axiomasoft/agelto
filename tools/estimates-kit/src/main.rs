@@ -48,6 +48,9 @@ enum Commands {
         file: PathBuf,
         #[arg(long, default_value_t = 3_145_728)]
         max_bytes: usize,
+        /// Total nonempty rows across visible sheets. Further rows are marked as omitted.
+        #[arg(long, default_value_t = 20_000)]
+        max_rows: usize,
         #[arg(long)]
         pages: Option<String>,
     },
@@ -87,7 +90,7 @@ fn main() -> Result<()> {
                 &file,
                 sheet.as_deref(),
                 include_hidden,
-                &[],
+                &inspect::service_sheets(),
                 max_rows,
                 format,
             )?;
@@ -105,10 +108,11 @@ fn main() -> Result<()> {
         Commands::PrepareReference {
             file,
             max_bytes,
+            max_rows,
             pages,
         } => {
             let range = pdf::parse_page_range(pages.as_deref())?;
-            let out = inspect::build_reference_bundle(&file, max_bytes, range)?;
+            let out = inspect::build_reference_bundle(&file, max_bytes, range, max_rows)?;
             print!("{out}");
         }
         Commands::ValidateEstimate {
@@ -151,4 +155,29 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[test]
+fn reference_limits_are_independent_and_default_to_twenty_thousand_rows() {
+    for (extra, expected) in [(vec![], 20_000), (vec!["--max-rows", "17"], 17)] {
+        let args = [
+            "kit",
+            "prepare-reference",
+            "test.xlsx",
+            "--max-bytes",
+            "65536",
+        ]
+        .into_iter()
+        .chain(extra);
+        let Commands::PrepareReference {
+            max_bytes,
+            max_rows,
+            ..
+        } = Cli::parse_from(args).command
+        else {
+            panic!("unexpected command")
+        };
+        assert_eq!(max_rows, expected);
+        assert_eq!(max_bytes, 65_536);
+    }
 }

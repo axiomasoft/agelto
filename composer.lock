@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "cd27e139424b12d5d6733172401e9f07",
+    "content-hash": "076b420da28d416f146f02be90e6cd1e",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -228,20 +228,24 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/azguard/packages/core",
-                "reference": "53e5008a3c01d2655371a90607eebc9039d76cae"
+                "reference": "cfdbbacdfb186c0a45728f30c7aa147b8f4847db"
             },
             "require": {
-                "illuminate/auth": "^12.0|^13.0",
-                "illuminate/console": "^12.0|^13.0",
-                "illuminate/contracts": "^12.0|^13.0",
-                "illuminate/database": "^12.0|^13.0",
-                "illuminate/filesystem": "^12.0|^13.0",
-                "illuminate/http": "^12.0|^13.0",
-                "illuminate/log": "^12.0|^13.0",
-                "illuminate/queue": "^12.0|^13.0",
-                "illuminate/routing": "^12.0|^13.0",
-                "illuminate/support": "^12.0|^13.0",
-                "php": "^8.3"
+                "axiomasoft/packman": "^0.1",
+                "axiomasoft/packman-panels": "^0.1",
+                "axiomasoft/packman-plugins": "^0.1.1",
+                "axiomasoft/packman-schema": "^0.1",
+                "illuminate/auth": "^13.0",
+                "illuminate/console": "^13.0",
+                "illuminate/contracts": "^13.0",
+                "illuminate/database": "^13.0",
+                "illuminate/filesystem": "^13.0",
+                "illuminate/http": "^13.0",
+                "illuminate/log": "^13.0",
+                "illuminate/queue": "^13.0",
+                "illuminate/routing": "^13.0",
+                "illuminate/support": "^13.0",
+                "php": ">=8.4 <8.7"
             },
             "suggest": {
                 "dragonmantank/cron-expression": "Required to validate cron expressions and run Laravel scheduled maintenance without laravel/framework."
@@ -253,18 +257,50 @@
                 },
                 "laravel": {
                     "providers": [
-                        "AzGuard\\AzGuardServiceProvider",
-                        "AzGuard\\Audit\\AuditServiceProvider",
-                        "AzGuard\\DevTools\\DevToolsServiceProvider"
+                        "AzGuard\\AzGuardServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "capability",
+                    "stability": "stable",
+                    "error-prefix": "azguard",
+                    "owns": [
+                        "Attributes",
+                        "Authorization",
+                        "Catalog",
+                        "Changes",
+                        "Concerns",
+                        "Configuration",
+                        "Context",
+                        "Contracts",
+                        "Diagnostics",
+                        "Directories",
+                        "Errors",
+                        "Events",
+                        "Exceptions",
+                        "Extensions",
+                        "Facades",
+                        "Kernel",
+                        "Laravel",
+                        "Panels",
+                        "Permissions",
+                        "Plugins",
+                        "Policies",
+                        "Registrars",
+                        "Roles",
+                        "Schema",
+                        "Sources",
+                        "Storage",
+                        "Support",
+                        "Tenancy",
+                        "Testing"
                     ]
                 }
             },
             "autoload": {
                 "psr-4": {
-                    "AzGuard\\": "src/",
-                    "AzGuard\\Scopes\\": "modules/scopes/src/",
-                    "AzGuard\\Audit\\": "modules/audit/src/",
-                    "AzGuard\\DevTools\\": "modules/devtools/src/"
+                    "AzGuard\\": "src/"
                 }
             },
             "license": [
@@ -304,12 +340,15 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/azguard/packages/filament",
-                "reference": "c3ae625b96c3fa10263139648f45615b8363e602"
+                "reference": "b0b3e10df0be51d0485c0b15de26e0321e1aa825"
             },
             "require": {
-                "axiomasoft/azguard": "self.version",
+                "axiomasoft/azguard": "^2.0",
+                "axiomasoft/packman": "^0.1",
+                "axiomasoft/packman-filament": "^0.1",
+                "axiomasoft/packman-plugins": "^0.1.1",
                 "filament/filament": "^5.8.4",
-                "php": "^8.3"
+                "php": ">=8.4 <8.7"
             },
             "type": "library",
             "extra": {
@@ -319,6 +358,19 @@
                 "laravel": {
                     "providers": [
                         "AzGuard\\Filament\\AzGuardFilamentServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "integration",
+                    "stability": "stable",
+                    "owns": [
+                        "Attributes",
+                        "Authorization",
+                        "Exports",
+                        "Extensions",
+                        "Pages",
+                        "Sources"
                     ]
                 }
             },
@@ -336,7 +388,7 @@
                     "email": "dv.vostrikov@gmail.com"
                 }
             ],
-            "description": "Filament 5 editors for AzGuard panels, built from the panel schema",
+            "description": "Filament 5 editors and authorization enforcement for AzGuard panels, built on Packman Filament",
             "homepage": "https://github.com/axiomasoft/azguard",
             "keywords": [
                 "admin",
@@ -359,11 +411,11 @@
         },
         {
             "name": "axiomasoft/browsehub-core",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/browsehub/packages/core",
-                "reference": "be99c2b5fe450373824cb7716b3f6687ceacbd0e"
+                "reference": "95c59bef3ff29004e1bec7f4f472cd4b12fffc3d"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -435,11 +487,11 @@
         },
         {
             "name": "axiomasoft/browsehub-filament",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/browsehub/packages/filament",
-                "reference": "6c8c309b037c2a326723e6969c886ba783ec8d09"
+                "reference": "ecd25188f81c305eee30ce30dc491adac8502ae5"
             },
             "require": {
                 "axiomasoft/browsehub-core": "self.version",
@@ -486,11 +538,11 @@
         },
         {
             "name": "axiomasoft/browsehub-proxyma-bridge",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/browsehub/packages/proxyma-bridge",
-                "reference": "d5a19653ede3dc16381b972d918a5241a45bd9ae"
+                "reference": "8c83bd80184adc92ff31e4bb7335ff8441de02c9"
             },
             "require": {
                 "axiomasoft/browsehub-core": "self.version",
@@ -547,11 +599,11 @@
         },
         {
             "name": "axiomasoft/controllm-core",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/core",
-                "reference": "12dd5907e382f573c35b009bf4b413579b28cf80"
+                "reference": "89e7c3a5bd94d44dea48917f1a43fc1d273dc511"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -621,11 +673,11 @@
         },
         {
             "name": "axiomasoft/controllm-filament",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/filament",
-                "reference": "bfdb9bc6e679aebbf293eaee0d1a9cfefefa54eb"
+                "reference": "8f2b0667599a23b927d9f5d7a8e28be4607f03e1"
             },
             "require": {
                 "axiomasoft/controllm-core": "self.version",
@@ -674,11 +726,11 @@
         },
         {
             "name": "axiomasoft/controllm-proxyma-bridge",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/proxyma-bridge",
-                "reference": "c970b57a1c0ea107ad3b971b2363b52b8e5abbcf"
+                "reference": "450deca794f876d3a31055ab9322566dfc4d98fb"
             },
             "require": {
                 "axiomasoft/controllm-core": "self.version",
@@ -726,14 +778,14 @@
         },
         {
             "name": "axiomasoft/packman",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/core",
-                "reference": "61983cf320f90cb39e58dc2ec26e57268518fab6"
+                "reference": "75de8d3fe7a651a4e413c6d3745b8b633276f228"
             },
             "require": {
-                "php": "^8.4",
+                "php": ">=8.4 <8.7",
                 "psr/clock": "^1.0"
             },
             "suggest": {
@@ -814,11 +866,11 @@
         },
         {
             "name": "axiomasoft/packman-filament",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/filament",
-                "reference": "175f3808470b20a547e816b5afebbe033575ace9"
+                "reference": "daa42b06ec969d66ce6af95fe7619fa41162da01"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -828,7 +880,7 @@
                 "illuminate/database": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
                 "livewire/livewire": "^4.0",
-                "php": "^8.4"
+                "php": ">=8.4 <8.7"
             },
             "type": "library",
             "extra": {
@@ -877,11 +929,11 @@
         },
         {
             "name": "axiomasoft/packman-panels",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/panels",
-                "reference": "0a5f23f766bfde599c3845f8d6cb1e22fcf2e36e"
+                "reference": "41e18cac52e3031319a06fd6886aa046502aba83"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -889,7 +941,7 @@
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/database": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4",
+                "php": ">=8.4 <8.7",
                 "psr/clock": "^1.0"
             },
             "suggest": {
@@ -943,11 +995,11 @@
         },
         {
             "name": "axiomasoft/packman-plugins",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/plugins",
-                "reference": "c35a9033679cc893243a0aae2dc749214e2e7cf2"
+                "reference": "61981d18e01e60ad0279bfa87f1c0baf372eb5f5"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.1",
@@ -955,7 +1007,7 @@
                 "illuminate/container": "^12.0|^13.0",
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4"
+                "php": ">=8.4 <8.7"
             },
             "conflict": {
                 "axiomasoft/packman-schema": "<0.1.1"
@@ -1010,11 +1062,11 @@
         },
         {
             "name": "axiomasoft/packman-schema",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/schema",
-                "reference": "156ca2736a525200fabeda294df24755b93c2a63"
+                "reference": "cee88fcffa55a68bc1134a8edc216fa0ab32d23e"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -1022,7 +1074,7 @@
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/database": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4",
+                "php": ">=8.4 <8.7",
                 "psr/clock": "^1.0"
             },
             "type": "library",
@@ -1072,11 +1124,11 @@
         },
         {
             "name": "axiomasoft/proxyma-core",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/proxyma/packages/core",
-                "reference": "b53c3162fba08ce205e1f6c88c048fe50fc4742d"
+                "reference": "b6b807028a410c7302c75ffc50331e3d742e7140"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -1142,11 +1194,11 @@
         },
         {
             "name": "axiomasoft/proxyma-filament",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/proxyma/packages/filament",
-                "reference": "da722110990e668952e4b52d105cffcfe2b0d9ea"
+                "reference": "cf0a6a94612f1422b78b9e1f302a2d5bcc509339"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",

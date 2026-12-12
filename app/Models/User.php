@@ -6,9 +6,9 @@ namespace App\Models;
 
 use AzGuard\Authorization\Internal\Authorizer;
 use AzGuard\Changes\ChangeResult;
-use AzGuard\Concerns\HasAzGuard;
-use AzGuard\Contracts\AzGuardSubject;
-use AzGuard\Exceptions\RecursionDetectedException;
+use AzGuard\Concerns\Subjects\HasAzGuard;
+use AzGuard\Contracts\Subjects\AzGuardSubject;
+use AzGuard\Exceptions\Authorization\RecursionDetectedException;
 use AzGuard\Kernel\Identity\AssignmentScopeRef;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;

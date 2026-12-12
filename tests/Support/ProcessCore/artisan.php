@@ -9,6 +9,7 @@ use Symfony\Component\Console\Input\ArgvInput;
 use Tests\Support\Postgres\TokenDatabase;
 use Tests\Support\ProcessCore\AcceptanceRuntime;
 use Tests\Support\ProcessCore\InstallClock;
+use Tests\Support\ProcessCore\PackageDiscoveryCache;
 use Tests\Support\ProcessCore\PipelineHorizonRuntime;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
@@ -19,6 +20,11 @@ if (getenv('PROCESS_CORE_TEST') !== '1' || dirname(__DIR__, 3) !== '/var/www/htm
 
 putenv('PROCESS_CORE_PROCESS=runtime-'.getmypid());
 require dirname(__DIR__, 2).'/bootstrap.php';
+
+// The bootstrap volume may still refer to providers removed in the new lock.
+if (($argv[1] ?? null) === 'serve') {
+    PackageDiscoveryCache::refresh(dirname(__DIR__, 3));
+}
 
 // Settings migrations write timestamps too: freeze before the kernel and migrations.
 InstallClock::configure();
