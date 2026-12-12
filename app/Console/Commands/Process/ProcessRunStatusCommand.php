@@ -7,13 +7,13 @@ namespace App\Console\Commands\Process;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use App\Services\Procurement\Process\Projection\RunProjector;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -23,6 +23,11 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--details : Include up to 20 work groups with reasons, retry times and example IDs}')]
 final class ProcessRunStatusCommand extends Command
 {
+    public function __construct(private readonly ProcessLedgerReadRepository $diagnostics)
+    {
+        parent::__construct();
+    }
+
     public function handle(RunProjector $projector, RunReadRepository $reads, DaemonReadiness $daemons): int
     {
         try {
@@ -38,7 +43,7 @@ final class ProcessRunStatusCommand extends Command
 
             return self::FAILURE;
         }
-        $transitionSeq = DB::table('prc_process_runs')->where('id', $id->value)->value('transition_seq');
+        $transitionSeq = $this->diagnostics->transitionSequence($id);
         $counts = $summary->required;
         $report = [
             'run_id' => $id->value,
@@ -59,9 +64,9 @@ final class ProcessRunStatusCommand extends Command
             $groups = $reads->workGroups($id);
             $report['work_groups'] = $groups;
             $report['work_groups_truncated'] = count($groups) >= 20;
-            $pausedScopes = DB::table('prc_control_scopes')->where('desired_mode', 'paused')->orderBy('scope_key')->pluck('scope_key')->all();
+            $pausedScopes = $this->diagnostics->orderedPausedKeys();
             $unhealthyDaemons = [];
-            if (DB::table('prc_process_daemon_heartbeats')->exists()) {
+            if ($this->diagnostics->hasHeartbeats()) {
                 foreach (DaemonKind::activeKinds() as $kind) {
                     $status = $daemons->of($kind);
                     if ($status !== DaemonHealth::Healthy) {

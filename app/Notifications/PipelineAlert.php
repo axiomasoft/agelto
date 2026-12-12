@@ -7,12 +7,11 @@ namespace App\Notifications;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Telemetry\LogChannel;
+use App\Repositories\Procurement\Process\Diagnostics\PipelineAlertRepository;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use App\Support\SecretRedactor;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Алерты пайплайна отправляются одним агрегированным Telegram-сообщением через Bot API.
@@ -24,11 +23,9 @@ use Illuminate\Support\Facades\Schema;
  */
 final readonly class PipelineAlert
 {
+    public function __construct(private PipelineAlertRepository $records = new PipelineAlertRepository) {}
+
     private const int MAX_MESSAGE_LENGTH = 4096;
-
-    private const string ACTIVE_SETTINGS_GROUP = 'pipeline_alert_active';
-
-    private const string PENDING_RESOLVED_SETTINGS_GROUP = 'pipeline_alert_pending_resolved';
 
     /**
      * @param  array<string, string>  $findings  ключ находки → человекочитаемое сообщение
@@ -87,20 +84,27 @@ final readonly class PipelineAlert
             return false;
         }
 
-        $ttlMinutes = max(1, $antispamMinutes ?? $alertingSettings['alert_antispam_minutes']);
+        $exhausted = $key === TelegramLlmAlertNotifier::ALL_ROUTES_EXHAUSTED_KEY;
+        $ttlMinutes = $exhausted ? 15 : max(1, $antispamMinutes ?? $alertingSettings['alert_antispam_minutes']);
         $cacheKey = "pipeline_alert:{$key}";
         if (! Cache::add(key: $cacheKey, value: true, ttl: now()->addMinutes($ttlMinutes))) {
             return false;
         }
 
+        if ($exhausted) {
+            Cache::forget("pipeline_alert_recovery:{$key}");
+        }
         Cache::put(key: "pipeline_alert_active:{$key}", value: true, ttl: now()->addHours(24));
-        $this->markIncidentActiveDurably($key, $title);
+        $this->records->markIncidentActiveDurably($key, $title);
 
         $emoji = $critical ? '🚨' : '⚠️';
         $message = $this->formatStructuredMessage($emoji, $title, $details);
 
         if (! $this->send($message)) {
-            Cache::forget($cacheKey);
+            // The fallback log is itself an exhaustion alert. Retrying it per document floods disk.
+            if (! $exhausted) {
+                Cache::forget($cacheKey);
+            }
 
             return false;
         }
@@ -128,10 +132,16 @@ final readonly class PipelineAlert
         try {
             $activeKey = "pipeline_alert_active:{$key}";
             $wasActive = Cache::has($activeKey)
-                || $this->hasDurableActiveIncident($key)
-                || $this->hasPendingResolved($key);
+                || $this->records->hasDurableActiveIncident($key)
+                || $this->records->hasPendingResolved($key);
 
             if (! $wasActive && ! $force) {
+                return false;
+            }
+
+            $exhausted = $key === TelegramLlmAlertNotifier::ALL_ROUTES_EXHAUSTED_KEY;
+            // Each confirmed launch can retry a pending recovery. Bound the fallback log too.
+            if ($exhausted && ! Cache::add("pipeline_alert_recovery:{$key}", true, now()->addMinutes(15))) {
                 return false;
             }
 
@@ -140,14 +150,16 @@ final readonly class PipelineAlert
 
             if ($sent) {
                 Cache::forget($activeKey);
-                Cache::forget("pipeline_alert:{$key}");
-                $this->clearDurableAlertState($key);
+                if (! $exhausted) {
+                    Cache::forget("pipeline_alert:{$key}");
+                }
+                $this->records->clearDurableAlertState($key);
 
                 return true;
             }
 
             Cache::put(key: $activeKey, value: true, ttl: now()->addHours(24));
-            $this->persistPendingResolved($key, $title, $details, $force);
+            $this->records->persistPendingResolved($key, $title, $details, $force);
 
             return false;
         } finally {
@@ -161,7 +173,7 @@ final readonly class PipelineAlert
      */
     public function retryPendingResolved(): int
     {
-        if (! $this->settingsTableAvailable()) {
+        if (! $this->records->settingsTableAvailable()) {
             return 0;
         }
 
@@ -170,20 +182,14 @@ final readonly class PipelineAlert
             return 0;
         }
 
-        $rows = DB::table('prc_settings')
-            ->where('group', self::PENDING_RESOLVED_SETTINGS_GROUP)
-            ->orderBy('id')
-            ->get(['name', 'payload']);
+        $rows = $this->records->pending();
 
         $delivered = 0;
 
         foreach ($rows as $row) {
             $decoded = is_string($row->payload) ? json_decode($row->payload, true) : null;
             if (! is_array($decoded) || ! is_string($decoded['key'] ?? null) || $decoded['key'] === '') {
-                DB::table('prc_settings')
-                    ->where('group', self::PENDING_RESOLVED_SETTINGS_GROUP)
-                    ->where('name', $row->name)
-                    ->delete();
+                $this->records->discardInvalid($row->name);
 
                 continue;
             }
@@ -300,104 +306,5 @@ final readonly class PipelineAlert
 
             return false;
         }
-    }
-
-    private function settingsTableAvailable(): bool
-    {
-        try {
-            return Schema::hasTable('prc_settings');
-        } catch (\Throwable) {
-            return false;
-        }
-    }
-
-    private function settingName(string $key): string
-    {
-        return hash('sha256', $key);
-    }
-
-    private function markIncidentActiveDurably(string $key, string $title): void
-    {
-        if (! $this->settingsTableAvailable()) {
-            return;
-        }
-
-        $name = $this->settingName($key);
-        $now = now();
-        $payload = json_encode([
-            'key' => $key,
-            'title' => $title,
-            'activated_at' => $now->toIso8601String(),
-        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-
-        DB::table('prc_settings')
-            ->where('group', self::PENDING_RESOLVED_SETTINGS_GROUP)
-            ->where('name', $name)
-            ->delete();
-
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::ACTIVE_SETTINGS_GROUP, 'name' => $name],
-            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
-        );
-    }
-
-    private function hasDurableActiveIncident(string $key): bool
-    {
-        if (! $this->settingsTableAvailable()) {
-            return false;
-        }
-
-        return DB::table('prc_settings')
-            ->where('group', self::ACTIVE_SETTINGS_GROUP)
-            ->where('name', $this->settingName($key))
-            ->exists();
-    }
-
-    private function hasPendingResolved(string $key): bool
-    {
-        if (! $this->settingsTableAvailable()) {
-            return false;
-        }
-
-        return DB::table('prc_settings')
-            ->where('group', self::PENDING_RESOLVED_SETTINGS_GROUP)
-            ->where('name', $this->settingName($key))
-            ->exists();
-    }
-
-    private function persistPendingResolved(string $key, string $title, string $details, bool $force): void
-    {
-        if (! $this->settingsTableAvailable()) {
-            return;
-        }
-
-        $name = $this->settingName($key);
-        $now = now();
-        $payload = json_encode([
-            'key' => $key,
-            'title' => $title,
-            'details' => $details,
-            'force' => $force,
-            'queued_at' => $now->toIso8601String(),
-        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::PENDING_RESOLVED_SETTINGS_GROUP, 'name' => $name],
-            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
-        );
-    }
-
-    private function clearDurableAlertState(string $key): void
-    {
-        if (! $this->settingsTableAvailable()) {
-            return;
-        }
-
-        $name = $this->settingName($key);
-
-        DB::table('prc_settings')
-            ->whereIn('group', [self::ACTIVE_SETTINGS_GROUP, self::PENDING_RESOLVED_SETTINGS_GROUP])
-            ->where('name', $name)
-            ->delete();
     }
 }

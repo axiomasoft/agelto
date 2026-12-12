@@ -15,6 +15,7 @@ final readonly class ExtractionWindowInput implements WorkInput
         public ProcessUuid $analysisRunId,
         public string $windowKey,
         public ContentHash $recipeHash,
+        public ?ContentHash $repairKey = null,
     ) {
         ProcessValue::text($windowKey);
     }

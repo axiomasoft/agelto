@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Policy;
 
 use App\Enums\Procurement\Process\Core\ManagedLane;
+use App\Repositories\Procurement\Process\Authority\LaneSettingsRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\PipelineConcurrencySettings;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelSettings\Events\SettingsSaved;
 
@@ -26,11 +26,13 @@ final readonly class ProcessLaneSettingsSynchronizer
         'publication_max_parallel' => 'supervisor-process-publication',
     ];
 
-    public function __construct(private ProcessTransaction $transaction) {}
+    public function __construct(private ProcessTransaction $transaction,
+        private LaneSettingsRepository $lanes = new LaneSettingsRepository,
+    ) {}
 
     public static function acquireTransactionLock(): void
     {
-        DB::selectOne("SELECT pg_advisory_xact_lock(hashtextextended('agelto.process_lanes_settings_sync', 0))");
+        LaneSettingsRepository::lockSettings();
     }
 
     /** @return array<string, array{running: int, outstanding: int, low_watermark: int}> */
@@ -62,34 +64,18 @@ final readonly class ProcessLaneSettingsSynchronizer
         $this->validateAgainstHorizon($settings);
 
         $keys = array_map(static fn (ManagedLane $lane): string => $lane->value, ManagedLane::cases());
-        $placeholders = LedgerRow::placeholders(count($keys));
 
-        $this->transaction->run(static function () use ($settings, $keys, $placeholders): void {
+        $this->transaction->run(function () use ($settings, $keys): void {
             self::acquireTransactionLock();
 
-            $rows = LedgerRow::all(
-                "SELECT id, lane_key, max_running, max_outstanding, low_watermark, refill_max
-                 FROM prc_process_lanes
-                 WHERE lane_key IN ({$placeholders})
-                 ORDER BY id FOR UPDATE",
-                $keys,
-            );
+            $rows = $this->lanes->lockLanes($keys);
 
             if ($rows === []) {
                 return;
             }
 
             $laneIds = array_map(static fn (LedgerRow $row): string => $row->string('id'), $rows);
-            $idPlaceholders = LedgerRow::placeholders(count($laneIds));
-            $reservationRows = LedgerRow::all(
-                "SELECT lane_id,
-                        count(*) AS outstanding,
-                        count(*) FILTER (WHERE state = 'running') AS running
-                 FROM prc_process_reservations
-                 WHERE lane_id IN ({$idPlaceholders})
-                 GROUP BY lane_id",
-                $laneIds,
-            );
+            $reservationRows = $this->lanes->reservations($laneIds);
 
             $reservationsByLaneId = [];
             foreach ($reservationRows as $reservationRow) {
@@ -150,16 +136,7 @@ final readonly class ProcessLaneSettingsSynchronizer
                     continue;
                 }
 
-                DB::update(
-                    'UPDATE prc_process_lanes
-                     SET max_running = ?,
-                         max_outstanding = ?,
-                         low_watermark = ?,
-                         refill_max = ?,
-                         policy_version = policy_version + 1
-                     WHERE id = ?',
-                    [$maxRunning, $maxOutstanding, $lowWatermark, $maxRunning, $row->string('id')],
-                );
+                $this->lanes->updateLimits($row->string('id'), $maxRunning, $maxOutstanding, $lowWatermark);
             }
         });
     }

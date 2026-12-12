@@ -146,3 +146,31 @@ test('диагностика определяет возраст outbox по ч�
     expect(app(ProcessDiagnosticsInspector::class)->staleOutbox())
         ->toBe(['stale_outbox' => 'Неопубликованных сообщений в outbox (>15мин): 1']);
 });
+
+test('очистка проходит полную страницу неподтверждённых событий и перепроверяет их в следующем проходе', function (): void {
+    config()->set('process.projection.prune_batch', 2);
+    ['work' => $work] = ProjectionFixtures::workInRun();
+    DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);
+    $pending = [ProjectionFixtures::transition($work, 'ready'), ProjectionFixtures::transition($work, 'ready')];
+    $eligible = ProjectionFixtures::transition($work, 'ready');
+    $tail = ProjectionFixtures::transition($work, 'cancelled', 'cancelled', 'ready');
+    foreach ([...$pending, $eligible] as $event) {
+        app(MetricProjector::class)->apply($event);
+        DB::table('prc_process_transitions')->where('event_id', $event->value)->update([
+            'occurred_at' => DB::raw($event === $eligible ? "clock_timestamp() - interval '400 days'" : "clock_timestamp() - interval '500 days'"),
+        ]);
+    }
+    retentionOutbox($eligible)->update(['published_at' => DB::raw('clock_timestamp()')]);
+
+    $this->artisan('process:prune-history', ['--max-batches' => 2])
+        ->expectsOutputToContain('Удалено 1, оставлено до подтверждения projections 2.')
+        ->expectsOutputToContain('history_unavailable')
+        ->assertSuccessful();
+    $this->assertDatabaseMissing('prc_process_transitions', ['event_id' => $eligible->value]);
+    foreach ($pending as $event) {
+        $this->assertDatabaseHas('prc_process_transitions', ['event_id' => $event->value]);
+        retentionOutbox($event)->update(['published_at' => DB::raw('clock_timestamp()')]);
+    }
+    $this->artisan('process:prune-history')->expectsOutputToContain('Удалено 2,')->assertSuccessful();
+    $this->assertDatabaseHas('prc_process_transitions', ['event_id' => $tail->value]);
+});

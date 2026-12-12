@@ -14,7 +14,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Models\Procurement\Platform\Platform;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -84,7 +84,7 @@ final class PlatformReadinessCommand extends Command
             }
             $id = new ProcessUuid($snapshot->string('id'));
             $members = $profiles->profile($id);
-            $platform = Platform::query()->where('code', $code->value)->sole();
+            $platform = app(PlatformCatalogRepository::class)->requireCode($code->value);
             $result = $outbound->execute(callerCode: 'platform.readiness', platformId: $platform->id,
                 providerKey: null, targetKey: $endpoint->targetKey, profileCode: $endpoint->profile->code,
                 url: new SafeUrl($endpoint->url), trafficClass: TrafficClass::Diagnostic,

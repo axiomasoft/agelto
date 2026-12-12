@@ -6,13 +6,12 @@ namespace App\Console\Commands\Process;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'process:status')]
@@ -20,6 +19,11 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class ProcessStatusCommand extends Command
 {
     protected $description = 'Read platform coverage and replayable process metrics without executing work';
+
+    public function __construct(private readonly ProcessLedgerReadRepository $diagnostics)
+    {
+        parent::__construct();
+    }
 
     public function handle(PlatformRegistry $platforms, PlatformMetricsReadRepository $metrics, DaemonReadiness $daemons): int
     {
@@ -67,19 +71,7 @@ final class ProcessStatusCommand extends Command
 
     private function printDocumentsControl(PlatformCode $platform): void
     {
-        $paused = DB::table('prc_control_scopes')
-            ->where('desired_mode', 'paused')
-            ->where(static function (Builder $query) use ($platform): void {
-                $query->where('scope_key', 'system')
-                    ->orWhere('scope_key', 'documents')
-                    ->orWhere('scope_key', 'like', 'documents:stage:%')
-                    ->orWhere('scope_key', 'documents:platform:'.$platform->value);
-            })
-            ->orderBy('scope_key')
-            ->pluck('scope_key')
-            ->filter(static fn (mixed $v): bool => is_string($v))
-            ->values()
-            ->all();
+        $paused = $this->diagnostics->pausedDocumentScopes($platform);
         if ($paused !== []) {
             $this->line('documents_control=paused: '.implode(', ', $paused));
         }
@@ -87,16 +79,13 @@ final class ProcessStatusCommand extends Command
 
     private function printRuntimeBlockers(DaemonReadiness $daemons): void
     {
-        if (DB::table('prc_process_daemon_heartbeats')->exists()) {
+        if ($this->diagnostics->hasHeartbeats()) {
             $parts = [];
             foreach (DaemonKind::activeKinds() as $kind) {
                 $status = $daemons->of($kind);
                 $err = '';
                 if ($status->value !== 'healthy') {
-                    $code = DB::table('prc_process_daemon_heartbeats')
-                        ->where('daemon', $kind->value)
-                        ->orderByDesc('last_tick_at')
-                        ->value('last_error_code');
+                    $code = $this->diagnostics->lastError($kind);
                     if (is_string($code) && $code !== '') {
                         $err = "({$code})";
                     }
@@ -106,10 +95,7 @@ final class ProcessStatusCommand extends Command
             $this->line('daemons='.implode(' ', $parts));
         }
 
-        $holds = DB::table('prc_process_handler_holds')
-            ->where('state', 'held')
-            ->orderBy('stage')
-            ->get(['stage', 'handler_version'])
+        $holds = $this->diagnostics->orderedHolds()
             ->map(static function (object $row): string {
                 $stageKey = is_string($row->stage ?? null) ? $row->stage : 'unknown';
                 $ver = is_string($row->handler_version ?? null) ? $row->handler_version : 'unknown';
@@ -121,7 +107,7 @@ final class ProcessStatusCommand extends Command
             $this->line('handler_holds='.implode(', ', $holds));
         }
 
-        $openIncidents = DB::table('prc_process_incidents')->where('state', 'open')->count();
+        $openIncidents = $this->diagnostics->openIncidents();
         if ($openIncidents > 0) {
             $this->line('open_incidents='.$openIncidents);
         }

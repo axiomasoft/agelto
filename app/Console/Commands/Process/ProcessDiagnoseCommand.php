@@ -8,15 +8,14 @@ use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Procurement\Health\PlatformCheckKind;
 use App\Enums\Procurement\Health\PlatformCheckVerdict;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Models\Procurement\Platform\Platform;
+use App\Repositories\Procurement\Crawler\AdapterDiagnosticRepository;
+use App\Repositories\Procurement\Proxy\ProxyDiagnosticsRepository;
 use App\Services\Procurement\Acquisition\Diagnostics\AdapterDiagnosticRunner;
 use App\Services\Procurement\Health\PlatformHealthChecker;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Proxyma\Infrastructure\Database\PackageSchema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[Description('Запускает healthcheck-проверки площадки по штатным данным')]
@@ -38,6 +37,8 @@ final class ProcessDiagnoseCommand extends Command
     public function __construct(
         private readonly PlatformHealthChecker $checker,
         private readonly ?AdapterDiagnosticRunner $adapterRunner = null,
+        private readonly AdapterDiagnosticRepository $adapters = new AdapterDiagnosticRepository,
+        private readonly ProxyDiagnosticsRepository $diagnostics = new ProxyDiagnosticsRepository,
     ) {
         parent::__construct();
     }
@@ -88,7 +89,7 @@ final class ProcessDiagnoseCommand extends Command
         }
 
         try {
-            $platform = Platform::query()->where('code', $platformOption)->first();
+            $platform = $this->adapters->findPlatform($platformOption);
             if ($platform === null) {
                 $this->error("Площадка '{$platformOption}' не найдена в prc_platforms.");
 
@@ -132,8 +133,7 @@ final class ProcessDiagnoseCommand extends Command
             return self::FAILURE;
         }
 
-        $rows = DB::table(PackageSchema::table('budgets'))->where('tenant_key', 'system')
-            ->orderBy('scope_key')->limit(100)->get(['scope_key', 'emission_interval_us', 'burst', 'max_inflight', 'cooldown_until']);
+        $rows = $this->diagnostics->systemBudgets();
         $this->table(['Scope', 'Interval µs', 'Burst', 'Max inflight', 'Cooldown'],
             $rows->map(static fn ($row): array => array_values((array) $row))->all());
 
@@ -144,31 +144,16 @@ final class ProcessDiagnoseCommand extends Command
         if ($profileKeys !== []) {
             $profileRows = [];
             foreach ($profileKeys as $key) {
-                $profileId = DB::table(PackageSchema::table('route_profiles'))
-                    ->where('tenant_key', 'system')
-                    ->where('profile_key', $key)
-                    ->whereNull('retired_at')
-                    ->value('id');
+                $profileId = $this->diagnostics->activeProfileId($key);
                 $activeMembers = is_string($profileId)
-                    ? DB::table(PackageSchema::table('route_profile_members').' as m')
-                        ->join(PackageSchema::table('routes').' as r', 'r.id', '=', 'm.route_id')
-                        ->where('m.tenant_key', 'system')
-                        ->where('m.profile_id', $profileId)
-                        ->whereNull('r.retired_at')
-                        ->where('r.enabled', true)
-                        ->count()
+                    ? $this->diagnostics->enabledMembers($profileId)
                     : 0;
                 $profileRows[] = [$key, is_string($profileId) ? 'present' : 'missing', $activeMembers];
             }
             $this->table(['Stage profile', 'Status', 'Active routes'], $profileRows);
         }
 
-        $unhealthy = DB::table(PackageSchema::table('route_health'))
-            ->where('tenant_key', 'system')
-            ->whereIn('state', ['open', 'half_open'])
-            ->orderBy('route_id')
-            ->limit(50)
-            ->get(['route_id', 'state', 'reason_code', 'open_until']);
+        $unhealthy = $this->diagnostics->unhealthyRoutes();
         if ($unhealthy->isNotEmpty()) {
             $this->table(
                 ['Route ID', 'Health', 'Reason', 'Open until'],
@@ -176,19 +161,7 @@ final class ProcessDiagnoseCommand extends Command
             );
         }
 
-        $attemptsTable = PackageSchema::table('attempts');
-        $load = DB::selectOne("
-            SELECT
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes') AS req_5m,
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes' AND (result_summary->>'status')::integer = 403) AS http_403_5m,
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes' AND (result_summary->>'status')::integer = 429) AS http_429_5m,
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes') AS req_60m,
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 403) AS http_403_60m,
-                COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 429) AS http_429_60m
-            FROM {$attemptsTable}
-            WHERE tenant_key = 'system'
-              AND completed_at >= clock_timestamp() - interval '60 minutes'
-        ");
+        $load = $this->diagnostics->attemptLoad();
         if (is_object($load)) {
             $toInt = static fn (mixed $v): int => is_numeric($v) ? (int) $v : 0;
             $this->line(sprintf(

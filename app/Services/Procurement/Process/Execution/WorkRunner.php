@@ -22,6 +22,7 @@ use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
 use App\Exceptions\Procurement\Prepare\PreparationSourceSuperseded;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -116,8 +117,8 @@ final readonly class WorkRunner
 
             return DeliveryOutcome::LeaseLost;
         } catch (SliceExhausted) {
-            $outcome = $this->sliceOutcome($context);
-        } catch (PreparationSourceSuperseded) {
+            $outcome = $this->sliceOutcome($lease, $context);
+        } catch (ManualRestoreSuperseded|PreparationSourceSuperseded) {
             ProcessLog::deliveryWarning('input_superseded', [
                 'work_id' => $lease->workId->value->value,
                 'stage' => $lease->stage->value,
@@ -203,10 +204,13 @@ final readonly class WorkRunner
     }
 
     /** Устойчивый прогресс сохраняется как Partial (ready); без него — deferred(slice_exhausted). */
-    private function sliceOutcome(ExecutionContext $context): StageOutcome
+    private function sliceOutcome(ExecutionLease $initial, ExecutionContext $context): StageOutcome
     {
-        $checkpoint = $context->lease()->checkpoint;
-        if ($checkpoint !== null) {
+        $current = $context->lease();
+        $checkpoint = $current->checkpoint;
+        // A renewal or a changed provider recovery directive alone cannot advance the stage.
+        if ($checkpoint !== null && $current->checkpointSeq > $initial->checkpointSeq
+            && $checkpoint->stageProgress != $initial->checkpoint?->stageProgress) {
             return new StagePartial($checkpoint->stageProgress, new MissingParts(['remaining_work']));
         }
 

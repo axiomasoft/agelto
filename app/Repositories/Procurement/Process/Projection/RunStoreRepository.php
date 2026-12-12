@@ -11,6 +11,7 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -103,5 +104,37 @@ final readonly class RunStoreRepository
             reasonCode: $reason,
             actor: ActorKind::System,
         ));
+    }
+
+    public function lockReprepareTrigger(string $triggerKey): bool
+    {
+        DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', [$triggerKey]);
+
+        return LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ? FOR UPDATE', [$triggerKey]) !== null;
+    }
+
+    public function lockDiscovery(ProcessUuid $runId): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT discovery_outcome FROM prc_process_runs WHERE id = ? FOR UPDATE', [$runId->value]);
+    }
+
+    public function hasTrigger(string $triggerKey): bool
+    {
+        return LedgerRow::one('SELECT id FROM prc_process_runs WHERE trigger_key = ?', [$triggerKey]) !== null;
+    }
+
+    public function lockCommandSnapshot(ProcessUuid $runId): ?LedgerRow
+    {
+        DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', [$runId->value]);
+
+        return LedgerRow::one(
+            'SELECT configuration_snapshot::text AS snapshot FROM prc_process_runs WHERE id = ? FOR UPDATE',
+            [$runId->value],
+        );
+    }
+
+    public function hasRun(ProcessUuid $itemRunId): bool
+    {
+        return LedgerRow::one('SELECT id FROM prc_process_runs WHERE id = ?', [$itemRunId->value]) !== null;
     }
 }

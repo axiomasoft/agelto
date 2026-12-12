@@ -6,7 +6,12 @@ namespace App\Repositories\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 /** Read-only выборки ledger для correlation и operator read model; ничего не пишет и не блокирует. */
 final readonly class RunReadRepository
@@ -97,5 +102,30 @@ final readonly class RunReadRepository
             'count' => $row->int('total'), 'first_due_at' => $row->nullableString('first_due_at'),
             'example_work_id' => $row->string('example_id'),
         ], $rows);
+    }
+
+    /** @param Builder<Model> $query
+     * @return Builder<Model>
+     */
+    public function withWorkCounts(Builder $query): Builder
+    {
+        $required = AccountingRole::Required->value;
+        $counts = DB::table(table: 'prc_process_run_work', as: 'links')
+            ->join(table: 'prc_process_work as work', first: 'work.id', operator: '=', second: 'links.work_id')
+            ->whereColumn(first: 'links.run_id', operator: '=', second: 'prc_process_runs.id')
+            ->selectRaw('count(*) as linked_total')
+            ->selectRaw(expression: 'count(*) filter (where links.accounting_role = ?) as required_total', bindings: [$required]);
+
+        foreach (WorkState::cases() as $state) {
+            $counts->selectRaw(
+                expression: "count(*) filter (where links.accounting_role = ? and work.state = ?) as required_{$state->value}",
+                bindings: [$required, $state->value],
+            );
+        }
+
+        return $query->with('requestedBy')
+            ->addSelect(['prc_process_runs.*', 'work_counts.*'])
+            ->leftJoinLateral(query: $counts, as: 'work_counts')
+            ->withCasts(['required_total' => 'integer']);
     }
 }

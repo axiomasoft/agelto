@@ -108,15 +108,22 @@ final class ProjectorDaemon implements ProcessDaemon
                 failure: $failure,
                 context: ['message_id' => $message->messageId->value, 'attempts' => $message->attempts],
             );
-            if ($message->attempts >= self::MAX_APPLY_ATTEMPTS) {
-                $this->quarantine(message: $message, reason: 'apply_failed', eventId: $eventId);
-            } else {
+            $this->transaction->run(function () use ($message, $eventId): void {
+                $failures = $this->outbox->recordProjectionFailure($message);
+                if ($failures === null) {
+                    return;
+                }
+                if ($failures >= self::MAX_APPLY_ATTEMPTS) {
+                    $this->quarantine(message: $message, reason: 'apply_failed', eventId: $eventId);
+
+                    return;
+                }
                 $this->outbox->defer(
                     message: $message,
                     code: self::APPLY_FAILED,
-                    delaySeconds: intdiv($this->policy->backoffMs($message->attempts), 1000),
+                    delaySeconds: intdiv($this->policy->backoffMs($failures), 1000),
                 );
-            }
+            });
 
             return false;
         }

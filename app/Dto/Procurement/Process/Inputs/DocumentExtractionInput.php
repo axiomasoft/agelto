@@ -20,7 +20,11 @@ final readonly class DocumentExtractionInput implements WorkInput
         public ?int $sliceEndPage = null,
         public ?int $contextLeadPages = null,
         public ?int $estimateOrdinal = null,
+        public ?ContentHash $repairKey = null,
     ) {
+        if ($repairKey !== null && $sliceIndex === null) {
+            throw new \InvalidArgumentException('A separate repair requires a slice.');
+        }
         if ($sliceIndex !== null && ($sliceIndex < 0
             || $targetStartPage === null || $targetEndPage === null || $sliceStartPage === null || $sliceEndPage === null || $contextLeadPages === null
             || $sliceStartPage < 1 || $targetStartPage < $sliceStartPage || $targetEndPage < $targetStartPage || $sliceEndPage < $targetEndPage

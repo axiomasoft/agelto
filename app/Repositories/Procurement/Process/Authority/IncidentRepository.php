@@ -177,4 +177,9 @@ final readonly class IncidentRepository
 
         return true;
     }
+
+    public function lockByFingerprint(ContentHash $key): ?LedgerRow
+    {
+        return LedgerRow::one("SELECT id,state FROM prc_process_incidents WHERE fingerprint=decode(?,'hex') ORDER BY id FOR UPDATE", [$key->hex]);
+    }
 }

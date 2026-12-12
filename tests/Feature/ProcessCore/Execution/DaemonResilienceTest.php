@@ -17,6 +17,7 @@ use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ProjectorDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
+use App\Services\Procurement\Process\Daemons\RecoveryCategory;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\ProcessCore\Observability\ProjectionFixtures;
@@ -55,6 +56,7 @@ test('проектор откладывает сбойное событие с �
     expect($daemon->tick()->errorCode)->toBe('outbox_quarantined');
     $row = (clone $message)->sole();
     expect($row->attempts)->toBe(5)
+        ->and($row->apply_failures)->toBe(5)
         ->and($row->last_error_code)->toBe('quarantined_projection_apply_failed')
         ->and([$row->published_at, $row->claim_token, $row->claim_until])->toBe([null, null, null])
         ->and((clone $message)->whereRaw('available_at > clock_timestamp()')->exists())->toBeTrue()
@@ -84,6 +86,7 @@ test('временный сбой БД прерывает тик проекто�
 
     $batch = DB::table('prc_process_outbox')->whereIn('message_id', [$first->value, $second->value]);
     expect($message->value('attempts'))->toBe(5)
+        ->and($message->value('apply_failures'))->toBe(0)
         ->and($message->value('available_at'))->toBe($available)
         ->and($batch->whereNull('published_at')->whereNull('claim_token')->whereNull('claim_until')->where('last_error_code', 'projection_apply_failed')->count())->toBe(2)
         ->and($outbox->quarantinedCount(OutboxKind::Projection))->toBe(0);
@@ -246,4 +249,53 @@ test('массовое освобождение выполняет один за
         ->and($rows[$published->value]->last_error_code)->toBeNull()
         ->and($releaseUpdates)->toHaveCount(1)
         ->and($releaseUpdates[0])->toContain('message_id = ANY(?::uuid[])');
+});
+
+test('четыре отсрочки проекции не расходуют бюджет ошибок и старый токен не может записать ошибку', function (): void {
+    ['work' => $work] = ProjectionFixtures::workInRun();
+    $daemon = app(ProjectorDaemon::class);
+    $daemon->tick();
+    $event = ProjectionFixtures::transition($work, 'running', null, 'admitted');
+    $outbox = app(OutboxRepository::class);
+    $query = DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$event->value);
+    for ($i = 0; $i < 4; $i++) {
+        $claim = $outbox->claim(OutboxKind::Projection, LedgerFixtures::uuid(), 1, 30)[0];
+        expect($outbox->defer($claim, 'projection_maintenance', 1))->toBeTrue();
+        $query->update(['available_at' => DB::raw('clock_timestamp()')]);
+    }
+    expect($outbox->recordProjectionFailure($claim))->toBeNull()
+        ->and($query->value('apply_failures'))->toBe(0);
+    $fail = true;
+    DB::beforeExecuting(static function (string $query, array $bindings) use (&$fail, $event): void {
+        if ($fail && str_starts_with($query, 'SELECT entity_kind FROM prc_process_transitions') && $bindings === [$event->value]) {
+            $fail = false;
+
+            throw new RuntimeException('fixture application failure');
+        }
+    });
+    expect($daemon->tick()->errorCode)->toBeNull();
+    $row = (clone $query)->sole();
+    expect([$row->attempts, $row->apply_failures, $row->last_error_code])->toBe([5, 1, 'projection_apply_failed']);
+    $query->update(['available_at' => DB::raw('clock_timestamp()')]);
+    expect($daemon->tick()->processed)->toBe(1)
+        ->and($query->value('published_at'))->not->toBeNull()
+        ->and($outbox->quarantinedCount(OutboxKind::Projection))->toBe(0);
+});
+
+test('после отката локального конфликта следующие категории выполняются на каждом тике, потеря соединения прерывает тик', function (): void {
+    $daemon = new ReconcileDaemon(app(DaemonPolicy::class));
+    $failure = new PDOException('fixture contention');
+    $failure->errorInfo = ['55P03'];
+    $daemon->register(new RecoveryCategory('contended', static function () use ($failure): int {
+        return DB::transaction(static fn (): int => throw $failure);
+    }));
+    $daemon->register(new RecoveryCategory('later', static fn (): int => 3));
+
+    foreach ([1, 2] as $pass) {
+        $tick = $daemon->tick();
+        expect([$tick->processed, $tick->errorCode])->toBe([3, 'reconcile_category_failed']);
+    }
+
+    $failure->errorInfo = ['08006'];
+    expect(fn () => $daemon->tick())->toThrow(PDOException::class, 'fixture contention');
 });

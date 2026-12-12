@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Daemons;
 
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 
 /** Именованная категория ReconcileDaemon: bounded вызов одного прохода RecoveryReconciler. */
 final readonly class RecoveryCategory implements ReconcileCategory
 {
-    /** @param \Closure(): int $run */
+    /** @param \Closure((\Closure(bool=): void)|null): int $run */
     public function __construct(private string $name, private \Closure $run) {}
 
     public function name(): string
@@ -19,8 +20,8 @@ final readonly class RecoveryCategory implements ReconcileCategory
 
     public function reconcile(?\Closure $heartbeat = null): int
     {
-        $heartbeat?->__invoke();
+        DaemonStopRequested::checkpoint($heartbeat);
 
-        return ($this->run)();
+        return ($this->run)($heartbeat);
     }
 }

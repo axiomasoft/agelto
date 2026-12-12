@@ -11,6 +11,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
@@ -21,6 +22,7 @@ use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
+use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Container\Attributes\Singleton;
@@ -120,13 +122,13 @@ final class RecoveryReconciler
         ];
     }
 
-    /** @param \Closure(): int $step */
+    /** @param \Closure((\Closure(bool=): void)|null): int $step */
     private function category(string $name, \Closure $step): RecoveryCategory
     {
-        return new RecoveryCategory($name, function () use ($step): int {
+        return new RecoveryCategory($name, function (?\Closure $heartbeat) use ($step): int {
             $this->workFailure = null;
             try {
-                $processed = $step();
+                $processed = $step($heartbeat);
                 if ($this->workFailure !== null) {
                     throw $this->workFailure;
                 }
@@ -138,17 +140,22 @@ final class RecoveryReconciler
         });
     }
 
-    /** @return int число recovered work */
-    public function recoverExpiredRunning(): int
+    /**
+     * @param  (\Closure(bool=): void)|null  $heartbeat
+     * @return int число recovered work
+     */
+    public function recoverExpiredRunning(?\Closure $heartbeat = null): int
     {
         $recovered = 0;
         $retries = $this->expiredRunningRetries;
         foreach ($retries as $workId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $recovered += $this->recoverOneExpiredRunning($workId);
         }
         // Повтор уже использован. Следующий tick запоминает сбои только с новой страницы.
         $this->expiredRunningRetries = [];
         foreach ($this->recovery->expiredRunning(self::BATCH, $this->expiredRunningCursor) as $workId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             if (isset($retries[$workId->value->value])) {
                 continue;
             }
@@ -198,6 +205,9 @@ final class RecoveryReconciler
         try {
             return $step();
         } catch (\Throwable $failure) {
+            if (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure)) {
+                throw $failure;
+            }
             $this->workFailure ??= $failure;
             ProcessLog::daemonError('reconcile', $category.'_work_failed', $failure, ['work_id' => $workId->value->value]);
             // workFailure хранит только первый сбой категории, но курсор уже прошёл каждый id.
@@ -209,33 +219,42 @@ final class RecoveryReconciler
         }
     }
 
-    public function recoverAdmitted(): int
+    /** @param (\Closure(bool=): void)|null $heartbeat */
+    public function recoverAdmitted(?\Closure $heartbeat = null): int
     {
         $recovered = 0;
         foreach ($this->recovery->admittedCandidates(self::BATCH, $this->admittedCursor) as $workId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $recovered += $this->isolated('recover_admitted', $workId, fn (): int => $this->each($workId, false, fn (AuthoritySnapshot $snapshot, array $ids): RecoveryOutcome => $this->recovery->recoverAdmitted($snapshot, $ids)));
         }
 
         return $recovered;
     }
 
-    public function releaseBlocked(): int
+    /** @param (\Closure(bool=): void)|null $heartbeat */
+    public function releaseBlocked(?\Closure $heartbeat = null): int
     {
         $recovered = 0;
         foreach ($this->recovery->releasableBlocked(self::BATCH, $this->releasableBlockedCursor) as $workId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $recovered += $this->isolated('release_blocked', $workId, fn (): int => $this->each($workId, false, fn (AuthoritySnapshot $snapshot, array $ids): RecoveryOutcome => $this->recovery->releaseBlocked($snapshot, $ids)));
         }
 
         return $recovered;
     }
 
-    /** selector provider_recovery_due_at, receipt verify вне locks, затем guarded transition. */
-    public function recoverBlockedProvider(): int
+    /**
+     * selector provider_recovery_due_at, receipt verify вне locks, затем guarded transition.
+     *
+     * @param  (\Closure(bool=): void)|null  $heartbeat
+     */
+    public function recoverBlockedProvider(?\Closure $heartbeat = null): int
     {
         $recovered = 0;
         $cancelled = $this->recovery->cancelledProvider(self::CANCELLED_PROVIDER_QUOTA, $this->cancelledProviderCursor);
         $blocked = $this->recovery->blockedProvider(self::BATCH - count($cancelled), $this->blockedProviderCursor);
         foreach ([...$blocked, ...$cancelled] as $workId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $recovered += $this->isolated('recover_blocked_provider', $workId, function () use ($workId): int {
                 $pinned = $this->recovery->pinnedPlan($workId);
                 $plan = $pinned['plan'] ?? null;
@@ -260,10 +279,12 @@ final class RecoveryReconciler
         return $recovered;
     }
 
-    private function reconcileDesktopTasks(): int
+    /** @param (\Closure(bool=): void)|null $heartbeat */
+    private function reconcileDesktopTasks(?\Closure $heartbeat = null): int
     {
         // Сначала исключаем завершённые работы. Просроченные аренды обрабатываем даже при отключении станции.
         $terminal = $this->reconcileTerminalDesktopTasks();
+        DaemonStopRequested::checkpoint($heartbeat);
 
         return $terminal + app(BrowseHubTaskRepository::class)->reconcileExpiredLeases(self::BATCH - $terminal);
     }
@@ -274,18 +295,26 @@ final class RecoveryReconciler
         return app(AgeltoBrowseHubTasks::class)->reconcileTerminalOwnerTasks(self::BATCH);
     }
 
-    /** Historical detector: durable unchecked fault attempts, окно от finished_at кандидата. */
-    public function sweepHandlerFaults(): int
+    /**
+     * Historical detector: durable unchecked fault attempts, окно от finished_at кандидата.
+     *
+     * @param  (\Closure(bool=): void)|null  $heartbeat
+     */
+    public function sweepHandlerFaults(?\Closure $heartbeat = null): int
     {
         $checked = 0;
         $firstFailure = null;
         foreach ($this->recovery->uncheckedFaults(self::BATCH, $this->uncheckedFaultsCursor) as $candidate) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $ids = self::ids();
             try {
                 if ($this->transaction->run(fn (): bool => $this->recovery->detectFault($candidate, $ids))) {
                     $checked++;
                 }
             } catch (\Throwable $failure) {
+                if (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure)) {
+                    throw $failure;
+                }
                 $firstFailure ??= $failure;
                 $this->workFailure ??= $failure;
                 ProcessLog::daemonError('reconcile', 'handler_fault_sweep_work_failed', $failure, [

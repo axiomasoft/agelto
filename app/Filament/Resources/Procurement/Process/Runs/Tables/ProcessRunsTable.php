@@ -8,7 +8,6 @@ use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Dto\Procurement\Process\Governance\WorkStateCounts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Projection\RunFacts;
-use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\ProcessRunState;
 use App\Enums\Procurement\Process\Core\RunKind;
@@ -18,6 +17,7 @@ use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\ProcessRun;
 use App\Models\User;
+use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Projection\RunStateReducer;
 use Filament\Actions\Action;
@@ -29,7 +29,6 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 
 final class ProcessRunsTable
 {
@@ -98,24 +97,7 @@ final class ProcessRunsTable
      */
     private static function withWorkCounts(Builder $query): Builder
     {
-        $required = AccountingRole::Required->value;
-        $counts = DB::table(table: 'prc_process_run_work', as: 'links')
-            ->join(table: 'prc_process_work as work', first: 'work.id', operator: '=', second: 'links.work_id')
-            ->whereColumn(first: 'links.run_id', operator: '=', second: 'prc_process_runs.id')
-            ->selectRaw('count(*) as linked_total')
-            ->selectRaw(expression: 'count(*) filter (where links.accounting_role = ?) as required_total', bindings: [$required]);
-
-        foreach (WorkState::cases() as $state) {
-            $counts->selectRaw(
-                expression: "count(*) filter (where links.accounting_role = ? and work.state = ?) as required_{$state->value}",
-                bindings: [$required, $state->value],
-            );
-        }
-
-        return $query->with('requestedBy')
-            ->addSelect(['prc_process_runs.*', 'work_counts.*'])
-            ->leftJoinLateral(query: $counts, as: 'work_counts')
-            ->withCasts(['required_total' => 'integer']);
+        return app(RunReadRepository::class)->withWorkCounts($query);
     }
 
     private static function requiredCounts(ProcessRun $record): WorkStateCounts

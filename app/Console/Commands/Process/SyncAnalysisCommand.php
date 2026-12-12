@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Process;
 
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
@@ -14,7 +15,6 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use ControLlm\Domain\Dto\Requests\FinancialAmount;
 use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Illuminate\Console\Attributes\Signature;
@@ -100,15 +100,7 @@ final class SyncAnalysisCommand extends Command
             $origin = $connection->origin;
             $providerDefinitions = SourceCatalogSync::directApiTargets($provider, [$origin], [...$config->connections, $connection]);
         }
-        Provider::query()->updateOrCreate(
-            ['code' => $provider],
-            [
-                'driver' => $provider,
-                'transport_kind' => $provider === 'agenthub' ? 'agenthub_gateway' : 'direct_api',
-                'base_url' => $origin,
-                'is_active' => true,
-            ],
-        );
+        app(ProviderCatalogRepository::class)->sync($provider, $origin);
         $finance->configureAccount($account, $currency, 1, $hard, 'process:sync-analysis', $options['reason']);
         $period = $finance->openPeriod($account, $currency, $options['period-start'], $options['period-end'], $cap);
         $authority->ensureBaseline();

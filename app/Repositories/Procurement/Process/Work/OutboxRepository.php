@@ -206,6 +206,17 @@ final readonly class OutboxRepository
         ) === 1;
     }
 
+    /** Count a failed application only while this consumer owns the unpublished projection. */
+    public function recordProjectionFailure(ClaimedOutboxMessage $message): ?int
+    {
+        return LedgerRow::one(
+            'UPDATE prc_process_outbox SET apply_failures = apply_failures + 1
+             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?
+             RETURNING apply_failures',
+            [$message->messageId->value, OutboxKind::Projection->value, $message->claimToken->value],
+        )?->int('apply_failures');
+    }
+
     /**
      * Временная отсрочка без quarantine (например maintenance projector): claim снимается, сообщение
      * снова становится доступным через $delaySeconds по DB clock; readiness degraded не вызывает.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Support;
 
 use App\Support\Database\SqlRow;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Типизированное чтение строки explicit SQL ledger: без Eloquent lazy-load под locks и без
@@ -29,6 +30,17 @@ final readonly class LedgerRow
     public static function all(string $sql, array $bindings = []): array
     {
         return array_map(static fn (SqlRow $row): self => new self($row), SqlRow::all($sql, $bindings));
+    }
+
+    /**
+     * @param  array<int, mixed>  $bindings
+     * @return \Generator<int, self>
+     */
+    public static function cursor(string $sql, array $bindings = []): \Generator
+    {
+        foreach (DB::cursor($sql, $bindings) as $row) {
+            yield new self(SqlRow::from($row));
+        }
     }
 
     /** Placeholders для IN-списка: значения передаются bindings, не интерполируются. */

@@ -15,6 +15,7 @@ final readonly class PublicationInput implements WorkInput
         public ProcessUuid $analysisRunId,
         public ContentHash $recipeHash,
         public int $resultGeneration,
+        public ?ContentHash $repairKey = null,
     ) {
         ProcessValue::positive($resultGeneration);
     }

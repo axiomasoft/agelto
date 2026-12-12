@@ -248,3 +248,29 @@ test('job.failed только пишет telemetry и не меняет ledger',
     expect([DB::table('prc_process_work')->count(), DB::table('prc_process_transitions')->count(), DB::table('prc_process_outbox')->count()])->toBe($before)
         ->and(runnerWork($work)->state)->toBe('admitted');
 });
+
+test('повтор без нового прогресса сохраняет унаследованный checkpoint и откладывает следующую доставку', function (): void {
+    $handler = runnerHandler();
+    $handler->behavior = static function (WorkInput $input, ExecutionContext $execution): never {
+        if ($execution->lease()->checkpoint === null) {
+            $execution->checkpoint(new FixtureStageCheckpoint(7));
+        }
+
+        throw SliceExhausted::forWork($execution->lease()->workId->value->value);
+    };
+    $work = runnerAdmitted();
+    $runner = app(WorkRunner::class);
+    expect($runner->runDelivery(runnerEnvelope($work)))->toBe(DeliveryOutcome::Executed);
+    $query = DB::table('prc_process_work')->where('id', $work->value->value);
+    $before = (clone $query)->sole();
+    expect($before->state)->toBe('ready')
+        ->and($before->checkpoint)->not->toBeNull()
+        ->and(app(WorkFeeder::class)->tick('acquisition'))->toBe(1)
+        ->and($runner->runDelivery(runnerEnvelope($work)))->toBe(DeliveryOutcome::Executed);
+
+    $after = $query->sole();
+    expect([$after->state, $after->reason_code, $after->item_failures])->toBe(['deferred', 'slice_exhausted', 0])
+        ->and($after->due_at)->not->toBeNull()
+        ->and($after->checkpoint)->toBe($before->checkpoint)
+        ->and($after->checkpoint_seq)->toBe($before->checkpoint_seq);
+});

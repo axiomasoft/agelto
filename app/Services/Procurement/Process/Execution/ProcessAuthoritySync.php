@@ -10,11 +10,11 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\HandlerAuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\LaneRepository;
+use App\Repositories\Procurement\Process\Authority\LaneSettingsRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\PipelineConcurrencySettings;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -106,7 +106,12 @@ final readonly class ProcessAuthoritySync
                 // inside the fallback try/catch.
                 return ProcessLaneSettingsSynchronizer::laneTargets(new PipelineConcurrencySettings);
             });
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings $missing) {
+            // Only a completely absent group represents an installation before its settings migration.
+            if (LaneSettingsRepository::hasSettingsGroup(PipelineConcurrencySettings::group())) {
+                throw $missing;
+            }
+
             return null;
         }
     }

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Models\User;
+use App\Repositories\Admin\AdministratorRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Console\Attributes\Description;
@@ -27,6 +28,11 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class ProcessControlCommand extends Command
 {
     private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-failed-item', 'release-reviewed-listing', 'ack-incident'];
+
+    public function __construct(private readonly AdministratorRepository $admins)
+    {
+        parent::__construct();
+    }
 
     public function handle(ProcessOperatorCommands $commands): int
     {
@@ -111,9 +117,7 @@ final class ProcessControlCommand extends Command
             return null;
         }
 
-        return ctype_digit($identifier)
-            ? User::query()->find((int) $identifier)
-            : User::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($identifier)])->first();
+        return $this->admins->actor($identifier);
     }
 
     private function commandId(): string

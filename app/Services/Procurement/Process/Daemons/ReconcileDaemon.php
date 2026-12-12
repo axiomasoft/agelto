@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Services\Procurement\Process\Contracts\HeartbeatReconcileCategory;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
@@ -13,6 +14,7 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Closure;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Reconcile daemon: tick 5 s ±20%, bounded категории recovery одна за другой. Категории
@@ -65,12 +67,14 @@ final class ReconcileDaemon implements ProcessDaemon
         $error = null;
         foreach ($this->categories as $category) {
             $heartbeat?->__invoke();
+            $level = DB::connection()->transactionLevel();
             try {
                 $processed += $category instanceof HeartbeatReconcileCategory
                     ? $category->reconcileWithHeartbeat($heartbeat)
                     : $category->reconcile($heartbeat);
             } catch (\Throwable $failure) {
-                if (DatabaseFailureClassifier::isTransient($failure)) {
+                if ($failure instanceof DaemonStopRequested || DB::connection()->transactionLevel() !== $level
+                    || (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure))) {
                     throw $failure;
                 }
                 ProcessLog::daemonError('reconcile', 'reconcile_category_failed', $failure, ['category' => $category->name()]);

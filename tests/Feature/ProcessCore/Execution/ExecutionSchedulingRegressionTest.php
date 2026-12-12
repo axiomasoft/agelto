@@ -40,6 +40,7 @@ use App\Enums\Procurement\Process\Outcomes\AdmissionStatus;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
 use App\Exceptions\Procurement\Prepare\PreparationSourceSuperseded;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Platform\Platform;
@@ -66,6 +67,7 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
+use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
@@ -1379,4 +1381,43 @@ test('DocumentStorageReconciler пробрасывает heartbeat в BlobStore:
         DocumentStorageFixtures::reset();
         DB::beginTransaction();
     }
+});
+
+test('остановка на второй странице допуска возвращает неподтверждённый wake и не начинает новый захват', function (): void {
+    config()->set('process.admission.candidate_limit', 1);
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $orphan = ExecutionFixtures::listingWork('manual');
+    ExecutionFixtures::age($orphan, 100);
+    DB::insert(
+        "INSERT INTO prc_admission_groups (id, work_id, dispatch_generation, required_lane_set_hash, state, admitted_at)
+         VALUES (?, ?, 1, decode(?, 'hex'), 'admitted', clock_timestamp())",
+        [LedgerFixtures::uuid()->value, $orphan->value->value, ExecutionFixtures::hash('orphan-stop')->hex],
+    );
+    $next = ExecutionFixtures::listingWork('manual');
+    $wake = LedgerFixtures::uuid();
+    app(OutboxRepository::class)->enqueueFeederWake(messageId: $wake, laneKey: 'acquisition');
+    $pages = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$pages): void {
+        if (str_contains($query->sql, 'c.aged_before::text AS aged_before')) {
+            $pages++;
+        }
+    });
+    $daemon = app(FeederDaemon::class);
+    $level = DB::transactionLevel();
+    $heartbeat = static function (bool $interruptible = false) use (&$pages, $level): void {
+        if ($interruptible && $pages === 2) {
+            expect(DB::transactionLevel())->toBe($level);
+
+            throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL);
+        }
+    };
+
+    expect(fn () => $daemon->tick($heartbeat))->toThrow(DaemonStopRequested::class)
+        ->and($pages)->toBe(2)
+        ->and(ExecutionFixtures::work($next)->state)->toBe('ready');
+    $row = DB::table('prc_process_outbox')->where('message_id', $wake->value)->sole();
+    expect([$row->published_at, $row->claim_token, $row->claim_until, $row->last_error_code])
+        ->toBe([null, null, null, 'feed_stopped']);
+    expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($next)->state)->toBe('admitted');
 });

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Process\Work;
 
+use App\Dto\Procurement\Document\Download\DownloadProgress;
+use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\CompletionResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -35,6 +37,9 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
+use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
@@ -128,6 +133,14 @@ final readonly class WorkFinalizationRepository
         $group = $prefix->group;
         /** @var string $handlerVersion */
         $work = $prefix->work;
+
+        if ($snapshot->input instanceof DownloadInput && ! $outcome instanceof InputSuperseded) {
+            try {
+                ArtifactRepairRepository::restoreAuthorization($lease->workId->value, $lease->generation, lock: true);
+            } catch (ManualRestoreSuperseded) {
+                $outcome = new InputSuperseded;
+            }
+        }
 
         // Supersede пишет release/attempt: exact membership и attempt guards обязательны и здесь.
         $parentLaneKey = $this->policy->parentLane($lease->stage);
@@ -340,6 +353,22 @@ final readonly class WorkFinalizationRepository
     ): ?FinalizationDecision {
         $results = $this->registry->resultRepository($lease->stage);
         if ($outcome instanceof StageSucceeded) {
+            // The authority prefix already holds the document lock. URL rotation
+            // leaves both the intent and head valid, so retry this same work.
+            if ($input instanceof DownloadInput && $outcome->result instanceof DownloadResult
+                && $outcome->result->accessDescriptorVersion !== null
+                && LedgerRow::one('SELECT access_descriptor_version FROM prc_documents WHERE id = ?', [$input->documentId])
+                    ?->nullableInt('access_descriptor_version') !== $outcome->result->accessDescriptorVersion) {
+                return new FinalizationDecision(
+                    state: WorkState::Deferred,
+                    terminalKind: 'deferred',
+                    reason: DeferralReason::DependencyUnavailable->value,
+                    due: ['clock_timestamp()', []],
+                    checkpoint: $current,
+                    immediateWake: true,
+                );
+            }
+
             return new FinalizationDecision(
                 state: WorkState::Succeeded,
                 terminalKind: 'succeeded',
@@ -360,7 +389,10 @@ final readonly class WorkFinalizationRepository
             );
         }
         if ($outcome instanceof StageDeferred) {
-            if ($outcome->reason === DeferralReason::WaitingRemoteJob && $this->hasTerminalAsyncOperation($lease->workId)) {
+            $progress = $current?->stageProgress;
+            if ($outcome->reason === DeferralReason::WaitingRemoteJob
+                && (BrowseHubWorkRepository::uploadedForLease($lease, $progress instanceof DownloadProgress ? $progress->desktopTaskId : null)
+                    || $this->hasTerminalAsyncOperation($lease->workId))) {
                 return new FinalizationDecision(
                     state: WorkState::Deferred,
                     terminalKind: 'deferred',

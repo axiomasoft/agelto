@@ -8,6 +8,7 @@ use App\Filament\Resources\Procurement\Process\Incidents\Pages\ListIncidents;
 use App\Filament\Resources\Procurement\Process\Incidents\Tables\IncidentsTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Process\Incident;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -60,7 +61,7 @@ final class IncidentResource extends Resource
             return null;
         }
 
-        $open = self::getEloquentQuery()->where('state', 'open')->count();
+        $open = app(ProcessLedgerReadRepository::class)->visibleOpenIncidents(self::getEloquentQuery());
 
         return $open > 0 ? (string) $open : null;
     }

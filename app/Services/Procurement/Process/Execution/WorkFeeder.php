@@ -12,12 +12,14 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\HandlerEligibility;
 use App\Enums\Procurement\Process\Outcomes\AdmissionStatus;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\HandlerAuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\LaneRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Closure;
 use Illuminate\Container\Attributes\Singleton;
 
 /**
@@ -56,8 +58,12 @@ final class WorkFeeder
         private readonly ProcessTransaction $transaction,
     ) {}
 
-    /** Один tick parent lane; возвращает число committed admissions. */
-    public function tick(string $parentLane): int
+    /**
+     * Один tick parent lane; возвращает число committed admissions.
+     *
+     * @param  (Closure(bool=): void)|null  $heartbeat
+     */
+    public function tick(string $parentLane, ?Closure $heartbeat = null): int
     {
         $stages = $this->supportedStages($parentLane);
         if ($stages === []) {
@@ -72,6 +78,7 @@ final class WorkFeeder
         $granted = 0;
         $passes = $parent->refillMax * self::PASSES_PER_GRANT;
         while ($granted < $parent->refillMax && $passes-- > 0) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $loads = $this->lanes->loads($laneKeys);
             $current = $loads[$parentLane] ?? throw new \LogicException('Missing lane load: '.$parentLane);
             if ($current->outstanding >= $current->maxOutstanding) {
@@ -81,7 +88,7 @@ final class WorkFeeder
             if ($eligible === []) {
                 break;
             }
-            $outcome = $this->admitNext($current, $eligible);
+            $outcome = $this->admitNext($current, $eligible, $heartbeat);
             if ($outcome === AdmissionStatus::Admitted) {
                 $granted++;
             } elseif (! in_array($outcome, [AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
@@ -97,8 +104,9 @@ final class WorkFeeder
      * starve a woken work item while still enforcing every lane, cohort, and authority fence.
      *
      * @param  list<WorkId>  $workIds
+     * @param  (Closure(bool=): void)|null  $heartbeat
      */
-    public function admitTargeted(string $parentLane, array $workIds): int
+    public function admitTargeted(string $parentLane, array $workIds, ?Closure $heartbeat = null): int
     {
         if ($workIds === []) {
             return 0;
@@ -113,6 +121,7 @@ final class WorkFeeder
         foreach ($workIds as $workId) {
             $passes = self::PASSES_PER_GRANT;
             while ($passes-- > 0) {
+                DaemonStopRequested::checkpoint($heartbeat);
                 $loads = $this->lanes->loads($laneKeys);
                 $current = $loads[$parentLane] ?? null;
                 if ($current === null || $current->outstanding >= $current->maxOutstanding) {
@@ -162,8 +171,9 @@ final class WorkFeeder
      * committed admission: выбор повторяется по новому cursor.
      *
      * @param  array<string, list<StageCode>>  $eligible
+     * @param  (Closure(bool=): void)|null  $heartbeat
      */
-    private function admitNext(LaneLoad $parent, array $eligible): ?AdmissionStatus
+    private function admitNext(LaneLoad $parent, array $eligible, ?Closure $heartbeat): ?AdmissionStatus
     {
         $cursor = $parent->cursor;
         $cohorts = array_keys($eligible);
@@ -176,7 +186,7 @@ final class WorkFeeder
             }
             $values = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort] ?? throw new \LogicException('Missing eligible stages: '.$cohort));
             foreach (FairnessCursor::after($values, $cursor->lastStage($cohort)?->value) as $value) {
-                $status = $this->admitStage(StageCode::from($value), $cohort, $cursor, $count);
+                $status = $this->admitStage(StageCode::from($value), $cohort, $cursor, $count, $heartbeat);
                 if (in_array($status, [AdmissionStatus::Admitted, AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
                     return $status;
                 }
@@ -189,12 +199,14 @@ final class WorkFeeder
         return null;
     }
 
-    private function admitStage(StageCode $code, string $cohort, FairnessCursor $cursor, int $count): ?AdmissionStatus
+    /** @param (Closure(bool=): void)|null $heartbeat */
+    private function admitStage(StageCode $code, string $cohort, FairnessCursor $cursor, int $count, ?Closure $heartbeat): ?AdmissionStatus
     {
         $key = $code->value.':'.$cohort;
         $pageCursor = $this->candidateCursors[$key] ?? null;
         $wrapped = $pageCursor === null;
         for ($page = 0; $page < self::MAX_CANDIDATE_PAGES; $page++) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $batchStartCursor = $pageCursor;
             $batch = $this->admissions->candidates($code, $cohort, $pageCursor);
             if ($batch === []) {
@@ -209,6 +221,7 @@ final class WorkFeeder
                 return null;
             }
             foreach ($batch as $workId) {
+                DaemonStopRequested::checkpoint($heartbeat);
                 $result = $this->admissions->admit($workId, $cursor, $count);
                 if (in_array($result->status, [
                     AdmissionStatus::Admitted,

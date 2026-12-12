@@ -11,6 +11,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -81,9 +82,11 @@ final class FeederDaemon implements ProcessDaemon
             $granted = 0;
             $firstFailure = null;
             foreach ($this->producers as $name => $producer) {
-                $heartbeat?->__invoke();
+                DaemonStopRequested::checkpoint($heartbeat);
                 try {
                     $granted += $producer->reconcile($heartbeat);
+                } catch (DaemonStopRequested $stop) {
+                    throw $stop;
                 } catch (\Throwable $failure) {
                     $firstFailure ??= $failure;
                     ProcessLog::daemonError(
@@ -101,13 +104,15 @@ final class FeederDaemon implements ProcessDaemon
                 if ($parent !== null) {
                     continue;
                 }
-                $heartbeat?->__invoke();
+                DaemonStopRequested::checkpoint($heartbeat);
                 try {
                     $targets = $decodedWakes['targets'][$lane] ?? [];
                     if ($targets !== []) {
-                        $granted += $this->feeder->admitTargeted($lane, array_values($targets));
+                        $granted += $this->feeder->admitTargeted($lane, array_values($targets), $heartbeat);
                     }
-                    $granted += $this->feeder->tick($lane);
+                    $granted += $this->feeder->tick($lane, $heartbeat);
+                } catch (DaemonStopRequested $stop) {
+                    throw $stop;
                 } catch (\Throwable $failure) {
                     $failedLanes[$lane] = true;
                     $firstFailure ??= $failure;
@@ -119,7 +124,7 @@ final class FeederDaemon implements ProcessDaemon
                     );
                 }
             }
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
             $consumed = $this->consume(decoded: $decodedWakes, failedLanes: $failedLanes);
             if ($firstFailure !== null) {
                 throw $firstFailure;
@@ -127,7 +132,7 @@ final class FeederDaemon implements ProcessDaemon
         } catch (\Throwable $failure) {
             // CAS освобождает только оставшиеся claims. Исходный сбой классифицирует loop.
             try {
-                $this->outbox->releaseClaims(messages: $wakes, errorCode: 'feed_tick_failed');
+                $this->outbox->releaseClaims(messages: $wakes, errorCode: $failure instanceof DaemonStopRequested ? 'feed_stopped' : 'feed_tick_failed');
             } catch (\Throwable $releaseFailure) {
                 ProcessLog::daemonError(daemon: 'feed', code: 'release_claim_failed', failure: $releaseFailure);
             }

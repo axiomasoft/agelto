@@ -46,8 +46,10 @@ final class PruneHistoryCommand extends Command
         $deadline = $clock->monotonicNs() + self::TIME_BUDGET_NS;
         $pruned = 0;
         $ineligible = 0;
+        // Revisit retained rows on the next run, not again on every page of this pass.
+        $cursor = null;
         for ($batch = 0; $batch < $maxBatches && $clock->monotonicNs() < $deadline; $batch++) {
-            $result = $retention->prune($now);
+            $result = $retention->prune($now, $cursor);
             if ($result->deferredForMaintenance) {
                 $this->warn('Rebuild в maintenance: batch отложен, ничего не удалено.');
                 if ($batch === 0) {
@@ -59,9 +61,8 @@ final class PruneHistoryCommand extends Command
                 break;
             }
             $pruned += $result->pruned;
-            // Неподтверждённые кандидаты остаются в начале очереди и могут повториться в следующем batch.
-            $ineligible = $result->ineligible;
-            if ($result->pruned === 0) {
+            $ineligible += $result->ineligible;
+            if ($cursor === null) {
                 break;
             }
         }

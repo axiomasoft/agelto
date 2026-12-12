@@ -5,22 +5,16 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Ai\ScreeningDecisionReason;
-use App\Enums\Procurement\Document\DocumentStatus;
-use App\Enums\Procurement\Estimate\EstimateValidationStatus;
-use App\Models\Procurement\Ai\Analysis;
-use App\Models\Procurement\Document\Document;
-use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Process\Diagnostics\PipelineDiagnosticsRepository;
 use Carbon\CarbonImmutable;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 use LogicException;
 
 final readonly class PipelineDiagnosticsInspector
 {
-    public function __construct(private AnalysisRunReadRepository $runs) {}
+    public function __construct(private AnalysisRunReadRepository $runs,
+        private PipelineDiagnosticsRepository $diagnostics = new PipelineDiagnosticsRepository,
+    ) {}
 
     /**
      * Анализы в `running` дольше порога при истёкшем лизе: extraction получает СВОЙ,
@@ -35,8 +29,7 @@ final readonly class PipelineDiagnosticsInspector
     {
         $minutes = DiagnosticValues::intConfig("process.diagnostic_thresholds.{$configKey}", 30);
 
-        $count = DB::table('prc_process_work')->where('stage', $step->value)->where('state', 'running')
-            ->whereRaw('lease_until<clock_timestamp()')->whereRaw("updated_at<clock_timestamp()-(? * interval '1 minute')", [$minutes])->count();
+        $count = $this->diagnostics->stuckWork($step, $minutes);
 
         if ($count === 0) {
             return [];
@@ -50,12 +43,7 @@ final readonly class PipelineDiagnosticsInspector
     {
         $minutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.document_stuck_minutes', 60);
 
-        $count = $this->runs->query()
-            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('prc_process_work as w')
-                ->whereColumn('w.document_version_id', 'prc_analysis_runs.document_version_id')
-                ->whereColumn('w.input_revision', 'prc_analysis_runs.expected_analysis_generation')
-                ->where('w.stage', 'screening')->whereIn('w.state', ['ready', 'admitted', 'running', 'deferred'])
-                ->whereRaw("w.updated_at<clock_timestamp()-(? * interval '1 minute')", [$minutes]))->count();
+        $count = $this->runs->stuckScreeningRuns($minutes);
 
         if ($count === 0) {
             return [];
@@ -76,20 +64,13 @@ final readonly class PipelineDiagnosticsInspector
     {
         $minutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.document_stuck_minutes', 60);
 
-        $rows = Document::query()
-            ->whereIn('status', [DocumentStatus::Discovered->value, DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
-            ->where('failed_permanently', false)
-            ->whereRaw(sql: "updated_at <= clock_timestamp() - (? * interval '1 minute')", bindings: [$minutes])
-            ->toBase()
-            ->selectRaw('status, count(*) as total')
-            ->groupBy('status')
-            ->get();
+        $rows = $this->diagnostics->stuckDocuments($minutes);
 
         if ($rows->isEmpty()) {
             return [];
         }
 
-        $breakdown = $rows->map(fn (object $row): string => sprintf(
+        $breakdown = $rows->map(fn (\stdClass $row): string => sprintf(
             '%s=%d',
             DiagnosticValues::stringValue($row->status, 'document status'),
             DiagnosticValues::integerValue($row->total, 'document count'),
@@ -109,11 +90,7 @@ final readonly class PipelineDiagnosticsInspector
         $windowHours = DiagnosticValues::intConfig('process.diagnostic_thresholds.spike_window_hours', 24);
         $threshold = DiagnosticValues::intConfig('process.diagnostic_thresholds.unknown_spike_threshold', 20);
 
-        $count = Analysis::query()
-            ->where('step', AnalysisStep::Screening->value)
-            ->whereRaw(sql: "updated_at >= clock_timestamp() - (? * interval '1 hour')", bindings: [$windowHours])
-            ->whereRaw("result->'decision'->>'reason' = ?", [ScreeningDecisionReason::UnknownType->value])
-            ->count();
+        $count = $this->diagnostics->unknownScreenings($windowHours);
 
         if ($count <= $threshold) {
             return [];
@@ -133,10 +110,7 @@ final readonly class PipelineDiagnosticsInspector
         $windowHours = DiagnosticValues::intConfig('process.diagnostic_thresholds.spike_window_hours', 24);
         $threshold = DiagnosticValues::intConfig('process.diagnostic_thresholds.unprocessable_spike_threshold', 5);
 
-        $count = Document::query()
-            ->where('status', DocumentStatus::Unprocessable->value)
-            ->whereRaw(sql: "updated_at >= clock_timestamp() - (? * interval '1 hour')", bindings: [$windowHours])
-            ->count();
+        $count = $this->diagnostics->unprocessable($windowHours);
 
         if ($count <= $threshold) {
             return [];
@@ -156,10 +130,7 @@ final readonly class PipelineDiagnosticsInspector
         $windowHours = DiagnosticValues::intConfig('process.diagnostic_thresholds.spike_window_hours', 24);
         $threshold = DiagnosticValues::intConfig('process.diagnostic_thresholds.estimate_mismatch_threshold', 5);
 
-        $count = Estimate::query()
-            ->whereIn('validation_status', [EstimateValidationStatus::Suspicious->value, EstimateValidationStatus::Invalid->value])
-            ->whereRaw(sql: "updated_at >= clock_timestamp() - (? * interval '1 hour')", bindings: [$windowHours])
-            ->count();
+        $count = $this->diagnostics->mismatches($windowHours);
 
         if ($count <= $threshold) {
             return [];
@@ -180,14 +151,7 @@ final readonly class PipelineDiagnosticsInspector
         $warnDays = DiagnosticValues::intConfig('ai.model_eol_warn_days', 30);
         $now = CarbonImmutable::now();
 
-        $models = LlmModel::query()
-            ->where('is_active', true)
-            ->whereNotNull('eol_date')
-            ->whereHas('routingPolicies', static function ($query): void {
-                $query->where('is_active', true);
-            })
-            ->orderBy('sort_order')
-            ->get();
+        $models = $this->diagnostics->routedModelsWithEndDate();
 
         $near = [];
 
@@ -227,10 +191,7 @@ final readonly class PipelineDiagnosticsInspector
     {
         $threshold = DiagnosticValues::intConfig('process.diagnostic_thresholds.backlog_threshold', 200);
 
-        $count = Document::query()
-            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
-            ->where('failed_permanently', false)
-            ->count();
+        $count = $this->diagnostics->backlog();
 
         if ($count <= $threshold) {
             return [];
@@ -250,12 +211,7 @@ final readonly class PipelineDiagnosticsInspector
     {
         $windowHours = DiagnosticValues::intConfig('process.diagnostic_thresholds.failure_rate_window_hours', 1);
         $thresholdPercent = $this->floatConfig('process.diagnostic_thresholds.failure_rate_threshold_percent', 50.0);
-        $counts = DB::table('prc_process_transitions as t')->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->whereIn('w.stage', ['screening', 'extraction'])
-            ->whereRaw(sql: "t.occurred_at >= clock_timestamp() - (? * interval '1 hour')", bindings: [$windowHours])
-            ->whereIn('t.new_state', ['succeeded', 'failed_item'])
-            ->selectRaw("COUNT(*) AS total, COUNT(*) FILTER (WHERE t.new_state = 'failed_item') AS failed")
-            ->first();
+        $counts = $this->diagnostics->outcomes($windowHours);
         $total = $counts !== null ? DiagnosticValues::integerValue($counts->total, 'total transitions') : 0;
         $failed = $counts !== null ? DiagnosticValues::integerValue($counts->failed, 'failed transitions') : 0;
 
@@ -282,20 +238,13 @@ final readonly class PipelineDiagnosticsInspector
     {
         $minutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.no_completions_minutes', 120);
 
-        $hasBacklog = Document::query()
-            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
-            ->where('failed_permanently', false)
-            ->exists();
+        $hasBacklog = $this->diagnostics->hasBacklog();
 
         if (! $hasBacklog) {
             return [];
         }
 
-        $recentCompletions = DB::table('prc_process_transitions as t')->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->whereIn('w.stage', ['screening', 'extraction'])
-            ->where('t.new_state', 'succeeded')
-            ->whereRaw(sql: "t.occurred_at >= clock_timestamp() - (? * interval '1 minute')", bindings: [$minutes])
-            ->exists();
+        $recentCompletions = $this->diagnostics->recentCompletions($minutes);
 
         if ($recentCompletions) {
             return [];

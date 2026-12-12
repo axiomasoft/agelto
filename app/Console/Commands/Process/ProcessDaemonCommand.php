@@ -7,6 +7,7 @@ namespace App\Console\Commands\Process;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
@@ -38,6 +39,11 @@ final class ProcessDaemonCommand extends Command
 {
     private bool $stopping = false;
 
+    public function __construct(private readonly ProcessLedgerReadRepository $diagnostics)
+    {
+        parent::__construct();
+    }
+
     public function handle(DaemonReadiness $readiness, DaemonLoop $loop): int
     {
         $kind = DaemonKind::tryFrom((string) $this->argument('daemon'));
@@ -50,10 +56,7 @@ final class ProcessDaemonCommand extends Command
             $health = $readiness->of($kind);
             $this->line("{$kind->value}: {$health->value}");
             if ($this->getOutput()->isVerbose()) {
-                $latest = DB::table('prc_process_daemon_heartbeats')
-                    ->where('daemon', $kind->value)
-                    ->orderByDesc('last_tick_at')
-                    ->first(['instance_id', 'host', 'pid', 'last_tick_at', 'last_error_code']);
+                $latest = $this->diagnostics->latestDaemonInstance($kind);
                 if ($latest === null) {
                     $this->line('heartbeat: none (демон ещё не запускался или его запись устарела)');
                 } else {

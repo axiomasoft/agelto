@@ -7,10 +7,10 @@ namespace App\Services\Procurement\Process\Diagnostics;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Execution\QueueRoute;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
-use Illuminate\Support\Facades\DB;
 use Laravel\Horizon\Contracts\SupervisorRepository;
 use LogicException;
 
@@ -37,6 +37,7 @@ final readonly class StageQueueInspector
         private ProcessPolicy $policy,
         private ?SupervisorRepository $supervisorRepository = null,
         private ?StageRegistry $stageRegistry = null,
+        private ProcessLedgerReadRepository $diagnostics = new ProcessLedgerReadRepository,
     ) {}
 
     /**
@@ -99,7 +100,7 @@ final readonly class StageQueueInspector
             $stuckMinutes = $this->stageStuckMinutes($route->stage);
             $isStalled = $eligibleBacklog > 0
                 && $oldestEligibleAgeSeconds >= $stuckMinutes * 60
-                && ! $this->hasRecentStageCompletion($stage, $stuckMinutes);
+                && ! $this->diagnostics->hasRecentStageCompletion($stage, $stuckMinutes);
 
             $report[$stage] = [
                 'stage' => $stage,
@@ -151,40 +152,7 @@ final readonly class StageQueueInspector
         $noRouteByStage = [];
 
         /** @var list<object{stage: mixed, cohort_key: mixed, due_count: mixed, paused_count: mixed, waiting_remote_count: mixed, storage_unavailable_count: mixed, no_route_count: mixed, oldest_due_age_seconds: mixed}> $workRows */
-        $workRows = DB::select("
-            WITH work_flags AS (
-                SELECT
-                    w.stage,
-                    w.cohort_key,
-                    (
-                        (
-                            w.state IN ('ready', 'admitted')
-                            OR (w.state = 'deferred' AND w.due_at <= clock_timestamp())
-                        )
-                        AND NOT EXISTS (
-                            SELECT 1 FROM prc_operation_intents i
-                            WHERE i.id = w.intent_id AND i.state = 'pending'
-                        )
-                    ) AS is_due,
-                    (w.state = 'blocked' AND w.reason_code = 'paused') AS is_paused,
-                    (w.state = 'deferred' AND w.reason_code = 'waiting_remote_job' AND w.due_at > clock_timestamp()) AS is_waiting_remote,
-                    (w.state = 'deferred' AND w.reason_code = 'storage_unavailable' AND w.due_at > clock_timestamp()) AS is_storage_unavailable,
-                    (w.state = 'deferred' AND w.reason_code = 'no_route' AND w.due_at > clock_timestamp()) AS is_no_route,
-                    EXTRACT(EPOCH FROM (clock_timestamp() - LEAST(w.created_at, w.updated_at))) AS age_seconds
-                FROM prc_process_work w
-            )
-            SELECT
-                stage,
-                cohort_key,
-                COUNT(*) FILTER (WHERE is_due) AS due_count,
-                COUNT(*) FILTER (WHERE is_paused) AS paused_count,
-                COUNT(*) FILTER (WHERE is_waiting_remote) AS waiting_remote_count,
-                COUNT(*) FILTER (WHERE is_storage_unavailable) AS storage_unavailable_count,
-                COUNT(*) FILTER (WHERE is_no_route) AS no_route_count,
-                COALESCE(MAX(age_seconds) FILTER (WHERE is_due)::int, 0) AS oldest_due_age_seconds
-            FROM work_flags
-            GROUP BY stage, cohort_key
-        ");
+        $workRows = $this->diagnostics->workByStage();
 
         foreach ($workRows as $row) {
             $stage = DiagnosticValues::stringValue($row->stage, 'work stage');
@@ -324,7 +292,7 @@ final readonly class StageQueueInspector
     private function pausedControlScopes(): array
     {
         $scopes = [];
-        foreach (DB::table('prc_control_scopes')->where('desired_mode', 'paused')->pluck('scope_key') as $key) {
+        foreach ($this->diagnostics->pausedKeys() as $key) {
             if (is_string($key) && $key !== '') {
                 $scopes[$key] = true;
             }
@@ -339,7 +307,7 @@ final readonly class StageQueueInspector
     private function heldHandlerStages(): array
     {
         $held = [];
-        foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->get(['stage', 'handler_version']) as $row) {
+        foreach ($this->diagnostics->heldHandlers() as $row) {
             $stageKey = is_string($row->stage ?? null) ? $row->stage : '';
             $version = is_string($row->handler_version ?? null) ? $row->handler_version : '';
             if ($stageKey === '') {
@@ -385,17 +353,6 @@ final readonly class StageQueueInspector
         ];
 
         return $thresholds[$stageEnum->value] ?? $defaultMinutes;
-    }
-
-    private function hasRecentStageCompletion(string $stage, int $minutes): bool
-    {
-        return DB::table('prc_process_transitions as t')
-            ->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')
-            ->where('w.stage', $stage)
-            ->where('t.new_state', 'succeeded')
-            ->whereRaw("t.occurred_at >= clock_timestamp() - (? * interval '1 minute')", [$minutes])
-            ->exists();
     }
 
     private function signedIntegerValue(mixed $value, string $context): int

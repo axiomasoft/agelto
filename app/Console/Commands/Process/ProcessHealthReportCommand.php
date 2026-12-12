@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Console\Commands\Process;
 
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessHealthReadRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
-use ControLlm\Domain\Enums\AsyncOperationStatus;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -17,11 +17,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[Signature('process:health-report {--sli : Показать операционные SLI} {--json : Вывести отчёт в формате JSON}')]
 final class ProcessHealthReportCommand extends Command
 {
+    public function __construct(private readonly ProcessHealthReadRepository $diagnostics)
+    {
+        parent::__construct();
+    }
+
     public function handle(ProcessPolicy $policy): int
     {
-        $rows = LedgerRow::all("SELECT stage,state,reason_code,count(*) AS total
-            FROM prc_process_work WHERE state NOT IN ('succeeded','failed_item','cancelled','superseded')
-            GROUP BY stage,state,reason_code ORDER BY stage::text,state::text,reason_code");
+        $rows = $this->diagnostics->workCounts();
         if (! $this->option('sli') && ! $this->option('json')) {
             foreach ($rows as $row) {
                 $this->line($row->string('stage').' '.$row->string('state').' '.($row->nullableString('reason_code') ?? 'eligible').' '.$row->int('total'));
@@ -70,41 +73,19 @@ final class ProcessHealthReportCommand extends Command
      */
     private function sli(ProcessPolicy $policy): array
     {
-        $stageLanes = [];
-        $bindings = [];
+        $lanes = [];
         foreach (StageCode::cases() as $stage) {
             foreach ($policy->requiredLanes($stage) as $laneKey) {
-                $stageLanes[] = '(?::text, ?)';
-                $bindings[] = $stage->value;
-                $bindings[] = $laneKey;
+                $lanes[] = [$stage->value, $laneKey];
             }
         }
 
-        $waiting = LedgerRow::all('WITH stage_lanes(stage, lane_key) AS (VALUES '.implode(', ', $stageLanes).')
-            SELECT l.id AS lane_id, l.lane_key,
-                   COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - MIN(w.created_at))), 0) AS oldest_waiting_seconds,
-                   COUNT(*) AS waiting_count
-            FROM prc_process_work w
-            JOIN stage_lanes m ON m.stage = w.stage
-            JOIN prc_process_lanes l ON l.lane_key = m.lane_key
-            WHERE w.state IN (\'ready\', \'deferred\')
-            GROUP BY l.id, l.lane_key ORDER BY l.lane_key', $bindings);
-        $lease = LedgerRow::one("SELECT COUNT(*) FILTER (WHERE state = 'running') AS running_total,
-                   COUNT(*) FILTER (WHERE state = 'running' AND lease_until < clock_timestamp()) AS stale_running
-            FROM prc_process_work");
-        $tables = LedgerRow::all("SELECT relname, COALESCE(n_dead_tup, 0) AS n_dead_tup, last_autovacuum, last_vacuum
-            FROM pg_stat_user_tables WHERE relname IN ('prc_process_work', 'prc_process_outbox') ORDER BY relname");
-        $estimates = LedgerRow::one("SELECT COUNT(*) AS total_estimates,
-                   COUNT(*) FILTER (WHERE validation_status = 'valid') AS valid_estimates FROM prc_estimates");
-        $terminalStatuses = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
-        $llmCalls = LedgerRow::one("SELECT COUNT(*) FILTER (WHERE outcome = 'unknown') AS unknown_calls FROM llm_provider_calls");
-        $llmAsync = LedgerRow::one(
-            "SELECT COUNT(*) FILTER (WHERE NOT (remote_status::text = ANY(?::text[]))) AS active_async_ops,
-                    COUNT(*) FILTER (WHERE last_error_code = 'registration_pending' AND NOT (remote_status::text = ANY(?::text[]))) AS registration_pending_ops,
-                    COUNT(*) FILTER (WHERE last_error_code = 'recovery_ttl_expired') AS recovery_expired_ops
-             FROM llm_async_operations",
-            [$terminalStatuses, $terminalStatuses],
-        );
+        $waiting = $this->diagnostics->waitingByLane($lanes);
+        $lease = $this->diagnostics->leases();
+        $tables = $this->diagnostics->deadTuples();
+        $estimates = $this->diagnostics->estimates();
+        $llmCalls = $this->diagnostics->unknownCalls();
+        $llmAsync = $this->diagnostics->asyncOperations();
 
         $runningTotal = $lease?->int('running_total') ?? 0;
         $staleRunning = $lease?->int('stale_running') ?? 0;

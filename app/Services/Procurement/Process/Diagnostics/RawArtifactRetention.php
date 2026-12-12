@@ -6,21 +6,22 @@ namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Repositories\Procurement\Process\Diagnostics\RawArtifactRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /** Retired raw namespaces only. Canonical acquisition evidence remains pinned. */
 final readonly class RawArtifactRetention
 {
+    public function __construct(private RawArtifactRepository $artifacts = new RawArtifactRepository) {}
+
     private const int ADVISORY_LOCK_MAX_ATTEMPTS = 25;
 
     private const int ADVISORY_LOCK_WAIT_US = 200_000;
 
     public function prune(int $limit): int
     {
-        $rows = DB::table('prc_raw_artifacts')->whereRaw("last_seen_at < clock_timestamp() - interval '30 days'")
-            ->where('path', 'not like', 'raw/acquisition/%')->orderBy('last_seen_at')->orderBy('id')->limit($limit)->get();
+        $rows = $this->artifacts->retired($limit);
         $deleted = 0;
         foreach ($rows as $row) {
             if (! is_string($row->disk) || ! is_string($row->path) || ! str_starts_with($row->path, 'raw/')) {
@@ -28,9 +29,7 @@ final readonly class RawArtifactRetention
             }
             $deleted += self::withAddress($row->disk, $row->path, function () use ($row): int {
                 // The producer shares this gate and refreshes last_seen_at before object I/O.
-                $eligible = DB::table('prc_raw_artifacts')->where('id', $row->id)
-                    ->where('last_seen_at', $row->last_seen_at)
-                    ->whereRaw("last_seen_at < clock_timestamp() - interval '30 days'")->exists();
+                $eligible = $this->artifacts->unchanged($row);
                 if (! $eligible) {
                     return 0;
                 }
@@ -39,7 +38,7 @@ final readonly class RawArtifactRetention
                     throw new \RuntimeException('Retired raw artifact deletion failed.');
                 }
 
-                return DB::table('prc_raw_artifacts')->where('id', $row->id)->where('last_seen_at', $row->last_seen_at)->delete();
+                return $this->artifacts->deleteUnchanged($row);
             });
         }
 
@@ -56,7 +55,7 @@ final readonly class RawArtifactRetention
         // Session gate spans object I/O without opening a database transaction.
         $locked = false;
         for ($attempt = 0; $attempt < self::ADVISORY_LOCK_MAX_ATTEMPTS; $attempt++) {
-            $row = DB::selectOne('SELECT pg_try_advisory_lock(317, hashtext(?)) AS locked', [$key]);
+            $row = RawArtifactRepository::tryLockAddress($key);
             if (is_object($row) && ($row->locked ?? false) === true) {
                 $locked = true;
                 break;
@@ -70,7 +69,7 @@ final readonly class RawArtifactRetention
             return $operation();
         } finally {
             try {
-                DB::select('SELECT pg_advisory_unlock(317, hashtext(?))', [$key]);
+                RawArtifactRepository::unlockAddress($key);
             } catch (\Throwable $failure) {
                 ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
             }

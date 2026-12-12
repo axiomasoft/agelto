@@ -14,7 +14,9 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Config\Repository;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 pest()->group('ledger-authority');
@@ -277,4 +279,41 @@ test('соседние числовые ключи захватываются в
         DB::disableQueryLog();
         DB::flushQueryLog();
     }
+});
+
+test('ошибка чтения настроек оставляет лимит и версию до следующей синхронизации', function (): void {
+    $sync = app(ProcessAuthoritySync::class);
+    $sync->ensureBaseline();
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->download_max_parallel = 1;
+    $settings->save();
+    $lane = static fn (): array => (array) DB::table('prc_process_lanes')->where('lane_key', 'download')
+        ->first(['max_running', 'max_outstanding', 'policy_version']);
+    $before = $lane();
+    $fail = true;
+    DB::beforeExecuting(static function (string $query, array $bindings) use (&$fail): void {
+        if ($fail && str_contains($query, 'prc_settings') && in_array('pipeline_concurrency', $bindings, true)) {
+            $fail = false;
+
+            throw new QueryException('pgsql', $query, [], new PDOException('fixture settings read failed'));
+        }
+    });
+
+    expect($before['max_running'])->toBe(1)
+        ->and(fn () => $sync->ensureBaseline())->toThrow(QueryException::class, 'fixture settings read failed')
+        ->and($lane())->toBe($before);
+    $sync->ensureBaseline();
+    expect($lane())->toBe($before);
+});
+
+test('неполная группа настроек не считается первым запуском и не подменяет лимиты', function (): void {
+    $sync = app(ProcessAuthoritySync::class);
+    $sync->ensureBaseline();
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->download_max_parallel = 1;
+    $settings->save();
+    DB::table('prc_settings')->where('group', PipelineConcurrencySettings::group())->where('name', 'download_queue_depth')->delete();
+
+    expect(fn () => $sync->ensureBaseline())->toThrow(MissingSettings::class)
+        ->and(DB::table('prc_process_lanes')->where('lane_key', 'download')->value('max_running'))->toBe(1);
 });

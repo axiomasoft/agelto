@@ -77,6 +77,7 @@ final class ProcessPayloadCodec
                     'analysis_run_id' => $input->analysisRunId->value,
                     'recipe_hash' => $input->recipeHash->hex,
                     'slice_index' => $input->sliceIndex,
+                    ...($input->repairKey !== null ? ['repair_key' => $input->repairKey->hex] : []),
                     'target_start_page' => $input->targetStartPage,
                     'target_end_page' => $input->targetEndPage,
                     'slice_start_page' => $input->sliceStartPage,
@@ -84,8 +85,8 @@ final class ProcessPayloadCodec
                     'context_lead_pages' => $input->contextLeadPages,
                     ...($input->estimateOrdinal !== null ? ['estimate_ordinal' => $input->estimateOrdinal] : []),
                 ],
-            $input instanceof ExtractionWindowInput => ['stage' => StageCode::Extraction->value, 'analysis_run_id' => $input->analysisRunId->value, 'window_key' => $input->windowKey, 'recipe_hash' => $input->recipeHash->hex],
-            $input instanceof PublicationInput => ['stage' => StageCode::Publication->value, 'analysis_run_id' => $input->analysisRunId->value, 'recipe_hash' => $input->recipeHash->hex, 'result_generation' => $input->resultGeneration],
+            $input instanceof ExtractionWindowInput => ['stage' => StageCode::Extraction->value, 'analysis_run_id' => $input->analysisRunId->value, 'window_key' => $input->windowKey, 'recipe_hash' => $input->recipeHash->hex, ...($input->repairKey !== null ? ['repair_key' => $input->repairKey->hex] : [])],
+            $input instanceof PublicationInput => ['stage' => StageCode::Publication->value, 'analysis_run_id' => $input->analysisRunId->value, 'recipe_hash' => $input->recipeHash->hex, 'result_generation' => $input->resultGeneration, ...($input->repairKey !== null ? ['repair_key' => $input->repairKey->hex] : [])],
             default => throw new \InvalidArgumentException('Unknown WorkInput variant.'),
         });
     }
@@ -94,6 +95,7 @@ final class ProcessPayloadCodec
     {
         $reader = $this->required($payload);
         $stage = $this->stage($reader->string('stage'));
+        $repairFields = property_exists($reader->object, 'repair_key') ? ['repair_key'] : [];
         $reader->keys(match ($stage) {
             StageCode::Listing => ['stage', 'crawl_block_id', 'filter_hash', 'access_policy_hash', 'adapter_version', 'cursor_version'],
             StageCode::Detail => ['stage', 'procurement_id', 'intent_id', 'expected_head_generation', 'semantic_policy_hash', 'access_policy_hash', 'adapter_version'],
@@ -102,16 +104,18 @@ final class ProcessPayloadCodec
             StageCode::Prepare => ['stage', 'document_version_id', 'preparation_recipe_hash'],
             StageCode::Screening => ['stage', 'document_version_id', 'representation_hash', 'screening_recipe_hash'],
             StageCode::Extraction => match (true) {
-                property_exists($reader->object, 'window_key') => ['stage', 'analysis_run_id', 'recipe_hash', 'window_key'],
+                property_exists($reader->object, 'window_key') => ['stage', 'analysis_run_id', 'recipe_hash', 'window_key', ...$repairFields],
                 property_exists($reader->object, 'slice_index') => [
-                    'stage', 'analysis_run_id', 'recipe_hash', 'slice_index',
+                    'stage', 'analysis_run_id', 'recipe_hash', 'slice_index', ...$repairFields,
                     'target_start_page', 'target_end_page', 'slice_start_page', 'slice_end_page', 'context_lead_pages',
                     ...(property_exists($reader->object, 'estimate_ordinal') ? ['estimate_ordinal'] : []),
                 ],
                 default => ['stage', 'analysis_run_id', 'recipe_hash'],
             },
-            StageCode::Publication => ['stage', 'analysis_run_id', 'recipe_hash', 'result_generation'],
+            StageCode::Publication => ['stage', 'analysis_run_id', 'recipe_hash', 'result_generation', ...$repairFields],
         });
+
+        $repairKey = $repairFields === [] ? null : $this->hash($reader, 'repair_key');
 
         return match ($stage) {
             StageCode::Listing => new ListingInput($this->uuid($reader, 'crawl_block_id'), $this->hash($reader, 'filter_hash'), $this->hash($reader, 'access_policy_hash'), $reader->string('adapter_version'), $reader->integer('cursor_version')),
@@ -121,11 +125,12 @@ final class ProcessPayloadCodec
             StageCode::Prepare => new PrepareInput($reader->integer('document_version_id'), $this->hash($reader, 'preparation_recipe_hash')),
             StageCode::Screening => new ScreeningInput($reader->integer('document_version_id'), $this->hash($reader, 'representation_hash'), $this->hash($reader, 'screening_recipe_hash')),
             StageCode::Extraction => match (true) {
-                property_exists($reader->object, 'window_key') => new ExtractionWindowInput($this->uuid($reader, 'analysis_run_id'), $reader->string('window_key'), $this->hash($reader, 'recipe_hash')),
+                property_exists($reader->object, 'window_key') => new ExtractionWindowInput($this->uuid($reader, 'analysis_run_id'), $reader->string('window_key'), $this->hash($reader, 'recipe_hash'), $repairKey),
                 property_exists($reader->object, 'slice_index') => new DocumentExtractionInput(
                     analysisRunId: $this->uuid($reader, 'analysis_run_id'),
                     recipeHash: $this->hash($reader, 'recipe_hash'),
                     sliceIndex: $reader->integer('slice_index'),
+                    repairKey: $repairKey,
                     targetStartPage: $reader->integer('target_start_page'),
                     targetEndPage: $reader->integer('target_end_page'),
                     sliceStartPage: $reader->integer('slice_start_page'),
@@ -135,7 +140,7 @@ final class ProcessPayloadCodec
                 ),
                 default => new DocumentExtractionInput($this->uuid($reader, 'analysis_run_id'), $this->hash($reader, 'recipe_hash')),
             },
-            StageCode::Publication => new PublicationInput($this->uuid($reader, 'analysis_run_id'), $this->hash($reader, 'recipe_hash'), $reader->integer('result_generation')),
+            StageCode::Publication => new PublicationInput($this->uuid($reader, 'analysis_run_id'), $this->hash($reader, 'recipe_hash'), $reader->integer('result_generation'), $repairKey),
         };
     }
 

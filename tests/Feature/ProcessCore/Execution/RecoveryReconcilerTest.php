@@ -20,6 +20,7 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -313,4 +314,43 @@ test('recoverRunning переводит work в blocked(handler_fault_limit) п�
         ->and(recoveryLastTransition($work))->toMatchObject(['previous_state' => 'running', 'new_state' => 'blocked', 'reason_code' => 'handler_fault_limit'])
         ->and([$incident->kind, $incident->state])->toBe(['handler_fault_limit', 'open'])
         ->and(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(0);
+});
+
+test('длинная страница admitted обновляет heartbeat и останавливается после завершённой операции', function (): void {
+    $works = [recoveryAdmitted(), recoveryAdmitted(), recoveryAdmitted()];
+    DB::update("UPDATE prc_process_work SET dispatch_claim_until = clock_timestamp() - interval '1 minute' WHERE state = 'admitted'");
+    $policy = app(DaemonPolicy::class);
+    $daemon = new ReconcileDaemon($policy);
+    foreach (app(RecoveryReconciler::class)->categories() as $category) {
+        if ($category->name() === 'admitted') {
+            $daemon->register($category);
+        }
+    }
+    $now = 0;
+    $beats = 0;
+    $clock = Mockery::mock(ProcessClock::class);
+    $clock->shouldReceive('monotonicNs')->andReturnUsing(static function () use (&$now): int {
+        return $now;
+    });
+    $clock->shouldReceive('sleep')->andReturnNull();
+    DB::listen(static function (QueryExecuted $query) use (&$beats): void {
+        if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')) {
+            $beats++;
+        }
+    });
+    $loop = new DaemonLoop($clock, app(DaemonHeartbeatRepository::class), $policy, static fn (): int => 0);
+    $level = DB::transactionLevel();
+    $polls = 0;
+    $stop = static function () use (&$now, &$polls, $policy, $level): bool {
+        expect(DB::transactionLevel())->toBe($level);
+        $completed = DB::table('prc_process_work')->where('dispatch_generation', 2)->count();
+        $now = $completed * ($policy->heartbeatSeconds + 1) * 1_000_000_000;
+
+        return $completed >= 2 || ++$polls > 20;
+    };
+
+    expect($loop->run($daemon, LedgerFixtures::uuid(), $stop))->toBe(DaemonLoop::STOP_SIGNAL)
+        ->and($beats)->toBeGreaterThanOrEqual(1)
+        ->and(array_map(static fn (WorkId $work): int => recoveryWork($work)->dispatch_generation, $works))->toEqualCanonicalizing([2, 2, 1])
+        ->and(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(1);
 });

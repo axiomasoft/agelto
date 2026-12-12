@@ -10,6 +10,9 @@ use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
 use Monolog\Processor\PsrLogMessageProcessor;
 
+// These high-volume channels retain at most three daily files, even with a longer global setting.
+$operationalLogDays = max(1, min(3, (int) env('LOG_DAILY_DAYS', 3)));
+
 return [
 
     /*
@@ -191,7 +194,7 @@ return [
             'driver' => 'daily',
             'path' => storage_path('logs/process.log'),
             'level' => env('LOG_PROCESS_LEVEL', env('LOG_LEVEL', 'info')),
-            'days' => env('LOG_DAILY_DAYS', 14),
+            'days' => $operationalLogDays,
             'replace_placeholders' => true,
             'tap' => [SafeLogChannelTap::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
@@ -201,7 +204,7 @@ return [
             'driver' => 'daily',
             'path' => storage_path('logs/network.log'),
             'level' => env('LOG_NETWORK_LEVEL', env('LOG_LEVEL', 'info')),
-            'days' => env('LOG_DAILY_DAYS', 14),
+            'days' => $operationalLogDays,
             'replace_placeholders' => true,
             'tap' => [SafeLogChannelTap::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
@@ -241,7 +244,7 @@ return [
             'driver' => 'daily',
             'path' => storage_path('logs/alerts.log'),
             'level' => env('LOG_ALERTS_LEVEL', env('LOG_LEVEL', 'warning')),
-            'days' => env('LOG_DAILY_DAYS', 14),
+            'days' => $operationalLogDays,
             'replace_placeholders' => true,
             'tap' => [SafeLogChannelTap::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
@@ -251,7 +254,7 @@ return [
             'driver' => 'daily',
             'path' => storage_path('logs/system-warnings.log'),
             'level' => 'warning',
-            'days' => env('LOG_DAILY_DAYS', 14),
+            'days' => $operationalLogDays,
             'replace_placeholders' => true,
             'tap' => [SafeLogChannelTap::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],

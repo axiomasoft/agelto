@@ -7,10 +7,10 @@ namespace App\Services\Procurement\Process\Diagnostics;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use App\Services\Procurement\Process\Execution\StageRegistry;
-use Illuminate\Support\Facades\DB;
 
 final readonly class ProcessLedgerInspector
 {
@@ -18,25 +18,19 @@ final readonly class ProcessLedgerInspector
         private ?StageRegistry $stageRegistry = null,
         private ?DaemonReadiness $daemons = null,
         private ?DaemonPolicy $daemonPolicy = null,
+        private ProcessLedgerReadRepository $diagnostics = new ProcessLedgerReadRepository,
     ) {}
 
     /** @return array<string, string> */
     public function openIncidents(): array
     {
-        $count = DB::table('prc_process_incidents')->where('state', 'open')->count();
+        $count = $this->diagnostics->openIncidents();
 
         if ($count === 0) {
             return [];
         }
 
-        $top = DB::table('prc_process_incidents')
-            ->where('state', 'open')
-            ->selectRaw('kind, scope_key, count(*) as total')
-            ->groupBy('kind', 'scope_key')
-            ->orderByDesc('total')
-            ->orderBy('kind')
-            ->limit(5)
-            ->get();
+        $top = $this->diagnostics->topIncidents();
         $breakdown = [];
         foreach ($top as $row) {
             $kind = is_string($row->kind ?? null) ? $row->kind : 'unknown';
@@ -52,24 +46,13 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function blockedWork(): array
     {
-        $count = DB::table('prc_process_work')
-            ->where('state', 'blocked')
-            ->whereRaw("reason_code IS DISTINCT FROM 'paused'")
-            ->count();
+        $count = $this->diagnostics->blocked();
 
         if ($count === 0) {
             return [];
         }
 
-        $top = DB::table('prc_process_work')
-            ->where('state', 'blocked')
-            ->whereRaw("reason_code IS DISTINCT FROM 'paused'")
-            ->selectRaw("stage, COALESCE(reason_code, 'unknown') AS reason_code, count(*) AS total")
-            ->groupBy('stage', 'reason_code')
-            ->orderByDesc('total')
-            ->orderBy('stage')
-            ->limit(5)
-            ->get();
+        $top = $this->diagnostics->topBlocked();
         $breakdown = [];
         foreach ($top as $row) {
             $stage = is_string($row->stage ?? null) ? $row->stage : 'unknown';
@@ -85,10 +68,7 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function staleOutbox(): array
     {
-        $count = DB::table('prc_process_outbox')
-            ->whereNull('published_at')
-            ->whereRaw("available_at < clock_timestamp() - interval '15 minutes'")
-            ->count();
+        $count = $this->diagnostics->staleOutbox();
 
         if ($count === 0) {
             return [];
@@ -101,7 +81,7 @@ final readonly class ProcessLedgerInspector
     public function handlerHolds(): array
     {
         $active = [];
-        foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->orderBy('stage')->get(['stage', 'handler_version']) as $row) {
+        foreach ($this->diagnostics->orderedHolds() as $row) {
             $stageKey = is_string($row->stage ?? null) ? $row->stage : '';
             $version = is_string($row->handler_version ?? null) ? $row->handler_version : '';
             if ($stageKey === '') {
@@ -134,7 +114,7 @@ final readonly class ProcessLedgerInspector
         }
 
         // На пустой тестовой БД без записей heartbeats не генерируем ложный шум.
-        if (app()->environment('testing') && ! DB::table('prc_process_daemon_heartbeats')->exists()) {
+        if (app()->environment('testing') && ! $this->diagnostics->hasHeartbeats()) {
             return [];
         }
 
@@ -145,10 +125,7 @@ final readonly class ProcessLedgerInspector
             if ($status === DaemonHealth::Healthy) {
                 continue;
             }
-            $latest = DB::table('prc_process_daemon_heartbeats')
-                ->where('daemon', $kind->value)
-                ->orderByDesc('last_tick_at')
-                ->first(['last_tick_at', 'last_error_code']);
+            $latest = $this->diagnostics->latestHeartbeat($kind);
             $latestErr = $latest !== null && is_string($latest->last_error_code ?? null) ? $latest->last_error_code : '';
             $latestTick = $latest !== null && is_string($latest->last_tick_at ?? null) ? $latest->last_tick_at : '';
             $err = $latestErr !== '' ? " error={$latestErr}" : '';

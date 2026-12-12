@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Daemons;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
@@ -75,7 +76,13 @@ final class DaemonLoop
             ProcessLog::daemonError($kindValue, 'heartbeat_register_failed', $failure);
         }
         $this->notifySupervisor('ready', $kindValue, $instance->value);
-        $heartbeat = function () use ($daemon, $instance, $heartbeatNs, $kindValue, &$lastBeat, &$reportedError): void {
+        $heartbeat = function (bool $interruptible = false) use ($daemon, $instance, $heartbeatNs, $kindValue, &$lastBeat, &$reportedError, $started, $maxRuntimeSeconds, $shouldStop): void {
+            if ($interruptible) {
+                $stop = $this->stopReason($started, $maxRuntimeSeconds, $shouldStop);
+                if ($stop !== null) {
+                    throw new DaemonStopRequested($stop);
+                }
+            }
             if ($this->clock->monotonicNs() - $lastBeat >= $heartbeatNs) {
                 $this->beat($daemon, $instance, $reportedError);
                 $this->notifySupervisor('heartbeat', $kindValue, $instance->value, $reportedError);
@@ -98,6 +105,8 @@ final class DaemonLoop
                     $tick = $daemon->tick(heartbeat: $heartbeat);
                     $failures = 0;
                     $delayMs = $daemon->delayMs($tick);
+                } catch (DaemonStopRequested $stop) {
+                    return $stop->getMessage();
                 } catch (\Throwable $failure) {
                     $failures++;
                     if ($this->currentTransactionLevel() > $baselineTxLevel || DatabaseFailureClassifier::isTransient($failure)) {
