@@ -54,7 +54,6 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
-use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -93,7 +92,9 @@ use ControLlm\Application\Providers\GeminiGenerateContentClient;
 use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
 use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Configuration\WireOptions;
 use ControLlm\Contracts\Events\LlmAlertNotifier;
+use ControLlm\Contracts\Settings\RoutingSettingsProvider;
 use ControLlm\Domain\Dto\Async\AsyncOperationAck;
 use ControLlm\Domain\Dto\Cache\CachePrefix;
 use ControLlm\Domain\Dto\Cache\ContextCacheKey;
@@ -717,7 +718,7 @@ test('OpenAiReceiptPolicy, GeminiAssetReceiptPolicy и AgentHubReceiptPolicy з�
 });
 
 // =========================================================================
-// AgentHubConnection, AgentHubJobClient streaming, AgentHubNetwork::httpEvidence, recovery_expired
+// AgentHubConnection, AgeltoAgentHubClient streaming, AgentHubNetwork::httpEvidence, recovery_expired
 // =========================================================================
 test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFilename, httpEvidence на TransportBlocked и recovery_expired выше $raw === null', function (): void {
     // 1. AgentHubConnection does not force :443 or :80.
@@ -742,7 +743,7 @@ test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFil
         ->and(AgeltoAgentHubConnection::configured('w3_http')->origin)->toBe('http://hub.example.test')
         ->and(AgeltoAgentHubConnection::configured('w3_custom')->origin)->toBe('https://hub.example.test:8443');
 
-    // 2. AgentHubJobClient::uploadFileStream() streams O(1) resource & matches $safeFilename.
+    // 2. AgeltoAgentHubClient::uploadFileStream() streams O(1) resource & matches $safeFilename.
     $payload = str_repeat('%PDF-1.7-DATA-', 2048);
     $stream = fopen('php://temp', 'r+b');
     fwrite($stream, $payload);
@@ -880,7 +881,7 @@ test('пауза, handler hold, потеря lease и AgentHubPending/OutboundUn
 
 // =========================================================================
 // 51 MiB FileUpload, Gemini 4 XHIGH without temperature, OpenAI,
-// LlmProviderFactory::networkOrigins(), thinking_tokens in reports, BillingExportCsvReader
+// AgeltoProviderNetworkCatalog::networkOrigins(), thinking_tokens in reports, BillingExportCsvReader
 // =========================================================================
 test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI ChatCompletions, networkOrigins, thinking_tokens в отчётах и BillingExportCsvReader BOM/тысячи', function (): void {
     // 1. ProviderWireRequest: 51 MiB ceiling (53_477_376) + ?api-version= + multipart/form-data.
@@ -890,6 +891,7 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
         FinancialFixtures::pricing(OperationPurpose::FileUpload),
         'w3-up-c',
     );
+    $wireOptions = app(WireOptions::class);
     $boundary = 'agelto-'.str_repeat('a', 64);
     $wire51 = new ProviderWireRequest(
         operation: $uploadPlan,
@@ -899,6 +901,7 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
         body: str_repeat('x', 9_000_000),
         contentType: "multipart/form-data; boundary={$boundary}",
         authScheme: AuthHeaderScheme::Bearer,
+        wireOptions: $wireOptions,
     );
     expect(strlen($wire51->body))->toBe(9_000_000);
 
@@ -911,7 +914,8 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
         body: str_repeat('x', 53_477_377),
         contentType: "multipart/form-data; boundary={$boundary}",
         authScheme: AuthHeaderScheme::Bearer,
-    ))->toThrow(InvalidArgumentException::class);
+        wireOptions: $wireOptions,
+    ))->toThrow(InvalidArgumentException::class, 'Invalid sealed wire origin/method/body.');
 
     // 2. GeminiGenerateContentClient: xhigh -> XHIGH, omits temperature on gemini-4-*, forbids thinkingBudget, supports mediaResolution & /v1/files/.
     $geminiContext = new PinnedLlmContext('gemini', 'acc', 'v1', 'gemini-4-neon', 'policy/1', ['max_output_tokens' => 4096, 'temperature' => '0.2', 'media_resolution' => 'MEDIA_RESOLUTION_HIGH'], ['level' => 'xhigh']);
@@ -1047,7 +1051,7 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
     expect($decoded->finishReason)->toBe('MAX_TOKENS')
         ->and($decoded->unexpectedContent)->toBeFalse();
 
-    // 5. LlmProviderFactory::networkOrigins() reads from llm_providers including openai, gemini, agenthub & openai_compatible.
+    // 5. AgeltoProviderNetworkCatalog::networkOrigins() reads from llm_providers including openai, gemini, agenthub & openai_compatible.
     wave3EnsureProvider('openai', 'openai', '');
     wave3EnsureProvider('gemini', 'gemini', '');
     wave3EnsureProvider('agenthub', 'agenthub', 'https://agenthub.internal.test:8443/v1');
@@ -1209,7 +1213,7 @@ test('SOCKS5 POST disconnect после отправки тела остаётс
 });
 
 test('истинный streaming upload 50 MiB через CallerOutbound без буферизации в RAM и жёсткий лимит 51 MiB', function (): void {
-    // 1. HttpRequestPayload & AgentHubJobClient reject > 51 MiB (53_477_376 bytes) even when declared length is absent or inaccurate.
+    // 1. HttpRequestPayload & AgeltoAgentHubClient reject > 51 MiB (53_477_376 bytes) even when declared length is absent or inaccurate.
     $overLimit = 53_477_377;
     $bigStream = tmpfile();
     ftruncate($bigStream, $overLimit);
@@ -1670,8 +1674,8 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
 
         $runSnapshot = app(AnalysisRepository::class)->getRun($runId);
         $network = app(AgentHubNetwork::class);
-        $exchange = $network->forExecution($network->gate(AgeltoAgentHubConnection::configured('default'), $execution, $runSnapshot)->target() ? AgeltoAgentHubConnection::configured('default') : AgeltoAgentHubConnection::configured('default'), $execution, $runSnapshot);
-        $jobResp = app(AgentHubJobClient::class)->getJob($exchange, $jobUuid);
+        $exchange = $network->forExecution(AgeltoAgentHubConnection::configured('default'), $execution, $runSnapshot);
+        $jobResp = app(AgeltoAgentHubClient::class)->getJob($exchange, $jobUuid);
         expect($jobResp->status())->toBe(200);
 
         // #8a: AgentHubAsyncGeneration::poll() propagates TransportBlocked (Paused -> StageBlocked, OwnerLost -> LeaseLost) instead of swallowing into WaitingRemoteJob!
@@ -1802,7 +1806,7 @@ test('unknown-экспозиция агрегируется по (account_id, cu
         app(OpenAiCostsClient::class),
         app(LlmAccountRepository::class),
         app(AccountSpendWindowReader::class),
-        app(SafeLlmSettings::class),
+        app(RoutingSettingsProvider::class),
         $fakeAlerts,
     );
     $sync->runSpendGuard();
@@ -1918,7 +1922,7 @@ test('HttpRequestPayload ограничивает buffered body 51 MiB и AgentH
         'llm.credentials.ah_shared_cred' => 'secret-shared-token',
     ]);
     wave3EnsureProvider('agenthub', 'agenthub', 'https://shared-hub.example.test');
-    $definitions = AgentHubNetwork::targetDefinitions(app(LlmProviderFactory::class));
+    $definitions = AgentHubNetwork::targetDefinitions(app(AgeltoProviderNetworkCatalog::class));
     expect($definitions->targets)->toHaveCount(1);
 
     $target = array_values($definitions->targets)[0];
@@ -2498,7 +2502,7 @@ test('non-USD (RUB) unknown-экспозиция нормализуется к U
         app(OpenAiCostsClient::class),
         app(LlmAccountRepository::class),
         app(AccountSpendWindowReader::class),
-        app(SafeLlmSettings::class),
+        app(RoutingSettingsProvider::class),
         $alerts,
     );
     $sync->runSpendGuard();

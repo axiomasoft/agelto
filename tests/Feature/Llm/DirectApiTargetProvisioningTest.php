@@ -15,6 +15,7 @@ use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\LlmEstimateSeeder;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,9 @@ test('профиль смет выбирает только GPT по стади�
     $account = LlmAccount::query()->sole();
     expect($account->credential_key)->toBe('openai')
         ->and(DB::table('llm_budget_periods')->count())->toBe(0);
+
+    app(FinancialReservationRepository::class)->configureAccount($account->budget_account_id, 'USD', 1, null, 'fixture', 'Только выбор маршрута');
+    expect(DB::table('llm_budget_periods')->count())->toBe(0);
 
     foreach ([
         ['any', TaskPurpose::Screening, ComplexityTier::Triage, 120, 'gpt-6-luna', 'none'],
@@ -139,6 +143,11 @@ test('аккаунт direct_api с одним API-ключом становит�
     $openaiModels = LlmModel::query()->where('vendor', 'openai')->where('is_active', true)->count();
     expect($created)->toBe($openaiModels)
         ->and(ExecutionTarget::query()->where('account_id', $account->id)->count())->toBe($openaiModels);
+
+    $missingBudget = $resolver->resolve(rowsRequest());
+    expect($missingBudget)->toBeInstanceOf(AllTargetsExhausted::class)
+        ->and(array_column($missingBudget->diagnostics['rejections'], 'reason'))->toContain('budget_account_missing');
+    app(FinancialReservationRepository::class)->configureAccount($account->budget_account_id, 'USD', 1, null, 'fixture', 'Только выбор маршрута');
 
     $resolved = $resolver->resolve(rowsRequest());
     expect($resolved)->toBeInstanceOf(ResolvedExecutionTarget::class)

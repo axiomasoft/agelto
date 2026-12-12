@@ -5,13 +5,13 @@ declare(strict_types=1);
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
-use ControLlm\Domain\Enums\ProviderTransportFailure;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
-use ControLlm\Application\Execution\ProviderTransportOutcome;
 use App\Services\Procurement\Estimate\EstimatePipelineTelemetryService;
 use App\Services\Procurement\Extraction\Pipeline\WindowPlanner;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Domain\Enums\ProviderTransportFailure;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\TransportFailure;
@@ -82,7 +82,7 @@ test('таймаут физического вызова не приписыва
         $requests = app(RequestRepository::class);
         DB::transaction(fn () => $requests->interruptLocked($requests->get($callId)));
         $gate->recordTransportOutcome($callId, new ProviderTransportOutcome($callId, null, null, ProviderTransportFailure::Timeout,
-            networkResult: AttemptResult::failed(TransportFailure::Timeout, curlErrorCode: 28,
+            transportAttachment: AttemptResult::failed(TransportFailure::Timeout, curlErrorCode: 28,
                 metrics: new TransportMetrics(connectMs: 8, tlsHandshakeMs: 63, totalMs: 120000))));
         $observation = DB::table('pxm_observations as o')->join('pxm_attempts as a', 'a.id', '=', 'o.attempt_id')
             ->where('a.physical_attempt_id', $callId)->where('o.classification', 'transport_failure');

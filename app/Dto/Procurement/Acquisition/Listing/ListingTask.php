@@ -56,7 +56,7 @@ final readonly class ListingTask
             $rulesHash ?? $this->rulesHash, $this->ruleEpoch);
     }
 
-    public function withRuleEpoch(int $nextEpoch, string $rulesHash): self
+    public function withRuleEpoch(int $nextEpoch, ?string $rulesHash): self
     {
         return new self($this->registryId, $this->registry, $this->filter, $this->rootCursor, $this->rootCursor,
             $this->streamKey, $this->windowStart, $this->windowEnd, $this->closesAt, $this->rootBlockId,

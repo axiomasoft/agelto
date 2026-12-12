@@ -78,38 +78,52 @@ test('отбор сложных смет ранжирует сканы, боль
 
     [$first, $second, $third] = $manifest['items'];
     expect($first['complexity_reasons'])->toBe(['pdf_source', 'scanned_pdf(ocr=0.60)', 'large_pdf(40p)', 'validation:invalid', 'rows:250', 'size:2.9MB'])
-        ->and($first['complexity_score'])->toBe(35 + 40 + 35 + 35 + 25 + 15)
+        ->and($first['complexity_score'])->toBe(30 + 40 + 35 + 35 + 25 + 15)
         ->and($first['existing_validation_status'])->toBe('invalid')->and($first['has_local_blob'])->toBeFalse()
         ->and($second['complexity_reasons'])->toBe(['pdf_source', 'medium_pdf(12p)', 'rows:80'])
-        ->and($second['complexity_score'])->toBe(35 + 20 + 12 + 8)
-        ->and($third['complexity_reasons'])->toBe(['image_scan'])->and($third['extension'])->toBe('jpg');
+        ->and($second['complexity_score'])->toBe(30 + 20 + 12 + 8)
+        ->and($third['complexity_reasons'])->toBe(['image_scan'])->and($third['extension'])->toBe('jpg')
+        ->and($third['complexity_score'])->toBe(40);
 });
 
 test('отбор учитывает локальные блобы, флаг только скачанных и все типы файлов', function (): void {
     $disk = Storage::fake('documents-test');
-    $local = benchmarkDocument('pdf', 'Смета локальная', disk: 'documents-test');
+    $local = benchmarkDocument('pdf', 'Смета локальная', ['size_bytes' => 100], disk: 'documents-test');
     $disk->put($local->storage_path, 'bytes');
     Estimate::factory()->create(['document_version_id' => $local->id, 'procurement_id' => $local->document->procurement_id,
-        'platform_id' => $local->document->platform_id, 'validation_status' => 'valid']);
+        'platform_id' => $local->document->platform_id, 'validation_status' => 'valid', 'rows_extracted' => 5]);
 
-    $remote = benchmarkDocument('pdf', 'Смета удалённая', disk: 'documents-test');
+    $remote = benchmarkDocument('pdf', 'Смета удалённая', ['size_bytes' => 3_000_000], disk: 'documents-test');
     Estimate::factory()->create(['document_version_id' => $remote->id, 'procurement_id' => $remote->document->procurement_id,
-        'platform_id' => $remote->document->platform_id, 'validation_status' => 'valid']);
+        'platform_id' => $remote->document->platform_id, 'validation_status' => 'invalid', 'rows_extracted' => 250]);
     $byName = benchmarkDocument('xls', 'ЛСР №5', ['filename' => 'ЛСР.xls']);
 
     artisan('ai:benchmark:select-hard', ['--run-id' => 'bench-select-local', '--only-downloaded' => true])->assertSuccessful();
     $items = benchmarkManifest('bench-select-local')['items'];
-    expect(array_column($items, 'document_version_id'))->toBe([$local->id])->and($items[0]['has_local_blob'])->toBeTrue();
+    expect(array_column($items, 'document_version_id'))->toBe([$local->id])
+        ->and($items[0]['has_local_blob'])->toBeTrue()
+        ->and($items[0]['complexity_reasons'])->toBe(['local_blob', 'pdf_source'])
+        ->and($items[0]['complexity_score'])->toBe(25 + 30);
+
+    // Удалённая смета сложнее, но отсутствующий файл не должен вытеснить локальную смету.
+    artisan('ai:benchmark:select-hard', ['--run-id' => 'bench-select-test', '--limit' => 1])->assertSuccessful();
+    expect(array_column(benchmarkManifest('bench-select-test')['items'], 'document_version_id'))->toBe([$local->id]);
 
     artisan('ai:benchmark:select-hard', ['--run-id' => 'bench-select-all', '--include-all-types' => true])->assertSuccessful();
-    expect(array_column(benchmarkManifest('bench-select-all')['items'], 'document_version_id'))->toContain($local->id, $remote->id, $byName->id);
+    $all = array_column(benchmarkManifest('bench-select-all')['items'], null, 'document_version_id');
+    expect(array_keys($all))->toContain($local->id, $remote->id, $byName->id)
+        ->and($all[$remote->id]['has_local_blob'])->toBeFalse()
+        ->and($all[$remote->id]['complexity_reasons'])->not->toContain('local_blob')
+        ->and($all[$remote->id]['complexity_score'])->toBe(30 + 35 + 25 + 15);
 });
 
 test('отбор использует результат скрининга опубликованного запуска', function (): void {
     [, $run] = AiUiFixtures::accepted(documentType: 'estimate', cardinality: 'single');
+    DocumentVersion::query()->whereKey($run->document_version_id)->update(['published_analysis_run_id' => $run->id]);
 
     artisan('ai:benchmark:select-hard', ['--run-id' => 'bench-select-test'])->assertSuccessful();
     $items = benchmarkManifest('bench-select-test')['items'];
 
-    expect($items)->toHaveCount(1)->and($items[0]['document_version_id'])->toBe((int) $run->document_version_id);
+    expect($items)->toHaveCount(1)->and($items[0]['document_version_id'])->toBe((int) $run->document_version_id)
+        ->and($items[0]['published_analysis_run_id'])->toBe($run->id);
 });

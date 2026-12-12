@@ -40,7 +40,7 @@ test('--check находит расхождение файл ≠ БД и зав�
 
     $this->artisan('ai:prompts:sync', ['--check' => true])
         ->assertExitCode(1)
-        ->expectsOutputToContain('изменён:');
+        ->expectsOutputToContain('modified:');
 });
 
 test('откат канона гасит осиротевшую старшую версию, --check зелёный после sync', function (): void {
@@ -49,7 +49,7 @@ test('откат канона гасит осиротевшую старшую �
     $canon = Prompt::query()->where('is_active', true)->where('is_protected', true)->firstOrFail();
 
     $orphan = PromptFactory::new()->create([
-        'document_type' => $canon->document_type,
+        'scope_key' => $canon->scope_key,
         'key' => $canon->key,
         'step' => $canon->step,
         'content' => 'осиротевшая версия, которую канон больше не объявляет',
@@ -61,7 +61,7 @@ test('откат канона гасит осиротевшую старшую �
 
     $this->artisan('ai:prompts:sync', ['--check' => true])
         ->assertExitCode(1)
-        ->expectsOutputToContain('откат канона: активна версия новее файла');
+        ->expectsOutputToContain('canon rollback: DB version newer than file:');
 
     $this->artisan('ai:prompts:sync')->assertExitCode(0);
 
@@ -88,5 +88,5 @@ test('--check находит protected-запись, исчезнувшую из
 
     $this->artisan('ai:prompts:sync', ['--check' => true])
         ->assertExitCode(1)
-        ->expectsOutputToContain('удалён из файлов, но активен в БД');
+        ->expectsOutputToContain('removed from canon files, still active in DB:');
 });

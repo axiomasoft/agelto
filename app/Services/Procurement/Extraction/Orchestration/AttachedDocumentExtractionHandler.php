@@ -1412,21 +1412,23 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
                     continue;
                 }
-                $lastRow = 0;
-                foreach ((array) ($target['anomalous_row_indexes'] ?? []) as $rowIdx) {
-                    if (is_int($rowIdx)) {
-                        $authorizedRowIndexes[$rowIdx] = true;
-                        $lastRow = max($lastRow, $rowIdx);
-                    }
-                }
+                $rowIndexes = array_filter((array) ($target['anomalous_row_indexes'] ?? []), 'is_int');
                 if ($identity !== null && preg_match('/^section:\d+:/', $identity) === 1) {
-                    $indexedSections[$identity] = $lastRow;
+                    $indexedSections[$identity] = $rowIndexes === [] ? 0 : max($rowIndexes);
                     $authorizedSectionNorms[$identity] = true;
-                } elseif ($identity === 'ks3:footer' || ($identity !== null && str_starts_with($identity, 'section:root:'))) {
-                    // Для таких целей верификатор перечисляет строки без привязки к заголовку.
+
                     continue;
-                } elseif ($sectionId === 'root' || $identity === 'root') {
-                    $includeRootTotals = true;
+                }
+
+                // В одной смете могут быть одновременно позиции до первого заголовка и именованные разделы.
+                // Разрешение на замену целого раздела не даёт права менять строку по одному лишь номеру.
+                $root = $sectionId === 'root' || $identity === 'root';
+                if ($root || $identity === 'ks3:footer' || ($identity !== null && str_starts_with($identity, 'section:root:'))
+                    || ($identity === null && $sectionId === '')) {
+                    $includeRootTotals = $includeRootTotals || $root;
+                    foreach ($rowIndexes as $rowIdx) {
+                        $authorizedRowIndexes[$rowIdx] = true;
+                    }
                 } elseif ($identity !== null) {
                     $authorizedSectionNorms[$identity] = true;
                 } elseif ($sectionId !== '') {
@@ -1455,7 +1457,6 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             $mergedRows = [];
             $replacedSections = [];
-            $hasAnySectionTarget = $authorizedSectionNorms !== [];
             $activeBaseSection = '';
 
             foreach ($baseRows as $offset => $bRow) {
@@ -1487,7 +1488,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     continue;
                 }
 
-                if (! $hasAnySectionTarget && $bIdx !== null && isset($authorizedRowIndexes[$bIdx]) && isset($repairByRowIndex[$bIdx])) {
+                if ($bIdx !== null && isset($authorizedRowIndexes[$bIdx]) && isset($repairByRowIndex[$bIdx])) {
                     $mergedRows[] = $repairByRowIndex[$bIdx];
 
                     continue;

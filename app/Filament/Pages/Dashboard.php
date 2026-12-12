@@ -8,6 +8,7 @@ use AzGuard\Filament\Concerns\AuthorizesPage;
 use BrowseHub\Filament\Resources\Workstations\WorkstationResource;
 use BrowseHub\Filament\Widgets\WorkstationsOverviewWidget;
 use Filament\Pages\Dashboard as BaseDashboard;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Widgets\WidgetConfiguration;
 use Override;
 
@@ -22,9 +23,9 @@ final class Dashboard extends BaseDashboard
     protected static ?string $navigationLabel = 'Обзор';
 
     #[Override]
+    #[Unexposed]
     public function getWidgets(): array
     {
-        return array_values(array_filter(parent::getWidgets(), fn (string|WidgetConfiguration $widget): bool =>
-            $this->normalizeWidgetClass($widget) !== WorkstationsOverviewWidget::class || WorkstationResource::canViewAny()));
+        return array_values(array_filter(parent::getWidgets(), fn (string|WidgetConfiguration $widget): bool => $this->normalizeWidgetClass($widget) !== WorkstationsOverviewWidget::class || WorkstationResource::canViewAny()));
     }
 }

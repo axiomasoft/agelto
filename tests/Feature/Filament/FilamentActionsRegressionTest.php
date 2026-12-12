@@ -136,6 +136,7 @@ test('ListExecutionTargets ставит SyncAgentHubCatalogJob в очередь
 
     Livewire::test(ListExecutionTargets::class)
         ->assertSuccessful()
+        ->assertSee('Синхронизировать с AgentHub')
         ->callAction('syncAgentHub', ['connection' => 'default'])
         ->assertHasNoActionErrors()
         ->assertNotified('Синхронизация каталога AgentHub (default) поставлена в очередь');
@@ -150,6 +151,34 @@ test('ListExecutionTargets ставит SyncAgentHubCatalogJob в очередь
     $admin->removeRole(SuperAdminRole::class);
 
     $component->callMountedAction()->assertForbidden();
+    Queue::assertPushed(SyncAgentHubCatalogJob::class, 1);
+    Http::assertNothingSent();
+});
+
+test('ListExecutionTargets отклоняет незарегистрированное соединение и скрывает синхронизацию при выключенном AgentHub', function (): void {
+    Queue::fake();
+    Http::preventStrayRequests();
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections' => ['default' => ['base_url' => 'https://hub.example.test']],
+    ]);
+
+    $admin = User::factory()->create();
+    $admin->assignRole(SuperAdminRole::class);
+    actingAs($admin);
+
+    Livewire::test(ListExecutionTargets::class)
+        ->callAction('syncAgentHub', ['connection' => 'missing'])
+        ->assertHasActionErrors(['connection']);
+
+    config(['llm.agenthub.enabled' => false]);
+    Livewire::test(ListExecutionTargets::class)
+        ->assertSuccessful()
+        ->assertActionHidden('syncAgentHub')
+        ->assertDontSee('Синхронизировать с AgentHub');
+
+    Queue::assertNotPushed(SyncAgentHubCatalogJob::class);
+    Http::assertNothingSent();
 });
 
 test('ExecutionTarget и ViewEstimate не падают на null model/allowed_efforts и ре-авторизуют launchCandidate', function (): void {

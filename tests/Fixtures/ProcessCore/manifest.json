@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
             "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
-            "sha256": "fd34fdccafb81b2b6ab68d48b68fd34ad4c44bd53e3b31396de612062960887f",
+            "sha256": "5f1c7a882279d93cd9b8f5f3e2c406509a6119c1110b6b8cf0de403b4f0ad319",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "4d33dd424edc04f09e95a5c2336a0f0d3ec5b6503d2370dcf87f44539dd269bb",
+            "sha256": "a8b1753a1e5198112d0168bb02bdd156b6c987045708fb12fc8af994270f8f7c",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -1287,7 +1287,7 @@
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
         },
         {
-            "path": "tests/Feature/Crawler/ArchiveRunProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/ArchiveRunProcessorTest.php",
             "scenarios": [
                 "Process archive covers both assigned days and closes discovery with required detail obligations",
                 "Process archive resumes remaining day without recreating completed day work",
@@ -1306,7 +1306,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/ArchiveWindowScannerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/ArchiveWindowScannerTest.php",
             "scenarios": [
                 "разбивает архивный диапазон на смежные копейки и сохраняет фильтр",
                 "минимальный интервал сохраняет долг без ложного покрытия",
@@ -1330,7 +1330,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/AuditReliabilityRegressionTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AuditReliabilityRegressionTest.php",
             "scenarios": [
                 "Process stale listing result cannot publish after a newer owner acquires the same page",
                 "Process duplicate queued delivery cannot disturb an active owner or emit a second wake",
@@ -1351,7 +1351,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/AuditRemediationTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/AuditRemediationTest.php",
             "scenarios": [
                 "typed document parser accepts a known empty container and rejects an unrecognized page",
                 "Process detail admission visits a small platform cohort before consuming the large cohort backlog",
@@ -1403,7 +1403,7 @@
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
         },
         {
-            "path": "tests/Feature/Crawler/BacklogRescanProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Refresh/BacklogRescanProcessorTest.php",
             "scenarios": [
                 "Process reconciliation uses the original fresh scope after profile edits without an archive profile",
                 "Process reconciliation acknowledges coverage only after complete stable recovery passes",
@@ -1430,7 +1430,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/BudgetExhaustionTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/BudgetExhaustionTest.php",
             "original_sha256": "4c9c3f5927d7b70e857db7416da468a5b6bad3de3f36e94cdfa280f6a81e0311",
             "change_reason": "Independent document owner cutover; original scenario coverage is enforced by scenario-transfers.json and full no-TIA regression.",
             "scenarios": [
@@ -1445,7 +1445,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Crawler/CardCollectDetailsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/CardCollectDetailsTest.php",
             "scenarios": [
                 "typed EIS card plans pin the requested identity in every tab URL without database writes",
                 "typed EIS optional supplier results use explicit NotApplicable and no physical send",
@@ -1473,7 +1473,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/ChangeTrackingWindowTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/ChangeTrackingWindowTest.php",
             "scenarios": [
                 "обновление, попавшее в стык окон, не теряется — перекрытие расширяет рескан назад"
             ],
@@ -1483,7 +1483,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Crawler/CrawlRunJobTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlRunJobTest.php",
             "scenarios": [
                 "Process listing delivery uses the registered handler and finishes only after stable full passes",
                 "Process duplicate delivery cannot execute its parser or publish a second successor",
@@ -1499,7 +1499,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Crawler/CrawlerFilterContractTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerFilterContractTest.php",
             "scenarios": [
                 "filter профиля читается типизированным объектом, а не мешком ключей",
                 "filter хранится прежним jsonb — в БД лежат ключи контракта, а не сериализованный объект",
@@ -1544,7 +1544,7 @@
             "before_polish_sha256": "187fec364f3d8b65a93a6e326a52dd6c26185d8c53437b98543eab9f7d902f73"
         },
         {
-            "path": "tests/Feature/Crawler/CrawlerRunExecutionLeaseTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunExecutionLeaseTest.php",
             "scenarios": [
                 "два PostgreSQL процесса впускают в execution lease только одного owner и expiry продолжает тот же cursor",
                 "не владеющий token не меняет cursor, status или lease",
@@ -1556,7 +1556,7 @@
             "original_path": "tests/Feature/Crawler/CrawlerRunExecutionLeaseTest.php"
         },
         {
-            "path": "tests/Feature/Crawler/CrawlerRunManagerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunManagerTest.php",
             "scenarios": [
                 "Process recovery revokes only an expired lease and preserves a live concurrent work",
                 "Process schema rejects an owner token without an execution lease before it can become stale",
@@ -1572,7 +1572,7 @@
             "original_path": "tests/Feature/Crawler/CrawlerRunManagerTest.php"
         },
         {
-            "path": "tests/Feature/Crawler/CrawlerRuntimeOptionsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRuntimeOptionsTest.php",
             "scenarios": [
                 "adapter filter survives profile copy while validated endpoint policy owns block size retries and required columns",
                 "неизвестные ключи и конфликтующие варианты имени options отклоняются"
@@ -1582,7 +1582,7 @@
             "change_reason": "P2.19 P220-02 removal of dead CrawlerRuntimeOptions DTO; test asserts StageSettings validation while preserving D18 scenario baseline."
         },
         {
-            "path": "tests/Feature/Crawler/CsvBlockIngestorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/CsvBlockIngestorTest.php",
             "scenarios": [
                 "Process CSV publication creates canonical purchases revisions and discovered events together",
                 "Process CSV preserves earliest source day precision independently from publication dates",
@@ -1620,7 +1620,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/CsvSourceMethodTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/CsvSourceMethodTest.php",
             "scenarios": [
                 "поле в кавычках с переводом строки остаётся одной записью листинга",
                 "обратный слэш в конце поля не склеивает соседние поля",
@@ -1656,7 +1656,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/DeltaScanTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/DeltaScanTest.php",
             "scenarios": [
                 "Process delta uses its own update windows and needs no separate archive profile",
                 "Process delta covers the requested update days without claiming success before stability",
@@ -1678,7 +1678,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/DetailAnalysisProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/DetailAnalysisProcessorTest.php",
             "scenarios": [
                 "Process complete EIS detail publishes all tab projections and pending documents without inline downloads",
                 "Process EIS incomplete supplier results resume saved parts and publish only the coherent later outcome",
@@ -1711,7 +1711,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/DetailDispatcherTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/DetailDispatcherTest.php",
             "scenarios": [
                 "Process detail producer выделяет не больше лимита за тик без прямого dispatch",
                 "повторный tick сохраняет один active detail intent и work без второго dispatch"
@@ -1726,7 +1726,7 @@
             "before_polish_sha256": "3170e98a36a0aa1666d63572a0637a071edaf816e47e09e0db0460c8f8e388e2"
         },
         {
-            "path": "tests/Feature/Crawler/EisCardUrlBuilderTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/EisCardUrlBuilderTest.php",
             "scenarios": [
                 "resolveProcedureUrlType резолвит СЫРУЮ метку способа закупки в сегмент URL по settings.procedure_url_types (П-8)",
                 "resolveProcedureUrlType бросает исключение при отсутствии маппинга типа процедуры",
@@ -1743,7 +1743,7 @@
             "before_polish_sha256": "8ae99aaed6fe32bc257942e9565bbdcfcb6b6906143deabaf4a692a79d1cf091"
         },
         {
-            "path": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/EisCsvUrlBuilderTest.php",
             "scenarios": [
                 "EIS query preserves stages search morphology inclusive prices and classifier scope",
                 "EIS query omits unset optional filters and retains all required CSV columns",
@@ -1763,7 +1763,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Crawler/EisListingReliabilityTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/EisListingReliabilityTest.php",
             "scenarios": [
                 "Process EIS invalid required identity and dates never prove an empty source day",
                 "Process EIS semantic empty requires valid CSV content type as well as complete headers",
@@ -1789,7 +1789,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/FetchProcurementDetailJobTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/FetchProcurementDetailJobTest.php",
             "scenarios": [
                 "Process detail delivery publishes document references and pending intents without a pipeline bridge",
                 "Process detail network budget defers without consuming item failures or dispatching documents",
@@ -1802,7 +1802,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Feature/Crawler/FreshRunProcessorTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/FreshRunProcessorTest.php",
             "scenarios": [
                 "Process fresh scans every page of known source days until two full passes agree",
                 "Process fresh network waits and route holds preserve cursor and cannot claim source exhaustion",
@@ -1837,14 +1837,14 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/PlatformThrottleSettingsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/PlatformThrottleSettingsTest.php",
             "scenarios": [
                 "площадка сохраняет типизированные настройки обхода",
                 "неизвестный ключ настроек площадки отклоняется при сохранении"
             ]
         },
         {
-            "path": "tests/Feature/Crawler/ProxyBindingResolverTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/ProxyBindingResolverTest.php",
             "scenarios": [
                 "резолвер профиля возвращает только явно привязанные узлы",
                 "резолвер стадии объединяет только наборы активных proxy-профилей реестра закупки",
@@ -1864,7 +1864,7 @@
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
         },
         {
-            "path": "tests/Feature/Crawler/RawArtifactIdentityTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/RawArtifactIdentityTest.php",
             "scenarios": [
                 "distinct CSV request windows retain their own immutable bytes",
                 "identical CSV replay reuses its immutable object reference",
@@ -1877,7 +1877,7 @@
             "accepted_change_item": "P3.17"
         },
         {
-            "path": "tests/Feature/Crawler/RunStopGateTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/RunStopGateTest.php",
             "scenarios": [
                 "enabled Process authority grants a claim without a stop signal",
                 "Process pause refuses the next claim and preserves its admitted reservation",
@@ -1894,7 +1894,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/SourceControlScenariosTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Runtime/SourceControlScenariosTest.php",
             "scenarios": [
                 "Process repeated handler faults retain cursor and block the work without consuming item budget or source health",
                 "late handler failure cannot resurrect cancelled Process work or publish a misleading incident",
@@ -1926,7 +1926,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/StageOneIsolationTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/StageOneIsolationTest.php",
             "scenarios": [
                 "acquisition pause оставляет independent document backlog и не возвращает crawler downstream switch"
             ],
@@ -1945,7 +1945,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Crawler/SuspendedRunResumerTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Schedule/SuspendedRunResumerTest.php",
             "scenarios": [
                 "Process feeder emits one durable wake when a suspended work becomes due and retains progress",
                 "automatic Process retry waits for RetryAt and cannot clear an operator pause",
@@ -1988,7 +1988,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Document/DocumentDownloaderTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/DocumentDownloaderTest.php",
             "scenarios": [
                 "новый downloader восстанавливает missing corrupt object без новой source revision"
             ],
@@ -1998,7 +1998,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Document/DocumentIndexerTest.php",
+            "path": "tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
             "scenarios": [
                 "index создаёт документы со статусом discovered",
                 "index идемпотентен: повтор не плодит документы и не сбрасывает статус",
@@ -2013,7 +2013,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Document/DocumentRevalidationLeaseTest.php",
+            "path": "tests/Feature/Procurement/Document/Revalidation/DocumentRevalidationLeaseTest.php",
             "scenarios": [
                 "новая immutable версия при running prepare fence запрещает checkpoint и late publication старой версии"
             ],
@@ -2022,7 +2022,7 @@
             "change_reason": "Canonical AI consumer/schema/owner cutover and scenario transfer."
         },
         {
-            "path": "tests/Feature/Document/DocumentRevalidationTest.php",
+            "path": "tests/Feature/Procurement/Document/Revalidation/DocumentRevalidationTest.php",
             "scenarios": [
                 "independent revalidation выделяет due cycle и activate только один work без crawler callback"
             ],
@@ -2032,7 +2032,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Document/DocumentVersionDiskColumnTest.php",
+            "path": "tests/Feature/Procurement/Document/Storage/DocumentVersionDiskColumnTest.php",
             "scenarios": [
                 "колонка диска версии документа пишется и читается"
             ],
@@ -2041,7 +2041,7 @@
             "change_reason": "Final legacy UI/schema/config cutover; retained scenario names assert the canonical owners and absence of old schema."
         },
         {
-            "path": "tests/Feature/Document/DownloadDocumentJobTest.php",
+            "path": "tests/Feature/Procurement/Document/Download/DownloadDocumentJobTest.php",
             "scenarios": [
                 "повторная download delivery не запускает handler владельца второй раз"
             ],
@@ -2051,7 +2051,7 @@
             "accepted_change_item": "P3.5"
         },
         {
-            "path": "tests/Feature/Document/PipelineDispatcherTest.php",
+            "path": "tests/Feature/Procurement/Document/Preparation/PipelineDispatcherTest.php",
             "scenarios": [
                 "document producer не дублирует ready work и не имеет ordinary dispatch bridge"
             ],
@@ -4254,7 +4254,7 @@
             "change_reason": "P2.18 checks.1 correction: current cutover tests/fixture hashes; original provenance and D18 scenario baseline preserved."
         },
         {
-            "path": "tests/Unit/Crawler/EisCsvRowMapperTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Listing/EisCsvRowMapperTest.php",
             "scenarios": [
                 "44-ФЗ способ закупки из закрытой карты маппится в procedure_type enum",
                 "unknown procedure labels retain raw text while an unregistered registry fails closed",
@@ -4293,7 +4293,7 @@
             "before_polish_sha256": "ebeba05d5779ad46c3295343c2943e2334448a21a096f8993e563f322b261393"
         },
         {
-            "path": "tests/Unit/Crawler/PlatformAdapterRegistryTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Runtime/PlatformAdapterRegistryTest.php",
             "scenarios": [
                 "the same registry code on two platforms resolves independent typed capabilities",
                 "missing platforms and registries fail closed with their exact identity",
@@ -4312,7 +4312,7 @@
             ]
         },
         {
-            "path": "tests/Unit/Crawler/RecoveryScopeTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Runtime/RecoveryScopeTest.php",
             "scenarios": [
                 "сохраняет предметный фильтр fresh-профиля в cursor и накладывает его на archive runtime"
             ],
@@ -4322,7 +4322,7 @@
             "accepted_change_item": "P2.18"
         },
         {
-            "path": "tests/Unit/Crawler/SourceMethodFactoryTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Runtime/SourceMethodFactoryTest.php",
             "scenarios": [
                 "typed definition resolves the exact listing implementation and profile preparer",
                 "an unsupported capability stays explicit and never falls back to another platform",
@@ -4344,7 +4344,7 @@
             ]
         },
         {
-            "path": "tests/Unit/Crawler/SourceTlsTrustTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Runtime/SourceTlsTrustTest.php",
             "scenarios": [
                 "хост из карты возвращает verify с путём бандла",
                 "хост вне карты возвращает массив без verify",

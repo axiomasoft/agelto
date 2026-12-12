@@ -61,11 +61,22 @@ RELEASE_SAMPLE_GROUPS = ({"profile", "coverage"} | {f"coverage-{i}" for i in ran
                          | {f"random-{seed}" for seed in (104729, 130363, 155921)})
 SUITE_PATHS = {"ai": ["tests/Feature/ProcessCore/Llm", "tests/Feature/Llm/GeminiBillingAndReceiptPolicyTest.php",
                      "tests/Feature/Procurement/Ai/HoldoutAndReviewIntegrityTest.php",
-                     "tests/Feature/Procurement/Ai/ExtractionAndCacheCleanupTest.php"], "documents": ["tests/Feature/ProcessCore/Documents", "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php", "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php", "tests/Feature/Procurement/Prepare", "tests/Feature/Procurement/Document/S3CrashRecoveryTest.php", "tests/Feature/Document/DocumentDownloaderTest.php"], "acquisition": ["tests/Feature/ProcessCore/Acquisition", "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php"], "execution": ["tests/Feature/ProcessCore/Execution", "tests/Integration/ProcessCore/Concurrency"],
+                     "tests/Feature/Procurement/Ai/ExtractionAndCacheCleanupTest.php"],
+               "documents": ["tests/Feature/ProcessCore/Documents",
+                             "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php",
+                             "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
+                             "tests/Feature/Procurement/Prepare",
+                             "tests/Feature/Procurement/Document"],
+               "acquisition": ["tests/Feature/ProcessCore/Acquisition",
+                               "tests/Feature/Procurement/Acquisition",
+                               "tests/Unit/Procurement/Acquisition",
+                               "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php"],
+               "execution": ["tests/Feature/ProcessCore/Execution", "tests/Integration/ProcessCore/Concurrency"],
                "concurrency": ["tests/Integration/ProcessCore/Concurrency"],
                "observability": ["tests/Feature/ProcessCore/Observability",
                                  "tests/Feature/Health/PrivatePackagesArePinnedTest.php"],
                "network": ["tests/Feature/ProcessCore/Network",
+                            "tests/Feature/Procurement/BrowseHub",
                             "tests/Feature/Procurement/Network/ProxymaCutoverTest.php",
                             "tests/Feature/Procurement/Network/ProxymaProbingAndGuardTest.php",
                             "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php"],
@@ -74,7 +85,9 @@ SUITE_PATHS = {"ai": ["tests/Feature/ProcessCore/Llm", "tests/Feature/Llm/Gemini
                              "tests/Unit/Architecture/PlatformExtensionContractTest.php"],
                "e2e": ["tests/Feature/ProcessCore/E2e",
                        "tests/Integration/ProcessCore/E2e",
-                       "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
+                       "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php",
+                       "tests/Feature/Console/P23ScheduleRegistrationTest.php",
+                       "tests/Feature/Health/ApplicationReadinessTest.php",
                        "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
                        "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php"],
                "load": ["tests/Integration/ProcessCore/Load/LoadTest.php",
@@ -890,8 +903,9 @@ def pest_passes(name, parallel, selected):
     Parallel workers each get their own database, but Integration tests drive OS processes against the
     serial database and wipe it, so under workers they follow in a serial pass of their own.
     """
-    if name == "shard" and parallel is not None:
-        return [("", [FAST_TESTSUITES], parallel), ("-integration", ["--testsuite=Integration"], None)]
+    if name in {"shard", "regression"} and parallel is not None:
+        serial = "--testsuite=Integration,Load" if name == "regression" else "--testsuite=Integration"
+        return [("", [FAST_TESTSUITES], parallel), ("-integration", [serial], None)]
     if selected is not None:
         return [("", selected, parallel)]
     selection = (["--testsuite=Unit"] if name == "unit" else [REGRESSION_TESTSUITES] if name == "regression"

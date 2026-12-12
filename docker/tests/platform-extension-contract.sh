@@ -19,10 +19,10 @@ testing_app=("${compose[@]}" exec -T -e APP_ENV=testing -e DB_DATABASE="$test_da
 pint_paths=(
     database/factories/Procurement/ProcurementFactory.php
     database/factories/Procurement/Platform/RegistryFactory.php
-    tests/Feature/Crawler/CsvBlockIngestorTest.php
-    tests/Feature/Crawler/DetailAnalysisProcessorTest.php
-    tests/Feature/Crawler/PlatformRequestBudgetTest.php
-    tests/Feature/Crawler/ProxyBindingResolverTest.php
+    tests/Feature/Procurement/Acquisition/Listing/CsvBlockIngestorTest.php
+    tests/Feature/Procurement/Acquisition/Details/DetailAnalysisProcessorTest.php
+    tests/Feature/Procurement/Acquisition/Runtime/BudgetExhaustionTest.php
+    tests/Feature/Procurement/Acquisition/Runtime/ProxyBindingResolverTest.php
     tests/Feature/Procurement/ProcurementFactoryTest.php
     tests/Feature/Procurement/RevisionTest.php
     tests/Unit/Architecture/DomainLayoutTest.php
@@ -35,7 +35,7 @@ printf ' - %s\n' "${pint_paths[@]}"
 "${testing_app[@]}" php artisan migrate --force
 "${testing_app[@]}" php artisan test --no-tia \
     tests/Feature/Procurement/ProcurementFactoryTest.php \
-    tests/Unit/Crawler/PlatformAdapterRegistryTest.php \
+    tests/Unit/Procurement/Acquisition/Runtime/PlatformAdapterRegistryTest.php \
     tests/Unit/Architecture/PlatformExtensionContractTest.php \
     tests/Feature/Procurement/PlatformExtensionContractTest.php \
     tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php \

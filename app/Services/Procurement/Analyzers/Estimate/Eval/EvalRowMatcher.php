@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Services\Procurement\Analyzers\Estimate\Core\DecimalNormalizer;
+use BcMath\Number;
 
 final readonly class EvalRowMatcher
 {
     private const string TOLERANCE = '0.01';
-
-    private const int SCALE = 4;
 
     /**
      * Явный парный проход «gold ↔ предсказание» — единственный носитель правила
@@ -352,10 +351,10 @@ final readonly class EvalRowMatcher
             return $this->normalizeText($a) === $this->normalizeText($b);
         }
 
-        $diff = bcsub($normA, $normB, self::SCALE);
-        $abs = bccomp($diff, '0', self::SCALE) < 0 ? bcmul($diff, '-1', self::SCALE) : $diff;
+        // Сохраняем точность исходных величин вплоть до сравнения с границей допуска.
+        $diff = (new Number($normA))->sub($normB);
 
-        return bccomp($abs, self::TOLERANCE, self::SCALE) <= 0;
+        return $diff->compare('-'.self::TOLERANCE) >= 0 && $diff->compare(self::TOLERANCE) <= 0;
     }
 
     public function normalizeText(string $value): string
@@ -667,14 +666,19 @@ final readonly class EvalRowMatcher
             }
         }
 
-        if ($this->isPresent($gold['code'] ?? null) && $this->isPresent($predicted['code'] ?? null)
-            && $this->valuesMatch($gold['code'], $predicted['code'], false)) {
+        $bothCoded = $this->isPresent($gold['code'] ?? null) && $this->isPresent($predicted['code'] ?? null);
+        if ($bothCoded && $this->valuesMatch($gold['code'], $predicted['code'], false)) {
             $score += 2.0;
         }
 
         if ($this->isPresent($gold['source_position_number'] ?? null) && $this->isPresent($predicted['source_position_number'] ?? null)
             && $this->valuesMatch($gold['source_position_number'], $predicted['source_position_number'], false)) {
             $score += 1.5;
+        }
+
+        // При противоречии и названий, и кодов нужен общий номер позиции в исходнике.
+        if ($score === 0.0 && $bothCoded && $gName !== '' && $pName !== '') {
+            return 0.0;
         }
 
         if ($this->isPresent($gold['row_type'] ?? null) && $this->isPresent($predicted['row_type'] ?? null)

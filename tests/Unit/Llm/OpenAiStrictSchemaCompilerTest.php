@@ -164,14 +164,14 @@ test('strictify и audit отклоняют нарушения OpenAI/Gemini FSM
 });
 
 test('strictify логирует warning при превышении порога 14 336 байт', function (): void {
-    Log::spy();
+    $logger = Log::spy();
 
     $largeProps = [];
     for ($i = 0; $i < 250; $i++) {
         $largeProps["field_with_long_name_{$i}"] = ['type' => 'string', 'description' => str_repeat('a', 40)];
     }
 
-    (new OpenAiStrictSchemaCompiler)->strictify(['type' => 'object', 'properties' => $largeProps]);
+    (new OpenAiStrictSchemaCompiler(logger: $logger))->strictify(['type' => 'object', 'properties' => $largeProps]);
 
     Log::shouldHaveReceived('warning')->once();
 });

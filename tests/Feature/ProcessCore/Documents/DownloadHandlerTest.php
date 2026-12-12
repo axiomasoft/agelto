@@ -884,7 +884,7 @@ test('CallerOutbound и EgressExcludingSnapshots реально ротируют
         ->and($attempts[1])->toBeIn(['ru-ip-1', 'ru-ip-2']);
 });
 
-test('Range-возобновление выделяет свежий physicalRequestId, поддерживает rangeTotal === null и сохраняет send ceiling', function (): void {
+test('Range-возобновление получает неизвестную длину из Content-Range, обновляет physicalRequestId и сохраняет send ceiling', function (): void {
     $fullPayload = "%PDF-1.4\n".str_repeat('N', 96)."\n%%EOF\n";
     $firstHalf = substr($fullPayload, 0, 48);
     $secondHalf = substr($fullPayload, 48);
@@ -898,7 +898,7 @@ test('Range-возобновление выделяет свежий physicalReq
     $seenHeaders = [];
     $outbound = Mockery::mock(PlatformOutbound::class);
     $outbound->shouldReceive('execute')->twice()->andReturnUsing(
-        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$seenPlans, &$seenHeaders, $firstHalf, $secondHalf) {
+        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$seenPlans, &$seenHeaders, $firstHalf, $secondHalf, $total) {
             $seenPlans[] = $plan;
             $seenHeaders[] = $payload->headers;
             if (count($seenPlans) === 1) {
@@ -918,10 +918,10 @@ test('Range-возобновление выделяет свежий physicalReq
                 );
             }
 
-            // Proxyma strips Content-Range; 206 carries Content-Length + matching strong ETag
             return new TransportSucceeded(new ResponseEnvelope(
                 206,
                 [
+                    'Content-Range' => ['bytes 48-'.($total - 1).'/'.$total],
                     'Content-Length' => [(string) strlen($secondHalf)],
                     'ETag' => ['"null-total-etag"'],
                     'Content-Type' => ['application/pdf'],
@@ -949,6 +949,91 @@ test('Range-возобновление выделяет свежий physicalReq
         ->and($outcome->result->artifact->sizeBytes)->toBe($total)
         ->and($outcome->result->artifact->hash->hex)->toBe(hash('sha256', $fullPayload));
 });
+
+test('206 с промежуточной частью не завершает загрузку по одной длине этой части', function (bool $initialLength, ?string $range, bool $interrupted, bool $restart): void {
+    $pdf = "%PDF-1.4\n".str_repeat('N', 96)."\n%%EOF\n";
+    $f = new DownloadFixtures($this->wire);
+    $f->sendLimit = 3;
+    [$input, , $context] = $f->running();
+
+    $headers = ['ETag' => ['"fixture-etag"'], 'Content-Type' => ['application/pdf']];
+    $first = new ResponseEnvelope(200, $headers + ($initialLength ? ['Content-Length' => ['112']] : []), makeBinaryArtifact(substr($pdf, 0, 48)), 48, 48);
+    $middle = new ResponseEnvelope(206, $headers + ['Content-Length' => [$interrupted ? '64' : '32']] + ($range === null ? [] : ['Content-Range' => [$range]]), makeBinaryArtifact(substr($pdf, 48, 32)), 32, 32);
+    $last = $restart
+        ? new ResponseEnvelope(200, $headers + ['Content-Length' => ['112']], makeBinaryArtifact($pdf), 112, 112)
+        : new ResponseEnvelope(206, $headers + ['Content-Length' => ['32']], makeBinaryArtifact(substr($pdf, 80)), 32, 32);
+    $partial = static fn (ResponseEnvelope $response) => new TransportDeferred(
+        NetworkDeferralReason::AttemptsExhausted,
+        new RetryAt(now()->addSeconds(5)->toDateTimeImmutable()),
+        null,
+        LedgerFixtures::uuid(),
+        $response,
+    );
+    $responses = [$partial($first), $interrupted ? $partial($middle) : new TransportSucceeded($middle), new TransportSucceeded($last)];
+    $calls = [];
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->times(3)->andReturnUsing(
+        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$calls, $responses) {
+            $calls[] = ['headers' => $payload->headers, 'id' => $plan->physicalRequestId->value];
+
+            return $responses[count($calls) - 1];
+        },
+    );
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+
+    expect(array_unique(array_column($calls, 'id')))->toHaveCount(3)
+        ->and($calls[1]['headers'])->toHaveKey('range', 'bytes=48-')->toHaveKey('if-range', '"fixture-etag"')
+        ->and($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result->artifact->sizeBytes)->toBe(strlen($pdf))
+        ->and($outcome->result->artifact->hash->hex)->toBe(hash('sha256', $pdf));
+    if ($restart) {
+        expect($calls[2]['headers'])->not->toHaveKey('range')->not->toHaveKey('if-range');
+    } else {
+        expect($calls[2]['headers'])->toHaveKey('range', 'bytes=80-')->toHaveKey('if-range', '"fixture-etag"');
+    }
+})->with([
+    'неизвестный размер требует полного GET' => [false, null, false, true],
+    'оборванная часть без полной длины требует полного GET' => [false, null, true, true],
+    'длина известна по исходному ответу' => [true, null, false, false],
+    'длина известна из диапазона' => [false, 'bytes 48-79/112', false, false],
+    'повторный обрыв с известным диапазоном' => [false, 'bytes 48-111/112', true, false],
+]);
+
+test('докачка отклоняет противоречивые границы завершённого 206 и удаляет временные части', function (string $range, string $length): void {
+    $pdf = "%PDF-1.4\n".str_repeat('N', 96)."\n%%EOF\n";
+    $f = new DownloadFixtures($this->wire);
+    [$input, , $context] = $f->running();
+    $headers = ['ETag' => ['"fixture-etag"'], 'Content-Type' => ['application/pdf']];
+    $first = makeBinaryArtifact(substr($pdf, 0, 48));
+    $middle = makeBinaryArtifact(substr($pdf, 48, 32));
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->twice()->andReturn(
+        new TransportSucceeded(new ResponseEnvelope(200, $headers + ['Content-Length' => ['112']], $first, 48, 48)),
+        new TransportSucceeded(new ResponseEnvelope(206, $headers + ['Content-Range' => [$range], 'Content-Length' => [$length]], $middle, 32, 32)),
+    );
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($outcome->reason)->toBe(DeferralReason::TargetCooldown);
+    Storage::disk('local')->assertMissing([$first->artifact->key, $middle->artifact->key]);
+})->with([
+    'повтор байта' => ['bytes 47-78/112', '32'],
+    'изменение полного размера' => ['bytes 48-79/113', '32'],
+    'интервал не совпадает с Content-Length' => ['bytes 48-79/112', '31'],
+    'получено меньше объявленного' => ['bytes 48-111/112', '64'],
+    'некорректная длина' => ['bytes 48-79/112', 'abc'],
+    'выход за предел файла' => ['bytes 48-112/112', '65'],
+]);
 
 test('усечённый 200 без сильного ETag и без expectedHash сбрасывает частичные байты и перезапускает чистый GET без Range', function (string $scenario): void {
     $fullPayload = "%PDF-1.4\n".str_repeat('M', 80)."\n%%EOF\n";

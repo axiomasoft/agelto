@@ -2,7 +2,7 @@
     "version": 1,
     "files": [
         {
-            "path": "tests/Feature/Crawler/CardCollectDetailsTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/CardCollectDetailsTest.php",
             "sha256": "d835bfb6f7c8527732f5c649892b82b276a3c80a3c1878e54de09da72d4edaab",
             "original_sha256": "9240eac6b1dd8468da157516f5aaaf4f68a7eb303c7ca1c71fa849f98434c22b",
             "accepted_change_item": "P2.18",
@@ -35,8 +35,8 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/CsvSourceMethodTest.php",
-            "sha256": "e1673e66dfe72929455b516ca5a9736aee595d8b64e2d1a1a586fac29cc751ba",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/CsvSourceMethodTest.php",
+            "sha256": "eff3931e654dc78bef35b53e8c3856b8dcd3e1bfea11a00355745489d9940f36",
             "original_sha256": "91cd9ffc8980a5e9fadb5d0c973dc5e689eab3f292418aad27203a2e03cb6098",
             "accepted_change_item": "P2.18",
             "change_reason": "D18 acquisition cutover: all 133 original parser vector declarations remain in this inventory. Exact executed-case replacements and reasons are in scenario-transfers.json; T39 rejects missing dataset mappings or targets, and full regression enforces their actual execution.",
@@ -86,7 +86,7 @@
             ]
         },
         {
-            "path": "tests/Feature/Crawler/EisCardUrlBuilderTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Details/EisCardUrlBuilderTest.php",
             "sha256": "f85a605f14214d48d3516d8575b1686199a4ebbcccba7389440014edbff94ebc",
             "scenarios": [
                 "resolveProcedureUrlType \u0440\u0435\u0437\u043e\u043b\u0432\u0438\u0442 \u0421\u042b\u0420\u0423\u042e \u043c\u0435\u0442\u043a\u0443 \u0441\u043f\u043e\u0441\u043e\u0431\u0430 \u0437\u0430\u043a\u0443\u043f\u043a\u0438 \u0432 \u0441\u0435\u0433\u043c\u0435\u043d\u0442 URL \u043f\u043e settings.procedure_url_types (\u041f-8)",
@@ -113,7 +113,7 @@
             "before_polish_sha256": "8ae99aaed6fe32bc257942e9565bbdcfcb6b6906143deabaf4a692a79d1cf091"
         },
         {
-            "path": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/EisCsvUrlBuilderTest.php",
             "sha256": "99a412e377dec22facdbb05f5cf6142818383bb3d88a68863543eacd4ce374ae",
             "scenarios": [
                 "buildQueryParams \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u0438\u0442 \u043f\u043e\u043b\u044f \u0442\u0438\u043f\u0438\u0437\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u043e\u0433\u043e \u0444\u0438\u043b\u044c\u0442\u0440\u0430 \u0432 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u0415\u0418\u0421 \u0438 \u0434\u043e\u0431\u0430\u0432\u043b\u044f\u0435\u0442 from/to/sort",
@@ -172,7 +172,7 @@
             "change_reason": "D18 acquisition cutover: all 133 original parser vector declarations remain in this inventory. Exact executed-case replacements and reasons are in scenario-transfers.json; T39 rejects missing dataset mappings or targets, and full regression enforces their actual execution."
         },
         {
-            "path": "tests/Feature/Crawler/EisListingReliabilityTest.php",
+            "path": "tests/Feature/Procurement/Acquisition/Listing/EisListingReliabilityTest.php",
             "sha256": "30e6dda57ffd2a3f609f4a2433f63998267faec438af5b8eab789b1134d1c95e",
             "scenarios": [
                 "\u043d\u0435\u0432\u0430\u043b\u0438\u0434\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u043e\u0445\u0440\u0430\u043d\u044f\u0435\u0442 raw evidence \u0438 \u043d\u0435 \u0434\u0440\u0435\u043d\u0438\u0440\u0443\u0435\u0442 \u0434\u0435\u043d\u044c",
@@ -207,7 +207,7 @@
             "original_sha256": "eb877202505332feaceeef7099041ac5c8c54f8c1c06cc6d8b13ebf062d3d3c1"
         },
         {
-            "path": "tests/Unit/Crawler/EisCsvRowMapperTest.php",
+            "path": "tests/Unit/Procurement/Acquisition/Listing/EisCsvRowMapperTest.php",
             "sha256": "893e3bbbb1ed00c866b5eaabf13a8305b00810072a506b01892760202e6fa58b",
             "original_sha256": "2469a164aa9288b17ebe6d0061d10076513fcc9bf894cfb4aed06669114eb210",
             "accepted_change_item": "P2.18",

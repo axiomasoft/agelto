@@ -13,6 +13,7 @@ use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use ControLlm\Domain\Enums\ProviderTransportFailure;
+use ControLlm\Errors\DispatchWindowExpiredException;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Admission\TransactionCoordinator;
@@ -111,7 +112,7 @@ test('Proxyma CONNECT 407 сохраняет credential hold и durable network 
     $gate = $f->gate();
     $outcome = app(StructuredCallExecutor::class)->execute($f->operation, $f->wire, $gate);
     expect($outcome)->toBeInstanceOf(ProviderTransportOutcome::class)
-        ->and($outcome->networkResult?->failure)->toBe(PackageTransportFailure::ProxyAuth)
+        ->and($outcome->transportAttachment?->failure)->toBe(PackageTransportFailure::ProxyAuth)
         ->and($outcome->status)->toBeNull()
         ->and($this->server->receipts())->toHaveCount(1)
         ->and($this->server->receipts()[0]['kind'])->toBe('connect')
@@ -147,7 +148,7 @@ test('Proxyma partial head 407 проходит в Completion без финан�
     });
     $outcome = app(StructuredCallExecutor::class)->execute($f->operation, $f->wire, $f->gate());
     $summary = json_decode(DB::table('pxm_attempts')->sole()->result_summary, true);
-    expect($outcome->networkResult)->toBe($original)
+    expect($outcome->transportAttachment)->toBe($original)
         ->and($summary['status'])->toBe(407)
         ->and($summary['failure'])->toBe('proxy_auth')
         ->and($summary['headers_digest'])->toBe(hash('sha256', json_encode($original->head->headers, JSON_THROW_ON_ERROR)))
@@ -162,7 +163,7 @@ test('Proxyma медленный transfer прерывается heartbeat по�
         return [$plan, new ProviderWireRequest($plan, 'POST', $origin.'/slow45', $origin, '{}')];
     });
     $p = new ProxymaProviderFixtures($f);
-    $send = $p->worker('$started=hrtime(true);$out=app(\\App\\Services\\Llm\\Execution\\StructuredCallExecutor::class)->execute($operation,$wire,$gate);return ["failure"=>$out->failure?->value,"elapsed"=>(hrtime(true)-$started)/1000000000];');
+    $send = $p->worker('$started=hrtime(true);$out=app(\\ControLlm\\Application\\Execution\\StructuredCallExecutor::class)->execute($operation,$wire,$gate);return ["failure"=>$out->failure?->value,"elapsed"=>(hrtime(true)-$started)/1000000000];');
     // Реальные keeper/clock, укорочен только heartbeat interval для bounded fixture.
     $context = 'new \\App\Dto\Procurement\Process\Execution\ExecutionContext($lease,app(\\App\\Services\\Procurement\\Process\\Contracts\\LeaseKeeper::class),app(\\App\\Services\\Procurement\\Process\\Contracts\\ProcessClock::class),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(60),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(390),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(1),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(5),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(5))';
     $send = str_replace('$profile,$server);', '$profile,$server,'.$context.');', $send);
@@ -171,7 +172,7 @@ test('Proxyma медленный transfer прерывается heartbeat по�
     $results = ConcurrentTransactions::concurrently(['send' => $send, 'revoke' => $revoke]);
     $summary = json_decode(DB::table('pxm_attempts')->sole()->result_summary, true);
     expect($results['revoke']['revoked'])->toBeTrue()
-        ->and($results['send']['failure'])->toBe('interrupted')
+        ->and($results['send']['failure'])->toBe('deadline')
         ->and($results['send']['elapsed'])->toBeLessThan(3.5)
         ->and($summary['failure'])->toBe('cancelled')
         ->and(DB::table('pxm_observations')->where('classification', 'transport_failure')->sole()->receipt_id)->not->toBeNull()
@@ -258,7 +259,8 @@ test('Proxyma мягкая пауза не скрывает потерю owner �
     $outcome = $claim->transport->sendOnce($f->wire);
     $f->gate()->recordTransportOutcome($f->operation->physicalCallId, $outcome);
 
-    expect($outcome->failure)->toBe(ProviderTransportFailure::Interrupted)
+    expect($outcome->failure)->toBe(ProviderTransportFailure::Deadline)
+        ->and($outcome->transportAttachment?->failure)->toBe(PackageTransportFailure::Cancelled)
         ->and($this->server->receipts())->toBe([])
         ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(1)
         ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved')
@@ -285,7 +287,7 @@ test('Proxyma ожидание slot повторно проверяет кажд
     'process pause' => '\\Tests\\Support\\ProcessCore\\ExecutionFixtures::setMode("documents",\\App\Enums\Procurement\Process\Governance\ControlMode::Paused);',
     'provider pause' => '\\Tests\\Support\\ProcessCore\\ExecutionFixtures::setMode("provider:fixture-provider",\\App\Enums\Procurement\Process\Governance\ControlMode::Paused);',
     'handler hold' => '\\Tests\\Support\\ProcessCore\\ExecutionFixtures::holdHandler(\\App\Enums\Procurement\Process\Core\StageCode::Screening);',
-    'account hold' => 'app(\\App\\Repositories\\Llm\\Request\\FinancialReservationRepository::class)->configureAccount("fixture-account","USD",1,"0","fixture","hold while waiting");',
+    'account hold' => 'app(\\ControLlm\\Infrastructure\\Repositories\\Request\\FinancialReservationRepository::class)->configureAccount("fixture-account","USD",1,"0","fixture","hold while waiting");',
     'target retirement' => '$row=\\Illuminate\\Support\\Facades\\DB::table("pxm_targets")->where("id",$target->value)->sole(); app(\\Proxyma\\Contracts\\Catalog\\CatalogCommands::class)->retireTarget(new \\Proxyma\\Domain\\Catalog\\RetireCatalogEntityCommand(new \\Proxyma\\Domain\\Execution\\Uuid($target->value),\\Proxyma\\Domain\\Policy\\TenantKey::system(),new \\Proxyma\\Domain\\Catalog\\CatalogMutationActor(new \\Proxyma\\Domain\\Catalog\\ActorRef("worker","fixture-provider"),"retire while waiting",(int)$row->revision,"wait-retire-".$target->value)));',
     'owner cancellation' => '\\Tests\\Support\\ProcessCore\\FinalizeFixtures::revoke($lease->workId,true);',
     'analysis head drift' => '\\Illuminate\\Support\\Facades\\DB::statement("UPDATE prc_document_versions SET analysis_generation=analysis_generation+1,current_analysis_run_id=NULL WHERE current_analysis_run_id=?",[$run->value]);',
@@ -374,7 +376,7 @@ test('Proxyma latest-start истёкший после commit не отправ�
     $claim = $f->gate()->claimSend($f->operation, $f->wire);
     expect($claim->transport)->not->toBeNull();
     $now = PHP_INT_MAX;
-    expect(fn () => $claim->transport->sendOnce($f->wire))->toThrow(LogicException::class, 'expired')
+    expect(fn () => $claim->transport->sendOnce($f->wire))->toThrow(DispatchWindowExpiredException::class, 'expired')
         ->and(DB::table('pxm_permits')->sole()->state)->toBe('unknown_after_authorization')
         ->and(DB::table('pxm_permits')->sole()->lease_released_at)->not->toBeNull()
         ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)

@@ -65,7 +65,7 @@ use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
@@ -370,7 +370,11 @@ test('разбор вложения восстанавливает потеря�
         $recovery = app(RecoveryReconciler::class);
         $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
         if ($valid) {
-            app(ExecutionTargetRepository::class)->sync('default', 2, DB::scalar('SELECT clock_timestamp()::text'), []);
+            app(AgentHubCatalogSynchronizer::class)->sync(catalogPayload: [
+                'revision' => 2,
+                'observed_at' => '2026-11-28T14:31:00Z',
+                'targets' => [],
+            ]);
             expect($target->fresh()->is_available_remote)->toBeFalse();
             // A worker can disappear before persisting the delivery outcome.
             FinalizeFixtures::expire($work);
@@ -1215,8 +1219,12 @@ test('ReaskPolicy в live AttachedDocumentExtractionHandler выполняет �
             $submitReq = collect($wire->receipts())->where('path', '/v1/jobs')->last();
             $submittedBody = json_decode(base64_decode($submitReq['body_base64'], true), flags: JSON_THROW_ON_ERROR);
             if ($attempt > 0) {
-                expect($submittedBody->messages[0]->content)->toContain('extraction:repair')
-                    ->and($submittedBody->messages[1]->content)->toContain('РЕЖИМ ТОЧЕЧНОГО РЕМОНТА');
+                $repair = Prompt::query()->where('key', 'extraction:repair')->where('is_active', true)->sole();
+                expect($submittedBody->messages[0]->content)->toContain($repair->content)
+                    ->and($submittedBody->messages[1]->content)->toContain(
+                        'РЕЖИМ ТОЧЕЧНОГО РЕМОНТА (extraction:repair)',
+                        '"section_identity"',
+                    );
             }
             $bodyHash = CanonicalJson::hash(['dialogue' => $submittedBody, 'inline_files' => null, 'max_tokens' => null]);
             $requestHash = CanonicalJson::hash(['attachments' => [[$filename, strlen('fixture source'), hash('sha256', 'fixture source')]], 'body_sha256' => $bodyHash, 'history' => null]);
@@ -1516,6 +1524,20 @@ test('точечный ремонт КС-3 и раздела без заголо
     $expected = $base;
     $expected['estimates'][0]['rows'][1]['name'] = 'Исправлено';
 
+    expect($merge->invoke($handler, $base, $response, $payload))->toBe($expected);
+
+    // Заявка на ремонт именованного раздела не должна поглотить отдельную правку строки до него.
+    $header = agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Монтаж']);
+    $item = agentHubV2Row(['row_index' => 4, 'name' => 'Старая позиция']);
+    $corrected = [...$item, 'name' => 'Исправленная позиция'];
+    array_push($base['estimates'][0]['rows'], $header, $item);
+    array_push($response['estimates'][0]['rows'], $header, $corrected);
+    array_push($expected['estimates'][0]['rows'], $header, $corrected);
+    $payload['targets'][] = [
+        'estimate_ordinal' => 3,
+        'section_identity' => 'estimate:3:section:3:Монтаж',
+        'anomalous_row_indexes' => [4],
+    ];
     expect($merge->invoke($handler, $base, $response, $payload))->toBe($expected);
 })->with(['estimate:3:ks3:2', 'estimate:3:section:root:Без заголовка']);
 

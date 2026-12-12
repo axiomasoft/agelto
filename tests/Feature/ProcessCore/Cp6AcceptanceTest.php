@@ -42,6 +42,7 @@ use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
@@ -342,6 +343,9 @@ test('CP-6: failover провайдера, Telegram-алерт и доставк
             'locally_enabled' => true,
         ]);
 
+        $finance = app(FinancialReservationRepository::class);
+        $finance->configureAccount($gemAccount->budget_account_id, 'USD', 1, null, 'fixture', 'Основной маршрут CP-6');
+        $finance->configureAccount($oaiAccount->budget_account_id, 'USD', 1, null, 'fixture', 'Резервный маршрут CP-6');
         DB::table('prc_settings')->delete();
         app()->forgetInstance(LlmRoutingSettings::class);
         app()->forgetInstance(BudgetAndLimitsSettings::class);

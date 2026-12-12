@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use ControLlm\Filament\Pages\PromptCompositionPage;
 use Illuminate\Support\Facades\Artisan;
 
 function adminRouteInventory(): array
@@ -136,9 +137,13 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     $current = array_values(array_filter($historical, static fn (array $route): bool => ! in_array($route['name'], $retired, true)));
     $matrixRoutes = [...$current, ...declaredAdminRouteExtensions()];
     foreach ($matrixRoutes as &$route) {
-        if (preg_match('~^admin/procurement/ai/(providers|llm-models|llm-accounts|execution-targets|llm-routing-policies)(/|$)~', $route['uri'])) {
+        if (preg_match('~^admin/procurement/ai/(providers|llm-models|llm-accounts|execution-targets|llm-routing-policies|prompts)(/|$)~', $route['uri'])) {
             $route['uri'] = str_replace('admin/procurement/ai/', 'admin/ai/', $route['uri']);
             $route['name'] = str_replace('resources.procurement.ai.', 'resources.ai.', $route['name']);
+            $route['action'] = str_replace('App\\Filament\\Resources\\Procurement\\Ai\\', 'ControLlm\\Filament\\Resources\\', $route['action']);
+        }
+        if ($route['action'] === 'App\\Filament\\Pages\\PromptCompositionPage') {
+            $route['action'] = PromptCompositionPage::class;
         }
     }
     unset($route);

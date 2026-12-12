@@ -22,13 +22,8 @@ use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -39,6 +34,11 @@ use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -278,15 +278,12 @@ test('запуск кандидата отклоняет некорректны�
 });
 
 test('в режиме attached_document_dialogue кандидат допускает fallback на неопубликованный current_analysis_run_id, а оконный режим требует published', function (): void {
-    [$basis] = publishedEstimateBasis();
-
-    // Симулируем документ после prepare/screening без опубликованного результата (как у 19 документов hard50).
-    DB::table('prc_document_versions')
-        ->where('id', $basis->documentVersionId)
-        ->update(['published_analysis_run_id' => null, 'current_analysis_run_id' => $basis->id->value]);
-    DB::table('prc_analysis_runs')
-        ->where('id', $basis->id->value)
-        ->update(['publication_status' => 'unpublished', 'publication_digest' => null]);
+    [, , $window] = ExtractionRuntimeFixtures::work();
+    $basis = $window->run;
+    $version = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
+    expect($version->published_analysis_run_id)->toBeNull()
+        ->and($version->current_analysis_run_id)->toBe($basis->id->value)
+        ->and(DB::table('prc_analysis_runs')->where('id', $basis->id->value)->value('publication_status'))->toBe('unpublished');
 
     $launch = app(LaunchCandidateAnalysisAction::class);
 
@@ -303,6 +300,7 @@ test('в режиме attached_document_dialogue кандидат допуска
     config([
         'llm.agenthub.enabled' => true,
         'llm.agenthub.connections.default.origin' => 'https://agenthub.test',
+        'llm.agenthub.connections.default.credential_key' => 'agenthub_default',
         'llm.agenthub.connections.default.budget_account' => 'agenthub-fixture',
         'llm.agenthub.connections.default.request_timeout_seconds' => 30,
         'llm.agenthub.connections.default.poll_interval_seconds' => 1,

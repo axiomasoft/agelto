@@ -21,7 +21,7 @@ use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
-function makeSubscriptionRetryPlan(string $account, string $billingMode): ProviderOperationPlan
+function makeSubscriptionRetryPlan(string $account, string $billingMode, ?string $billingTier = null): ProviderOperationPlan
 {
     $pricing = new PricingSnapshot('USD', 'catalog/1', OperationPurpose::Generate, 256_000, 65_536, 0, true, 0, 0, 0, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
     $plan = new ProviderOperationPlan(
@@ -44,6 +44,8 @@ function makeSubscriptionRetryPlan(string $account, string $billingMode): Provid
                 'failover_policy' => 'none',
             ],
             thinking: ['effort' => 'medium'],
+            billingMode: $billingMode,
+            billingTier: $billingTier ?? ($billingMode === 'subscription_quota' ? 'subscription_pro' : 'paid_standard'),
         ),
         pricing: $pricing,
         consumerCorrelationId: (string) Str::uuid(),
@@ -107,6 +109,22 @@ test('RequestRepository разрешает безопасный повтор п�
 
     expect(fn () => DB::transaction(fn () => $requests->authorize($meteredPlan, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
         ->toThrow(OperationDenied::class, 'retry_charge_unproven');
+
+    // Нулевая квитанция не подтверждает тариф подписки.
+    $unverified = makeSubscriptionRetryPlan($account, 'subscription_quota', 'unknown_unverified');
+    $unknownAuth = DB::transaction(fn () => $requests->authorize($unverified, (string) Str::uuid(), 1, $periodId, ProviderOperationIds::allocate()));
+    DB::transaction(function () use ($requests, $unknownAuth): void {
+        $requests->claimFinancialLocked($unknownAuth);
+        $requests->acceptReceiptLocked(new VerifiedReceipt(
+            $requests->get($unknownAuth->physicalCallId),
+            hash('sha256', 'unverified-sub'),
+            200,
+            '{"error":"JobDeadline"}',
+            new ReceiptAssessment(ReceiptOutcome::BilledError, '0.00000000', 'agenthub/1:subscription_quota'),
+        ));
+    });
+    expect(fn () => DB::transaction(fn () => $requests->authorize($unverified, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
+        ->toThrow(OperationDenied::class, 'banned_billing_tier');
 
     // 3. subscription_quota с ненулевым фактическим списанием -> retry_charge_unproven
     $nonzeroSubPlan = makeSubscriptionRetryPlan($account, 'subscription_quota');

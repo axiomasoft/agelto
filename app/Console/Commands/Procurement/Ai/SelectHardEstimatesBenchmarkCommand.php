@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use App\Repositories\Procurement\Ai\Benchmark\HardEstimateCandidateRepository;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -14,6 +14,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * Selects the top-N hardest estimate documents from the database (scans/images, large PDFs,
  * multi-estimate/complex Excel files, previously flagged discrepancies) and writes a structured
  * benchmark manifest to `storage/app/benchmark/<run-id>/selection.json` for AgentHub model testing.
+ *
+ * @phpstan-type Candidate array{blob_disk: ?string, blob_key: ?string, has_local_blob: bool, complexity_score: int, complexity_reasons: list<string>, ...}
  */
 #[AsCommand(name: 'ai:benchmark:select-hard')]
 final class SelectHardEstimatesBenchmarkCommand extends Command
@@ -27,7 +29,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
 
     protected $description = 'Select top-N hardest estimate documents from DB and save a benchmark manifest for AgentHub evaluation';
 
-    public function handle(): int
+    public function handle(HardEstimateCandidateRepository $repository): int
     {
         $limit = max(1, min(500, (int) $this->option('limit')));
         $rawRunId = $this->option('run-id');
@@ -38,69 +40,8 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
         $includeAll = (bool) $this->option('include-all-types');
         $maxPerProcurement = max(1, (int) $this->option('max-per-procurement'));
 
-        $rows = DB::select(
-            "SELECT
-                d.id AS document_id,
-                d.procurement_id,
-                p.source_identity_value AS procurement_external_id,
-                d.title,
-                d.extension,
-                d.status AS document_status,
-                d.source_url,
-                v.id AS document_version_id,
-                v.filename,
-                v.mime,
-                v.published_analysis_run_id,
-                b.disk AS blob_disk,
-                b.object_key AS blob_key,
-                b.size_bytes,
-                r.kind AS repr_kind,
-                r.page_count,
-                r.meta->>'ocr_page_ratio' AS ocr_page_ratio,
-                e.id AS estimate_id,
-                e.rows_extracted,
-                e.total_amount::text AS total_amount,
-                e.validation_status,
-                ar.screening_result->>'document_type' AS screening_doc_type,
-                ar.screening_result->>'complexity_tier' AS screening_complexity_tier,
-                ar.screening_result->'complexity_signals'->>'requires_raw_pdf_vision' AS screening_requires_vision
-             FROM prc_documents d
-             LEFT JOIN prc_procurements p ON p.id = d.procurement_id
-             JOIN prc_document_versions v ON v.id = d.current_version_id
-             LEFT JOIN prc_document_blobs b ON b.id = v.blob_id AND b.deletion_marked_at IS NULL
-             LEFT JOIN LATERAL (
-                 SELECT kind, page_count, meta
-                 FROM prc_document_representations
-                 WHERE document_version_id = v.id
-                 ORDER BY id DESC
-                 LIMIT 1
-             ) r ON true
-             LEFT JOIN LATERAL (
-                 SELECT id, rows_extracted, total_amount, validation_status
-                 FROM prc_estimates
-                 WHERE document_version_id = v.id
-                 ORDER BY id DESC
-                 LIMIT 1
-             ) e ON true
-             LEFT JOIN prc_analysis_runs ar ON ar.id = COALESCE(v.published_analysis_run_id, v.current_analysis_run_id)
-             WHERE d.failed_permanently = false
-               AND lower(coalesce(d.extension, '')) NOT IN ('zip', 'rar', '7z', 'sig', 'p7s', 'json', 'html', 'txt', 'xml', 'onetoc2', 'bak')
-               AND (
-                   e.id IS NOT NULL
-                   OR ar.screening_result->>'document_type' = 'estimate'
-                   OR lower(coalesce(d.extension, '')) IN ('gsfx', 'gge')
-                   OR coalesce(d.title, '') ~* '(смет|лср|вор|кс-?[23]|кац|дефект|расч[её]т|объектн|сводн|ссрсс|ведомость объ)'
-                   OR coalesce(v.filename, '') ~* '(смет|лср|вор|кс-?[23]|кац|дефект|расч[её]т|объектн|сводн|ссрсс|ведомость объ)'
-               )
-             ORDER BY (e.id IS NOT NULL) DESC, d.id DESC
-             LIMIT 12000"
-        );
-
         $scored = [];
-        foreach ($rows as $row) {
-            if (! is_object($row)) {
-                continue;
-            }
+        foreach ($repository->candidates() as $row) {
             $ext = strtolower(is_scalar($row->extension ?? null) ? (string) $row->extension : '');
             $filename = is_scalar($row->filename ?? null) ? (string) $row->filename : (is_scalar($row->title ?? null) ? (string) $row->title : '');
             $title = is_scalar($row->title ?? null) ? (string) $row->title : $filename;
@@ -126,19 +67,13 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
 
             $blobDisk = is_string($row->blob_disk ?? null) ? $row->blob_disk : null;
             $blobKey = is_string($row->blob_key ?? null) ? $row->blob_key : null;
-            $hasLocalBlob = $blobDisk !== null && $blobKey !== null;
-            if ($onlyDownloaded && ! $hasLocalBlob) {
+            if ($onlyDownloaded && ($blobDisk === null || $blobKey === null)) {
                 continue;
             }
 
             // Compute explainable complexity score so scans, large PDFs, flagged estimates, and local blobs rise to top.
             $score = 0;
             $reasons = [];
-
-            if ($hasLocalBlob) {
-                $score += 25;
-                $reasons[] = 'local_blob';
-            }
 
             if (in_array($ext, ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp'], true)) {
                 $score += 40;
@@ -199,7 +134,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
                 $score += 8;
             }
 
-            $publishedRunId = is_numeric($row->published_analysis_run_id ?? null) ? (int) $row->published_analysis_run_id : null;
+            $publishedRunId = is_string($row->published_analysis_run_id ?? null) ? $row->published_analysis_run_id : null;
 
             $scored[] = [
                 'complexity_score' => $score,
@@ -216,7 +151,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
                 'page_count' => $pageCount,
                 'ocr_page_ratio' => $ocrRatio,
                 'requires_vision' => $requiresVision,
-                'has_local_blob' => $hasLocalBlob,
+                'has_local_blob' => false,
                 'blob_disk' => $blobDisk,
                 'blob_key' => $blobKey,
                 'source_url' => is_scalar($row->source_url ?? null) ? (string) $row->source_url : null,
@@ -227,8 +162,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
             ];
         }
 
-        usort($scored, static fn (array $a, array $b): int => ($b['has_local_blob'] <=> $a['has_local_blob'])
-            ?: ($b['complexity_score'] <=> $a['complexity_score'])
+        usort($scored, static fn (array $a, array $b): int => ($b['complexity_score'] <=> $a['complexity_score'])
             ?: ($b['size_bytes'] <=> $a['size_bytes']));
 
         $selected = [];
@@ -236,33 +170,13 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
         $procCounts = [];
         $blobExistsCache = [];
 
-        $tryAdd = static function (array $item, int $cap) use (&$selected, &$selectedIds, &$procCounts, &$blobExistsCache, $onlyDownloaded): bool {
+        $tryAdd = static function (array $item, int $cap) use (&$selected, &$selectedIds, &$procCounts): bool {
             $docId = is_int($item['document_id'] ?? null) ? $item['document_id'] : 0;
             if (isset($selectedIds[$docId])) {
                 return false;
             }
             $procId = is_int($item['procurement_id'] ?? null) ? $item['procurement_id'] : null;
             if ($procId !== null && ($procCounts[$procId] ?? 0) >= $cap) {
-                return false;
-            }
-
-            $disk = $item['blob_disk'] ?? null;
-            $key = $item['blob_key'] ?? null;
-            if (is_string($disk) && is_string($key)) {
-                $cacheKey = $disk.':'.$key;
-                if (! array_key_exists($cacheKey, $blobExistsCache)) {
-                    try {
-                        $blobExistsCache[$cacheKey] = Storage::disk($disk)->exists($key);
-                    } catch (\Throwable) {
-                        $blobExistsCache[$cacheKey] = false;
-                    }
-                }
-                $item['has_local_blob'] = $blobExistsCache[$cacheKey];
-            } else {
-                $item['has_local_blob'] = false;
-            }
-
-            if ($onlyDownloaded && ! $item['has_local_blob']) {
                 return false;
             }
 
@@ -330,40 +244,35 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
             ];
 
             foreach ($quotas as $bucket => $quota) {
+                if (count($selected) >= $limit) {
+                    break;
+                }
                 $added = 0;
-                foreach ($buckets[$bucket] as $item) {
-                    if ($added >= $quota || count($selected) >= $limit) {
-                        break;
-                    }
+                foreach ($this->ranked($buckets[$bucket], $onlyDownloaded, $blobExistsCache) as $item) {
                     if ($tryAdd($item, $maxPerProcurement)) {
                         $added++;
                     }
+                    if ($added >= $quota || count($selected) >= $limit) {
+                        break;
+                    }
                 }
             }
 
-            // Fill remaining slots respecting maxPerProcurement first, then relaxing by +1 if needed.
-            for ($cap = $maxPerProcurement; $cap <= $maxPerProcurement + 2 && count($selected) < $limit; $cap++) {
-                foreach ($scored as $item) {
-                    if (count($selected) >= $limit) {
-                        break;
-                    }
-                    $tryAdd($item, $cap);
-                }
-            }
+        }
 
-            usort($selected, static fn (array $a, array $b): int => ($b['has_local_blob'] <=> $a['has_local_blob'])
-                ?: ($b['complexity_score'] <=> $a['complexity_score'])
-                ?: ($b['size_bytes'] <=> $a['size_bytes']));
-        } else {
-            for ($cap = $maxPerProcurement; $cap <= $maxPerProcurement + 2 && count($selected) < $limit; $cap++) {
-                foreach ($scored as $item) {
-                    if (count($selected) >= $limit) {
-                        break;
-                    }
-                    $tryAdd($item, $cap);
+        // Сначала соблюдаем ограничение на закупку, затем допускаем два дополнительных места.
+        for ($cap = $maxPerProcurement; $cap <= $maxPerProcurement + 2 && count($selected) < $limit; $cap++) {
+            foreach ($this->ranked($scored, $onlyDownloaded, $blobExistsCache) as $item) {
+                $tryAdd($item, $cap);
+                if (count($selected) >= $limit) {
+                    break;
                 }
             }
         }
+
+        usort($selected, static fn (array $a, array $b): int => ($b['has_local_blob'] <=> $a['has_local_blob'])
+            ?: ($b['complexity_score'] <=> $a['complexity_score'])
+            ?: ($b['size_bytes'] <=> $a['size_bytes']));
 
         $dir = storage_path('app/benchmark/'.$runId);
         File::ensureDirectoryExists($dir.'/reports');
@@ -400,5 +309,45 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Объект в каталоге может уже отсутствовать на диске. Проверяем по мере
+     * отбора, чтобы при достаточном числе локальных файлов не обходить весь каталог.
+     *
+     * @param  list<Candidate>  $candidates
+     * @param  array<string, bool>  $blobExistsCache
+     * @return iterable<Candidate>
+     */
+    private function ranked(array $candidates, bool $onlyDownloaded, array &$blobExistsCache): iterable
+    {
+        $missing = [];
+        foreach ($candidates as $item) {
+            $disk = $item['blob_disk'];
+            $key = $item['blob_key'];
+            if (is_string($disk) && is_string($key)) {
+                $cacheKey = $disk.':'.$key;
+                if (! array_key_exists($cacheKey, $blobExistsCache)) {
+                    try {
+                        $blobExistsCache[$cacheKey] = Storage::disk($disk)->exists($key);
+                    } catch (\Throwable) {
+                        $blobExistsCache[$cacheKey] = false;
+                    }
+                }
+                if ($blobExistsCache[$cacheKey]) {
+                    $item['has_local_blob'] = true;
+                    $item['complexity_score'] += 25;
+                    array_unshift($item['complexity_reasons'], 'local_blob');
+                    yield $item;
+
+                    continue;
+                }
+            }
+            if (! $onlyDownloaded) {
+                $missing[] = $item;
+            }
+        }
+
+        yield from $missing;
     }
 }

@@ -138,7 +138,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             p: $p,
             identity: $s->identity,
             title: $hasAttributes ? $s->title : null,
-            stage: $hasAttributes ? $s->sourceStage : null,
+            stage: $hasAttributes && trim($s->sourceStage) !== '' ? $s->sourceStage : null,
             extension: $hasAttributes ? $s->extension : null,
             initialPrice: $hasAttributes ? $s->initialPrice : null,
         ),

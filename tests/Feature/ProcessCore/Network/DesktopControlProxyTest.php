@@ -24,6 +24,8 @@ test('прокси Centrifugo требует собственный ключ и 
 });
 
 test('push подписывает станцию только на её каналы и сохраняет отзыв вместе с изменением', function (): void {
+    config()->set('browsehub.centrifugo.push_enabled', false);
+    app()->forgetInstance(BrowseHubOptions::class);
     $sync = app(WorkstationSyncService::class);
     $station = $sync->registerWorkstation('ws-centrifugo-push');
     $id = $station['workstation_id'];
@@ -31,6 +33,8 @@ test('push подписывает станцию только на её кана
     config()->set('browsehub.centrifugo.proxy_token', 'test-control-proxy');
     config()->set('browsehub.centrifugo.push_enabled', true);
     app()->forgetInstance(BrowseHubOptions::class);
+    // У ранее созданного ControlOutbox сохраняется снимок CentrifugoOptions без push.
+    $sync = app(WorkstationSyncService::class);
 
     $browseHubChannel = 'browsehub:#'.$id;
     $desktopChannel = 'desktop:#'.$id;

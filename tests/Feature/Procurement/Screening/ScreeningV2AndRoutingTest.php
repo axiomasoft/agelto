@@ -251,6 +251,9 @@ test('Screening -> ComplexityGuard -> SmartTargetResolver записывает c
         'credit_deposited_micros' => 50_000_000,
     ]);
 
+    $finance = app(FinancialReservationRepository::class);
+    $finance->configureAccount($accOpenAi->budget_account_id, 'USD', 1, null, 'fixture', 'Маршрут скрининга');
+    $finance->configureAccount($accGemini->budget_account_id, 'USD', 1, null, 'fixture', 'Маршрут извлечения');
     ExecutionTarget::query()->create([
         'account_id' => $accOpenAi->id,
         'model_id' => $terra->id,
@@ -346,6 +349,7 @@ test('ScreeningFinalizer откладывает extraction при AllTargetsExha
         'status' => 'active',
         'credit_deposited_micros' => 50_000_000,
     ]);
+    app(FinancialReservationRepository::class)->configureAccount($accGemini->budget_account_id, 'USD', 1, null, 'fixture', 'Восстановление цели');
     $cooldownUntil = now()->addSeconds(180);
     $target = ExecutionTarget::query()->create([
         'account_id' => $accGemini->id,
@@ -426,6 +430,7 @@ test('SmartAnalysisTargetSelector оценивает токены скринин
         'status' => 'active',
         'credit_deposited_micros' => 50_000_000,
     ]);
+    app(FinancialReservationRepository::class)->configureAccount($acc->budget_account_id, 'USD', 1, null, 'fixture', 'Скрининг большого документа');
     ExecutionTarget::query()->create([
         'account_id' => $acc->id,
         'model_id' => $luna->id,

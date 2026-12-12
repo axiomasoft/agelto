@@ -11,12 +11,12 @@ use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\ControLlm\AgeltoControLlmPlugin;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
-use App\Services\Procurement\ControLlm\AgentHub\AgentHubJobClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubOptions;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
+use App\Services\Procurement\ControLlm\Billing\AgeltoBillingCredentialResolver;
 use App\Services\Procurement\ControLlm\Billing\AgeltoSpendScopeResolver;
 use App\Services\Procurement\ControLlm\Filament\AgeltoPromptScopePresentation;
 use App\Services\Procurement\ControLlm\Filament\AnalysisSubjectLinkResolver;
@@ -53,7 +53,6 @@ use ControLlm\Filament\Contracts\SubjectLinkResolver;
 use ControLlm\Filament\ControLlmPlugin;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
-use ControLlm\Infrastructure\Transport\ProviderEndpointPolicy;
 use ControLlm\Laravel\ControLlmServiceProvider as PackageControLlmServiceProvider;
 use ControLlm\ProxymaBridge\Contracts\ProxymaSendLockCoordinator;
 use ControLlm\ProxymaBridge\Plugins\ControLlmProxymaPlugin;
@@ -100,10 +99,6 @@ final class ControLlmServiceProvider extends ServiceProvider
             wireOptions: $app->make(WireOptions::class),
             options: $app->make(ControLlmOptions::class),
         ));
-        $this->app->bind(AgentHubJobClient::class, static fn (Application $app): AgentHubJobClient => new AgentHubJobClient(
-            wireOptions: $app->make(WireOptions::class),
-            endpointPolicy: $app->make(ProviderEndpointPolicy::class),
-        ));
         $this->app->bind(AgentHubCatalogSynchronizer::class, static fn (Application $app): AgentHubCatalogSynchronizer => new AgentHubCatalogSynchronizer(
             transport: $app->make(AgentHubCatalogTransport::class),
             targets: $app->make(ExecutionTargetRepository::class),
@@ -138,12 +133,17 @@ final class ControLlmServiceProvider extends ServiceProvider
         );
 
         $this->app->register(PackageControLlmServiceProvider::class);
+        $this->app->extend(CredentialResolver::class, static fn (CredentialResolver $resolver, Application $app): CredentialResolver => new AgeltoBillingCredentialResolver(
+            $resolver,
+            $app->make(ConfigRepository::class),
+        ));
         ExtensionRegistrar::builtInFor($this->app, ControLlmProxymaPlugin::class);
     }
 
     public function boot(): void
     {
         $this->loadMigrationsFrom(ControLlmSchemaSets::migrationsPath());
+        $this->app->make(GoldenEvalGateFilamentExtension::class)->registerPageActions();
 
         if ($this->app->runningInConsole()) {
             $this->commands([

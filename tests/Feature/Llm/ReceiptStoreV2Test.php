@@ -11,6 +11,7 @@ use ControLlm\Application\Execution\ReceiptPolicies;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Configuration\ReceiptsOptions;
 use ControLlm\Domain\Dto\Requests\ProviderCall;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Errors\ReceiptUnavailable;
@@ -195,7 +196,9 @@ test('ReceiptStore v2 поддерживает zstd codec (.json.zst) и S3 PutO
             expect($cmd['IfNoneMatch'])->toBe('*')
                 ->and($cmd['ContentType'])->toBe('application/json')
                 ->and($cmd['ContentEncoding'])->toBe('gzip')
-                ->and($cmd['Bucket'])->toBe('agelto-receipts');
+                ->and($cmd['ServerSideEncryption'])->toBe('AES256')
+                ->and($cmd['Bucket'])->toBe('agelto-receipts')
+                ->and($key)->toStartWith('tenant/llm-receipts/v2/');
 
             if (isset($s3Objects[$key])) {
                 return new S3Exception('PreconditionFailed', $cmd, ['code' => 'PreconditionFailed', 'message' => 'Already exists']);
@@ -231,9 +234,13 @@ test('ReceiptStore v2 поддерживает zstd codec (.json.zst) и S3 PutO
         'handler' => $mockHandler,
     ]);
 
-    $flyAdapter = new FlysystemS3Adapter($s3Client, 'agelto-receipts');
+    $flyAdapter = new FlysystemS3Adapter($s3Client, 'agelto-receipts', 'tenant');
     $driver = new Filesystem($flyAdapter);
-    $s3Disk = new AwsS3V3Adapter($driver, $flyAdapter, ['bucket' => 'agelto-receipts'], $s3Client);
+    $s3Disk = new AwsS3V3Adapter($driver, $flyAdapter, [
+        'bucket' => 'agelto-receipts',
+        'root' => 'tenant',
+        'options' => ['ServerSideEncryption' => 'AES256'],
+    ], $s3Client);
 
     Storage::set('s3', $s3Disk);
 
@@ -267,16 +274,9 @@ test('ReceiptStore v2 поддерживает zstd codec (.json.zst) и S3 PutO
     expect(fn () => $store->put($s3Call, 500, 'different-body'))
         ->toThrow(OperationDenied::class, 'immutable_receipt_conflict');
 
-    // Verify resolveDisk uses 's3' outside testing environment
-    expect(ReceiptStore::resolveDisk())->toBe('local');
-    config(['llm.receipts.disk' => null]);
-    app()->detectEnvironment(static fn (): string => 'production');
-    try {
-        expect(ReceiptStore::resolveDisk())->toBe('s3');
-    } finally {
-        app()->detectEnvironment(static fn (): string => 'testing');
-        Mockery::close();
-    }
+    // The host selects the disk through ControLlm options, including in production.
+    expect(ReceiptStore::resolveDisk(app(ReceiptsOptions::class)))->toBe('local')
+        ->and(ReceiptStore::resolveDisk(new ReceiptsOptions(disk: 's3')))->toBe('s3');
 
     // Verify zstd frame without ext-zstd/zstd binary throws ReceiptUnavailable cleanly
     if (! ReceiptStore::supportsZstd()) {

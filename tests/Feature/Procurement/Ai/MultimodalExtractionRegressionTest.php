@@ -119,7 +119,7 @@ use ControLlm\Application\Execution\RequestLedger;
 use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
 use ControLlm\Application\Providers\GeminiInteractionsClient;
 use ControLlm\Application\Providers\OpenAiResponsesClient;
-use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Routing\PricingSnapshotFactory;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
@@ -419,6 +419,7 @@ test('OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with 
         ->and(array_key_exists('prompt_cache_breakpoint', $wireN1['input'][0]['content'][0]))->toBeFalse();
 
     $contextN3 = new PinnedLlmContext('openai', 'acct-oai', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 16_384, 'expected_prefix_reuses' => 3, 'prompt_cache_ttl' => '30m'], ['effort' => 'low']);
+    $capsN3 = new ProviderCapabilities($contextN3, 'responses', 'catalog/2', '2027-12-31T23:59:59Z', false, false, false, 4096, 52_428_800, 3600, 'openai explicit', promptCacheTtls: ['30m', '12h'], promptCacheBreakpoints: true);
     $pricingN3 = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Generate, 128_000, 16_384, 16_384, true, 1_000_000, 5_000_000, 5_000_000, 0, 0, 0, 0, 'catalog:gpt-6.1-terra', '2027-12-31T23:59:59Z', 50_000, 2, 1_250_000, 2_500_000, plannedCacheTtl: '30m');
     $planN3 = new ProviderOperationPlan(
         identity: new RequestIdentity(str_repeat('a', 64), str_repeat('c', 64), OperationPurpose::Generate, 0, '00000000-0000-4000-8000-000000000042'),
@@ -429,7 +430,7 @@ test('OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with 
             system: new PromptSnapshot('Developer rules.', 1),
             user: 'Window extract 1.',
             schema: $schema,
-            capabilities: $capsWithBreakpoints,
+            capabilities: $capsN3,
             purpose: TaskPurpose::Rows,
         ),
     );
@@ -920,7 +921,7 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
         app(AgentHubCatalogSynchronizer::class)->sync();
         $hubModel = LlmModel::query()->where('model_key', 'fixture-model')->sole();
         LlmRoutingPolicy::query()->create([
-            'document_type' => 'any',
+            'scope_key' => 'any',
             'purpose' => 'rows',
             'complexity_tier' => 'high',
             'priority' => -10,
@@ -943,7 +944,7 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
             ->and(app(AnalysisRequestRepository::class)->effectiveInputMode($run130))->toBe(AnalysisInputMode::AttachedDocumentDialogue);
 
         $attachedRows = DB::table('prc_process_work')->where('analysis_run_id', $run130->id->value)->where('stage', 'extraction')->get();
-        expect($attachedRows)->toHaveCount(2);
+        expect($attachedRows)->toHaveCount(8);
         $codec = app(ProcessPayloadCodec::class);
         $inputs = [];
         foreach ($attachedRows as $row) {
@@ -951,21 +952,26 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
             expect($decodedInput)->toBeInstanceOf(DocumentExtractionInput::class);
             $inputs[$decodedInput->sliceIndex] = $decodedInput;
         }
-        expect($inputs[0]->targetStartPage)->toBe(1)
-            ->and($inputs[0]->targetEndPage)->toBe(120)
-            ->and($inputs[0]->sliceStartPage)->toBe(1)
-            ->and($inputs[0]->sliceEndPage)->toBe(120)
-            ->and($inputs[0]->contextLeadPages)->toBe(0)
-            ->and($inputs[1]->targetStartPage)->toBe(121)
-            ->and($inputs[1]->targetEndPage)->toBe(130)
-            ->and($inputs[1]->sliceStartPage)->toBe(120)
-            ->and($inputs[1]->sliceEndPage)->toBe(130)
-            ->and($inputs[1]->contextLeadPages)->toBe(1);
+        // Планировщик вложений ограничивает каждый файл 20 страницами, включая две страницы контекста.
+        ksort($inputs);
+        expect(array_keys($inputs))->toBe(range(0, 7));
+        $nextPage = 1;
+        foreach ($inputs as $index => $input) {
+            $lead = $index === 0 ? 0 : 2;
+            $lastPage = min(130, $nextPage + 19 - $lead);
+            expect($input->targetStartPage)->toBe($nextPage)
+                ->and($input->targetEndPage)->toBe($lastPage)
+                ->and($input->sliceStartPage)->toBe($nextPage - $lead)
+                ->and($input->sliceEndPage)->toBe($lastPage)
+                ->and($input->contextLeadPages)->toBe($lead);
+            $nextPage = $lastPage + 1;
+        }
+        expect($nextPage)->toBe(131);
 
-        // Dispatch slice 1 through AttachedDocumentExtractionHandler -> qpdf splits 11 pages and uploads slice
+        // Второй файл содержит 19..38, для извлечения предназначены 21..38.
         $tmp130 = sys_get_temp_dir().'/slice_size_check_'.bin2hex(random_bytes(4)).'.pdf';
         file_put_contents($tmp130, $pdf130);
-        $probeSlicePath = (new PdfPageSlicer)->sliceRange($tmp130, 120, 130);
+        $probeSlicePath = (new PdfPageSlicer)->sliceRange($tmp130, 19, 38);
         $expectedSliceBytes = filesize($probeSlicePath);
         @unlink($probeSlicePath);
         @unlink($tmp130);
@@ -993,8 +999,8 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
         expect($fileReceipt)->not->toBeNull()
             ->and($jobReceipt)->not->toBeNull();
         $jobSubmit = json_decode(base64_decode($jobReceipt['body_base64'], true), true, flags: JSON_THROW_ON_ERROR);
-        expect($jobSubmit['messages'][1]['content'])->toContain('120..130')
-            ->and($jobSubmit['messages'][1]['content'])->toContain('121..130');
+        expect($jobSubmit['messages'][1]['content'])->toContain('19..38')
+            ->and($jobSubmit['messages'][1]['content'])->toContain('21..38');
     } finally {
         $hubWire->stop();
         PermitFixtures::clean();
@@ -1150,7 +1156,7 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
     // 5 pages * 3000 = 15000 + 12000 inherited + textBound (>= 4096) => strictly > 30000
     expect($tightened->inputMaxTokens)->toBeGreaterThan(30_000);
 
-    // 9. OpenAI prompt_cache_breakpoints check in SmartTargetResolver
+    // 9. OpenAI prompt_cache_breakpoints in the routing price snapshot.
     app(LlmCatalogSeeder::class)->run();
     $oaiProvider = Provider::query()->where('code', 'openai')->sole();
     $accountNoBp = LlmAccount::query()->create([
@@ -1173,21 +1179,21 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
         'remote_model_id' => 'gpt-6-luna',
         'quota_group' => 'openai',
         'availability' => 'ready',
-        'capabilities' => ['prompt_cache_ttls' => ['30m', '12h'], 'prompt_cache_breakpoints' => false],
-        'pricing' => ['currency' => 'USD', 'input_per_1m' => 1_000_000, 'output_per_1m' => 5_000_000, 'cache_write_30m_per_1m' => 1_250_000],
+        'capabilities_override' => ['prompt_cache_ttls' => ['30m', '12h'], 'prompt_cache_breakpoints' => false],
+        'pricing_override' => ['currency' => 'USD', 'input_per_1m' => 1_000_000, 'output_per_1m' => 5_000_000, 'cache_write_30m_per_1m' => 1_250_000],
     ]);
     $targetNoBp->setRelation('account', $accountNoBp->setRelation('provider', $oaiProvider));
     $targetNoBp->setRelation('model', $modelNoBp);
-    $buildPricingMethod = new ReflectionMethod(SmartTargetResolver::class, 'buildPricingSnapshot');
+    $pricingFactory = app(PricingSnapshotFactory::class);
     $selReq = new TargetSelectionRequest('estimate', TaskPurpose::Rows, ComplexityTier::Medium, expectedPrefixReuses: 4);
     /** @var array{0: PricingSnapshot, 1: string, 2: string} $noBpResult */
-    $noBpResult = $buildPricingMethod->invoke(app(SmartTargetResolver::class), $selReq, $policyBp, $targetNoBp, $accountNoBp, $modelNoBp, $targetNoBp->capabilities ?? [], [], [], CarbonImmutable::now('UTC'));
+    $noBpResult = $pricingFactory->build($selReq, $policyBp, $targetNoBp, $accountNoBp, $modelNoBp, $targetNoBp->effectiveCapabilities(), [], [], CarbonImmutable::now('UTC'));
     expect($noBpResult[0]->plannedCacheTtl)->toBe('none');
 
     $targetWithBp = clone $targetNoBp;
-    $targetWithBp->capabilities = ['prompt_cache_ttls' => ['30m', '12h'], 'prompt_cache_breakpoints' => true];
+    $targetWithBp->capabilities_override = ['prompt_cache_ttls' => ['30m', '12h'], 'prompt_cache_breakpoints' => true];
     /** @var array{0: PricingSnapshot, 1: string, 2: string} $withBpResult */
-    $withBpResult = $buildPricingMethod->invoke(app(SmartTargetResolver::class), $selReq, $policyBp, $targetWithBp, $accountNoBp, $modelNoBp, $targetWithBp->capabilities ?? [], [], [], CarbonImmutable::now('UTC'));
+    $withBpResult = $pricingFactory->build($selReq, $policyBp, $targetWithBp, $accountNoBp, $modelNoBp, $targetWithBp->effectiveCapabilities(), [], [], CarbonImmutable::now('UTC'));
     expect($withBpResult[0]->plannedCacheTtl)->toBe('30m');
 
     // 10. Disjoint WindowPlanner on PageRange even when coverage->overlap > 0
@@ -1349,7 +1355,8 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
         null,
     );
     $maxBytesMethod = new ReflectionMethod(ReceiptStore::class, 'maxBodyBytesFor');
-    expect($maxBytesMethod->invoke(null, $agentHubDummyCall))->toBeGreaterThan(ReceiptStore::MAX_BYTES);
+    expect($maxBytesMethod->invoke(app(ReceiptStore::class), $agentHubDummyCall))->toBe(37_748_736)
+        ->toBeGreaterThan(ReceiptStore::MAX_BYTES);
 
     // 13. Opis O(1) bounded compiledSchemas cache in CanonicalSchemaValidator
     $opisValidator = new CanonicalSchemaValidator;

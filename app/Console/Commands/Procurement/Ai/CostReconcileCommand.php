@@ -7,9 +7,12 @@ namespace App\Console\Commands\Procurement\Ai;
 use App\Exceptions\Procurement\OperationFailed;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
+use ControLlm\Application\Billing\BillingExportCsvReader;
 use ControLlm\Application\Billing\BillingReconciler;
+use ControLlm\Contracts\Billing\UsageSource;
 use ControLlm\Domain\Dto\Reporting\ReconciliationReport;
 use ControLlm\Domain\Dto\Reporting\ReconciliationRow;
+use ControLlm\Errors\BillingExportUnreadable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -30,12 +33,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
         {--fail-on-breach : ненулевой код возврата, если расхождение выше порога}')]
 final class CostReconcileCommand extends Command
 {
-    public function __construct(private readonly BillingReconciler $reconciler)
-    {
-        parent::__construct();
-    }
-
-    public function handle(): int
+    public function handle(UsageSource $usageSource, BillingExportCsvReader $csvReader): int
     {
         $from = $this->parseDateOption('from');
         $to = $this->parseDateOption('to');
@@ -54,9 +52,15 @@ final class CostReconcileCommand extends Command
         }
 
         try {
-            $report = $this->reconciler->reconcile($from, $to, $file);
-        } catch (OperationFailed $e) {
-            $this->error($e->getMessage());
+            $reconciler = new BillingReconciler(
+                usageSource: $usageSource,
+                csvReader: $csvReader,
+                thresholdPercent: config()->float('ai.reconcile.threshold_percent', 10.0),
+                timezone: config()->string('app.timezone'),
+            );
+            $report = $reconciler->reconcile($from, $to, $file);
+        } catch (BillingExportUnreadable|OperationFailed $e) {
+            $this->error(str_replace('Unknown columns in billing export header', 'Незнакомые колонки выгрузки', $e->getMessage()));
 
             return self::FAILURE;
         }

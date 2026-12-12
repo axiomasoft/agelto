@@ -20,6 +20,7 @@ use ControLlm\Application\Billing\OpenAiCostsClient;
 use ControLlm\Application\Billing\ProviderBillingSyncService;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Contracts\Billing\OpenAiCostsTransport;
+use ControLlm\Contracts\Security\CredentialResolver;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
@@ -120,6 +121,33 @@ function insertLedgerCallForAccount(
         );
     });
 }
+
+test('сверка наследует только openai_admin и сохраняет приоритет настроек и явное отключение ControLlm', function (): void {
+    config([
+        'controllm.credentials' => [],
+        'controllm_credentials' => [],
+        'llm.credentials' => ['openai_admin' => 'fixture-billing', 'openai' => 'fixture-generation'],
+    ]);
+
+    $resolver = app(CredentialResolver::class);
+    expect($resolver->resolve('openai_admin'))->toBe('fixture-billing')
+        ->and($resolver->resolve('openai'))->toBeNull();
+
+    config(['controllm_credentials.openai_admin' => 'fixture-package']);
+    expect($resolver->resolve('openai_admin'))->toBe('fixture-package');
+
+    config(['controllm.credentials.openai_admin' => 'fixture-primary']);
+    expect($resolver->resolve('openai_admin'))->toBe('fixture-primary');
+
+    config(['controllm.credentials.openai_admin' => '', 'controllm_credentials' => []]);
+    expect($resolver->resolve('openai_admin'))->toBeNull();
+
+    config(['controllm.credentials' => [], 'controllm_credentials.openai_admin' => null]);
+    expect($resolver->resolve('openai_admin'))->toBeNull();
+
+    config(['controllm_credentials' => [], 'llm.credentials.openai_admin' => '  ']);
+    expect($resolver->resolve('openai_admin'))->toBeNull();
+});
 
 test('SyncProviderBillingCommand сверяет OpenAI Costs API в BCMath, защищает от лага и шлёт drift-алерт в Telegram', function (): void {
     PermitFixtures::clean();
@@ -375,9 +403,9 @@ test('10-минутный spend guard и лимиты BudgetAndLimitsSettings а
             static fn (array $r): string => json_decode((string) base64_decode((string) $r['body_base64'], true), true, flags: JSON_THROW_ON_ERROR)['text'],
             $wire->receipts(),
         );
-        expect(collect($texts)->contains(static fn (string $t): bool => str_contains($t, '10-минутный spend guard')))->toBeTrue()
-            ->and(collect($texts)->contains(static fn (string $t): bool => str_contains($t, 'дневной бюджет')))->toBeTrue()
-            ->and(collect($texts)->contains(static fn (string $t): bool => str_contains($t, 'Низкий остаток баланса')))->toBeTrue();
+        expect(collect($texts)->contains(static fn (string $t): bool => str_contains($t, '10-minute spend guard triggered for gem-10m-1')))->toBeTrue()
+            ->and(collect($texts)->contains(static fn (string $t): bool => str_contains($t, 'Daily budget exceeded for gem-daily-1')))->toBeTrue()
+            ->and(collect($texts)->contains(static fn (string $t): bool => str_contains($t, 'Низкий остаток баланса oai-low-bal')))->toBeTrue();
     } finally {
         $wire->stop();
         PermitFixtures::clean();
@@ -394,7 +422,7 @@ test('SyncProviderBillingCommand отклоняет некорректный --d
         ->assertExitCode(2);
 
     $this->artisan('llm:billing:sync', ['--days' => 7])
-        ->expectsOutputToContain('OPENAI_ADMIN_KEY')
+        ->expectsOutputToContain('OpenAI Admin credential is not configured; executing local spend-guard evaluation only.')
         ->assertSuccessful();
 });
 

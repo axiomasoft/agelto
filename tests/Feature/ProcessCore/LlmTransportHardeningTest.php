@@ -43,7 +43,14 @@ test('ProviderTransportOutcome::isPreSendFailure классифицирует pr
         TransportFailure::ProxyConnect,
         partialHead: new HttpResponseHead(502, []),
     );
-    expect((new ProviderTransportOutcome($callId, null, null, ProviderTransportFailure::ProxyConnect, networkResult: $withPartialHead))->isPreSendFailure())->toBeFalse();
+    $outcome = new ProviderTransportOutcome(
+        $callId, null, null, ProviderTransportFailure::ProxyConnect,
+        responseHeadReceived: $withPartialHead->head !== null,
+        transportAttachment: $withPartialHead,
+    );
+    expect($outcome->transportAttachment)->toBe($withPartialHead)
+        ->and($outcome->responseHeadReceived)->toBeTrue()
+        ->and($outcome->isPreSendFailure())->toBeFalse();
 });
 
 test('AgentHubJobClient::uploadFileStream формирует валидный RFC 7578 multipart, проверяет SHA-256 и отсекает несовпадения', function (): void {

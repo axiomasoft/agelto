@@ -289,7 +289,7 @@
                     @forelse ($data['extraction_issues'] as $issue)
                         <tr class="border-b dark:border-gray-800">
                             <td class="p-2 font-mono" title="Работа {{ $issue['work_id'] }}">#{{ $issue['document_id'] }}</td>
-                            <td class="p-2">{{ $issue['complexity_tier'] === null ? '—' : \App\Filament\Support\AdminPresentation::label(\App\Enums\Llm\ComplexityTier::class, $issue['complexity_tier']) }}</td>
+                            <td class="p-2">{{ $issue['complexity_tier'] === null ? '—' : \App\Filament\Support\AdminPresentation::label(\ControLlm\Domain\Enums\ComplexityTier::class, $issue['complexity_tier']) }}</td>
                             <td class="p-2 tabular-nums">{{ $issue['source_pages'] ?? '—' }}</td>
                             <td class="p-2 tabular-nums">
                                 @if ($issue['windows_total'] > 0)

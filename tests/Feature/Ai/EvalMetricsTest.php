@@ -50,6 +50,26 @@ test('пропущенная строка предсказания снижае�
         ->and($metrics['per_field']['name']['precision'])->toBe(1.0);
 });
 
+test('совпадения типа строки недостаточно для покрытия чужой позиции', function (): void {
+    $gold = estimatesOf([['row_index' => 1, 'row_type' => 'item', 'name' => 'Бетон', 'code' => 'AAA']]);
+    $other = estimatesOf([['row_index' => 6, 'row_type' => 'item', 'name' => 'Кирпич', 'code' => 'ZZZ']]);
+
+    $metrics = (new EvalMetrics)->compare($gold, $other);
+    expect($metrics['row_coverage'])->toBe(0.0)
+        ->and($metrics['per_field']['name']['f1'])->toBe(0.0)
+        ->and($metrics['per_field']['code']['f1'])->toBe(0.0);
+});
+
+test('исходный номер позиции сохраняет соответствие строк при ошибке в названии и коде', function (): void {
+    $gold = estimatesOf([goldRow(1, ['name' => 'Бетон', 'code' => 'AAA', 'source_position_number' => '3.2'])]);
+    $other = estimatesOf([goldRow(6, ['name' => 'Кирпич', 'code' => 'ZZZ', 'source_position_number' => '3.2'])]);
+    $metrics = (new EvalMetrics)->compare($gold, $other);
+
+    expect($metrics['row_coverage'])->toBe(1.0)
+        ->and($metrics['per_field']['name']['f1'])->toBe(0.0)
+        ->and($metrics['per_field']['code']['f1'])->toBe(0.0);
+});
+
 test('лишняя (галлюцинированная) строка предсказания снижает precision, но не row_coverage эталона', function () {
     $gold = estimatesOf([goldRow(1)]);
     $predicted = estimatesOf([goldRow(1), goldRow(2, ['name' => 'Придуманная позиция'])]);
@@ -71,6 +91,20 @@ test('числовое сравнение quantity/price — bcmath с допу�
     expect($ok['per_field']['price']['f1'])->toBe(1.0)
         ->and($mismatch['per_field']['price']['f1'])->toBeLessThan(1.0);
 });
+
+test('допуск количества ±0.01 проверяется до округления метрики', function (string $gold, string $actual, float $expected): void {
+    $metrics = (new EvalMetrics)->compare(
+        estimatesOf([goldRow(1, ['quantity' => $gold])]),
+        estimatesOf([goldRow(1, ['quantity' => $actual])]),
+    );
+
+    expect($metrics['per_field']['quantity']['f1'])->toBe($expected);
+})->with([
+    'малое количество в пределах абсолютного допуска' => ['0.001', '0.010', 1.0],
+    'точно на границе' => ['0.001', '0.011', 1.0],
+    'за верхней границей' => ['0.001', '0.0110001', 0.0],
+    'за нижней границей' => ['0.0110001', '0.001', 0.0],
+]);
 
 test('текстовое сравнение name/unit нестрогое — trim и схлопывание пробелов не считаются расхождением', function () {
     $gold = estimatesOf([goldRow(1, ['name' => 'Устройство   ввода'])]);

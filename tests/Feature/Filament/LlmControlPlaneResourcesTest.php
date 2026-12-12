@@ -228,7 +228,7 @@ test('LlmModelResource создаёт и редактирует модели, б
 });
 
 test('LlmAccountResource отклоняет free_noncommercial, показывает QuotaSnapshots и выполняет RecordAccountTopUpAction', function (): void {
-    actingAsOperator();
+    $operator = actingAsOperator();
     $provider = seedControlPlaneProvider('gemini-prepay');
 
     Livewire::test(CreateLlmAccount::class)
@@ -339,7 +339,7 @@ test('LlmAccountResource отклоняет free_noncommercial, показыва
         ->where('account_id', 'gemini-prepay-1')
         ->where('action', 'credit_top_up')
         ->sole();
-    expect($actionRow->actor)->toBe('operator-llm@agelto.test')
+    expect($actionRow->actor)->toBe('user:'.$operator->getAuthIdentifier())
         ->and($actionRow->reason)->toBe('Invoice #INV-2026-42')
         ->and(json_decode((string) $actionRow->details, true, flags: JSON_THROW_ON_ERROR)['amount_micros'])->toBe(25_500_000);
 

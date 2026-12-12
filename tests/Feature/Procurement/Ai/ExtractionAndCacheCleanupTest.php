@@ -136,7 +136,10 @@ test('конфликт защищённой версии откатывает в
     $protected = PromptFactory::new()->create([...$conflict, 'content' => 'Ранее закреплённый текст', 'is_protected' => true]);
 
     expect($first['key'])->not->toBe($conflict['key'])
-        ->and(fn () => app(PromptCanonSynchronizer::class)->sync())->toThrow(RuntimeException::class, 'Увеличьте version')
+        ->and(fn () => app(PromptCanonSynchronizer::class)->sync())->toThrow(
+            RuntimeException::class,
+            "Protected prompt {$protected->scope_key}/{$protected->key} v{$protected->version} was modified. Increment version in canon.",
+        )
         ->and(Prompt::query()->count())->toBe(1)
         ->and($protected->refresh()->content)->toBe('Ранее закреплённый текст');
 });

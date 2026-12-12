@@ -481,6 +481,7 @@ final readonly class GoldenEvalGateService
             $runMetrics = [
                 'is_dry_run' => false,
                 'is_canonical' => true,
+                ...($task === 'extraction' ? ['metrics_version' => EvalMetrics::VERSION] : []),
                 'split' => $split,
                 'split_snapshot' => $splitMeta,
                 'rules_hash' => $composed->rulesHash,
@@ -1007,6 +1008,7 @@ final readonly class GoldenEvalGateService
 
         $composed = $this->promptComposer->compose(
             step: $step,
+            candidatePrompt: $candidatePrompt,
             context: $candidateDictionary !== null ? ['candidate_dictionary' => $candidateDictionary] : [],
         );
 
@@ -1253,6 +1255,7 @@ final readonly class GoldenEvalGateService
 
         return hash('sha256', CanonicalJson::encode([
             'task' => $task,
+            ...($task === 'extraction' ? ['metrics_version' => EvalMetrics::VERSION] : []),
             'document_type' => $documentType,
             'dataset_version' => $datasetVersion,
             'split' => $split,

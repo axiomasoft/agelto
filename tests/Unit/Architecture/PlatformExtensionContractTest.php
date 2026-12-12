@@ -42,6 +42,7 @@ function platformExtensionSourceLiteralIsAllowed(string $path): bool
         app_path('Services/Procurement/Health/PlatformHealthChecker.php'),
         app_path('Services/Procurement/Modes/DetailAnalysisProcessor.php'),
         app_path('Services/Procurement/Modes/FreshRunProcessor.php'),
+        database_path('seeders/BrowseHubProfilesSeeder.php'),
         database_path('seeders/StatusMappingSeeder.php'),
         database_path('seeders/BaseSeeder.php'),
         database_path('seeders/Procurement/CrawlerProfileSeeder.php'),

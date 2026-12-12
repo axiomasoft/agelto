@@ -53,7 +53,7 @@ function alignedDomainLayoutLayers(): array
         // подобласть `Network` — единственный writer network authority rows.
         'App\Repositories\Procurement' => [
             'root' => ['ProcurementDetailStoreRepository', 'ProcurementReadRepository', 'ProcurementStoreRepository'],
-            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Document', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
+            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Document', 'Estimate', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
         ],
     ];
 }
@@ -170,7 +170,7 @@ test('controllm-core не знает про AgentHub, а мост AgentHub жи�
     expect($packageAgentHubViolations)->toBe([])
         ->and($packageHostViolations)->toBe([])
         ->and($hostClasses)->toContain(
-            'App\Services\Procurement\ControLlm\AgentHub\AgentHubJobClient',
+            'App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient',
             'App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot',
             'App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver',
             'App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer',

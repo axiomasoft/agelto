@@ -39,6 +39,22 @@ final class AgeltoBrowseHubPlugin implements ExtensionPlugin, WithSlots
     #[Override]
     public function register(PluginRegistrar $registrar): void {}
 
+    /**
+     * @template T of object
+     *
+     * @param  class-string<T>  $contract
+     * @return class-string<T>
+     */
+    public static function adapter(string $role, string $contract): string
+    {
+        $class = config()->string('platforms.browsehub.'.$role);
+        if (! is_a($class, $contract, true)) {
+            throw new \LogicException("Invalid BrowseHub adapter for {$role}.");
+        }
+
+        return $class;
+    }
+
     /** @return list<array{slot: class-string, id: string, implementation: class-string, priority?: int, key?: string|null}> */
     #[Override]
     public function slotContributions(): array
@@ -72,8 +88,8 @@ final class AgeltoBrowseHubPlugin implements ExtensionPlugin, WithSlots
             ],
             [
                 'slot' => AllowedHostsResolver::class,
-                'id' => 'agelto.eis-redirect-hosts',
-                'implementation' => EisRedirectHostsResolver::class,
+                'id' => config()->string('platforms.browsehub.redirect_slot'),
+                'implementation' => self::adapter('redirects', AllowedHostsResolver::class),
                 'priority' => 10,
             ],
             [

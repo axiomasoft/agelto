@@ -429,7 +429,7 @@ test('AttachedEstimateContract::snapshot использует PromptComposer с 
     // Активация новой версии extraction:attached_full обновляет и attached_user без хардкода в PHP.
     $current = Prompt::query()->where('key', 'extraction:attached_full')->where('is_active', true)->sole();
     PromptFactory::new()->create([
-        'document_type' => $current->document_type,
+        'scope_key' => $current->scope_key,
         'key' => $current->key,
         'step' => $current->step,
         'content' => "Обновлённое правило вложения.\n\n## Инструкция для user-сообщения (`attached_user`)\nВерсионированная user-инструкция v2.",
@@ -480,7 +480,7 @@ test('AttachedEstimateContract::snapshot извлекает attached_user стр
     // Дополнительное правило с ключом `alpha` (сортируется раньше `extraction:attached_full`) и тем же priority=0
     // и собственным заголовком user-инструкции не должно подменять `attached_user`.
     PromptFactory::new()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'alpha',
         'step' => EstimatePromptStep::ExtractionAttachedFull->value,
         'content' => "Дополнительное операторское правило.\n\n## Инструкция для user-сообщения (`attached_user`)\nПодменённая user-инструкция из alpha.",

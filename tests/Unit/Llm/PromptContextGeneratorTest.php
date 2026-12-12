@@ -21,7 +21,7 @@ test('блок не несёт PHP-синтаксиса контрактов —
     app(ParsingDictionarySeeder::class)->run();
     $generator = app(PromptContextGenerator::class);
 
-    $block = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
+    $block = $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows);
 
     foreach (['// --- Source:', 'final class', 'public function __construct', 'extends Data', '#[Description', '#[Alias'] as $marker) {
         expect($block)->not->toContain($marker);
@@ -32,7 +32,7 @@ test('синонимы БД-словарей шага строк доезжаю�
     app(ParsingDictionarySeeder::class)->run();
     $generator = app(PromptContextGenerator::class);
 
-    $block = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
+    $block = $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows);
 
     expect($block)->toContain('estimate_column_headers:')
         ->and($block)->toContain('- position_no: «№ п/п», «N п/п», «№ пп», «No п/п», «№», «п/п», «№№ п/п»')
@@ -54,9 +54,9 @@ test('шаг без активных словарей или без алиасо
 
     $generator = app(PromptContextGenerator::class);
 
-    expect($generator->generateForStep(CorePromptStep::ScreeningClassify))->toBe('')
-        ->and($generator->generateForStep(EstimatePromptStep::ExtractionRows))->toBe('')
-        ->and($generator->generateForStep(EstimatePromptStep::ExtractionDiscovery))->toBe('');
+    expect($generator->renderForStep(CorePromptStep::ScreeningClassify->documentTypeScope(), CorePromptStep::ScreeningClassify))->toBe('')
+        ->and($generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows))->toBe('')
+        ->and($generator->renderForStep(EstimatePromptStep::ExtractionDiscovery->documentTypeScope(), EstimatePromptStep::ExtractionDiscovery))->toBe('');
 });
 
 test('словари и записи идут в строгом детерминированном порядке (sort_order, code/canonical_key)', function (): void {
@@ -92,7 +92,7 @@ test('словари и записи идут в строгом детермин
         'sort_order' => 10,
     ]);
 
-    $block = app(PromptContextGenerator::class)->generateForStep(EstimatePromptStep::ExtractionRows);
+    $block = app(PromptContextGenerator::class)->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows);
 
     preg_match_all('/^(\S+):$/m', $block, $dictMatches);
     expect($dictMatches[1])->toBe(['dict_a', 'dict_b']);
@@ -105,8 +105,8 @@ test('вывод детерминирован между запусками (б�
     app(ParsingDictionarySeeder::class)->run();
     $generator = app(PromptContextGenerator::class);
 
-    expect($generator->generateForStep(EstimatePromptStep::ExtractionRows))
-        ->toBe($generator->generateForStep(EstimatePromptStep::ExtractionRows));
+    expect($generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows))
+        ->toBe($generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows));
 });
 
 test('rulesHash — стабильный sha256 системной части, чувствительный к содержимому', function (): void {
@@ -157,9 +157,9 @@ test('generateForStep с candidateDictionary отклоняет несовмес
         'is_active' => false,
     ]);
 
-    $preview = $generator->generateForStep(EstimatePromptStep::ExtractionRows, $matchingCandidate);
+    $preview = $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows, $matchingCandidate);
     $matchingCandidate->update(['is_active' => true]);
-    $afterActivation = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
+    $afterActivation = $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows);
 
     expect($preview)->toBe($afterActivation)
         ->and($preview)->toContain('Активный синоним')
@@ -178,8 +178,8 @@ test('generateForStep с candidateDictionary отклоняет несовмес
         'is_active' => false,
     ]);
 
-    expect(fn () => $generator->generateForStep(EstimatePromptStep::ExtractionRows, $wrongStepDict))
+    expect(fn () => $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows, $wrongStepDict))
         ->toThrow(InvalidArgumentException::class)
-        ->and(fn () => $generator->generateForStep(EstimatePromptStep::ExtractionRows, $wrongScopeDict))
+        ->and(fn () => $generator->renderForStep(EstimatePromptStep::ExtractionRows->documentTypeScope(), EstimatePromptStep::ExtractionRows, $wrongScopeDict))
         ->toThrow(InvalidArgumentException::class);
 });

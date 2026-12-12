@@ -116,17 +116,18 @@ test('прежние parser guards и datasets сохранены без уда�
 test('inventory rejects a missing dataset transfer and a replacement with no real assertions', function (): void {
     $before = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/original-executed-scenarios.json')), true, 512, JSON_THROW_ON_ERROR)['cases'];
     $transfers = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/scenario-transfers.json')), true, 512, JSON_THROW_ON_ERROR)['transfers'];
-    $file = 'tests/Feature/Crawler/CardCollectDetailsTest.php';
+    $moves = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/platforms-move-map.json')), true, 512, JSON_THROW_ON_ERROR)['moves'];
+    $file = 'tests/Feature/Procurement/Acquisition/Details/CardCollectDetailsTest.php';
     $scenario = 'таймаут карточки сохраняет числовые фазы транспорта без URL и credentials';
     $index = array_key_first(array_filter($transfers, static fn (array $t): bool => $t['source']['file'] === $file && str_starts_with($t['source']['name'], $scenario)));
     expect($index)->not->toBeNull();
     $missing = $transfers;
     unset($missing[$index]);
-    expect(fn () => assertPreservedParserScenario($file, $scenario, $before, array_values($missing), []))
+    expect(fn () => assertPreservedParserScenario($file, $scenario, $before, array_values($missing), $moves))
         ->toThrow(ExpectationFailedException::class, 'Missing exact parser transfer');
     $invalid = $transfers;
     $invalid[$index]['replacements'][0]['name'] = 'nonexistent parser assertion';
-    expect(fn () => assertPreservedParserScenario($file, $scenario, $before, $invalid, []))->toThrow(ExpectationFailedException::class);
+    expect(fn () => assertPreservedParserScenario($file, $scenario, $before, $invalid, $moves))->toThrow(ExpectationFailedException::class);
 });
 
 test('сохранены точные CSV resource bounds и UTF8 BOM', function (): void {

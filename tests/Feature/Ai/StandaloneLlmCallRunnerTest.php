@@ -302,7 +302,7 @@ test('StandaloneLlmCallRunner + LiveEvalPredictionGateway: выбирает prov
             'priority' => 10,
         ]);
         $policy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 10,
@@ -462,7 +462,7 @@ test('StandaloneLlmCallRunner: для AgentHub HTTP 202 ожидает заве�
         $target = ExecutionTarget::query()->with(['account.provider', 'model'])->sole();
 
         $policy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 10,
@@ -644,7 +644,7 @@ test('StandaloneLlmCallRunner: возобновляет завершённый r
             'priority' => 10,
         ]);
         $policy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 10,
@@ -743,7 +743,7 @@ test('StandaloneLlmCallRunner: возобновляет прерванную pen
         $target = ExecutionTarget::query()->with(['account.provider', 'model'])->sole();
 
         $policy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 10,
@@ -873,7 +873,7 @@ test('LiveEvalPredictionGateway: attached_document_dialogue загружает �
         $target = ExecutionTarget::query()->with(['account.provider', 'model'])->sole();
 
         $attachedPolicy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 10,
@@ -882,7 +882,7 @@ test('LiveEvalPredictionGateway: attached_document_dialogue загружает �
             'is_active' => true,
         ]);
         $unsupportedPolicy = LlmRoutingPolicy::query()->create([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => TaskPurpose::AttachedFull->value,
             'complexity_tier' => 'any',
             'priority' => 20,

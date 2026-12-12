@@ -982,6 +982,7 @@ final readonly class DownloadHandler implements StageHandler
                         $rangeEtag,
                         $rangeRetries,
                         $execution,
+                        interrupted: true,
                     );
                     if ($resumeStep === 'continue') {
                         if (! $this->removeBinary($partialBinary)) {
@@ -1128,6 +1129,7 @@ final readonly class DownloadHandler implements StageHandler
         ?string &$rangeEtag,
         int &$rangeRetries,
         ExecutionContext $execution,
+        bool $interrupted = false,
     ): string|StageOutcome {
         if ($response->status === 200) {
             $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
@@ -1158,9 +1160,16 @@ final readonly class DownloadHandler implements StageHandler
             }
         }
 
-        $resolvedTotal = $this->resolveResumedRangeTotal($plan, $response, $binary, $rangeOffset, $rangeTotal);
+        $resolvedTotal = $this->resolveResumedRangeTotal($plan, $response, $binary, $rangeOffset, $rangeTotal, $interrupted);
         if ($resolvedTotal === null) {
+            $unknownTotal = $rangeTotal === null && $plan->expectedBytes === null && $response->header('Content-Range') === null;
             $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
+            if ($unknownTotal && $rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS) {
+                // Новый GET без Range проходит через общий лимит отправок.
+                $rangeRetries++;
+
+                return 'continue';
+            }
 
             return $this->defer(DeferralReason::TargetCooldown);
         }
@@ -1237,49 +1246,41 @@ final readonly class DownloadHandler implements StageHandler
         BinaryBodyArtifact $binary,
         int $rangeOffset,
         ?int $rangeTotal,
+        bool $interrupted,
     ): ?int {
+        // Content-Length у 206 описывает только часть. Полную длину подтверждают
+        // исходный 200, метаданные документа или Content-Range текущего ответа.
+        $total = $rangeTotal ?? $plan->expectedBytes;
+        $rawLength = $response->header('Content-Length');
+        if ($rawLength !== null && ! ctype_digit($rawLength)) {
+            return null;
+        }
+        $partLength = $rawLength === null ? null : (int) $rawLength;
         $rawContentRange = $response->header('Content-Range');
         if ($rawContentRange !== null) {
             $contentRange = $this->parseContentRange($rawContentRange);
             if ($contentRange === null
                 || $contentRange['start'] !== $rangeOffset
-                || ($rangeTotal !== null && $contentRange['total'] !== $rangeTotal)
-                || $contentRange['total'] > $this->policy->maxBytes
-                || $contentRange['end'] !== $rangeOffset + $binary->bytes - 1
+                || ($total !== null && $contentRange['total'] !== $total)
+                || $contentRange['end'] < $rangeOffset
                 || $contentRange['end'] >= $contentRange['total']) {
                 return null;
             }
-
-            return $rangeTotal ?? $contentRange['total'];
-        }
-
-        // Proxyma's CurlTransferState strips Content-Range; validate 206 bounds via Content-Length and/or known total.
-        $partLengthHeader = $response->header('Content-Length');
-        if ($partLengthHeader !== null && ! ctype_digit($partLengthHeader)) {
-            return null;
-        }
-        $partLength = $partLengthHeader !== null ? (int) $partLengthHeader : null;
-        if ($partLength !== null) {
-            if ($binary->bytes > $partLength) {
+            $span = $contentRange['end'] - $rangeOffset + 1;
+            if ($partLength !== null && $partLength !== $span) {
                 return null;
             }
-            if ($rangeTotal !== null && $rangeOffset + $partLength > $rangeTotal) {
-                return null;
-            }
-            $resolvedTotal = $rangeTotal ?? ($rangeOffset + $partLength);
-        } elseif ($rangeTotal !== null) {
-            $resolvedTotal = $rangeTotal;
-        } elseif ($plan->expectedBytes !== null && $rangeOffset + $binary->bytes === $plan->expectedBytes) {
-            $resolvedTotal = $plan->expectedBytes;
-        } else {
+            $total = $contentRange['total'];
+            $partLength = $span;
+        }
+
+        if ($total === null || $total > $this->policy->maxBytes
+            || ($partLength ?? $binary->bytes) > $total - $rangeOffset
+            || ($partLength !== null && ($binary->bytes > $partLength || (! $interrupted && $binary->bytes !== $partLength)))) {
             return null;
         }
 
-        if ($resolvedTotal > $this->policy->maxBytes || $rangeOffset + $binary->bytes > $resolvedTotal) {
-            return null;
-        }
-
-        return $resolvedTotal;
+        return $total;
     }
 
     private function canResumeWithRange(DocumentFetchPlan $plan, ResponseEnvelope $response): bool

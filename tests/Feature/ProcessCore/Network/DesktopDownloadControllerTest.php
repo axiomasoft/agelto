@@ -29,7 +29,9 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Configuration\BrowseHubOptions;
+use BrowseHub\Configuration\LocksOptions;
 use BrowseHub\Configuration\MultipartOptions;
+use BrowseHub\Configuration\TasksOptions;
 use BrowseHub\Database\SchemaTables;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\DB;
@@ -161,7 +163,7 @@ function provisionAppliedWorkstation(
 
     $sync = app(WorkstationSyncService::class);
     $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
-    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value);
+    $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value, namespace: 'eis');
     $sync->recordAckBatch($ws['workstation_id'], [[
         'profile_name' => $profileName,
         'desired_generation' => $binding['desired_generation'],
@@ -529,6 +531,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
@@ -558,6 +561,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
@@ -571,6 +575,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
@@ -601,6 +606,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws2['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws2['profile_name'],
@@ -628,6 +634,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => 'other-profile',
@@ -644,7 +651,9 @@ test('отклоняет пропущенный профиль/attempt (422), ч
     ])->assertStatus(403);
 
     // Просрочиваем аренду станции 1 в БД -> 409 на heartbeat, upload и fail.
-    DB::update('UPDATE '.SchemaTables::table('tasks')." SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
+    DB::update('UPDATE '.SchemaTables::table('tasks').' SET lease_until = clock_timestamp() - make_interval(secs => ?) WHERE id = ?', [
+        app(TasksOptions::class)->leaseGraceSeconds + 5, $taskId,
+    ]);
 
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws1['profile_name'],
@@ -657,6 +666,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
@@ -691,6 +701,7 @@ test('отклоняет пропущенный профиль/attempt (422), ч
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen('%PDF-1.4 test'),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
@@ -707,7 +718,9 @@ test('отклоняет пропущенный профиль/attempt (422), ч
     ])->assertStatus(409);
 
     // Снова просрочиваем аренду -> станция 2 перехватывает; attempts становится 3.
-    DB::update('UPDATE '.SchemaTables::table('tasks')." SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
+    DB::update('UPDATE '.SchemaTables::table('tasks').' SET lease_until = clock_timestamp() - make_interval(secs => ?) WHERE id = ?', [
+        app(TasksOptions::class)->leaseGraceSeconds + 5, $taskId,
+    ]);
     $this->withToken($ws2['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws2['profile_name'],
         'route_profile_key' => 'eis-download',
@@ -754,7 +767,7 @@ test('отклоняет превышение max_bytes (413), пустое те
         content: $oversized,
     )->assertStatus(413)->assertJsonPath('code', 'payload_too_large');
 
-    // 2. Превышение max_bytes потоком без Content-Length -> 413.
+    // 2. Без Content-Length BrowseHub отклоняет запрос до чтения тела.
     $this->call(
         method: 'POST',
         uri: "/api/desktop/v1/downloads/{$taskId}/upload",
@@ -767,7 +780,7 @@ test('отклоняет превышение max_bytes (413), пустое те
             'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $oversized,
-    )->assertStatus(413)->assertJsonPath('code', 'payload_too_large');
+    )->assertStatus(411)->assertJsonPath('code', 'length_required');
 
     // 3. Пустое тело (0 байт) -> 422.
     $this->call(
@@ -776,6 +789,7 @@ test('отклоняет превышение max_bytes (413), пустое те
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => '0',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', ''),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -792,6 +806,7 @@ test('отклоняет превышение max_bytes (413), пустое те
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($validBytes),
             'HTTP_X_CONTENT_SHA256' => str_repeat('0', 64),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -808,6 +823,7 @@ test('отклоняет превышение max_bytes (413), пустое те
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($anubisHtml),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $anubisHtml),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1007,15 +1023,16 @@ test('перекрывающийся upload сериализуется в Postgr
     $sha256 = hash('sha256', $binaryPayload);
 
     $s3PutCalls = 0;
+    $lockKey = app(LocksOptions::class)->uploadPrefix.$taskId;
     $peerSawLockHeldDuringPut = false;
-    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peerPdo, $taskId, &$peerSawLockHeldDuringPut): void {
-        $stmt = $peerPdo->prepare("SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
-        $stmt->execute([$taskId]);
+    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peerPdo, $lockKey, &$peerSawLockHeldDuringPut): void {
+        $stmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
+        $stmt->execute([$lockKey]);
         $acquiredByPeer = (bool) $stmt->fetchColumn();
         $peerSawLockHeldDuringPut = ! $acquiredByPeer;
         if ($acquiredByPeer) {
-            $unlock = $peerPdo->prepare("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
-            $unlock->execute([$taskId]);
+            $unlock = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
+            $unlock->execute([$lockKey]);
         }
     });
 
@@ -1023,8 +1040,8 @@ test('перекрывающийся upload сериализуется в Postgr
         // 1. Второе соединение удерживает advisory lock (перекрывающаяся загрузка в полёте, включая смешанный регистр UUID) -> текущий запрос получает 409 и 0 S3 PUT.
         $upperTaskId = strtoupper($taskId);
         $mixedCaseTaskId = substr($upperTaskId, 0, 8).substr($taskId, 8);
-        $lockStmt = $peerPdo->prepare("SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
-        $lockStmt->execute([$taskId]);
+        $lockStmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
+        $lockStmt->execute([$lockKey]);
         expect((bool) $lockStmt->fetchColumn())->toBeTrue();
 
         $this->call(
@@ -1033,6 +1050,7 @@ test('перекрывающийся upload сериализуется в Postgr
             server: [
                 'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
                 'CONTENT_TYPE' => 'application/octet-stream',
+                'CONTENT_LENGTH' => (string) strlen($binaryPayload),
                 'HTTP_X_CONTENT_SHA256' => $sha256,
                 'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
                 'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1042,8 +1060,8 @@ test('перекрывающийся upload сериализуется в Postgr
         )->assertStatus(409)->assertJsonPath('code', 'upload_in_progress');
         expect($s3PutCalls)->toBe(0);
 
-        $unlockStmt = $peerPdo->prepare("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
-        $unlockStmt->execute([$taskId]);
+        $unlockStmt = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
+        $unlockStmt->execute([$lockKey]);
 
         // 2. Победивший запрос (в верхнем регистре UUID) выполняет ровно 1 S3 PUT, удерживая тот же канонический advisory lock на время S3 PUT.
         $this->call(
@@ -1052,6 +1070,7 @@ test('перекрывающийся upload сериализуется в Postgr
             server: [
                 'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
                 'CONTENT_TYPE' => 'application/octet-stream',
+                'CONTENT_LENGTH' => (string) strlen($binaryPayload),
                 'HTTP_X_CONTENT_SHA256' => $sha256,
                 'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
                 'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1069,6 +1088,7 @@ test('перекрывающийся upload сериализуется в Postgr
             server: [
                 'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
                 'CONTENT_TYPE' => 'application/octet-stream',
+                'CONTENT_LENGTH' => (string) strlen($binaryPayload),
                 'HTTP_X_CONTENT_SHA256' => $sha256,
                 'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
                 'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1136,6 +1156,7 @@ test('несовпадение хеша/размера в DownloadHandler пер
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($actualBytes),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $actualBytes),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1227,6 +1248,7 @@ test('несовпадение хеша/размера в DownloadHandler пер
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($expectedPayload),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $expectedPayload),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1294,6 +1316,7 @@ test('исчерпание бюджета отклонённых загрузо�
             server: [
                 'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
                 'CONTENT_TYPE' => 'application/octet-stream',
+                'CONTENT_LENGTH' => (string) strlen($wrongPayload),
                 'HTTP_X_CONTENT_SHA256' => hash('sha256', $wrongPayload),
                 'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
                 'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1365,6 +1388,7 @@ test('GC после удаления версии документа безоп�
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($payload),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $payload),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1588,6 +1612,7 @@ test('verifyBlobReference отличает повреждённые S3-объе�
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($payload),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $payload),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1678,6 +1703,8 @@ test('heartbeat и fail одинаково принимают lease_attempt ка
         'lease_seconds' => '240',
     ])->assertOk()->assertJsonPath('task_id', $taskId);
 
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $taskId)->value('bytes_transferred'))->toBe(1024);
+
     // Целочисленное значение 1 в heartbeat также принимается.
     $this->withToken($ws['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws['profile_name'],
@@ -1741,6 +1768,7 @@ test('upload принимает нейтральные X-Transfer-Mode (session_
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($payload),
             'HTTP_X_CONTENT_SHA256' => $sha256,
             'HTTP_X_TRANSFER_MODE' => 'unsupported_mode',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
@@ -1756,6 +1784,7 @@ test('upload принимает нейтральные X-Transfer-Mode (session_
         server: [
             'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
             'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($payload),
             'HTTP_X_CONTENT_SHA256' => $sha256,
             'HTTP_X_TRANSFER_MODE' => $transferMode,
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],

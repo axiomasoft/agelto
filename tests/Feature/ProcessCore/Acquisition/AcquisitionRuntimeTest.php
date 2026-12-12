@@ -6,32 +6,49 @@ use App\Dto\Platforms\Eis\EisListingCursor;
 use App\Dto\Platforms\Eis\EisListingFilter;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Acquisition\Control\AcquisitionLaunch;
+use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
+use App\Dto\Procurement\Acquisition\Detail\DetailResult;
+use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummary;
 use App\Dto\Procurement\Acquisition\Fetch\ValidatedAcquisitionResult;
 use App\Dto\Procurement\Acquisition\Listing\ListingRequest;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\User;
+use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
+use App\Repositories\Procurement\Crawler\RefreshRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\EisListingSource;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionRuntime;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
+use App\Services\Procurement\Acquisition\Orchestration\LaunchAcquisition;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
+use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
+use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
@@ -53,10 +70,15 @@ use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\Platforms\Contract\RecordingOutbound;
+use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
+use Tests\Support\ProcessCore\DetailFixtures;
+use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ListingFixtures;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 use Tests\Support\ProcessCore\RawEvidenceFixtures;
@@ -69,6 +91,89 @@ afterEach(function (): void {
     F::clean();
     $this->rawEvidence->clean();
 });
+
+test('устаревшие входы карточки и статуса ждут оператора, новый запуск закрепляет совместимую версию', function (): void {
+    ExecutionFixtures::authority([StageCode::Listing, StageCode::Detail, StageCode::StatusRefresh]);
+    ListingFixtures::bindLocal();
+    DetailFixtures::bindLocal();
+    FixtureProviderRecoveryResolver::install();
+    $profile = AcquisitionProfileFixtures::create(AcquisitionKind::Archive);
+    $legacy = DetailFixtures::work($profile->registry, '0173100000123000001', adapterVersion: 'legacy-0');
+    $procurement = $legacy['p'];
+    $finalizer = app(WorkFinalizer::class);
+    $publish = static fn ($request): StageSucceeded => new StageSucceeded(new DetailResult(
+        DetailFixtures::snapshot($request, 'attributes'), new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable,
+    ));
+    $finalizer->finish(FinalizeFixtures::running($legacy['work']), $publish($legacy['request']));
+    $current = app(PlatformRegistry::class)->get(new PlatformCode('eis'))->version->value;
+    expect($current)->not->toBe('legacy-0');
+
+    $makeDue = static function (ProcessUuid $intent) use ($procurement): void {
+        DB::table('prc_operation_intents')->where('id', $intent->value)->update(['next_due_at' => DB::raw('clock_timestamp()')]);
+        DB::table('prc_procurements')->where('id', $procurement->id)->update(['next_status_due_at' => DB::raw('clock_timestamp()')]);
+    };
+    $makeDue($legacy['input']->intentId);
+    $refresh = app(RefreshRepository::class);
+    $stale = $refresh->due();
+    expect($stale)->toHaveCount(2);
+    $snapshots = [];
+    foreach ($stale as $work) {
+        $input = DetailFixtures::input($work);
+        expect($input->adapterVersion)->toBe('legacy-0');
+        $context = app(ExecutionContextFactory::class)->open(FinalizeFixtures::running($work));
+        $handler = app()->makeWith(AcquisitionHandler::class, ['stage' => $input->stage()]);
+        $finalizer->finish($context->lease(), $handler->execute($input, $context));
+        $snapshots[$work->value->value] = AcquisitionProfileFixtures::workSnapshot($work->value->value);
+    }
+
+    $outbox = DB::table('prc_process_outbox')->count();
+    for ($i = 0; $i < 2; $i++) {
+        expect(app(RecoveryReconciler::class)->releaseBlocked())->toBe(0)
+            ->and(app(WorkFeeder::class)->tick('acquisition'))->toBe(0)
+            ->and($refresh->due())->toBe([])
+            ->and(DB::table('prc_process_outbox')->count())->toBe($outbox);
+    }
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    $commands = app(ProcessOperatorCommands::class);
+    foreach ($stale as $work) {
+        $id = $work->value->value;
+        $blocked = ExecutionFixtures::work($work);
+        expect($blocked->state)->toBe('blocked')
+            ->and($blocked->reason_code)->toBe(BlockedReason::PolicyReview->value)
+            ->and(AcquisitionProfileFixtures::workSnapshot($id))->toBe($snapshots[$id])
+            ->and(DB::table('prc_process_attempts')->where('work_id', $id)->count())->toBe(1)
+            ->and($commands->cancelWork($operator, $work, $blocked->transition_seq, 'Смена адаптера')->status)->toBe(OperatorCommandStatus::Applied)
+            ->and(ExecutionFixtures::work($work)->state)->toBe('cancelled')
+            ->and(DetailFixtures::input($work)->adapterVersion)->toBe('legacy-0');
+    }
+
+    // Новая карточка строится из отдельного листинга с действующей конфигурацией.
+    $run = app(LaunchAcquisition::class)->execute($operator, $profile, $profile->profile_version, LedgerFixtures::uuid());
+    $crawl = new ProcessUuid(DB::table('prc_crawl_runs')->where('process_run_id', $run->value)->sole()->id);
+    $listing = ListingFixtures::next($crawl) ?? throw new LogicException('Missing listing');
+    expect($listing['input']->adapterVersion)->toBe($current);
+    $summary = new ProcurementSummary($legacy['request']->identity, $procurement->title, $procurement->source_stage,
+        DateTimeImmutable::createFromInterface($procurement->published_at), DateTimeImmutable::createFromInterface($procurement->source_updated_at),
+        ContentHash::of('new-listing'), detailLocator: $legacy['request']->locator);
+    ListingFixtures::finish($listing['work'], $listing['input'], ListingFixtures::page([$summary]));
+    $new = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('origin_run_id', $run->value)->where('stage', 'detail')->sole()->id));
+    $detail = DetailFixtures::input($new);
+    expect($detail)->toBeInstanceOf(DetailInput::class)
+        ->and($detail->procurementId)->toBe($procurement->id)
+        ->and($detail->adapterVersion)->toBe($current);
+    $request = app(DetailSnapshotRepository::class)->request($detail->procurementId, $detail->intentId);
+    $finalizer->finish(FinalizeFixtures::running($new), $publish($request));
+    $makeDue($detail->intentId);
+    $cycles = $refresh->due();
+    expect($cycles)->toHaveCount(2)
+        ->and(DetailFixtures::input($cycles[0]))->toBeInstanceOf(DetailInput::class)
+        ->and(DetailFixtures::input($cycles[1]))->toBeInstanceOf(StatusRefreshInput::class);
+    foreach ($cycles as $cycle) {
+        expect(DetailFixtures::input($cycle)->adapterVersion)->toBe($current);
+    }
+    expect(PackageNetworkFacts::attempts()->count())->toBe(0);
+})->group('acquisition-operations', 'run-state-reduction');
 
 test('real EIS producer work runs through registry composition local HTTP canary and fenced publication', function (): void {
     $wire = new WireFixture;

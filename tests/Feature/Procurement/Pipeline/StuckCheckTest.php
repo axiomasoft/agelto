@@ -266,7 +266,7 @@ test('модель активной политики маршрутизации 
     ]);
 
     LlmRoutingPolicy::query()->create([
-        'document_type' => 'any',
+        'scope_key' => 'any',
         'purpose' => 'screening',
         'complexity_tier' => 'triage',
         'priority' => 0,
@@ -309,7 +309,7 @@ test('модель НЕактивной политики маршрутизац�
     ]);
 
     LlmRoutingPolicy::query()->create([
-        'document_type' => 'any',
+        'scope_key' => 'any',
         'purpose' => 'screening',
         'complexity_tier' => 'triage',
         'priority' => 0,

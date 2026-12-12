@@ -7,6 +7,7 @@ use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\OutboundOperationKind;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Filament\Resources\Pages\RouteProfiles;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -172,8 +174,11 @@ test('download после UI добавления package route проходит
         DB::table(PackageSchema::tables()['route_profile_members'])->where('profile_id', $profileId->value)->delete();
         $routes = $resolver->profile($profileId);
         expect($routes->bindings)->toBe([]);
+        // Повторная регистрация для UI заменяет и адрес локального WireFixture.
+        $fixtureDestination = app(DestinationResolver::class);
         app()->register(ProxymaServiceProvider::class, force: true);
         app()->forgetScopedInstances();
+        app()->instance(DestinationResolver::class, $fixtureDestination);
         DB::connection()->setTransactionManager(app('db.transactions'));
         $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access,
             'outbound' => new ExecutorPlatformOutbound(app(CallerOutbound::class),
@@ -194,6 +199,7 @@ test('download после UI добавления package route проходит
                 ->update(['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'"), 'availability' => 'unavailable']);
         }
         $outcome = $handler->execute($input, $context);
+        expect($outcome)->toBeInstanceOf(StageSucceeded::class);
         app(WorkFinalizer::class)->finish($context->lease(), $outcome);
         expect($wire->receipts())->toHaveCount(1)->and(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(1)
             ->and(DB::table('prc_document_versions')->selectRaw("encode(content_hash,'hex') AS hash")->sole()->hash)->toBe(hash('sha256', $content))

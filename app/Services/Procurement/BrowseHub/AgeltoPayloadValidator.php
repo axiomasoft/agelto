@@ -30,8 +30,9 @@ final readonly class AgeltoPayloadValidator implements PayloadValidator
             );
         }
 
-        $platform = is_string($task->namespace) && preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $task->namespace) === 1
-            ? new PlatformCode($task->namespace)
+        $source = $task->namespace ?? $task->challenge_profile_key;
+        $platform = is_string($source) && preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $source) === 1
+            ? new PlatformCode($source)
             : null;
 
         if (! $allowHtml) {

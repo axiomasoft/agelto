@@ -28,6 +28,7 @@ use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
+use App\Services\Procurement\Document\DocumentRevalidator;
 use App\Services\Procurement\Document\DocumentRuntime;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
@@ -39,8 +40,10 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
+use App\Settings\PipelineConcurrencySettings;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Database\Seeders\PromptSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -127,7 +130,22 @@ test('registered runtime проводит reference download prepare через 
             new SourceIdentifierValue($procurement->source_identity_value)), 'fixture', 'fixture.pdf', $wire->url('/document'), new SourceDocumentKey('fixture:document', 1));
         DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $ref, ContentHash::of('access')));
         $wire->respond('/document', "%PDF-1.4\nfixture\n%%EOF", headers: ['Content-Type' => 'application/pdf']);
-        expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+        // A temporary settings outage must not turn a pending reference into automatic work.
+        $settings = app(PipelineConcurrencySettings::class);
+        $producer = app(DocumentFeeder::class);
+        app()->bind(PipelineConcurrencySettings::class, static fn (): never => throw new QueryException(
+            'testing', 'select settings', [], new RuntimeException('fixture settings unavailable'),
+        ));
+        try {
+            expect($producer->reconcile())->toBe(0)
+                ->and(app(DocumentRevalidator::class)->recoverPreparationSources())->toBe(0)
+                ->and(DB::table('prc_process_work')->where('stage', 'download')->count())->toBe(0)
+                ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(1);
+        } finally {
+            app()->instance(PipelineConcurrencySettings::class, $settings);
+        }
+
+        expect($producer->reconcile())->toBe(1);
         $work = DB::table('prc_process_work')->where('stage', 'download')->sole();
         expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
         (new ExecuteWorkJob($work->id, 1, LedgerFixtures::uuid()->value))->handle(app(WorkRunner::class));

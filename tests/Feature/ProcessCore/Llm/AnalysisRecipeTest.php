@@ -209,7 +209,7 @@ test('AnalysisRecipeFactory резолвит промпты лениво при 
     $currentRows = Prompt::query()->where('key', 'extraction:rows')->where('is_active', true)->sole();
 
     PromptFactory::new()->create([
-        'document_type' => $currentRows->document_type,
+        'scope_key' => $currentRows->scope_key,
         'key' => $currentRows->key,
         'step' => $currentRows->step,
         'content' => 'Активированная версия extraction:rows с дополнительным правилом.',

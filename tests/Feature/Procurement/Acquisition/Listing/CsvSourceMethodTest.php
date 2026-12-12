@@ -10,7 +10,7 @@ use Proxyma\Domain\Execution\ResponseProfile;
 use Proxyma\Infrastructure\Http\CurlTransferState;
 use Tests\Support\Platforms\Eis\EisListingFactsFixtures as C;
 
-require_once dirname(__DIR__, 2).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';
+require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';
 
 test('поле в кавычках с переводом строки остаётся одной записью листинга', function (): void {
     $body = C::body([C::row('№0001', ['Наименование закупки' => "Ремонт кровли\r\nи фасада"]), C::row('№0002')]);

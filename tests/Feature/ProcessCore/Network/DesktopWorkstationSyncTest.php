@@ -180,7 +180,13 @@ test('динамическая синхронизация профиля мар�
     expect($byRoute[$route1->value]['mode'])->toBe('blocked');
     expect($byRoute[$route1->value]['block_reason'])->toBe('removed_from_profile');
     expect($byRoute[$route2->value]['mode'])->toBe('blocked');
-    expect($byRoute[$route2->value]['block_reason'])->toBe('route_disabled');
+    // Auto-managed bindings are compared to active pool members, which exclude disabled routes.
+    expect($byRoute[$route2->value]['block_reason'])->toBe('removed_from_profile');
+    $manual = $sync->registerWorkstation('ws-disabled-manual');
+    $sync->bindProfile($manual['workstation_id'], 'manual-disabled', $route2->value);
+    $this->withToken($manual['token'])->getJson('/api/desktop/v1/config')
+        ->assertOk()->assertJsonPath('profiles.0.mode', 'blocked')
+        ->assertJsonPath('profiles.0.block_reason', 'route_disabled');
 });
 
 test('один прокси-маршрут нельзя привязать одновременно к двум профилям и поддерживаются platform_code и metadata', function (): void {
@@ -276,6 +282,17 @@ test('устаревший ACK отбрасывается, browser_disconnected 
     expect($cfg[0]['proxy']['scheme'])->toBe('socks5');
     expect($cfg[0]['force_revoke'])->toBeFalse();
 
+    // An ACK from an unissued future generation must not advance the profile.
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b3:r1:e1:c1',
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['ok' => true, 'updated' => 0]);
+
+    DB::table(SchemaTables::table('profile_bindings'))
+        ->where('workstation_id', $ws['workstation_id'])
+        ->update(['binding_revision' => 3, 'desired_generation' => 'b3:r1:e1:c1']);
+
     // 2. ACK со статусом browser_disconnected сохраняется, а более старый b1 после b3 отбрасывается как stale.
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile' => 'eis-1',
@@ -346,7 +363,10 @@ test('нездоровый маршрут в pxm_route_health блокирует
     expect($healthyResp->headers->getCookies())->toBe([])
         ->and($healthyResp->json('profiles.0.mode'))->toBe('proxy');
 
-    // Подтверждаем применение b1:r2:e2:c2, затем пробуем устаревший b1:r1:e1:c1.
+    // Задаём выданное поколение, прежде чем сравнивать его с устаревшим ACK.
+    DB::table(SchemaTables::table('profile_bindings'))
+        ->where('workstation_id', $ws['workstation_id'])
+        ->update(['desired_generation' => 'b1:r2:e2:c2']);
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
         'profile' => 'eis-1',
         'applied_generation' => 'b1:r2:e2:c2',
@@ -564,8 +584,8 @@ test('DW-4 и DW-5: имена профилей используют sha256 бе
         ->all();
 
     expect($profileByRoute)->toHaveCount(2)
-        ->and($profileByRoute[$route1->value] ?? null)->toBe('pxm-'.substr(hash('sha256', $route1->value), 0, 12))
-        ->and($profileByRoute[$route2->value] ?? null)->toBe('pxm-'.substr(hash('sha256', $route2->value), 0, 12))
+        ->and($profileByRoute[$route1->value] ?? null)->toBe('bh-'.substr(hash('sha256', $route1->value), 0, 12))
+        ->and($profileByRoute[$route2->value] ?? null)->toBe('bh-'.substr(hash('sha256', $route2->value), 0, 12))
         ->and($profileByRoute[$route1->value] ?? null)->not->toBe($profileByRoute[$route2->value] ?? null);
 });
 

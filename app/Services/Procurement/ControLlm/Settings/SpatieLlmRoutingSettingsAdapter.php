@@ -16,6 +16,16 @@ final readonly class SpatieLlmRoutingSettingsAdapter implements RoutingSettingsP
         private SafeLlmSettings $settings,
     ) {}
 
+    /**
+     * BudgetGuardPolicy reads this optional method on every budget decision.
+     *
+     * @return array<string, bool|float|string>
+     */
+    public function budget(): array
+    {
+        return $this->settings->budget();
+    }
+
     #[Override]
     public function routing(): array
     {

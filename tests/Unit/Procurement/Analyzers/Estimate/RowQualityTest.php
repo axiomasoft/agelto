@@ -96,20 +96,31 @@ test('строка без quality остаётся валидной (обрат�
     expect($row->quality)->toBeNull();
 });
 
-test('каждая строка шести существующих gold-эталонов проходит EstimateRow::validateAndCreate() без quality', function (): void {
-    $paths = glob(base_path('estimates/gold/*.gold.json'));
-
-    expect($paths)->toHaveCount(6);
+test('каждая строка gold-эталонов из манифеста проходит EstimateRow::validateAndCreate() без quality', function (): void {
+    $manifest = json_decode((string) file_get_contents(base_path('estimates/manifest.json')), true, flags: JSON_THROW_ON_ERROR);
+    $expected = [];
+    foreach ($manifest['fixtures'] as $fixture) {
+        if (is_string($fixture['gold_path'] ?? null)) {
+            $expected[base_path($fixture['gold_path'])] = $fixture['expected_rows'];
+        }
+    }
+    ksort($expected);
+    $paths = glob(base_path('estimates/gold/*.gold.json')) ?: [];
+    sort($paths);
+    expect($paths)->not->toBeEmpty()->toBe(array_keys($expected));
 
     foreach ($paths as $path) {
         $gold = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $count = 0;
 
         foreach ($gold['estimates'] as $estimate) {
             foreach ($estimate['rows'] as $rowJson) {
+                $count++;
                 $row = EstimateRow::validateAndCreate($rowJson);
 
                 expect($row->quality)->toBeNull(basename($path).': row_index='.$rowJson['row_index']);
             }
         }
+        expect($count)->toBe($expected[$path], basename($path));
     }
 });

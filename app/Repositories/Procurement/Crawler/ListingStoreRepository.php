@@ -194,7 +194,10 @@ final readonly class ListingStoreRepository
         }
         sort($hashes, SORT_STRING);
 
-        return ContentHash::of(json_encode($hashes, JSON_THROW_ON_ERROR));
+        // Old unversioned digests cannot certify a pass under versioned rules.
+        $proof = $current->rulesHash === null ? $hashes : [$current->rulesHash, $hashes];
+
+        return ContentHash::of(json_encode($proof, JSON_THROW_ON_ERROR));
     }
 
     public function receipt(ListingInput $input, ListingReceipt $receipt): void

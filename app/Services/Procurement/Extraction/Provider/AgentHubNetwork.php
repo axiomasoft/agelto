@@ -62,6 +62,9 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
     {
         $connection = $this->resolveConnection($connectionId);
         $response = $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
+        if ($response->status() !== 200) {
+            throw new OperationDenied('agenthub_catalog_http_'.$response->status());
+        }
         $decoded = $response->json();
 
         if (! is_array($decoded)) {
@@ -276,7 +279,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
                 ...$extraProfiles,
                 new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
             ],
-            originBudget: new OriginBudgetPolicy(120, 12, 8),
+            originBudget: new OriginBudgetPolicy(120, 10, 8),
             probeUrl: $origin->value().'/v1/catalog',
         );
     }

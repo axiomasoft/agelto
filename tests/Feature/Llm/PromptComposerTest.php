@@ -114,7 +114,7 @@ test('compose() детерминирован между вызовами (баз
 
 test('PromptReadRepository отдает приоритет точному document_type перед any даже при меньшей version', function (): void {
     PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'domain-override-rule',
         'step' => CorePromptStep::Global->value,
         'content' => 'wildcard any v10',
@@ -123,7 +123,7 @@ test('PromptReadRepository отдает приоритет точному docume
         'is_active' => true,
     ]);
     PromptFactory::new()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'key' => 'domain-override-rule',
         'step' => CorePromptStep::Global->value,
         'content' => 'exact estimate v1',
@@ -166,7 +166,7 @@ test('правила с одинаковым step и priority детермини
 
 test('compose() с candidatePrompt отклоняет несовместимый step/document_type и соблюдает prod-приоритет (байт-в-байт с активацией)', function (): void {
     PromptFactory::new()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'exact estimate v1',
@@ -177,7 +177,7 @@ test('compose() с candidatePrompt отклоняет несовместимый
 
     // Кандидат any v10 при наличии активного exact estimate v1 после активации проигрывает exact-scope.
     $anyCandidate = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'wildcard any v10',
@@ -196,7 +196,7 @@ test('compose() с candidatePrompt отклоняет несовместимый
 
     // Кандидат exact estimate v2 выигрывает у exact estimate v1 и при preview, и после активации.
     $exactCandidate = PromptFactory::new()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'key' => 'shared-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'exact estimate v2',
@@ -214,14 +214,14 @@ test('compose() с candidatePrompt отклоняет несовместимый
 
     // Несовместимый step и document_type отвергаются.
     $wrongStep = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'wrong-step-rule',
         'step' => CorePromptStep::ScreeningClassify->value,
         'content' => 'screening',
         'is_active' => false,
     ]);
     $wrongScope = PromptFactory::new()->create([
-        'document_type' => 'tech_spec',
+        'scope_key' => 'tech_spec',
         'key' => 'wrong-scope-rule',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'tech spec',
@@ -277,7 +277,7 @@ test('compose() включает переиспользуемые коррекц
     $withCorrections = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
 
     expect($withCorrections->systemPart)
-        ->toContain("Базовое правило\n\n---\n\nУточнения оператора по предыдущим разборам.")
+        ->toContain("Базовое правило\n\n---\n\nReusable operator corrections:")
         ->toContain('- [estimates[0].total_amount] Неверная сумма без НДС')
         ->toContain('- Всегда различай базисные и текущие цены')
         ->not->toContain('Разовая коррекция не должна попадать в промт')
@@ -289,5 +289,8 @@ test('compose() включает переиспользуемые коррекц
         ->and($excluded->rulesHash)->toBe($withoutCorrections->rulesHash);
 
     $screening = promptComposer()->compose(CorePromptStep::ScreeningClassify);
-    expect($screening->systemPart)->not->toContain('Уточнения оператора по предыдущим разборам.');
+    expect($screening->systemPart)
+        ->not->toContain('Reusable operator corrections:')
+        ->not->toContain('Неверная сумма без НДС')
+        ->not->toContain('Всегда различай базисные и текущие цены');
 });

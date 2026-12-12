@@ -157,6 +157,8 @@ final class PlatformSourceRules
                 'Tests\\Support\\Platforms\\JsonProcurement\\JsonContractManifest',
             ],
             'config/platforms.php' => [
+                'App\Services\Platforms\Eis\Documents\EisRedirectHostsResolver',
+                'App\Services\Platforms\Eis\Documents\PlatformChallengeProfileProvider',
                 'App\\Services\\Platforms\\Eis\\EisDefinition',
             ],
             'app/Services/Platforms/Eis/Diagnostics/ListingFilterCheck.php' => [

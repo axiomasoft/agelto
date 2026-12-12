@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
+use App\Services\Procurement\Analyzers\Estimate\Eval\EstimateFieldsAuditor;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
@@ -108,17 +109,47 @@ test('ревизия отклоняет неизвестный источник'
         ->assertExitCode(1);
 });
 
-test('gold-корпус не опускается ниже зафиксированного замера от 2026-08-08', function (): void {
+test('исходные 214 позиций gold-корпуса не опускаются ниже замера от 2026-08-08', function (): void {
     $artifact = json_decode((string) file_get_contents(base_path('tests/Fixtures/ProcessCore/historical/gold-fields-audit.json')), associative: true, flags: JSON_THROW_ON_ERROR);
-    $actualTree = requiredFieldsGoldTree();
+    // Состав корпуса на момент замера. Позже добавлены документы со своими пропусками.
+    $codes = ['EST-GSFX-LSR-001', 'EST-XLS-KS2-001', 'EST-XLSX-KS2-001', 'EST-XLSX-KS2-003', 'EST-XLSX-LSR-001', 'EST-XLSX-VOR-001'];
+    $directory = requiredFieldsAuditGoldDirectory();
+    try {
+        foreach ($codes as $code) {
+            File::copy(base_path("estimates/gold/{$code}.gold.json"), "{$directory}/{$code}.gold.json");
+        }
+        $actualTree = app(EstimateFieldsAuditor::class)->audit('gold')['tree'];
+    } finally {
+        File::deleteDirectory($directory);
+    }
 
     expect($artifact['command'])->toBe('docker compose exec app php artisan estimate:fields:audit --source=gold --json')
         ->and($artifact['measured_at'])->toBe('2026-08-08');
 
     foreach ($artifact['tree'] as $type => $branch) {
+        expect($actualTree[$type]['items'])->toBe($branch['items']);
         foreach ($branch['fields'] as $field => $metrics) {
             expect($actualTree[$type]['fields'][$field]['completeness'])
                 ->toBeGreaterThanOrEqual($metrics['completeness']);
         }
     }
+});
+
+test('аудит учитывает все новые эталоны и реальные пропуски количества', function (): void {
+    config(['ai.fixtures.gold_dir' => base_path('estimates/gold')]);
+    $tree = app(EstimateFieldsAuditor::class)->audit('gold')['tree'];
+    $expected = requiredFieldsGoldTree();
+
+    expect($tree)->toHaveCount(count($expected));
+    foreach ($expected as $type => $branch) {
+        expect($tree[$type]['items'])->toBe($branch['items']);
+        foreach ($branch['fields'] as $field => $metrics) {
+            expect($tree[$type]['fields'][$field]['filled'])->toBe($metrics['filled'])
+                ->and($tree[$type]['fields'][$field]['completeness'])->toBe(round($metrics['completeness'], 6));
+        }
+    }
+
+    // EST-GSFX-LSR-002, позиции 63 и 66, не содержат quantity.
+    $unspecified = $tree['unspecified'];
+    expect($unspecified['items'] - $unspecified['fields']['quantity']['filled'])->toBe(2);
 });

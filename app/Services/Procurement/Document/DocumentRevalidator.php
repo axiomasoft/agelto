@@ -7,25 +7,26 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use App\Settings\PipelineConcurrencySettings;
 use Closure;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
-use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Allocates durable due cycles only. DocumentFeeder owns activation; ReconcileDaemon owns source recovery. */
 final readonly class DocumentRevalidator
 {
-    public function __construct(private ProcessTransaction $transactions, private DocumentWorkRepository $works) {}
+    public function __construct(
+        private ProcessTransaction $transactions,
+        private DocumentWorkRepository $works,
+        private AutomaticDownloadPolicy $downloads,
+    ) {}
 
     /**
      * @param  (Closure(): void)|null  $heartbeat
      */
     public function recoverPreparationSources(?Closure $heartbeat = null, ?ProcessUuid &$cursor = null, int $limit = 50): int
     {
-        if (! $this->autoDownloadEnabled()) {
+        if (! $this->downloads->enabled()) {
             return 0;
         }
 
@@ -69,7 +70,7 @@ final readonly class DocumentRevalidator
         if ($documentId < 1) {
             throw new \InvalidArgumentException('Document identity required.');
         }
-        if (! $this->autoDownloadEnabled()) {
+        if (! $this->downloads->enabled()) {
             return null;
         }
         $intent = new ProcessUuid((string) Str::uuid());
@@ -78,14 +79,5 @@ final readonly class DocumentRevalidator
             documentId: $documentId,
             intentId: $intent,
         ));
-    }
-
-    private function autoDownloadEnabled(): bool
-    {
-        try {
-            return app(PipelineConcurrencySettings::class)->auto_download_enabled;
-        } catch (MissingSettings|QueryException) {
-            return true;
-        }
     }
 }

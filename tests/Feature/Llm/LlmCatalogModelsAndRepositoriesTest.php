@@ -129,27 +129,39 @@ test('LlmAccountRepository::markBalanceExhausted паузит всю billing_gro
 test('LlmRoutingPolicyRepository::candidatesFor сортирует кандидатов и проверяет ограничения БД', function (): void {
     (new LlmCatalogSeeder)->run();
 
-    expect(LlmModel::query()->where('is_active', true)->count())->toBe(7)
+    expect(LlmModel::query()->where('is_active', true)->pluck('model_key')->all())->toEqualCanonicalizing([
+        'gemini-4-hydrogen',
+        'gemini-4-neon',
+        'gpt-6-luna',
+        'gpt-6.1-sol',
+        'gpt-6.1-terra',
+        'gpt-6.2-astra',
+        'gpt-6.2-sol',
+        'grok-4.7',
+    ])
         ->and(fn () => LlmModel::assertAllowedModelKey('gemini-4-argon'))->toThrow(InvalidArgumentException::class);
 
     $policies = app(LlmRoutingPolicyRepository::class);
 
     $under75 = $policies->candidatesFor('estimate', 'extraction', 'medium', 20);
-    expect($under75->pluck('priority')->all())->toBe([2, 0, 1, 3, 4]);
+    expect($under75->pluck('priority')->all())->toBe([2, 0, 1, 3, 4])
+        ->and($under75->first()->minPages())->toBe(1)
+        ->and($under75->first()->maxPages())->toBe(75)
+        ->and($policies->candidatesFor('estimate', 'extraction', 'medium', 75)->modelKeys())->toBe($under75->modelKeys());
 
     $over75 = $policies->candidatesFor('estimate', 'extraction', 'medium', 120);
-    expect($over75->pluck('priority')->all())->toBe([0, 1, 3, 4]);
+    expect($over75->pluck('priority')->all())->toBe([0, 1, 3, 4])
+        ->and($policies->candidatesFor('estimate', 'extraction', 'medium', 76)->modelKeys())->toBe($over75->modelKeys());
 
     $luna = LlmModel::query()->where('model_key', 'gpt-6-luna')->firstOrFail();
     expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'any',
         'priority' => 99,
         'model_id' => $luna->id,
         'input_mode' => 'windowed_structured',
-        'min_pages' => 10,
-        'max_pages' => 5,
+        'criteria' => json_encode(['min_pages' => 10, 'max_pages' => 5], JSON_THROW_ON_ERROR),
     ])))->toBe('23514');
 });
 

@@ -183,13 +183,17 @@ test('каталог скрывает недоступную учётку для
     }
 })->with(['истекла авторизация' => 'auth_expired', 'учётка отключена' => 'disabled']);
 
-test('сбой каталога сохраняет кэш, исчезнувшая модель скрывается, её снимок восстанавливается', function (): void {
+test('сбой каталога сохраняет кэш, исчезнувшая модель скрывается, её снимок восстанавливается', function (bool $validEnvelope): void {
     $wire = new WireFixture;
     try {
         PermitFixtures::clean();
         AgentHubFixtures::install($wire);
         AgentHubFixtures::json($wire, '/v1/catalog', AgentHubFixtures::catalog());
-        $wire->respond('/v1/catalog', 'temporarily unavailable', 503);
+        if ($validEnvelope) {
+            AgentHubFixtures::json($wire, '/v1/catalog', [...AgentHubFixtures::catalog(3), 'targets' => []], 503);
+        } else {
+            $wire->respond('/v1/catalog', 'temporarily unavailable', 503);
+        }
         AgentHubFixtures::json($wire, '/v1/catalog', [...AgentHubFixtures::catalog(2), 'targets' => []]);
 
         $periods = DB::table('llm_budget_periods')->count();
@@ -204,7 +208,7 @@ test('сбой каталога сохраняет кэш, исчезнувша�
         $before = $target->fresh()->getAttributes();
 
         DB::table('pxm_budgets')->update(['tat' => DB::raw('clock_timestamp()'), 'send_tat' => DB::raw('clock_timestamp()')]);
-        expect(fn () => $sync->sync())->toThrow(RuntimeException::class)
+        expect(fn () => $sync->sync())->toThrow(OperationDenied::class, 'agenthub_catalog_http_503')
             ->and($target->fresh()->getAttributes())->toBe($before);
 
         foreach (['pxm_route_health', 'pxm_route_target_health', 'pxm_profile_health', 'pxm_target_health'] as $table) {
@@ -224,7 +228,7 @@ test('сбой каталога сохраняет кэш, исчезнувша�
     } finally {
         $wire->stop();
     }
-});
+})->with(['обычная ошибка' => false, 'корректный JSON при ошибке HTTP' => true]);
 
 test('неизвестный metered Gemini аккаунт при sync помечается unknown_unverified и не включается автоматически', function (): void {
     (new LlmCatalogSeeder)->run();

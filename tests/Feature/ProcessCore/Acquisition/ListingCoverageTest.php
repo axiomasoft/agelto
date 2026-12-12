@@ -67,6 +67,51 @@ test('same identities changed content require a third full pass and required det
         ->and($coverage->resumeFrom('2025-01-01'))->toBe('2025-12-30');
 });
 
+test('смена правил внутри первого прохода требует двух новых полных проходов от первой страницы', function (?string $before, ?string $after): void {
+    $run = F::run();
+    $store = app(ListingStoreRepository::class);
+    $root = $store->task($run['input']);
+    $first = new ListingPage(new ProcurementSummaries([F::summary('A')]), 500,
+        new ResponseAssessment(Completeness::Complete, AssessmentReason::Valid, ContentHash::of('page')),
+        TerminalProof::None, EisListingCursor::decode($root->cursor)->next(500)->envelope());
+    $last = F::page([F::summary('B')]);
+    $coverage = app(ListingCoverageRepository::class);
+    $current = $run;
+    foreach ([
+        [0, 1, 1, $before, $first], [0, 1, 2, $after, $last],
+        [1, 1, 1, $after, $first], [1, 1, 2, $after, $last],
+        [1, 2, 1, $after, $first], [1, 2, 2, $after, $last],
+    ] as [$epoch, $pass, $number, $rule, $page]) {
+        expect($current)->not->toBeNull()
+            ->and($coverage->read($run['stream'])->verifiedThrough)->toBeNull();
+        $task = $store->task($current['input']);
+        expect([$task->ruleEpoch, $task->pass, $task->page])->toBe([$epoch, $pass, $number]);
+        $result = new ListingResult($task, $page, activeRulesHash: $rule === null ? null : ContentHash::of($rule)->hex);
+        $lease = FinalizeFixtures::running($current['work']);
+        expect(app(WorkFinalizer::class)->finish($lease, new StageSucceeded($result))->status->value)->toBe('applied');
+        $current = F::next($run['crawl']);
+    }
+    expect($current)->toBeNull()
+        ->and($coverage->read($run['stream'])->verifiedThrough)->toBe('2026-01-01');
+})->with([['A', 'B'], [null, 'B'], ['A', null]]);
+
+test('по исчерпании трёх перезапусков правил окно остаётся неполным', function (): void {
+    $run = F::run();
+    $current = $run;
+    foreach (['A', 'B', 'C', 'D', 'E'] as $rule) {
+        expect($current)->not->toBeNull();
+        $task = app(ListingStoreRepository::class)->task($current['input']);
+        $result = new ListingResult($task, F::page(), activeRulesHash: ContentHash::of($rule)->hex);
+        $lease = FinalizeFixtures::running($current['work']);
+        expect(app(WorkFinalizer::class)->finish($lease, new StageSucceeded($result))->status->value)->toBe('applied');
+        $current = F::next($run['crawl']);
+    }
+    expect($current)->toBeNull()
+        ->and(DB::table('prc_process_runs')->where('id', $run['run']->value)->value('discovery_outcome'))->toBe('incomplete')
+        ->and(DB::table('prc_crawl_blocks')->where('crawl_run_id', $run['crawl']->value)->where('limitation_reason_code', 'unstable_source')->count())->toBe(1)
+        ->and(app(ListingCoverageRepository::class)->read($run['stream'])->verifiedThrough)->toBeNull();
+});
+
 test('deletion before offset restarts at first row and cannot certify an incomplete pass', function (): void {
     $run = F::run();
     $task = app(ListingStoreRepository::class)->task($run['input']);

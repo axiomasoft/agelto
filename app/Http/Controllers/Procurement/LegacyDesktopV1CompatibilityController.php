@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Procurement;
 
 use App\Enums\Procurement\Document\DesktopTaskError;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Configuration\CentrifugoOptions;
 use BrowseHub\Configuration\TasksOptions;
-use BrowseHub\Database\SchemaTables;
 use BrowseHub\Errors\BrowseHubErrorCode;
 use BrowseHub\Infrastructure\Eloquent\Workstation;
+use BrowseHub\Infrastructure\Repositories\WorkstationRepository;
 use BrowseHub\Laravel\Http\Controllers\ControlProxyController;
 use BrowseHub\Laravel\Http\Controllers\TaskController;
 use BrowseHub\Laravel\Http\Controllers\WorkstationSyncController;
@@ -21,7 +21,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -37,6 +36,8 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function __construct(
         private WorkstationSyncService $sync,
+        private WorkstationRepository $workstations,
+        private BrowseHubTaskReadRepository $tasks,
         private WorkstationSyncController $syncController,
         private TaskController $taskController,
         private ControlProxyController $controlProxyController,
@@ -160,27 +161,16 @@ final readonly class LegacyDesktopV1CompatibilityController
             ? $validated['apply_error']
             : (is_string($validated['error'] ?? null) ? $validated['error'] : null);
 
-        $binding = DB::table(SchemaTables::table('profile_bindings'))
-            ->where('workstation_id', $workstation->id)
-            ->where('profile_name', $profileName)
-            ->first(['route_ref', 'desired_generation']);
-
-        $bindingDesiredGen = is_object($binding) && is_string($binding->desired_generation ?? null)
-            ? $binding->desired_generation
-            : null;
-        $bindingRouteRef = is_object($binding) && is_string($binding->route_ref ?? null)
-            ? $binding->route_ref
-            : null;
-
+        $binding = $this->workstations->findBinding($workstation->id, $profileName);
         $desiredGen = self::normalizeGeneration($validated['desired_generation'] ?? null)
-            ?? $bindingDesiredGen
+            ?? $binding->desired_generation
             ?? 'b0';
         $appliedGen = self::normalizeGeneration($validated['applied_generation'] ?? null);
 
         $forwarded = Request::create('/', 'POST', [
             'profiles' => [[
                 'profile_name' => $profileName,
-                'route_ref' => $bindingRouteRef,
+                'route_ref' => $binding?->route_ref,
                 'desired_generation' => $desiredGen,
                 'applied_generation' => $appliedGen,
                 'apply_status' => $status,
@@ -212,7 +202,7 @@ final readonly class LegacyDesktopV1CompatibilityController
             ], 403, self::NO_STORE);
         }
 
-        /** @var array<string, mixed> $validated */
+        /** @var array{profile_name: string, route_profile_key: string, lease_seconds?: int|numeric-string|null} $validated */
         $validated = $this->validator->make($request->all(), [
             'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
             'route_profile_key' => ['required', 'string', 'min:1', 'max:128'],
@@ -225,7 +215,7 @@ final readonly class LegacyDesktopV1CompatibilityController
             'allowed_operations' => ['fetch_binary', 'fetch_text'],
         ];
         if (isset($validated['lease_seconds'])) {
-            $payload['lease_seconds'] = $validated['lease_seconds'];
+            $payload['lease_seconds'] = (int) $validated['lease_seconds'];
         }
 
         $forwarded = Request::create('/', 'POST', $payload, server: [
@@ -236,6 +226,19 @@ final readonly class LegacyDesktopV1CompatibilityController
 
         $response = $this->taskController->next($forwarded);
         if ($response->getStatusCode() === 204) {
+            // V1 distinguishes an empty queue from a profile that cannot service this pool.
+            $eligibility = $this->sync->checkClaimEligibility(
+                $workstation->id,
+                $validated['profile_name'],
+                $validated['route_profile_key'],
+            );
+            if (! $eligibility['eligible']) {
+                return response()->json([
+                    'error' => 'Profile is not eligible for this pool.',
+                    'code' => $eligibility['reason'],
+                ], 409, self::NO_STORE);
+            }
+
             return response()->noContent(204, self::NO_STORE);
         }
 
@@ -251,7 +254,7 @@ final readonly class LegacyDesktopV1CompatibilityController
 
         $taskId = is_string($task['id'] ?? null) ? $task['id'] : '';
         $link = $taskId !== ''
-            ? LedgerRow::one('SELECT task_kind, document_id FROM prc_browsehub_task_links WHERE task_id = ?', [$taskId])
+            ? $this->tasks->linkForTask($taskId)
             : null;
 
         return response()->json([
@@ -277,6 +280,7 @@ final readonly class LegacyDesktopV1CompatibilityController
     public function heartbeat(Request $request, string $task): JsonResponse
     {
         $this->recordLegacyRequest('downloads.heartbeat');
+        $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
         return $this->taskController->heartbeat($request, $task);
@@ -285,6 +289,7 @@ final readonly class LegacyDesktopV1CompatibilityController
     public function fail(Request $request, string $task): JsonResponse
     {
         $this->recordLegacyRequest('downloads.fail');
+        $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
         $errorCode = $request->input('error_code');
@@ -417,6 +422,17 @@ final readonly class LegacyDesktopV1CompatibilityController
             Cache::increment(self::METRIC_PREFIX.$route);
         } catch (Throwable) {
             // Metric counters must never fail compatibility traffic.
+        }
+    }
+
+    /** Legacy clients also send decimal strings. Leave invalid and overflowing values for validation. */
+    private function normalizeLeaseNumbers(Request $request): void
+    {
+        foreach (['lease_attempt', 'lease_seconds', 'bytes_transferred'] as $field) {
+            $value = $request->input($field);
+            if (is_string($value) && ctype_digit($value) && filter_var($value, FILTER_VALIDATE_INT) !== false) {
+                $request->merge([$field => (int) $value]);
+            }
         }
     }
 

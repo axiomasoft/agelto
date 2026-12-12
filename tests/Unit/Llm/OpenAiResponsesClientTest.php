@@ -682,7 +682,7 @@ test('OpenAiResponsesClient требует положительной подде
                 ),
                 purpose: $plan->generation->purpose,
             ),
-            documentVersionId: $plan->documentVersionId,
+            spendScopeKey: $plan->spendScopeKey,
         );
         $wire = $client->compileGeneration($withCaps, 'https://api.openai.com');
 

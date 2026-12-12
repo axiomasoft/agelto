@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Configuration\LoggingOptions;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\CostMath;
 use ControLlm\Domain\Dto\Requests\FinancialAmount;
@@ -28,6 +29,8 @@ function staleLedgerAmount(string $table, string $column, string $id): string
 
 function staleUnknownCall(string $period, string $seed, int $ageHours): AuthorizedProviderOperation
 {
+    app()->instance(LoggingOptions::class, new LoggingOptions);
+    Log::spy();
     $requests = app(RequestRepository::class);
     $plan = new ProviderOperationPlan(
         new RequestIdentity(hash('sha256', 'stale-recipe'), hash('sha256', $seed), OperationPurpose::Generate, 0, '11111111-1111-4111-8111-111111111111'),
@@ -75,7 +78,6 @@ test('сброс зависших unknown-резервов идёт по кан�
     $dry = $requests->releaseStaleUnknownReservations(24, 'test', 'dry run', dryRun: true);
     expect($dry['matched'])->toBe(1)->and($dry['released'])->toBe(0)->and($dry['call_ids'])->toBe([$stale->physicalCallId]);
 
-    Log::spy();
     $result = $requests->releaseStaleUnknownReservations(24, 'test', 'reconcile against provider costs', accountId: 'fixture-account');
     Log::shouldHaveReceived('info')->once()->with('llm.reservation.stale_unknown_release', Mockery::on(
         static fn (array $context): bool => $context['outcome'] === StaleReservationRelease::Released->value

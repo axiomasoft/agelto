@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\BrowseHub;
+namespace App\Services\Platforms\Eis\Documents;
 
 use BrowseHub\Configuration\ChallengeProfilesOptions;
 use BrowseHub\Contracts\Challenges\ChallengeProfileProvider;

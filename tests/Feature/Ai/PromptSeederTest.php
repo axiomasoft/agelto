@@ -90,7 +90,7 @@ test('сидер не трогает операторские (не-protected) �
 
 test('сидер сохраняет операторскую (не-protected) запись с тем же document_type/key/version и все 11 промптов 2026 имеют ожидаемые версии', function (): void {
     $customSameTriple = PromptFactory::new()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'extraction:column_mapper',
         'step' => EstimatePromptStep::ExtractionColumnMapper->value,
         'content' => 'кастомный операторский column_mapper v1',

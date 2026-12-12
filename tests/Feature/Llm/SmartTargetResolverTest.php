@@ -57,6 +57,7 @@ use ControLlm\Application\Execution\ProviderCodecs;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Providers\OpenAiResponsesClient;
+use ControLlm\Application\Routing\Rules\BillingTierGuardRule;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
@@ -69,6 +70,8 @@ use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\FailoverExecutionFailure;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\RoutingContext;
+use ControLlm\Domain\Dto\Routing\TargetCandidate;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\ComplexityTier;
@@ -86,6 +89,7 @@ use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -183,6 +187,10 @@ function createCatalogTarget(
         ...$accountOverrides,
     ]);
 
+    if ($billingMode === 'metered_api' && ! app(AccountSpendWindowReader::class)->hasBudgetAccount($account->budget_account_id)) {
+        app(FinancialReservationRepository::class)->configureAccount($account->budget_account_id, 'USD', 1, null, 'fixture', 'Изолированный выбор маршрута');
+    }
+
     return ExecutionTarget::query()->create([
         'account_id' => $account->id,
         'model_id' => $model->id,
@@ -272,7 +280,7 @@ test('SmartTargetResolver маршрутизирует >75 digital и >111 scann
         ->where('purpose', 'extraction')
         ->where('complexity_tier', 'medium')
         ->where('preferred_execution_via', 'direct_api')
-        ->update(['max_pages' => 120]);
+        ->update(['criteria->max_pages' => 120]);
 
     $scannedUnder = $resolver->resolve(new TargetSelectionRequest(
         docType: 'estimate',
@@ -309,9 +317,9 @@ test('SmartTargetResolver фильтрует Free Tier, запрещённую �
     $terra = LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole();
     $hydrogen = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
 
-    // Create banned free_noncommercial account via raw DB::table (model guard blocks create())
+    // Проверяем запрет на двух уровнях. В БД такой аккаунт уже невозможно сохранить.
     $freeAccountId = (string) Str::uuid7();
-    DB::table('llm_accounts')->insert([
+    $freeAccount = [
         'id' => $freeAccountId,
         'provider_id' => $gemini->id,
         'execution_via' => 'direct_api',
@@ -322,20 +330,23 @@ test('SmartTargetResolver фильтрует Free Tier, запрещённую �
         'status' => 'active',
         'is_available_remote' => true,
         'locally_enabled' => true,
-    ]);
-    DB::table('llm_execution_targets')->insert([
-        'id' => (string) Str::uuid7(),
-        'account_id' => $freeAccountId,
-        'model_id' => $hydrogen->id,
-        'remote_model_id' => 'gemini-4-hydrogen',
-        'quota_group' => 'gemini',
-        'allowed_efforts' => '["low","medium"]',
-        'default_effort' => 'medium',
-        'availability' => 'ready',
-        'priority' => 1,
-        'is_available_remote' => true,
-        'locally_enabled' => true,
-    ]);
+    ];
+    expect(fn () => DB::transaction(static fn () => DB::table('llm_accounts')->insert($freeAccount)))
+        ->toThrow(QueryException::class, 'llm_accounts_banned_tier_check');
+    $freeCandidate = new TargetCandidate(
+        targetId: (string) Str::uuid7(),
+        accountId: $freeAccountId,
+        providerKey: $gemini->driver,
+        modelKey: $hydrogen->model_key,
+        billingTier: $freeAccount['billing_tier'],
+        billingMode: $freeAccount['billing_mode'],
+        effectiveContextTokens: $hydrogen->context_window_tokens,
+        capabilities: [],
+        priority: 1,
+    );
+    $verdict = app(BillingTierGuardRule::class)->evaluate($freeCandidate, new RoutingContext('extraction', 'medium', 'estimate'));
+    expect($verdict->allowed)->toBeFalse()
+        ->and($verdict->reasonCode)->toBe('banned_billing_tier');
 
     // Low 5h headroom subscription account (96% used -> 4% remaining <= 6% min_quota_5h_headroom)
     $lowQuotaTarget = createCatalogTarget(
@@ -451,7 +462,7 @@ test('SmartTargetResolver фильтрует Free Tier, запрещённую �
         'locally_enabled' => true,
     ]);
     DB::table('llm_routing_policies')->insert([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'medium',
         'priority' => -1,
@@ -879,7 +890,7 @@ test('Gemini 4 (>75 digital и >111 scanned) имеет строгий прио�
         'sort_order' => 1,
     ]);
     LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'high',
         'priority' => -10,
@@ -972,7 +983,7 @@ test('max_cost_per_document_usd и un-sent резервы атомарно со�
         expectedPrefixReuses: 1,
     ));
     expect($overDocCap)->toBeInstanceOf(AllTargetsExhausted::class)
-        ->and($overDocCap->diagnostics['rejections'][0]['reason'])->toBe('max_cost_per_document_exceeded');
+        ->and($overDocCap->diagnostics['rejections'][0]['reason'])->toBe('max_cost_per_scope_exceeded');
 
     $settings->max_cost_per_document_usd = '2.50';
     $settings->save();
@@ -1395,27 +1406,24 @@ test('LlmRoutingPolicyRepository сортирует page-range specificity ра�
 
     // Unbounded policy with priority=0
     LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'high',
         'priority' => 0,
         'model_id' => $sol->id,
         'input_mode' => 'windowed_structured',
-        'min_pages' => null,
-        'max_pages' => null,
         'is_active' => true,
     ]);
 
     // Bounded page-range policy (10..50) with worse numeric priority=10 -> MUST rank FIRST!
     LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'high',
         'priority' => 10,
         'model_id' => $neon->id,
         'input_mode' => 'whole_pdf_interactions',
-        'min_pages' => 10,
-        'max_pages' => 50,
+        'criteria' => ['min_pages' => 10, 'max_pages' => 50],
         'is_active' => true,
     ]);
 
@@ -1616,7 +1624,8 @@ test('AccountSpendWindowReader фильтрует снапшоты по суто
         'daily_budget_micros' => 10_000_000, // $10.00 daily cap
     ]);
 
-    $now = CarbonImmutable::parse('2026-12-08T12:00:00Z');
+    // Авторизация резервов читает часы PostgreSQL. Отсчёт суточного лимита должен совпасть.
+    $now = CarbonImmutable::parse((string) DB::scalar('SELECT clock_timestamp()::text'))->utc();
     CarbonImmutable::setTestNow($now);
     try {
         $spendReader = app(AccountSpendWindowReader::class);
@@ -1636,8 +1645,8 @@ test('AccountSpendWindowReader фильтрует снапшоты по суто
         $staleSnapshot->update([
             'daily_budget_used_micros' => 9_000_000,
             'daily_budget_limit_micros' => 10_000_000,
-            'probed_at' => $now->subMinutes(5),
-            'synced_at' => $now->subMinutes(5),
+            'probed_at' => $now->subMinutes(5)->max($now->startOfDay()),
+            'synced_at' => $now->subMinutes(5)->max($now->startOfDay()),
         ]);
 
         // Authorize $1.00 unsent reservation (sent_at IS NULL, send_claimed_at IS NULL) -> $9 + $1 = $10!
@@ -1796,8 +1805,8 @@ test('Large-PDF Gemini 4 действует при expectedPrefixReuses=1 и pre
     $oaiSub = createCatalogTarget($openai, $sol, 'direct_api', 'oai-bad-effort', 'metered_api', 'paid_standard', ['credit_deposited_micros' => 10_000_000], ['priority' => 0]);
     $oaiSub->update(['remote_model_id' => 'gpt-6.2-sol-2026-06-01']);
     $oaiGood = createCatalogTarget($openai, $luna, 'direct_api', 'oai-good-effort', 'metered_api', 'paid_standard', ['credit_deposited_micros' => 10_000_000], ['priority' => 1]);
-    LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 0, 'model_id' => $sol->id, 'input_mode' => 'windowed_structured', 'effort' => 'none', 'is_active' => true]);
-    LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 1, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'effort' => 'low', 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 0, 'model_id' => $sol->id, 'input_mode' => 'windowed_structured', 'effort' => 'none', 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 1, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'effort' => 'low', 'is_active' => true]);
 
     $effortRes = $resolver->resolve(new TargetSelectionRequest(docType: 'estimate', purpose: TaskPurpose::Rows, tier: ComplexityTier::Medium, pageCount: 10));
     expect($effortRes)->toBeInstanceOf(ResolvedExecutionTarget::class)
@@ -1812,8 +1821,8 @@ test('Large-PDF Gemini 4 действует при expectedPrefixReuses=1 и pre
     $hubTarget = createCatalogTarget($hubProvider, $luna, 'agent_hub', 'hub-maxout', 'subscription_quota', 'subscription', ['credit_deposited_micros' => null], ['priority' => 0]);
     $directTarget = createCatalogTarget($openai, $luna, 'direct_api', 'direct-maxout', 'metered_api', 'paid_standard', ['credit_deposited_micros' => 10_000_000], ['priority' => 5]);
     DB::table('llm_routing_policies')->delete();
-    LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 0, 'model_id' => $luna->id, 'preferred_execution_via' => 'agent_hub', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 8192, 'effort' => 'low', 'is_active' => true]);
-    LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 1, 'model_id' => $luna->id, 'preferred_execution_via' => 'direct_api', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 8192, 'effort' => 'low', 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 0, 'model_id' => $luna->id, 'preferred_execution_via' => 'agent_hub', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 8192, 'effort' => 'low', 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 1, 'model_id' => $luna->id, 'preferred_execution_via' => 'direct_api', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 8192, 'effort' => 'low', 'is_active' => true]);
 
     $hubOrDirect = $resolver->resolve(new TargetSelectionRequest(docType: 'estimate', purpose: TaskPurpose::Rows, tier: ComplexityTier::Medium, pageCount: 10));
     expect($hubOrDirect)->toBeInstanceOf(ResolvedExecutionTarget::class)
@@ -1845,8 +1854,8 @@ test('Large-PDF Gemini 4 действует при expectedPrefixReuses=1 и pre
 
     // 5. LlmRoutingPolicyRepository mixed purposes: bounded exact doc+tier 'extraction' beats unbounded 'any'+'any' 'rows'!
     DB::table('llm_routing_policies')->delete();
-    LlmRoutingPolicy::query()->create(['document_type' => 'any', 'purpose' => 'rows', 'complexity_tier' => 'any', 'priority' => 0, 'model_id' => $sol->id, 'input_mode' => 'windowed_structured', 'min_pages' => null, 'max_pages' => null, 'is_active' => true]);
-    LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'high', 'priority' => 20, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'min_pages' => 5, 'max_pages' => 50, 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'any', 'purpose' => 'rows', 'complexity_tier' => 'any', 'priority' => 0, 'model_id' => $sol->id, 'input_mode' => 'windowed_structured', 'is_active' => true]);
+    LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'high', 'priority' => 20, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'criteria' => ['min_pages' => 5, 'max_pages' => 50], 'is_active' => true]);
 
     $mixed = app(LlmRoutingPolicyRepository::class)->candidatesFor('estimate', 'rows', 'high', 25);
     expect($mixed)->toHaveCount(2)
@@ -1985,7 +1994,7 @@ test('Изоляция pause_scope при top-up, сохранность spend_l
         $hydrogenModel = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
         createCatalogTarget($geminiProvider, $hydrogenModel, 'direct_api', 'gem-fileproc', 'metered_api', 'paid_prepay', ['credit_deposited_micros' => 10_000_000], ['priority' => 0]);
         DB::table('llm_routing_policies')->where('purpose', 'screening')->delete();
-        LlmRoutingPolicy::query()->create(['document_type' => 'any', 'purpose' => 'screening', 'complexity_tier' => 'triage', 'priority' => 0, 'model_id' => $hydrogenModel->id, 'preferred_execution_via' => 'direct_api', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 4096, 'effort' => 'low', 'is_active' => true]);
+        LlmRoutingPolicy::query()->create(['scope_key' => 'any', 'purpose' => 'screening', 'complexity_tier' => 'triage', 'priority' => 0, 'model_id' => $hydrogenModel->id, 'preferred_execution_via' => 'direct_api', 'input_mode' => 'windowed_structured', 'max_output_tokens' => 4096, 'effort' => 'low', 'is_active' => true]);
 
         $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('gemini'), [new SourceTargetDefinition('provider:gemini:generate', 'provider', $wireGem->url('/')->origin, [$profile], new OriginBudgetPolicy(600, 1, 2))]));
@@ -2103,7 +2112,7 @@ test('AgentHubAsyncGeneration::submit вызывает SmartTargetResolver::hand
         app(AnalysisRequestRepository::class)->storeDocumentRoutingInputs($window->run->documentVersionId, new TargetSelectionRequest(docType: 'estimate', purpose: TaskPurpose::Rows, tier: ComplexityTier::High, pageCount: 30, expectedPrefixReuses: 1));
 
         DB::table('llm_routing_policies')->delete();
-        LlmRoutingPolicy::query()->create(['document_type' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'high', 'priority' => 5, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'min_pages' => 10, 'max_pages' => 60, 'is_active' => true]);
+        LlmRoutingPolicy::query()->create(['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'high', 'priority' => 5, 'model_id' => $luna->id, 'input_mode' => 'windowed_structured', 'criteria' => ['min_pages' => 10, 'max_pages' => 60], 'is_active' => true]);
 
         $taskSnapshot = $window->run->recipe->tasks->task(TaskPurpose::Rows);
         $plan = new ProviderOperationPlan(
@@ -2147,19 +2156,18 @@ test('resolveForCandidatePolicy разделяет производственн�
     DB::table('llm_routing_policies')->delete();
 
     $matchingInactive = LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'medium',
         'priority' => 1,
         'model_id' => $model->id,
         'pinned_account_id' => $account->id,
         'input_mode' => 'windowed_structured',
-        'min_pages' => 5,
-        'max_pages' => 25,
+        'criteria' => ['min_pages' => 5, 'max_pages' => 25],
         'is_active' => false,
     ]);
     $wrongPurpose = LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'screening',
         'complexity_tier' => 'medium',
         'priority' => 2,
@@ -2169,7 +2177,7 @@ test('resolveForCandidatePolicy разделяет производственн�
         'is_active' => false,
     ]);
     $wrongScope = LlmRoutingPolicy::query()->create([
-        'document_type' => 'tech_spec',
+        'scope_key' => 'tech_spec',
         'purpose' => 'extraction',
         'complexity_tier' => 'medium',
         'priority' => 3,
@@ -2179,15 +2187,14 @@ test('resolveForCandidatePolicy разделяет производственн�
         'is_active' => false,
     ]);
     $wrongPages = LlmRoutingPolicy::query()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'purpose' => 'extraction',
         'complexity_tier' => 'medium',
         'priority' => 4,
         'model_id' => $model->id,
         'pinned_account_id' => $account->id,
         'input_mode' => 'windowed_structured',
-        'min_pages' => 30,
-        'max_pages' => 100,
+        'criteria' => ['min_pages' => 30, 'max_pages' => 100],
         'is_active' => false,
     ]);
 
@@ -2209,7 +2216,7 @@ test('resolveForCandidatePolicy разделяет производственн�
         ->and($rejPurpose)->toBeInstanceOf(AllTargetsExhausted::class)
         ->and($rejPurpose->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_purpose_mismatch')
         ->and($rejScope)->toBeInstanceOf(AllTargetsExhausted::class)
-        ->and($rejScope->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_document_type_mismatch')
+        ->and($rejScope->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_scope_key_mismatch')
         ->and($rejPages)->toBeInstanceOf(AllTargetsExhausted::class)
         ->and($rejPages->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_page_range_mismatch');
 });

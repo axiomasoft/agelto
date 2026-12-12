@@ -92,7 +92,7 @@ test('карточка показывает текущее тело промта
     ]);
 
     PromptFactory::new()->create([
-        'document_type' => $suggestion->document_type,
+        'scope_key' => $suggestion->document_type,
         'key' => $suggestion->prompt_key,
         'version' => $suggestion->base_version,
         'content' => 'Текущее тело инструкции',

@@ -155,6 +155,14 @@ class RigGuardsTest(unittest.TestCase):
         self.assertIn(rig.WORKER_INI_SCAN_DIR, pest)
         self.assertFalse([argument for argument in pest if argument.startswith("--passthru-php")])
 
+    def test_parallel_regression_isolates_integration_and_load_from_workers(self):
+        self.assertEqual(rig.pest_passes("regression", 5, None), [
+            ("", ["--testsuite=Unit,Feature"], 5),
+            ("-integration", ["--testsuite=Integration,Load"], None),
+        ])
+        self.assertEqual(rig.pest_passes("regression", None, None),
+                         [("", ["--testsuite=Unit,Feature,Integration,Load"], None)])
+
     def test_integration_шарда_идёт_отдельным_последовательным_проходом(self):
         # Integration tests wipe the serial database and spawn OS processes, so workers must not share them.
         _, integration = self.run_suite_commands("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": "4"})
@@ -522,8 +530,7 @@ class RigGuardsTest(unittest.TestCase):
             "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php",
             "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
             "tests/Feature/Procurement/Prepare",
-            "tests/Feature/Procurement/Document/S3CrashRecoveryTest.php",
-            "tests/Feature/Document/DocumentDownloaderTest.php",
+            "tests/Feature/Procurement/Document",
         ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \
@@ -541,6 +548,7 @@ class RigGuardsTest(unittest.TestCase):
         self.assertEqual(rig.FUTURE, set())
         self.assertEqual(rig.SUITE_PATHS["network"], [
             "tests/Feature/ProcessCore/Network",
+            "tests/Feature/Procurement/BrowseHub",
             "tests/Feature/Procurement/Network/ProxymaCutoverTest.php",
             "tests/Feature/Procurement/Network/ProxymaProbingAndGuardTest.php",
             "tests/Integration/ProcessCore/Concurrency/CatalogConcurrencyTest.php",
@@ -578,7 +586,12 @@ class RigGuardsTest(unittest.TestCase):
     def test_acquisition_suite_runs_owned_contracts_after_guarded_clean_reset(self):
         self.assertIn("acquisition", rig.IMPLEMENTED)
         self.assertNotIn("acquisition", rig.FUTURE)
-        self.assertEqual(rig.SUITE_PATHS["acquisition"], ["tests/Feature/ProcessCore/Acquisition", "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php"])
+        self.assertEqual(rig.SUITE_PATHS["acquisition"], [
+            "tests/Feature/ProcessCore/Acquisition",
+            "tests/Feature/Procurement/Acquisition",
+            "tests/Unit/Procurement/Acquisition",
+            "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php",
+        ])
         calls = []
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(rig, "ROOT", Path(temp).parent), \
@@ -590,14 +603,23 @@ class RigGuardsTest(unittest.TestCase):
             self.assertEqual(rig.execute("core-test-acquisition", "acquisition"), 0)
         self.assertEqual(calls, ["clock", ("reset", "clean-reset"), ("suite", "acquisition")])
 
+    def test_domain_suite_selections_reference_existing_files_or_directories(self):
+        for suite, paths in rig.SUITE_PATHS.items():
+            for path in paths:
+                if path.startswith("tests/"):
+                    with self.subTest(suite=suite, path=path):
+                        self.assertTrue((rig.ROOT / path).exists(), path)
+
     def test_e2e_suite_runs_owned_contracts_after_guarded_clean_reset(self):
         self.assertIn("e2e", rig.IMPLEMENTED)
         self.assertNotIn("e2e", rig.FUTURE)
         self.assertEqual(rig.SUITE_PATHS["e2e"], [
             "tests/Feature/ProcessCore/E2e",
             "tests/Integration/ProcessCore/E2e",
-            "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-                       "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
+            "tests/Feature/ProcessCore/Observability/ProcessControlResourcesTest.php",
+            "tests/Feature/Console/P23ScheduleRegistrationTest.php",
+            "tests/Feature/Health/ApplicationReadinessTest.php",
+            "tests/Feature/ProcessCore/Observability/PlatformMetricsProjectionTest.php",
             "tests/Feature/ProcessCore/Platforms/PlatformUiRegistryTest.php",
         ])
         calls = []

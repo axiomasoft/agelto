@@ -11,8 +11,6 @@ use App\Services\Procurement\BrowseHub\AgeltoCatalogAuthRunner;
 use App\Services\Procurement\BrowseHub\AgeltoPayloadValidator;
 use App\Services\Procurement\BrowseHub\AgeltoProcessCoreTaskObserver;
 use App\Services\Procurement\BrowseHub\AgeltoS3MultipartArtifactStorage;
-use App\Services\Procurement\BrowseHub\EisRedirectHostsResolver;
-use App\Services\Procurement\BrowseHub\PlatformChallengeProfileProvider;
 use App\Services\Procurement\BrowseHub\Security\AgeltoBrowseHubAuthorizer;
 use BrowseHub\Contracts\Authorization\Authorizer;
 use BrowseHub\Contracts\Challenges\ChallengeProfileProvider;
@@ -52,9 +50,9 @@ final class BrowseHubServiceProvider extends ServiceProvider
         }
 
         $this->app->bind(Authorizer::class, AgeltoBrowseHubAuthorizer::class);
-        $this->app->bind(ChallengeProfileProvider::class, PlatformChallengeProfileProvider::class);
+        $this->app->bind(ChallengeProfileProvider::class, AgeltoBrowseHubPlugin::adapter('profiles', ChallengeProfileProvider::class));
         $this->app->bind(PayloadValidator::class, AgeltoPayloadValidator::class);
-        $this->app->bind(AllowedHostsResolver::class, EisRedirectHostsResolver::class);
+        $this->app->bind(AllowedHostsResolver::class, AgeltoBrowseHubPlugin::adapter('redirects', AllowedHostsResolver::class));
         $this->app->bind(TaskLeaseGate::class, AgeltoProcessCoreTaskGate::class);
         $this->app->bind(TaskLifecycleObserver::class, AgeltoProcessCoreTaskObserver::class);
         $this->app->bind(ArtifactStorage::class, AgeltoBlobArtifactStorage::class);

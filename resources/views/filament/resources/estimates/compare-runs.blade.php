@@ -24,7 +24,15 @@
                 </tr>
                 <tr><th scope="row">Стоимость разбора</th>
                     @foreach ([$left, $right] as $run)
-                        <td>{{ $run !== null && $run->cost_micros !== null && $run->cost_currency ? \App\Services\Llm\ReportMoney::format($run->cost_micros, $run->cost_currency) : '—' }}</td>
+                        <td>
+                            @if ($run?->is_subscription)
+                                — (подписка)
+                            @elseif ($run?->cost_micros !== null && $run->cost_currency)
+                                {{ \ControLlm\Application\Billing\ReportMoney::format((int) $run->cost_micros, $run->cost_currency) }}
+                            @else
+                                —
+                            @endif
+                        </td>
                     @endforeach
                 </tr>
                 <tr><th scope="row">Итоги по сметам</th>

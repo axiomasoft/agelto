@@ -114,7 +114,7 @@ final class ListingFinalizer implements StagePublicationRepository
             )
         ) AS uninterrupted", [$input->crawlBlockId->value, BlockedReason::HandlerHold->value])?->bool('uninterrupted') ?? false;
         foreach ($this->store->receipts($task) as $prior) {
-            $uninterrupted = $uninterrupted && $prior->uninterrupted;
+            $uninterrupted = $uninterrupted && $prior->uninterrupted && $prior->rulesHash === $task->rulesHash;
         }
 
         return $uninterrupted;
@@ -181,7 +181,12 @@ final class ListingFinalizer implements StagePublicationRepository
         $outcome = 'page';
         $reason = null;
         $next = [];
-        if ($task->pass > 1 && $newHash !== null && $task->rulesHash !== null && $newHash !== $task->rulesHash && $task->ruleEpoch < 3) {
+        // Only the first page of a new window has no prior rule version to compare.
+        $unbound = $task->rulesHash === null && $task->pass === 1 && $task->page === 1 && $task->ruleEpoch === 0;
+        if (! $unbound && $newHash !== $task->rulesHash) {
+            if ($task->ruleEpoch >= 3) {
+                return ['outcome' => 'incomplete', 'reason' => 'unstable_source', 'next' => []];
+            }
             $nextEpoch = $task->ruleEpoch + 1;
             $next[] = [
                 ListingStoreRepository::id($task->rootBlockId->value.':e'.$nextEpoch.':1:1'),
@@ -216,7 +221,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 $next[] = [ListingStoreRepository::id($task->rootBlockId->value.$epochSuffix.':'.$nextTask->pass.':'.$nextTask->page), $nextTask];
             }
         } else {
-            $digest = $this->store->fullDigest($task, ListingReceipt::page($result->page, 'pass'));
+            $digest = $this->store->fullDigest($task, ListingReceipt::page($result->page, 'pass', rulesHash: $newHash));
             $closed = LedgerRow::one('SELECT clock_timestamp() >= ?::timestamptz AS closed', [$task->closesAt])?->bool('closed') ?? false;
             if (! $result->page->canVerifyCoverage || ! $closed) {
                 $outcome = 'observed';

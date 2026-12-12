@@ -6,6 +6,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\AdminNavigationGroup;
+use App\Filament\Support\PackagePanelAccess;
 use App\Guards\Admin\Permissions\DocumentationPermission;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
 use App\Http\Controllers\Procurement\DownloadEstimateController;
@@ -30,12 +31,21 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Livewire\Livewire;
 use Proxyma\Filament\ProxymaPlugin;
 
 class AdminPanelProvider extends PanelProvider
 {
+    public function boot(): void
+    {
+        Gate::before(PackagePanelAccess::model(...));
+        Livewire::listen('mount', PackagePanelAccess::widget(...));
+        Livewire::listen('hydrate', PackagePanelAccess::widget(...));
+    }
+
     public function panel(Panel $panel): Panel
     {
         return $panel

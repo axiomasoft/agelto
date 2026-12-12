@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Settings\BudgetAndLimitsSettings;
+use Carbon\CarbonImmutable;
+use ControLlm\Application\Billing\BillingReconciler;
+use ControLlm\Application\Billing\BudgetGuardPolicy;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Contracts\Settings\RoutingSettingsProvider;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
@@ -9,11 +16,6 @@ use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\Billing\BillingReconciler;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\RequestLedger;
-use App\Settings\BudgetAndLimitsSettings;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -37,16 +39,34 @@ function setUnknownExposureCap(string $usd): void
     $budget->save();
 }
 
+test('ControLlm учитывает изменение лимитов Agelto без пересоздания адаптера', function (): void {
+    $provider = app(RoutingSettingsProvider::class);
+    $policy = app(BudgetGuardPolicy::class);
+    expect($policy->resolve($provider)['unknown_exposure_cap_usd'])->toBe('5.00');
+
+    $budget = app(BudgetAndLimitsSettings::class);
+    $budget->unknown_exposure_cap_usd = '0.0070';
+    $budget->max_cost_per_document_usd = '0.0625';
+    $budget->global_daily_spend_cap_usd = '3.50';
+    $budget->save();
+
+    expect($policy->resolve($provider))->toMatchArray([
+        'unknown_exposure_cap_usd' => '0.0070',
+        'max_cost_per_scope_usd' => '0.0625',
+        'global_daily_spend_cap_usd' => '3.50',
+    ]);
+});
+
 test('два реальных PG contenders max-cost reserve не превышают cap и отказ откатывает intent', function (): void {
     DB::table('llm_budget_periods')->where('id', $this->period)->update(['cap' => '0.01000000']);
     $operation = function (string $seed): string {
         return '$plan = \\Tests\\Support\\ProcessCore\\FinancialFixtures::genericPlan('.var_export($seed, true).');'
-            .'$authorization = app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->authorize($plan, (string) \\Illuminate\\Support\\Str::uuid(), 1, '.var_export($this->period, true).');'
+            .'$authorization = app('.RequestRepository::class.'::class)->authorize($plan, (string) \\Illuminate\\Support\\Str::uuid(), 1, '.var_export($this->period, true).');'
             .'return ["physical" => $authorization->physicalCallId, "pid" => \\Illuminate\\Support\\Facades\\DB::selectOne("SELECT pg_backend_pid() AS id")->id];';
     };
     $results = ConcurrentTransactions::concurrently([
         'winner' => 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::holdUntilWaiter(function () { '.$operation('first').' });',
-        'waiter' => 'try { return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::afterHolder(function () { return \\Illuminate\\Support\\Facades\\DB::transaction(function () { '.$operation('second').' }); }); } catch (\\App\\Exceptions\\Llm\\OperationDenied $e) { return ["reason" => $e->getMessage(), "pid" => \\Illuminate\\Support\\Facades\\DB::selectOne("SELECT pg_backend_pid() AS id")->id]; }',
+        'waiter' => 'try { return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::afterHolder(function () { return \\Illuminate\\Support\\Facades\\DB::transaction(function () { '.$operation('second').' }); }); } catch ('.OperationDenied::class.' $e) { return ["reason" => $e->getMessage(), "pid" => \\Illuminate\\Support\\Facades\\DB::selectOne("SELECT pg_backend_pid() AS id")->id]; }',
     ]);
     expect($results['winner']['pid'])->not->toBe($results['waiter']['pid'])
         ->and($results['waiter']['reason'])->toBe('provider_budget')

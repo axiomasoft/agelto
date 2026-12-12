@@ -274,7 +274,8 @@ final readonly class AgeltoBrowseHubTasks
                 refererUrl: $refererUrl,
                 allowedRedirectHosts: $this->allowedHosts->resolveForUrl($sourceUrl),
                 expectedFilename: $expectedFilename,
-                challengeProfileKey: $platformCode,
+                // Binary tasks may share a pool across platforms. Validate content against its source.
+                challengeProfileKey: $documentId === null ? $platformCode : $this->queries->documentPlatform($documentId),
                 allowHtml: $allowHtml,
                 maxBytes: $maxBytes,
                 contextPayload: $contextPayload,

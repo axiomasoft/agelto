@@ -677,6 +677,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $attributesComplete = $parsed['complete'] && (! $request->statusOnly || $parsed['stageConfirmed']);
             $parts = [
                 new SnapshotPart('attributes', $attributesComplete ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
+                new SnapshotPart('source_stage', $parsed['stageConfirmed'] ? Completeness::Complete : Completeness::Partial, $request->statusOnly, $hash, $fetchedAt),
                 new SnapshotPart('parties', $parsed['partiesComplete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
                 new SnapshotPart('items', $parsed['itemsComplete'] ? ($parsed['commonInfo']->items === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
                 new SnapshotPart('financing', $parsed['financingComplete'] ? ($parsed['commonInfo']->financingRows === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
@@ -684,7 +685,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $outcome = new DetailFetched(new ProcurementSnapshot(
                 identity: $request->identity,
                 title: $parsed['title'],
-                sourceStage: $request->statusOnly && ! $parsed['stageConfirmed'] ? '' : $parsed['stage'],
+                sourceStage: $parsed['stageConfirmed'] ? $parsed['stage'] : '',
                 parties: $parsed['parties'],
                 items: $parsed['commonInfo']->items,
                 financing: $parsed['commonInfo']->financingRows,

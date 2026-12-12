@@ -298,6 +298,7 @@ test('полный конвейер OpenAI выполняет screening, discove
         ->and($firstCall->recordedAssessment?->usage?->cachedInput)->toBe(200)
         ->and($firstCall->recordedAssessment?->usage?->output)->toBe(400)
         ->and($firstCall->recordedAssessment?->usage?->thinking)->toBe(100)
+        ->and($firstCall->recordedAssessment?->cost)->toBe('0.00114000')
         ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->count())->toBe(7)
         ->and(DB::table('prc_estimates')->count())->toBe(1);
 });

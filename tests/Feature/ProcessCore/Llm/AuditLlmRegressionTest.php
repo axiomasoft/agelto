@@ -2,47 +2,18 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Reporting\UsageQuery;
-use ControLlm\Domain\Dto\Reporting\UsageReport;
-use ControLlm\Domain\Dto\Reporting\UsageRow;
-use ControLlm\Domain\Dto\Reporting\UsageSignature;
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\ProviderCall;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ProviderSendDenial;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use ControLlm\Errors\BillingExportUnreadable;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Errors\ReceiptUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Billing\BillingReconciler;
-use ControLlm\Contracts\Billing\UsageSource;
-use ControLlm\Contracts\Transport\PreparedTransport;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Contracts\Transport\ProviderSendGate;
-use ControLlm\Application\Execution\ProviderTransportOutcome;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\SendClaimResult;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Providers\GeminiAssetClient;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -52,6 +23,35 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use Carbon\CarbonImmutable;
+use ControLlm\Application\Billing\BillingReconciler;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Providers\GeminiAssetClient;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Contracts\Billing\UsageSource;
+use ControLlm\Contracts\Transport\PreparedTransport;
+use ControLlm\Contracts\Transport\ProviderSendGate;
+use ControLlm\Domain\Dto\Reporting\UsageQuery;
+use ControLlm\Domain\Dto\Reporting\UsageReport;
+use ControLlm\Domain\Dto\Reporting\UsageRow;
+use ControLlm\Domain\Dto\Reporting\UsageSignature;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderSendDenial;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\BillingExportUnreadable;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\ReceiptUnavailable;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Console\Command\Command as ConsoleCommand;
@@ -282,18 +282,13 @@ test('StructuredCallExecutor освобождает claim ассета при о
             {
                 $real = $this->gen->gate()->claimSend($operation, $wireRequest);
                 expect($real->transport)->not->toBeNull();
-                $request = (new ReflectionProperty($real->transport, 'request'))->getValue($real->transport);
-                $sink = (new ReflectionProperty($real->transport, 'sink'))->getValue($real->transport);
-                $transport = new PreparedProviderTransport(
-                    $request,
-                    $wireRequest,
-                    $operation->physicalCallId,
-                    hrtime(true) + 10_000_000_000,
-                    $sink,
-                    static function (): bool {
+                $transport = new class implements PreparedTransport
+                {
+                    public function sendOnce(ProviderWireRequest $wire): ProviderTransportOutcome
+                    {
                         throw new Exception('Simulated post-claim transport crash');
-                    },
-                );
+                    }
+                };
 
                 return new SendClaimResult($transport, null);
             }
@@ -320,12 +315,12 @@ test('конкурентные RequestLedger::replay и RequestRepository::accep
     $resA = ConcurrentTransactions::concurrently([
         'winner' => 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::holdUntilWaiter(function () { '
             .'$verified = unserialize(base64_decode('.$serializedVerifiedA.')); '
-            .'app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->acceptReceiptLocked($verified); '
+            .'app('.RequestRepository::class.'::class)->acceptReceiptLocked($verified); '
             .'return ["status" => "captured"]; });',
         'waiter' => 'try { return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::afterHolder(function () { '
-            .'$call = app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->get('.$callIdA.'); '
-            .'app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->replay($call, '.$cmdA.', "audit-op", "race"); '
-            .'return ["status" => "replayed"]; }); } catch (\\App\\Exceptions\\Llm\\OperationDenied $e) { return ["status" => $e->getMessage()]; }',
+            .'$call = app('.RequestRepository::class.'::class)->get('.$callIdA.'); '
+            .'app('.RequestRepository::class.'::class)->replay($call, '.$cmdA.', "audit-op", "race"); '
+            .'return ["status" => "replayed"]; }); } catch ('.OperationDenied::class.' $e) { return ["status" => $e->getMessage()]; }',
     ]);
     expect($resA['winner']['status'])->toBe('captured')
         ->and($resA['waiter']['status'])->toBe('replay_requires_unresolved_missing_receipt')
@@ -334,13 +329,13 @@ test('конкурентные RequestLedger::replay и RequestRepository::accep
     [$opB, $serializedVerifiedB, $callIdB, $cmdB] = auditPrepareRaceReceipt($period, 'race-replay-first');
     $resB = ConcurrentTransactions::concurrently([
         'winner' => 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::holdUntilWaiter(function () { '
-            .'$call = app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->get('.$callIdB.'); '
-            .'$next = app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->replay($call, '.$cmdB.', "audit-op", "race"); '
+            .'$call = app('.RequestRepository::class.'::class)->get('.$callIdB.'); '
+            .'$next = app('.RequestRepository::class.'::class)->replay($call, '.$cmdB.', "audit-op", "race"); '
             .'return ["logical_key" => $next->logicalKey]; });',
         'waiter' => 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::afterHolder(function () { '
             .'$verified = unserialize(base64_decode('.$serializedVerifiedB.')); '
             .'return \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($verified) { '
-            .'app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->acceptReceiptLocked($verified); '
+            .'app('.RequestRepository::class.'::class)->acceptReceiptLocked($verified); '
             .'return ["outcome" => $verified->assessment->outcome->value]; }); });',
     ]);
     expect($resB['winner']['logical_key'])->toBeString()->not->toBeEmpty()
@@ -475,13 +470,13 @@ test('FinancialReservationRepository требует активную транз�
     expect(DB::connection()->transactionLevel())->toBe(0);
 
     expect(fn () => $finance->lockAccount($call->context->account, $call->currency))
-        ->toThrow(LogicException::class, 'Financial operation requires caller transaction.')
+        ->toThrow(LogicException::class, 'Financial operation must run inside the caller ledger transaction.')
         ->and(fn () => $finance->lockPeriod($period, $call->context->account, $call->currency))
-        ->toThrow(LogicException::class, 'Financial operation requires caller transaction.')
+        ->toThrow(LogicException::class, 'Financial operation must run inside the caller ledger transaction.')
         ->and(fn () => $finance->assertSendEligible($accountRow, '0.00100000'))
-        ->toThrow(LogicException::class, 'Financial operation requires caller transaction.')
+        ->toThrow(LogicException::class, 'Financial operation must run inside the caller ledger transaction.')
         ->and(fn () => $finance->settleLocked($call, '0.00200001'))
-        ->toThrow(LogicException::class, 'Financial operation requires caller transaction.');
+        ->toThrow(LogicException::class, 'Financial operation must run inside the caller ledger transaction.');
 
     $withMismatch = static fn (ProviderCall $base, ?string $physicalCallId = null, ?string $periodId = null, ?string $upperBound = null): ProviderCall => new ProviderCall(
         new AuthorizedProviderOperation(

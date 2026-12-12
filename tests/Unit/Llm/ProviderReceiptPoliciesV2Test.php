@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
 use ControLlm\Domain\Dto\Cache\FileAssetKey;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -11,11 +13,9 @@ use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ProviderErrorKind;
 use ControLlm\Domain\Enums\ReceiptOutcome;
-use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
-use ControLlm\Application\Providers\OpenAiReceiptPolicy;
-use Illuminate\Support\Facades\Log;
+use Psr\Log\LoggerInterface;
 
-test('OpenAiReceiptPolicy классифицирует 429 JSON error.code (balance/quota/spend_limit -> fail-fast BilledError $0; transient -> NonbillableRetry + Retry-After)', function (
+test('OpenAiReceiptPolicy различает при 429 окончательный отказ без списания и временный лимит с Retry-After', function (
     string $errorCode,
     ReceiptOutcome $expectedOutcome,
     ProviderErrorKind $expectedKind,
@@ -41,7 +41,7 @@ test('OpenAiReceiptPolicy классифицирует 429 JSON error.code (bala
         ], JSON_THROW_ON_ERROR);
     }
 
-    $assessment = $policy->assess(OperationPurpose::Generate, 429, $body, ['Retry-After' => '45']);
+    $assessment = $policy->assessWithHeaders(OperationPurpose::Generate, 429, $body, ['Retry-After' => '45']);
     $classification = $policy->classifyHttpError(429, $body, ['Retry-After' => '45']);
 
     expect($assessment->outcome)->toBe($expectedOutcome)
@@ -279,12 +279,13 @@ test('GeminiAssetReceiptPolicy учитывает toolUsePromptTokenCount, Inter
 });
 
 test('GeminiAssetReceiptPolicy логирует warning llm.gemini_usage_mismatch при невязке totalTokenCount', function (): void {
-    Log::shouldReceive('warning')
+    $logger = Mockery::mock(LoggerInterface::class);
+    $logger->shouldReceive('warning')
         ->once()
         ->with('llm.gemini_usage_mismatch', Mockery::on(static fn (array $ctx): bool => ($ctx['reported_total_tokens'] ?? null) === 9999
             && ($ctx['computed_sum_tokens'] ?? null) === 1500));
 
-    $policy = new GeminiAssetReceiptPolicy;
+    $policy = new GeminiAssetReceiptPolicy($logger);
     $mismatchBody = json_encode([
         'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '{}']]]]],
         'usageMetadata' => [
@@ -312,7 +313,7 @@ test('GeminiAssetReceiptPolicy отклоняет запрещённый gemini-
     $rateLimit429 = json_encode([
         'error' => ['code' => 429, 'status' => 'RESOURCE_EXHAUSTED'],
     ], JSON_THROW_ON_ERROR);
-    $rateAssessment = $policy->assess(OperationPurpose::Generate, 429, $rateLimit429, ['Retry-After' => '30']);
+    $rateAssessment = $policy->assessWithHeaders(OperationPurpose::Generate, 429, $rateLimit429, ['Retry-After' => '30']);
     expect($rateAssessment->outcome)->toBe(ReceiptOutcome::NonbillableRetry)
         ->and($rateAssessment->retryAfterSeconds)->toBe(30);
 

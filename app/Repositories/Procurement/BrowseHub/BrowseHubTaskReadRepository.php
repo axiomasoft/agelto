@@ -27,6 +27,19 @@ final readonly class BrowseHubTaskReadRepository
         );
     }
 
+    public function documentPlatform(int $documentId): ?string
+    {
+        return LedgerRow::one(
+            'SELECT p.code FROM prc_documents d JOIN prc_platforms p ON p.id = d.platform_id WHERE d.id = ?',
+            [$documentId],
+        )?->string('code');
+    }
+
+    public function linkForTask(string $taskId): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT task_kind, document_id FROM prc_browsehub_task_links WHERE task_id = ?', [$taskId]);
+    }
+
     public function activeTaskForWork(string $workId): ?LedgerRow
     {
         $tasksTable = SchemaTables::table('tasks');

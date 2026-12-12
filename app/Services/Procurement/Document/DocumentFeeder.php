@@ -6,14 +6,15 @@ namespace App\Services\Procurement\Document;
 
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
-use App\Settings\PipelineConcurrencySettings;
-use Illuminate\Database\QueryException;
-use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Bounded independent producer; admission, fairness, delivery and recovery have one Process owner. */
 final readonly class DocumentFeeder implements ReconcileCategory
 {
-    public function __construct(private DocumentWorkRepository $works, private DocumentRevalidator $revalidator) {}
+    public function __construct(
+        private DocumentWorkRepository $works,
+        private DocumentRevalidator $revalidator,
+        private AutomaticDownloadPolicy $downloads,
+    ) {}
 
     public function name(): string
     {
@@ -24,7 +25,7 @@ final readonly class DocumentFeeder implements ReconcileCategory
     {
         $created = 0;
 
-        if ($this->autoDownloadEnabled()) {
+        if ($this->downloads->enabled()) {
             foreach ($this->works->dueRevalidationDocumentIds() as $documentId) {
                 $heartbeat?->__invoke();
                 $created += (int) ($this->revalidator->allocate(documentId: $documentId) !== null);
@@ -48,14 +49,5 @@ final readonly class DocumentFeeder implements ReconcileCategory
         }
 
         return $created;
-    }
-
-    private function autoDownloadEnabled(): bool
-    {
-        try {
-            return app(PipelineConcurrencySettings::class)->auto_download_enabled;
-        } catch (MissingSettings|QueryException) {
-            return true;
-        }
     }
 }

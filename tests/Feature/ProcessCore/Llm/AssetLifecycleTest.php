@@ -2,20 +2,11 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
-use ControLlm\Domain\Dto\Cache\ContextCacheKey;
-use ControLlm\Domain\Dto\Cache\FileAssetKey;
-use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
-use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
+use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
+use App\Settings\BudgetAndLimitsSettings;
 use ControLlm\Application\Cache\ProviderAssetManager;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
@@ -26,9 +17,18 @@ use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Providers\GeminiAssetClient;
 use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
 use ControLlm\Application\Providers\GeminiGenerateContentClient;
-use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
-use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
-use App\Settings\BudgetAndLimitsSettings;
+use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
+use ControLlm\Domain\Dto\Cache\ContextCacheKey;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -248,7 +248,7 @@ test('два настоящих PostgreSQL процесса выбирают о�
         $encoded = base64_encode(serialize($key));
 
         return '$key=unserialize(base64_decode('.var_export($encoded, true).'));'
-            .'try { \\Illuminate\\Support\\Facades\\DB::transaction(fn()=>app(\\App\\Repositories\\Llm\\Cache\\AssetRepository::class)->claim($key,app(\\App\\Repositories\\Llm\\Request\\RequestRepository::class)->get('.var_export($physical, true).'))); $won=true; } catch (\\App\\Exceptions\\Llm\\OperationDenied) { $won=false; }'
+            .'try { \\Illuminate\\Support\\Facades\\DB::transaction(fn()=>app('.AssetRepository::class.'::class)->claim($key,app('.RequestRepository::class.'::class)->get('.var_export($physical, true).'))); $won=true; } catch ('.OperationDenied::class.') { $won=false; }'
             .'return ["won"=>$won,"pid"=>\\Illuminate\\Support\\Facades\\DB::selectOne("SELECT pg_backend_pid() AS pid")->pid];';
     };
     $results = ConcurrentTransactions::concurrently(['first' => $make($f->operation->physicalCallId), 'second' => $make($op->physicalCallId)]);

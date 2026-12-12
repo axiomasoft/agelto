@@ -1,7 +1,9 @@
 <?php
 
 declare(strict_types=1);
-use App\Services\Llm\Execution\ReceiptStore;
+
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Configuration\ReceiptsOptions;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Storage;
 
@@ -14,7 +16,7 @@ $mode = $argv[1] ?? 'export';
 $localReceiptPrefixes = array_values(array_unique([
     'llm/receipts',
     'llm-receipts/v2',
-    ReceiptStore::resolvePrefix(),
+    ReceiptStore::resolvePrefix(app(ReceiptsOptions::class)),
 ]));
 $isAllowedLocalReceiptPath = static function (string $path) use ($localReceiptPrefixes): bool {
     foreach ($localReceiptPrefixes as $prefix) {

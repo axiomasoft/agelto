@@ -230,23 +230,233 @@
       "old": "tests/Unit/Procurement/Eis/EisSourceClockTest.php",
       "new": "tests/Unit/Platforms/Eis/EisSourceClockTest.php",
       "before_sha256": "35fcc8a95cf76aa2a466e3bcf7b52f994a298a58fbeac30a324c4c7d816765b8"
+    },
+    {
+      "old": "tests/Feature/Crawler/ArchiveRunProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ArchiveRunProcessorTest.php",
+      "before_sha256": "733779ba4bed67e54682f11a1aab97b09930be6ff3422ab29a1e5ff2ac7c1ec0"
+    },
+    {
+      "old": "tests/Feature/Crawler/ArchiveWindowScannerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ArchiveWindowScannerTest.php",
+      "before_sha256": "8488aad885d39119774bca70bf314bd6f6f00cdd8762bd2e718ce430f9fff8aa"
+    },
+    {
+      "old": "tests/Feature/Crawler/AuditReliabilityRegressionTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AuditReliabilityRegressionTest.php",
+      "before_sha256": "8a686e39433b1b2d575c47b7d1320f502c5090d29322d3ab8ba55d514b2212b2"
+    },
+    {
+      "old": "tests/Feature/Crawler/AuditRemediationTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/AuditRemediationTest.php",
+      "before_sha256": "712e9d14545af9c20b44dfc79ddbd85abe4660d98b57bee7e4e2f5652e9dc843"
+    },
+    {
+      "old": "tests/Feature/Crawler/BacklogRescanProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Refresh/BacklogRescanProcessorTest.php",
+      "before_sha256": "ae7727f04e34b93c5aa34a8c0ab5bd4d15806648067a0f30bd24f42b835f6324"
+    },
+    {
+      "old": "tests/Feature/Crawler/BudgetExhaustionTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/BudgetExhaustionTest.php",
+      "before_sha256": "1656afbecbc73aa51f88c4238da404fa38f5eafd4f956aeb7b796854ea4ace09"
+    },
+    {
+      "old": "tests/Feature/Crawler/CardCollectDetailsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/CardCollectDetailsTest.php",
+      "before_sha256": "d835bfb6f7c8527732f5c649892b82b276a3c80a3c1878e54de09da72d4edaab"
+    },
+    {
+      "old": "tests/Feature/Crawler/ChangeTrackingWindowTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/ChangeTrackingWindowTest.php",
+      "before_sha256": "dd889888953b4d2d924ed860e15b9b783ab7a4c0fb1b37500d8b3c93c40e44ac"
+    },
+    {
+      "old": "tests/Feature/Crawler/CrawlRunJobTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlRunJobTest.php",
+      "before_sha256": "2915264ee3fdb78efacc265b8f352cc8843618417ce2399ed709332e16bc501a"
+    },
+    {
+      "old": "tests/Feature/Crawler/CrawlerFilterContractTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerFilterContractTest.php",
+      "before_sha256": "dae682f95211f48768a638874eccf0b249a80258abb6cd452076509209f34644"
+    },
+    {
+      "old": "tests/Feature/Crawler/CrawlerRunExecutionLeaseTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunExecutionLeaseTest.php",
+      "before_sha256": "cd02f30ca1f4839a12aa4570d7a9fda0e87b99b09f778adce5ad1ed9bae872d4"
+    },
+    {
+      "old": "tests/Feature/Crawler/CrawlerRunManagerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRunManagerTest.php",
+      "before_sha256": "1d9ba8cc90a38c31f450bafaa1e79fe6949ea6531dde3be93c55ffdd63349580"
+    },
+    {
+      "old": "tests/Feature/Crawler/CrawlerRuntimeOptionsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/CrawlerRuntimeOptionsTest.php",
+      "before_sha256": "9edc0c40aeffb2eb558113be7a0b9f94cfe833e6e9d5364d525b397968916a0f"
+    },
+    {
+      "old": "tests/Feature/Crawler/CsvBlockIngestorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/CsvBlockIngestorTest.php",
+      "before_sha256": "b2d19eb07f7f33d4a66acdf40dc65c1956ed8f4c035540006d17229ef55fe4d9"
+    },
+    {
+      "old": "tests/Feature/Crawler/CsvSourceMethodTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/CsvSourceMethodTest.php",
+      "before_sha256": "e1673e66dfe72929455b516ca5a9736aee595d8b64e2d1a1a586fac29cc751ba"
+    },
+    {
+      "old": "tests/Feature/Crawler/DeltaScanTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/DeltaScanTest.php",
+      "before_sha256": "a159293b1de5815fd85fca574da0ceb0f81dce755ac8d1a23d2923b54a42673c"
+    },
+    {
+      "old": "tests/Feature/Crawler/DetailAnalysisProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/DetailAnalysisProcessorTest.php",
+      "before_sha256": "3e00f25084a8ddbf4a0e26e772acc2057dc3fc195290fd5842156a58c7756cd1"
+    },
+    {
+      "old": "tests/Feature/Crawler/DetailDispatcherTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/DetailDispatcherTest.php",
+      "before_sha256": "c852609c3957beb0679456c8c53c70b023982ac038e1f1be27511ddec741d69d"
+    },
+    {
+      "old": "tests/Feature/Crawler/EisCardUrlBuilderTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/EisCardUrlBuilderTest.php",
+      "before_sha256": "f85a605f14214d48d3516d8575b1686199a4ebbcccba7389440014edbff94ebc"
+    },
+    {
+      "old": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/EisCsvUrlBuilderTest.php",
+      "before_sha256": "99a412e377dec22facdbb05f5cf6142818383bb3d88a68863543eacd4ce374ae"
+    },
+    {
+      "old": "tests/Feature/Crawler/EisListingReliabilityTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/EisListingReliabilityTest.php",
+      "before_sha256": "30e6dda57ffd2a3f609f4a2433f63998267faec438af5b8eab789b1134d1c95e"
+    },
+    {
+      "old": "tests/Feature/Crawler/FetchProcurementDetailJobTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Details/FetchProcurementDetailJobTest.php",
+      "before_sha256": "58848491ac9cf02844a655a88d66b438fbeb88ba9ebcaa26f038ba9f409bb0f6"
+    },
+    {
+      "old": "tests/Feature/Crawler/FreshRunProcessorTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/FreshRunProcessorTest.php",
+      "before_sha256": "df6c75739e9fcd803cf3e90bdd8d217cea3d81ca013df32070dd7d0be36f4bc7"
+    },
+    {
+      "old": "tests/Feature/Crawler/PlatformThrottleSettingsTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/PlatformThrottleSettingsTest.php",
+      "before_sha256": "a24925183899454110e24dae9da64a5085fc327658128f2a343ca4ea637e584e"
+    },
+    {
+      "old": "tests/Feature/Crawler/ProxyBindingResolverTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/ProxyBindingResolverTest.php",
+      "before_sha256": "08a957f1f445bc1d1e9d0b39922646ca0165bfa44957773553dc23113ee2f560"
+    },
+    {
+      "old": "tests/Feature/Crawler/RawArtifactIdentityTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/RawArtifactIdentityTest.php",
+      "before_sha256": "88e34ca709a8f2f7ecd76e1daba4233ec6db1ed1dbd93351a57afc4a7bb6ebce"
+    },
+    {
+      "old": "tests/Feature/Crawler/RunStopGateTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/RunStopGateTest.php",
+      "before_sha256": "15719c8b227f3f14c570a70d2900370177b10d6bd804e8029bd6d1df82c8f466"
+    },
+    {
+      "old": "tests/Feature/Crawler/SourceControlScenariosTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Runtime/SourceControlScenariosTest.php",
+      "before_sha256": "e5d8cabf438e1bef57190a30233cffb401a07b1c7c60094050a6e18d2642bf4b"
+    },
+    {
+      "old": "tests/Feature/Crawler/StageOneIsolationTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Listing/StageOneIsolationTest.php",
+      "before_sha256": "a971c00a30bb2c6921ca0ee3be5e20e68b05bcb482840c3ce6cc6c9d8aa063b6"
+    },
+    {
+      "old": "tests/Feature/Crawler/SuspendedRunResumerTest.php",
+      "new": "tests/Feature/Procurement/Acquisition/Schedule/SuspendedRunResumerTest.php",
+      "before_sha256": "ae6edf5a9177b387112acf9b2866447faea065ca35836aaf3463b293d879959f"
+    },
+    {
+      "old": "tests/Feature/Document/DocumentDownloaderTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DocumentDownloaderTest.php",
+      "before_sha256": "ecc85bd390b346d0e1e146f58317b5f4ba251361d09fd189ee2a89a4bb15636b"
+    },
+    {
+      "old": "tests/Feature/Document/DocumentIndexerTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "before_sha256": "0dfec972e7f3bafec16f3946cd2ed46b4eea5c4306cf436b29b4cecd4d96667d"
+    },
+    {
+      "old": "tests/Feature/Document/DocumentRevalidationLeaseTest.php",
+      "new": "tests/Feature/Procurement/Document/Revalidation/DocumentRevalidationLeaseTest.php",
+      "before_sha256": "b51cb301dbcfa8faa04b5921cf0a8732c131d5009a9a6222d4e3b3776ce51b9d"
+    },
+    {
+      "old": "tests/Feature/Document/DocumentRevalidationTest.php",
+      "new": "tests/Feature/Procurement/Document/Revalidation/DocumentRevalidationTest.php",
+      "before_sha256": "d513cec86250df8803386c89ae2743b3450418702966033406f7791622e51d31"
+    },
+    {
+      "old": "tests/Feature/Document/DocumentVersionDiskColumnTest.php",
+      "new": "tests/Feature/Procurement/Document/Storage/DocumentVersionDiskColumnTest.php",
+      "before_sha256": "0c5354ff9328e389a1b5fe59802dedd4972bf56be7554766c48558abcb7c7c67"
+    },
+    {
+      "old": "tests/Feature/Document/DownloadDocumentJobTest.php",
+      "new": "tests/Feature/Procurement/Document/Download/DownloadDocumentJobTest.php",
+      "before_sha256": "9f0f29e1e11ff4adff20f9e2c30af711de33d317976251e3068df5b5cd8e2570"
+    },
+    {
+      "old": "tests/Feature/Document/PipelineDispatcherTest.php",
+      "new": "tests/Feature/Procurement/Document/Preparation/PipelineDispatcherTest.php",
+      "before_sha256": "56d6395b21c57f9558a6e90ed8c5ca77be5edcc0c40cab6563b66b8c338e6eaa"
+    },
+    {
+      "old": "tests/Unit/Crawler/EisCsvRowMapperTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Listing/EisCsvRowMapperTest.php",
+      "before_sha256": "893e3bbbb1ed00c866b5eaabf13a8305b00810072a506b01892760202e6fa58b"
+    },
+    {
+      "old": "tests/Unit/Crawler/PlatformAdapterRegistryTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Runtime/PlatformAdapterRegistryTest.php",
+      "before_sha256": "075669fb8a10b20c687ccb72e66dcfa048b611c7732bb71290511bc09eef4301"
+    },
+    {
+      "old": "tests/Unit/Crawler/RecoveryScopeTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Runtime/RecoveryScopeTest.php",
+      "before_sha256": "dad8ff4de5d4199c36dbaf67cc3d1aa458099cd58b409a9bf544f8ca0fe53fbb"
+    },
+    {
+      "old": "tests/Unit/Crawler/SourceMethodFactoryTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Runtime/SourceMethodFactoryTest.php",
+      "before_sha256": "ee84655cdbc370ca118a3fd646fc2437a3d76796ccabfdf031bcf48010904fa8"
+    },
+    {
+      "old": "tests/Unit/Crawler/SourceTlsTrustTest.php",
+      "new": "tests/Unit/Procurement/Acquisition/Runtime/SourceTlsTrustTest.php",
+      "before_sha256": "7812f2727418d606a6ba8d3e896999e83f774d91629d9ec974b3b47709175433"
     }
   ],
   "retained_tests": [
     {
-      "path": "tests/Unit/Crawler/EisCsvRowMapperTest.php",
+      "path": "tests/Unit/Procurement/Acquisition/Listing/EisCsvRowMapperTest.php",
       "reason": "Core Crawler and Registry imports; in-memory fixtures; mixed by s05 import criterion."
     },
     {
-      "path": "tests/Feature/Crawler/EisCardUrlBuilderTest.php",
+      "path": "tests/Feature/Procurement/Acquisition/Details/EisCardUrlBuilderTest.php",
       "reason": "Core Registry model imports and persisted fixtures."
     },
     {
-      "path": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
+      "path": "tests/Feature/Procurement/Acquisition/Listing/EisCsvUrlBuilderTest.php",
       "reason": "Core Platform/Okpd2Node models and repository fixtures."
     },
     {
-      "path": "tests/Feature/Crawler/EisListingReliabilityTest.php",
+      "path": "tests/Feature/Procurement/Acquisition/Listing/EisListingReliabilityTest.php",
       "reason": "Core process/lease/run/checkpoint/ingest integration SUT."
     },
     {

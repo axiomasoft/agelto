@@ -192,8 +192,9 @@ test('правка алиаса в БД мгновенно инвалидиру�
                 $v1,
             );
 
-            $initialBlock = $generator->generateForStep(\App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows);
-            $initialComposed = $composer->compose(\App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows);
+            $step = \App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows;
+            $initialBlock = $generator->renderForStep($step->documentTypeScope(), $step);
+            $initialComposed = $composer->compose($step);
             $warmedPayload = $redis->get($stepKeyV1);
 
             $dictionary = \App\Models\Llm\ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
@@ -221,8 +222,8 @@ test('правка алиаса в БД мгновенно инвалидиру�
             });
 
             $v2 = $repository->currentVersion();
-            $updatedBlock = $generator->generateForStep(\App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows);
-            $updatedComposed = $composer->compose(\App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows);
+            $updatedBlock = $generator->renderForStep($step->documentTypeScope(), $step);
+            $updatedComposed = $composer->compose($step);
             $stepKeyV2 = \App\Repositories\Llm\ParsingDictionaryRepository::cacheKeyForStep(
                 'estimate',
                 \App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep::ExtractionRows->value,

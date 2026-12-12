@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore\ProxymaReplay;
 
+use BrowseHub\ProxymaBridge\SyncBrowserProfileOnCatalogMutation;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -91,6 +92,10 @@ trait NativePackageReplay
             config('proxyma.tls.origin_bundles', []), config('proxyma.tls.proxy_bundles', [])));
         $this->tenant = new TenantKey('acme');
         $this->useTenant($this->tenant);
+        // Keep the real after-commit listener in the same tenant as the replay catalog.
+        $this->app->bind(SyncBrowserProfileOnCatalogMutation::class);
+        $this->app->when(SyncBrowserProfileOnCatalogMutation::class)
+            ->needs(TenantKey::class)->give(fn (): TenantKey => $this->tenant);
         $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core');
         $paths = [...glob($package.'/database/migrations/*.php'), ...glob($package.'/src/Laravel/Migrations/*.php')];
         usort($paths, static fn (string $a, string $b): int => basename($a) <=> basename($b));
@@ -148,7 +153,7 @@ trait NativePackageReplay
 
     private function consumerMigrationPath(): string
     {
-        return database_path('migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php');
+        return base_path('vendor/axiomasoft/browsehub-core/database/migrations/2026_12_12_000001_create_browsehub_workstations_tables.php');
     }
 
     /** Removes the consumer-owned tables so that only the package schema remains in the replay schema. */

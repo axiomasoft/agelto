@@ -79,12 +79,14 @@ final readonly class AcquisitionHandler implements StageHandler
         $definition = $this->platforms->get(new PlatformCode($run->string('code')));
         if ($definition->version->value !== $input->adapterVersion) {
             ProcessLog::deliveryWarning('acquisition_blocked', [
+                'work_id' => $execution->lease()->workId->value->value,
                 'stage' => $this->stage->value,
                 'platform' => $definition->code->value,
                 'reason' => 'adapter_version_mismatch',
             ]);
 
-            return new StageBlocked(BlockedReason::HandlerHold);
+            // Снятие временного удержания обработчика не меняет версию неизменяемого входа.
+            return new StageBlocked(BlockedReason::PolicyReview);
         }
         $settings = AcquisitionConfiguration::decode(
             new VersionedPayload($run->string('configuration_snapshot'), $run->int('configuration_schema_version')));

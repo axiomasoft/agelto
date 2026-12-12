@@ -47,7 +47,7 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
 
-require_once dirname(__DIR__, 2).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';
+require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';
 
 beforeEach(function (): void {
     Storage::fake('s3');

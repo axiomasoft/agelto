@@ -174,7 +174,7 @@ function captureColumnMapperReceipt(
             (new ProviderSchemaCompiler)->compile($snapshot->schema),
             purpose: TaskPurpose::ColumnMapper,
         ),
-        documentVersionId: $run->documentVersionId,
+        spendScopeKey: 'doc_ver:'.$run->documentVersionId,
     );
     $op = app(AnalysisCallCoordinator::class)
         ->authorize($lease, $run->id, $plan, $period);
@@ -1405,6 +1405,10 @@ test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ро
     (new LlmCatalogSeeder)->run();
     $openai = Provider::query()->where('code', 'openai')->sole();
     $luna = LlmModel::query()->where('model_key', 'gpt-6-luna')->sole();
+    // Маршрутизатор проверяет бюджет уже при закреплении контекста после скрининга.
+    $budget = app(FinancialReservationRepository::class);
+    $budget->configureAccount('round2-luna-direct', 'USD', 1, null, 'fixture', 'round2 luna test policy');
+    $lunaPeriod = $budget->openPeriod('round2-luna-direct', 'USD', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', '100');
     $account = LlmAccount::query()->create([
         'provider_id' => $openai->id,
         'execution_via' => 'direct_api',
@@ -1465,10 +1469,6 @@ test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ро
         ->and($mapperCtx?->model)->toBe('gpt-6-luna')
         ->and($mapperCtx?->options['max_output_tokens'] ?? null)->toBe(4096)
         ->and($mapperCtx?->model)->not->toBe($run->recipe->llm->model);
-
-    $budget = app(FinancialReservationRepository::class);
-    $budget->configureAccount('round2-luna-direct', 'USD', 1, null, 'fixture', 'round2 luna test policy');
-    $lunaPeriod = $budget->openPeriod('round2-luna-direct', 'USD', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', '100');
 
     // Register provider connection for dedicated gpt-6-luna context as well if queried
     app(AnalysisProviderConnections::class)->register(

@@ -11,6 +11,8 @@ use App\Dto\Procurement\Acquisition\Detail\DetailFetched;
 use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
 use App\Dto\Procurement\Acquisition\Detail\DetailRequest;
 use App\Dto\Procurement\Acquisition\Detail\DetailResult;
+use App\Dto\Procurement\Acquisition\Detail\ProcurementSnapshot;
+use App\Dto\Procurement\Acquisition\Detail\SnapshotPart;
 use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Acquisition\Listing\ListingFetched;
 use App\Dto\Procurement\Acquisition\Listing\ListingRequest;
@@ -207,6 +209,7 @@ test('S1: частичный XML не стирает items/financing/documents �
         'source_identity_type' => 'registry:44fz',
         'source_identity_value' => '0338200009125000001',
         'title' => 'Исходное название',
+        'source_stage' => 'Подача заявок',
         'source_updated_has_day_precision' => false,
         'revision_count' => 0,
     ]);
@@ -267,6 +270,7 @@ test('S1: частичный XML не стирает items/financing/documents �
   </notificationInfo>
 </epNotificationEF2020>
 XML;
+    $xmlWithStage = str_replace('</commonInfo>', '<purchaseStage>Работа комиссии</purchaseStage></commonInfo>', $xmlMissingDocs);
     $routes = new EisCardRoutes(procedures: ['ea20' => [
         'common-info' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber={regNumber}',
         'documents' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber={regNumber}',
@@ -286,6 +290,7 @@ XML;
             new TransportSucceeded(new ResponseEnvelope(200, ['content-type' => ['application/xml; charset=utf-8']], new DecodedTextBody($xmlMissingDocs, 'UTF-8', strlen($xmlMissingDocs)), strlen($xmlMissingDocs), strlen($xmlMissingDocs))),
             new TransportSucceeded(new ResponseEnvelope(200, ['content-type' => ['application/xml; charset=utf-8']], new DecodedTextBody($xmlMissingDocs, 'UTF-8', strlen($xmlMissingDocs)), strlen($xmlMissingDocs), strlen($xmlMissingDocs))),
             new TransportSucceeded(new ResponseEnvelope(200, ['content-type' => ['application/xml; charset=utf-8']], new DecodedTextBody($xmlMissingDocs, 'UTF-8', strlen($xmlMissingDocs)), strlen($xmlMissingDocs), strlen($xmlMissingDocs))),
+            new TransportSucceeded(new ResponseEnvelope(200, ['content-type' => ['application/xml; charset=utf-8']], new DecodedTextBody($xmlWithStage, 'UTF-8', strlen($xmlWithStage)), strlen($xmlWithStage), strlen($xmlWithStage))),
         ]),
         targetId: ProcessUuid::random(),
     );
@@ -300,12 +305,24 @@ XML;
     // 2. status_refresh без подтверждённого поля статуса => Partial (не подменяет этап на docType/'Размещение').
     $statusRes = $source->refresh($request, $ctx);
     expect($statusRes)->toBeInstanceOf(DetailFetched::class)
+        ->and($statusRes->snapshot->sourceStage)->toBe('')
         ->and($statusRes->snapshot->complete())->toBeFalse();
 
     // 3. common-info из XML: публикуем через DetailFinalizer -> items, financing и documents СОХРАНЕНЫ!
     $commonRes = $source->fetchPart($request, 'common-info', $ctx);
     expect($commonRes)->toBeInstanceOf(DetailFetched::class)
+        ->and($commonRes->snapshot->sourceStage)->toBe('')
         ->and($commonRes->snapshot->complete())->toBeTrue();
+    $snapshot = $commonRes->snapshot;
+    $unmarked = new ProcurementSnapshot(
+        $snapshot->identity, $snapshot->title, '', $snapshot->parties, [], [], [],
+        array_values(array_filter($snapshot->parts, static fn (SnapshotPart $part): bool => $part->name !== 'source_stage')),
+    );
+    expect(fn () => new DetailResult($unmarked, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable))
+        ->toThrow(InvalidArgumentException::class, 'Unpublishable detail snapshot');
+    $confirmed = $source->fetchPart($request, 'common-info', $ctx);
+    expect($confirmed)->toBeInstanceOf(DetailFetched::class)
+        ->and($confirmed->snapshot->sourceStage)->toBe('Работа комиссии');
 
     $procurement->refresh();
     $intentId = ProcessUuid::random();
@@ -318,7 +335,9 @@ XML;
         app(DetailFinalizer::class)->storeResult($detailInput, new DetailResult($commonRes->snapshot, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable));
     });
 
-    expect(DB::table('prc_items')->where('procurement_id', $procurement->id)->count())->toBe(1)
+    expect($procurement->refresh()->source_stage)->toBe('Подача заявок')
+        ->and($procurement->title)->toBe('Обновлённое название из XML')
+        ->and(DB::table('prc_items')->where('procurement_id', $procurement->id)->count())->toBe(1)
         ->and(DB::table('prc_financing')->where('procurement_id', $procurement->id)->count())->toBe(1)
         ->and(DB::table('prc_documents')->where('procurement_id', $procurement->id)->whereNull('removed_at')->count())->toBe(2)
         ->and((string) DB::table('prc_procurements')->where('id', $procurement->id)->value('initial_price'))->toBe('750000.00');

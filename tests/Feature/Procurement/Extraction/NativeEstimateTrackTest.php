@@ -245,7 +245,7 @@ test('NativeEstimateTrack обрабатывает GSFX сквозным пот�
     expect($provenance['provenance_kind'])->toBe('deterministic_native');
 });
 
-test('NativeEstimateTrack обрабатывает GGE 3.01 (РИМ с гомоглифами, БИМ, ВОР), GGE 4.02 (КАЦ) и ССРСС с НДС 22% за $0', function (string $scenario): void {
+test('NativeEstimateTrack обрабатывает GGE 3.01 (РИМ с гомоглифами, БИМ, ВОР), GGE 4.02 (КАЦ) и ССРСС с НДС 22% без вызовов LLM', function (string $scenario): void {
     if ($scenario === 'rim') {
         $xml = <<<'XML'
 <?xml version="1.0" encoding="UTF-8"?>

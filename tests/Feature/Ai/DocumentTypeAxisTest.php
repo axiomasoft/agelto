@@ -35,7 +35,7 @@ test('llm_routing_policies проверяет длину осей и уника�
     ]);
 
     expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
-        'document_type' => '',
+        'scope_key' => '',
         'purpose' => CoreLlmPurpose::Screening->value,
         'complexity_tier' => 'any',
         'priority' => 0,
@@ -44,7 +44,7 @@ test('llm_routing_policies проверяет длину осей и уника�
     ])))->toBe('23514');
 
     DB::table('llm_routing_policies')->insert([
-        'document_type' => 'any',
+        'scope_key' => 'any',
         'purpose' => CoreLlmPurpose::Screening->value,
         'complexity_tier' => 'any',
         'priority' => 0,
@@ -53,7 +53,7 @@ test('llm_routing_policies проверяет длину осей и уника�
     ]);
 
     expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
-        'document_type' => 'any',
+        'scope_key' => 'any',
         'purpose' => CoreLlmPurpose::Screening->value,
         'complexity_tier' => 'any',
         'priority' => 0,

@@ -23,7 +23,7 @@ test('экран композиции берёт шаги из реестра и
     promptCompositionViewer();
 
     PromptFactory::new()->create([
-        'document_type' => 'any',
+        'scope_key' => 'any',
         'key' => 'global-rule',
         'step' => 'global',
         'version' => 1,
@@ -32,7 +32,7 @@ test('экран композиции берёт шаги из реестра и
         'is_protected' => true,
     ]);
     PromptFactory::new()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'rows-rule',
         'step' => 'extraction:rows',
         'version' => 4,

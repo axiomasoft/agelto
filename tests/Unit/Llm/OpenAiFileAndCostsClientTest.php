@@ -7,6 +7,7 @@ use ControLlm\Application\Billing\OpenAiCostsClient;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Providers\OpenAiFileClient;
 use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Configuration\WireOptions;
 use ControLlm\Contracts\Billing\OpenAiCostsTransport;
 use ControLlm\Domain\Dto\Cache\FileAssetKey;
 use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
@@ -53,7 +54,7 @@ function makeOpenAiFilePlan(OperationPurpose $purpose, string $inputHash): Provi
 }
 
 test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purpose=user_data), поддерживает >8MiB и lookup/delete', function (): void {
-    $client = new OpenAiFileClient;
+    $client = new OpenAiFileClient(wireOptions: new WireOptions(boundaryPrefix: 'agelto-'));
     // 9 MiB PDF verifies ProviderWireRequest ceiling was raised from 8 MiB to 51 MiB.
     $largePdf = "%PDF-1.7\n".str_repeat('A', 9 * 1024 * 1024);
     $context = new PinnedLlmContext('openai', 'openai-primary', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
@@ -61,7 +62,7 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
     $key = new FileAssetKey($context, hash('sha256', $largePdf), 'application/pdf');
     $uploadPlan = makeOpenAiFilePlan(OperationPurpose::FileUpload, $key->hash);
 
-    $wire = $client->uploadPdf($uploadPlan, $key, $largePdf, '../unsafe/сметный файл.pdf', $caps);
+    $wire = $client->upload($uploadPlan, $caps, $key, $largePdf);
 
     expect($wire->method)->toBe('POST')
         ->and($wire->endpoint)->toBe('https://api.openai.com/v1/files')
@@ -69,6 +70,7 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
         ->and($wire->contentType)->toStartWith('multipart/form-data; boundary=agelto-')
         ->and($wire->body)->toContain('name="purpose"')
         ->and($wire->body)->toContain('user_data')
+        ->and($wire->body)->toContain('filename="'.$key->contentHash.'.pdf"')
         ->and($wire->body)->toContain('Content-Type: application/pdf')
         ->and($wire->body)->toContain($largePdf);
 
@@ -93,7 +95,7 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
         ->toThrow(OperationDenied::class, 'asset_delete_identity_drift');
 
     // Hash mismatch rejected
-    expect(fn () => $client->uploadPdf($uploadPlan, $key, 'tampered bytes', 'doc.pdf', $caps))
+    expect(fn () => $client->upload($uploadPlan, $caps, $key, 'tampered bytes'))
         ->toThrow(OperationDenied::class, 'immutable_file_or_capability_mismatch');
 
     // OpenAiReceiptPolicy parses file upload receipt and produces ProviderFileAsset

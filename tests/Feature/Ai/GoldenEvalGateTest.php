@@ -35,6 +35,7 @@ use App\Models\User;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetExporter;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetInputBuilder;
+use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalPredictionGateway;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
@@ -46,6 +47,10 @@ use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Domain\Enums\DocumentTypeScope;
 use ControLlm\Errors\OperationDenied;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\EditLlmRoutingPolicy;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\ListLlmRoutingPolicies;
+use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\ViewLlmRoutingPolicy;
+use ControLlm\Filament\Resources\Prompts\Pages\EditPrompt;
 use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
 use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
@@ -54,6 +59,7 @@ use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Prompt;
 use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Database\Factories\Llm\PromptFactory;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
@@ -88,6 +94,7 @@ function seedLiveEvalCatalog(): array
 
     $provider = Provider::query()->where('driver', 'gemini')->firstOrFail();
     $model = LlmModel::query()->where('is_active', true)->where('vendor', 'gemini')->firstOrFail();
+    app(FinancialReservationRepository::class)->configureAccount('p63-eval-budget', 'USD', 1, null, 'fixture', 'Изолированный эталонный прогон');
 
     $account = LlmAccount::query()->create([
         'provider_id' => $provider->id,
@@ -115,7 +122,7 @@ function seedLiveEvalCatalog(): array
     ]);
 
     $policy = LlmRoutingPolicy::query()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'purpose' => TaskPurpose::Rows->value,
         'complexity_tier' => ComplexityTier::Any->value,
         'priority' => 1,
@@ -288,6 +295,7 @@ test('GoldenEvalGateService выполняет live eval через SmartTargetR
         ->and($result['gate']['passed'])->toBeTrue()
         ->and($result['gate']['verdict'])->toBe('accept')
         ->and($result['run']->ci_status)->toBe('pass')
+        ->and($result['run']->metrics->get('metrics_version'))->toBe(EvalMetrics::VERSION)
         ->and($result['run']->metrics->get('overall')['f1'])->toBe('1.0000')
         ->and($result['run']->metrics->get('overall')['exact_kopek_total_accuracy'])->toBe('1.0000')
         ->and($result['run']->metrics->get('overall')['tax_regime_match'])->toBe('1.0000')
@@ -346,7 +354,7 @@ test('GoldenEvalGateService закрывается fail-closed при dry-run, �
 
     // Candidate prompt с регрессией на holdout (копейка не сошлась + налоговый режим неверен)
     $candidatePrompt = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'global-candidate-p63',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'Кандидатная инструкция',
@@ -355,7 +363,9 @@ test('GoldenEvalGateService закрывается fail-closed при dry-run, �
         'is_active' => false,
     ]);
 
-    bindFakeEvalGateway(static function (EvalRun $run, DatasetExample $ex): array {
+    $submittedPrompt = null;
+    bindFakeEvalGateway(static function (EvalRun $run, DatasetExample $ex, ResolvedExecutionTarget $target, ComposedPrompt $prompt) use (&$submittedPrompt): array {
+        $submittedPrompt = $prompt;
         $estimates = $ex->gold->get('estimates');
         if ($ex->fixture?->code === 'EST-HOLD-002') {
             $estimates[0]['total_amount'] = '2440.01'; // ошибка в 1 копейку!
@@ -373,7 +383,10 @@ test('GoldenEvalGateService закрывается fail-closed при dry-run, �
     });
 
     $candidate = app(GoldenEvalGateService::class)->run(task: 'extraction', split: 'all', promptId: $candidatePrompt->id);
-    expect($candidate['gate']['passed'])->toBeFalse()
+    expect($submittedPrompt?->systemPart)->toContain($candidatePrompt->content)
+        ->and($submittedPrompt?->promptVersionSet[$candidatePrompt->key] ?? null)->toBe($candidatePrompt->version)
+        ->and($candidatePrompt->refresh()->is_active)->toBeFalse()
+        ->and($candidate['gate']['passed'])->toBeFalse()
         ->and($candidate['gate']['verdict'])->toBe('reject')
         ->and($candidate['run']->ci_status)->toBe('fail')
         ->and(implode(' ', $candidate['gate']['reasons']))->toContain('exact_kopek_total_accuracy');
@@ -442,6 +455,7 @@ test('Filament кнопка «Прогнать на эталонах» авто�
 
     Livewire::test(ViewPrompt::class, ['record' => $prompt->getKey()])
         ->assertSuccessful()
+        ->assertDontSee('Прогнать на эталонах')
         ->assertActionHidden('runGoldenEvalGate');
 
     Livewire::test(ListPrompts::class)
@@ -455,6 +469,7 @@ test('Filament кнопка «Прогнать на эталонах» авто�
     Queue::fake();
 
     Livewire::test(ViewPrompt::class, ['record' => $prompt->getKey()])
+        ->assertSee('Прогнать на эталонах')
         ->assertActionVisible('runGoldenEvalGate')
         ->callAction('runGoldenEvalGate', data: [
             'task' => 'extraction',
@@ -480,6 +495,7 @@ test('Filament кнопка «Прогнать на эталонах» авто�
     Queue::assertPushed(EvalRunJob::class, static fn (EvalRunJob $job): bool => $job->dictionaryId === $dict->id);
 
     Livewire::test(ListPrompts::class)
+        ->assertActionVisible('runGoldenEvalGate')
         ->assertTableActionVisible('runGoldenEvalGate', $prompt)
         ->callTableAction('runGoldenEvalGate', $prompt, data: [
             'task' => 'extraction',
@@ -498,6 +514,36 @@ test('Filament кнопка «Прогнать на эталонах» авто�
             'dry_run' => false,
         ])
         ->assertHasNoTableActionErrors();
+});
+
+test('Filament сохраняет действие проверки в редакторах и передаёт выбранную политику в очередь', function (): void {
+    [, , , , $policy] = seedLiveEvalCatalog();
+    $prompt = PromptFactory::new()->create(['is_protected' => false]);
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+    Queue::fake();
+
+    Livewire::test(EditPrompt::class, ['record' => $prompt->getKey()])
+        ->assertSee('Прогнать на эталонах')
+        ->assertActionVisible('runGoldenEvalGate');
+    Livewire::test(EditLlmRoutingPolicy::class, ['record' => $policy->getKey()])
+        ->assertSee('Прогнать на эталонах')
+        ->assertActionVisible('runGoldenEvalGate');
+    Livewire::test(ListLlmRoutingPolicies::class)
+        ->assertActionVisible('runGoldenEvalGate')
+        ->assertTableActionVisible('runGoldenEvalGate', $policy);
+    Livewire::test(ViewLlmRoutingPolicy::class, ['record' => $policy->getKey()])
+        ->assertSee('Прогнать на эталонах')
+        ->callAction('runGoldenEvalGate', data: [
+            'task' => 'extraction',
+            'split' => 'holdout',
+            'run_in_background' => true,
+            'dry_run' => false,
+        ])
+        ->assertHasNoActionErrors();
+    Queue::assertPushed(EvalRunJob::class, static fn (EvalRunJob $job): bool => $job->routingPolicyId === $policy->id
+        && $job->split === 'holdout' && $job->promptId === null && $job->dictionaryId === null);
 });
 
 test('DatasetInputBuilder запрещает пустой экспорт при отсутствующем блобе, а DatasetExporter шлёт DPO в схеме RowsChunkResponse', function (): void {
@@ -670,7 +716,7 @@ test('GoldenEvalGateService проверяет неактивную LlmRoutingPo
     [$provider, $model, $account, $target, $activePolicy] = seedLiveEvalCatalog();
 
     $inactivePolicy = LlmRoutingPolicy::query()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'purpose' => TaskPurpose::Rows->value,
         'complexity_tier' => ComplexityTier::Any->value,
         'priority' => 99,
@@ -708,7 +754,7 @@ test('GoldenEvalGateService проверяет неактивную LlmRoutingPo
     // Screening task через GoldenEvalGateService
     LlmRoutingPolicy::query()->updateOrCreate(
         [
-            'document_type' => DocumentTypeScope::Any->value,
+            'scope_key' => DocumentTypeScope::Any->value,
             'purpose' => TaskPurpose::Screening->value,
             'complexity_tier' => ComplexityTier::Triage->value,
             'priority' => 1,
@@ -911,7 +957,7 @@ test('GoldenEvalGateService: tracked cache-hit связывается с canonic
 
     // Регрессирующий кандидат сравнивается строго с canonical baseline (не с tracked cache-hit без EvalResult!).
     $badPrompt = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'canon-regress-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'Плохая инструкция',
@@ -982,7 +1028,7 @@ test('GoldenEvalGateService: атомарная привязка fingerprint, н
 
     // Changed inputs на уже привязанном/финализированном runId аллоцируют новый canonical run и не трогают старый.
     $newPrompt = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'changed-inputs-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'Изменённый промпт',
@@ -997,7 +1043,7 @@ test('GoldenEvalGateService: атомарная привязка fingerprint, н
     // Resume in-flight run после worker interruption: сперва выполняем 1 пример (slice=1), затем дозапускаем без дублей.
     $callsBeforeSlice = $calls;
     $secondPrompt = PromptFactory::new()->create([
-        'document_type' => DocumentTypeScope::Any->value,
+        'scope_key' => DocumentTypeScope::Any->value,
         'key' => 'inflight-resume-prompt',
         'step' => EstimatePromptStep::ExtractionRows->value,
         'content' => 'In-flight resume промпт',
@@ -1090,17 +1136,18 @@ test('GoldenEvalGateService: исправление overlap в splits.json ме�
     ], JSON_THROW_ON_ERROR));
 
     $boundedPolicy = LlmRoutingPolicy::query()->create([
-        'document_type' => AiDocumentType::Estimate->value,
+        'scope_key' => AiDocumentType::Estimate->value,
         'purpose' => TaskPurpose::Rows->value,
         'complexity_tier' => ComplexityTier::Any->value,
         'priority' => 98,
         'model_id' => $model->id,
         'pinned_account_id' => $account->id,
         'input_mode' => 'windowed_structured',
-        'max_pages' => 5,
+        'criteria' => ['max_pages' => 5],
         'is_active' => false,
     ]);
 
+    expect($boundedPolicy->refresh()->maxPages())->toBe(5);
     expect(fn () => $gate->run(task: 'extraction', split: 'all', routingPolicyId: $boundedPolicy->id))
         ->toThrow(OperationDenied::class, 'llm_all_routes_exhausted');
 });
