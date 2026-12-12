@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Providers\AgentHubWireCodec;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 

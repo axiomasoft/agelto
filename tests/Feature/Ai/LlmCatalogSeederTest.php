@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Services\Health\ReleaseStateReadiness;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Provider;
-use App\Services\Health\ReleaseStateReadiness;
 use Database\Seeders\BaseSeeder;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
@@ -58,14 +58,14 @@ test('LlmCatalogSeeder создаёт 3 провайдера, 8 активных
 
     /** @var LlmRoutingPolicy $repairMax */
     $repairMax = LlmRoutingPolicy::query()
-        ->where('document_type', 'estimate')
+        ->where('scope_key', 'estimate')
         ->where('purpose', 'repair')
         ->where('priority', 2)
         ->sole();
 
     expect($repairMax->model->model_key)->toBe('gpt-6.2-astra')
-        ->and($repairMax->min_pages)->toBe(1)
-        ->and($repairMax->max_pages)->toBe(5)
+        ->and($repairMax->minPages())->toBe(1)
+        ->and($repairMax->maxPages())->toBe(5)
         ->and($repairMax->max_cost_usd_micros)->toBe(1_500_000);
 });
 
@@ -77,7 +77,7 @@ test('LlmCatalogSeeder идемпотентен и сохраняет опера
     ]);
     LlmModel::query()->where('model_key', 'gpt-6.1-terra')->update(['is_active' => false]);
     LlmRoutingPolicy::query()
-        ->where('document_type', 'any')
+        ->where('scope_key', 'any')
         ->where('purpose', 'screening')
         ->where('priority', 0)
         ->update(['effort' => 'low']);
@@ -89,7 +89,7 @@ test('LlmCatalogSeeder идемпотентен и сохраняет опера
         ->and(LlmRoutingPolicy::query()->count())->toBe(24)
         ->and(Provider::query()->where('code', 'gemini')->sole()->connection_config->all())->toBe(['timeout_seconds' => 45])
         ->and(LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole()->is_active)->toBeFalse()
-        ->and(LlmRoutingPolicy::query()->where('document_type', 'any')->where('purpose', 'screening')->where('priority', 0)->sole()->effort)->toBe('low');
+        ->and(LlmRoutingPolicy::query()->where('scope_key', 'any')->where('purpose', 'screening')->where('priority', 0)->sole()->effort)->toBe('low');
 });
 
 test('BaseSeeder запускает LlmCatalogSeeder вместо удалённого AiRoutingSeeder', function (): void {
@@ -102,7 +102,12 @@ test('BaseSeeder запускает LlmCatalogSeeder вместо удалённ
 });
 
 test('каталог отклоняет gemini-4-argon, суффиксы *-latest/*-healthcare/*-cyber, опечатку gpt-6.1-tera и free_noncommercial', function (): void {
-    $provider = Provider::factory()->create(['code' => 'guard-gemini', 'driver' => 'gemini']);
+    $provider = Provider::query()->create([
+        'code' => 'guard-gemini',
+        'driver' => 'gemini',
+        'transport_kind' => 'direct_api',
+        'is_active' => true,
+    ]);
 
     foreach (['gemini-4-argon', 'gpt-6.1-tera', 'gpt-6-luna-latest', 'gpt-6.2-sol-healthcare', 'gpt-6.2-sol-cyber'] as $banned) {
         expect(fn () => LlmModel::query()->create([
@@ -130,7 +135,7 @@ test('LlmCatalogSeeder сохраняет изменённый оператор�
     (new LlmCatalogSeeder)->run();
 
     $policy = LlmRoutingPolicy::query()
-        ->where('document_type', 'any')
+        ->where('scope_key', 'any')
         ->where('purpose', 'screening')
         ->where('complexity_tier', 'triage')
         ->where('priority', 0)
@@ -149,7 +154,7 @@ test('ReleaseStateReadiness остаётся ready при отключении A
 
     LlmModel::query()->where('model_key', 'gpt-6.1-sol')->update(['is_active' => false]);
     LlmRoutingPolicy::query()
-        ->where('document_type', 'estimate')
+        ->where('scope_key', 'estimate')
         ->where('purpose', 'repair')
         ->where('priority', 2)
         ->update(['is_active' => false]);

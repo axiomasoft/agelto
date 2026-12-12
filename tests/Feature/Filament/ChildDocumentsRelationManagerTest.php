@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -18,7 +17,6 @@ use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Filament\Resources\Procurement\Documents\RelationManagers\ChildDocumentsRelationManager;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -26,10 +24,9 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
-use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
@@ -37,6 +34,9 @@ use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateActio
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;

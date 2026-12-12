@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
+use App\Settings\LlmRoutingSettings;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
-use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
-use App\Settings\LlmRoutingSettings;
 use Database\Seeders\LlmCatalogSeeder;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;

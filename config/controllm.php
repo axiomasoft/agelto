@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-$agentHubBaseUrl = env('AGENTHUB_BASE_URL');
 $billingExportDir = env('CONTROLLM_BILLING_EXPORT_DIR');
 $receiptsDisk = env('LLM_RECEIPTS_DISK');
 
@@ -25,16 +24,6 @@ return [
         'total_timeout_seconds' => 120,
         'job_timeout_seconds' => 300,
         'allowed_private_hosts' => [],
-    ],
-
-    'agenthub' => [
-        'enabled' => (bool) env('AGENTHUB_ENABLED', false),
-        'webhook_route_enabled' => (bool) env('CONTROLLM_AGENTHUB_WEBHOOK_ROUTE_ENABLED', false),
-        'webhook_secret' => (string) env('AGENTHUB_WEBHOOK_SECRET', ''),
-        'default_preset' => 'structured-document-extractor',
-        'default_client_id' => 'agelto',
-        'base_url' => is_string($agentHubBaseUrl) && trim($agentHubBaseUrl) !== '' ? trim($agentHubBaseUrl) : null,
-        'token' => (string) env('AGENTHUB_CLIENT_TOKEN', ''),
     ],
 
     'routing' => [

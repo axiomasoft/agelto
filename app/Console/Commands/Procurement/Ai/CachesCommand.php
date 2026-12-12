@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use Carbon\CarbonImmutable;
 use ControLlm\Infrastructure\Repositories\Cache\AssetReadRepository;
 use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Request\CallScopeRepository;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -14,11 +16,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[Signature('ai:caches {action : list|prune} {--hits} {--window=24}')]
 final class CachesCommand extends Command
 {
-    public function handle(AssetReadRepository $assets, AssetRepository $assetStore): int
+    public function handle(AssetReadRepository $assets, AssetRepository $assetStore, CallScopeRepository $callScopes): int
     {
         if ($this->argument('action') === 'prune') {
             $pruned = $assetStore->pruneExpired();
-            $this->info("Удалено истёкших ассетов: файлов {$pruned['files']}, кэшей {$pruned['caches']}.");
+            $prunedScopes = $callScopes->pruneExpired(CarbonImmutable::now('UTC'));
+            $this->info("Удалено истёкших ассетов: файлов {$pruned['files']}, кэшей {$pruned['caches']}, состояний вызовов {$prunedScopes}.");
 
             return self::SUCCESS;
         }

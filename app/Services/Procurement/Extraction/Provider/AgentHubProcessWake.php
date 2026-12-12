@@ -15,8 +15,8 @@ use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
-use ControLlm\Contracts\AgentHub\AsyncOperationWake;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use ControLlm\Contracts\Async\AsyncOperationWake;
 use Illuminate\Support\Facades\DB;
 
 /**

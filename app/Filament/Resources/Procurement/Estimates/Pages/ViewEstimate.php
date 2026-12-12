@@ -7,20 +7,20 @@ namespace App\Filament\Resources\Procurement\Estimates\Pages;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
-use ControLlm\Errors\OperationDenied;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\AnalysisPermission;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Closure;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -177,10 +177,10 @@ class ViewEstimate extends ViewRecord
     private static function accountOptions(?string $search = null, int $limit = 50): array
     {
         $query = LlmAccount::query()
-            ->agentHubSelectable()
+            ->remoteSelectable()
             ->whereHas('executionTargets', static function (Builder $targetQuery): void {
                 /** @var Builder<ExecutionTarget> $targetQuery */
-                $targetQuery->agentHubSelectable();
+                $targetQuery->remoteSelectable();
             });
 
         $needle = is_string($search) ? trim($search) : '';
@@ -213,12 +213,12 @@ class ViewEstimate extends ViewRecord
         [$connection, $accountId] = $parsed;
 
         $account = LlmAccount::query()
-            ->agentHubSelectable()
+            ->remoteSelectable()
             ->whereKey($accountId)
             ->where('remote_connection_id', $connection)
             ->whereHas('executionTargets', static function (Builder $targetQuery): void {
                 /** @var Builder<ExecutionTarget> $targetQuery */
-                $targetQuery->agentHubSelectable();
+                $targetQuery->remoteSelectable();
             })
             ->first(['id', 'label', 'remote_provider', 'remote_connection_id']);
 
@@ -259,11 +259,11 @@ class ViewEstimate extends ViewRecord
 
         return ExecutionTarget::query()
             ->with(['account', 'model'])
-            ->agentHubSelectable()
+            ->remoteSelectable()
             ->where('account_id', $accountId)
             ->whereHas('account', static function (Builder $accountQuery) use ($connection): void {
                 /** @var Builder<LlmAccount> $accountQuery */
-                $accountQuery->agentHubSelectable()
+                $accountQuery->remoteSelectable()
                     ->where('remote_connection_id', $connection);
             });
     }

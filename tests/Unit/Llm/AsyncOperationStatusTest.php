@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Dto\Async\AsyncOperationAck;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Support\Facades\DB;

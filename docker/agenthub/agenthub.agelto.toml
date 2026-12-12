@@ -61,7 +61,7 @@ requires_binaries = ["bin/agelto-estimates-kit"]
 sandbox_policies = ["workspace_compute"]
 
 [jobs]
-extra_skills_enabled = true
+extra_skills_enabled = false
 
 [[ingest.zip_profiles]]
 id = "agelto_gsfx"

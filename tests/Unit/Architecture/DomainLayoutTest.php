@@ -147,18 +147,35 @@ test('подкаталоги выровненных слоёв принадле�
     expect($violations)->toBe([]);
 });
 
-test('компоненты AgentHub в Llm не зависят от слоёв закупок', function (): void {
-    $files = Finder::create()->files()->in(base_path('vendor/axiomasoft/controllm-core/src'))
-        ->path('~(?:^|/)AgentHub/|AgentHub|ExecutionTarget(?:Repository)?|AsyncOperationRepository~')
-        ->name('*.php');
-    $classes = [];
-    $violations = [];
-    foreach ($files as $file) {
-        $classes[] = 'ControLlm\\'.str_replace('/', '\\', substr($file->getRelativePathname(), 0, -4));
-        if (preg_match('/App\\\\[A-Za-z0-9_\\\\]*Procurement(?:\\\\|;|\\b)/', $file->getContents()) === 1) {
-            $violations[] = $file->getRelativePathname();
+test('controllm-core не знает про AgentHub, а мост AgentHub живёт на стороне хоста в ControLlm/AgentHub', function (): void {
+    $packageFiles = Finder::create()->files()->in(base_path('vendor/axiomasoft/controllm-core/src'))->name('*.php');
+    $packageAgentHubViolations = [];
+    $packageHostViolations = [];
+    foreach ($packageFiles as $file) {
+        $contents = $file->getContents();
+        if (stripos($file->getRelativePathname(), 'agenthub') !== false || stripos($contents, 'agenthub') !== false) {
+            $packageAgentHubViolations[] = $file->getRelativePathname();
+        }
+        if (preg_match('/App\\\\[A-Za-z0-9_\\\\]*Procurement(?:\\\\|;|\\b)/', $contents) === 1) {
+            $packageHostViolations[] = $file->getRelativePathname();
         }
     }
-    expect($classes)->toContain('ControLlm\Application\AgentHub\AgentHubJobClient', 'ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot')
-        ->and($violations)->toBe([]);
+
+    $hostBridgeFiles = Finder::create()->files()->in(app_path('Services/Procurement/ControLlm/AgentHub'))->name('*.php');
+    $hostClasses = [];
+    foreach ($hostBridgeFiles as $file) {
+        $hostClasses[] = 'App\\Services\\Procurement\\ControLlm\\AgentHub\\'.str_replace('/', '\\', substr($file->getRelativePathname(), 0, -4));
+    }
+
+    expect($packageAgentHubViolations)->toBe([])
+        ->and($packageHostViolations)->toBe([])
+        ->and($hostClasses)->toContain(
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubJobClient',
+            'App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot',
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver',
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer',
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec',
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy',
+            'App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController',
+        );
 });

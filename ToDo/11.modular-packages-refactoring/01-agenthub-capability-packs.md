@@ -35,40 +35,24 @@
 
 ---
 
-## 2. Шаг 0 (ДО рефакторинга): Разбор 21 текущего незакоммиченного файла в `agenthub`
+## 2. Шаг 0 (ДО рефакторинга): Состояние `agenthub` после коммита `fe673f1f`
 
-Фактическое состояние (`git status --short`, сверено 2026-12-11): **19 изменённых + 2 неотслеживаемых = 21**. Инвентаризация Neon (18) пропустила 3 файла Agy `XDG_CONFIG_HOME` (добавлены в PR-0A п.14–16).
+> [!IMPORTANT]
+> **Сверено с `git log` / `git status` (2026-12-11 22:30):** коммит `fe673f1ffb3342a58467cd84b48444eee6d92396` (`feat: CLI multi-concurrency, Agy XDG_CONFIG_HOME, Grok multi-turn JSON, and ingest/sandbox hardening`) **уже влит в `main`** и включает 20 файлов (все 16 `[INFRA_KEEP]` фиксов + 4 смешанных/доменных файла: `magic.rs`, `worker.rs`, `SKILL.md`, `deploy/Dockerfile`). В рабочем дереве остаётся ровно **1** неотслеживаемый файл: `?? docker-compose.local.yml`.
 
-**Предусловие:** `cd /home/vostrikov/projects/packages/agenthub && git status --short | wc -l` → `21`. Если число другое — СТОП, переинвентаризировать (не коммитить вслепую). Перед PR-0B сохранить доменные хаки вне репо: `git diff -- crates/agenthub-ingest/src/magic.rs crates/agenthub-ingest/src/worker.rs config/skills/document-audit-rules/SKILL.md deploy/Dockerfile > ../agenthub-pr0b-domain-hacks.patch` (справочник для PR 1.2 и для агента `agelto`).
+**Предусловие Фазы 0:** `cd /home/vostrikov/projects/packages/agenthub && git rev-parse --short HEAD` == `fe673f1` (или потомок) и `git status --porcelain` содержит только `?? docker-compose.local.yml`. Перед правками сохранить diff доменных кусков `fe673f1` как справочник:
+`git show fe673f1 -- crates/agenthub-ingest/src/magic.rs crates/agenthub-ingest/src/worker.rs config/skills/document-audit-rules/SKILL.md deploy/Dockerfile > ../agenthub-fe673f1-domain-hunks.patch`
 
-### PR-0A: Закоммитить чистые инфраструктурные фиксы (`[INFRA_KEEP]`, 16 файлов)
-1. `migrations/0008_cli_account_concurrency.sql` — добавить в git (`max_concurrency <= 8`, `slot < 64`).
-2. `crates/agenthub-core/src/config.rs` — `DeclarativeAccountConfig.max_concurrency` (L297-298, L326-339).
-3. `crates/agenthub-db/src/accounts.rs` — `ON CONFLICT` sync `max_concurrency` (L104).
-4. `crates/agenthub-db/src/lease.rs` — multi-slot `ensure_slot_free` + `generate_series(0, max_concurrency - 1)`.
-5. `crates/agenthub-runners/src/process.rs` — `prepare_isolated_credentials_dir` в sibling `<attempt_root>/credentials` (disjoint от `ephemeral_home`) + `copy_dir_recursive_no_locks` + `AGY_XDG_CONFIG_HOME` + unit-тест.
-6. `crates/agenthub-runners/src/pool_tier.rs` — пропуск shared `profile_dir` cleanup при `max_concurrency > 1`.
-7. `crates/agenthub-server/src/lifecycle.rs` — проброс `max_concurrency` в `sync_declarative_config`.
-8. `crates/agenthub-server/src/execution.rs` — concurrency SQL в `candidate()`, `tracing::warn!`, loopback CLI routes.
-9. `crates/agenthub-core/src/preset_compiler.rs` — пропуск `--agent agenthub-default` для `ProviderKind::Agy`.
-10. `crates/agenthub-runners/src/grok.rs` — `extract_last_json_object()` *(заменить тестовую фикстуру `"estimates"` на L86 на `"items"` перед коммитом!)*.
-11. `crates/agenthub-sandbox/src/preflight.rs` — stderr snippet, допуск `"Not signed in"` для CLI-зонда, игнор ошибки `terminate` после `Ok`.
-12. `crates/agenthub-server/src/routes/jobs.rs` — сброс `requires_raw_pdf_vision = false` при наличии вложения `role == "reference"` (если vision не запрошен явно).
-13. `docker-compose.yml` — `cap_add: [SYS_ADMIN]`.
-14. `crates/agenthub-auth/src/manager.rs` (L540-547) — `ProviderKind::Agy` логин: `create_dir_all(profile/xdg-config)` + `XDG_CONFIG_HOME=/home/runner/.gemini/xdg-config`.
-15. `crates/agenthub-runners/src/prober.rs` (L246-262) — `extra_env` с `XDG_CONFIG_HOME = process::AGY_XDG_CONFIG_HOME` для Agy-зонда (зависит от п.5 — коммитить **вместе**).
-16. `crates/agenthub-sandbox/src/bwrap_cmd.rs` (L427) — `"XDG_CONFIG_HOME"` в allowlist `--setenv` в `add_network_and_cli_common`. **[SECURITY]** Добавить unit-тест: значение `XDG_CONFIG_HOME` принимается только если начинается с `/home/runner/` (иначе отбрасывается), чтобы allowlist не открыл произвольный путь.
+### PR 0.1 (`agenthub`, единый cleanup-коммит Фазы 0 — заменяет прежние PR-0A/PR-0B):
+1. `crates/agenthub-runners/src/grok.rs` (L86) — заменить тестовую фикстуру `"estimates"` на `"items"`.
+2. `crates/agenthub-sandbox/src/bwrap_cmd.rs` (L427) — **[SECURITY]** добавить проверку и unit-тест: значение `XDG_CONFIG_HOME` принимается только если начинается с `/home/runner/` (иначе отбрасывается).
+3. `crates/agenthub-ingest/src/magic.rs` — откатить хак `gsfx`/`docx -> DetectedFormat::Txt` к `fe673f1~1` (`git checkout fe673f1~1 -- crates/agenthub-ingest/src/magic.rs`), сохранив только `xl/printersettings/` в `is_xl_embeddings_entry()`; полноценный `ZipContainerProfile` делается в PR 1.2.
+4. `crates/agenthub-ingest/src/worker.rs` — оставить `read_log_tail(stderr)`, откатить костыль глотания `IngestError::Invalid` (он исчезает окончательно в PR 1.2 после де-сметизации `workbook_normalizer`).
+5. `config/skills/document-audit-rules/SKILL.md` — вернуть к `fe673f1~1` (разделение на `packs/document-analysis/skills/workspace-document-tools/SKILL.md` и сметный скилл `agelto` — в PR 1.4).
+6. `deploy/Dockerfile` — оставить `ARG CARGO_BUILD_JOBS=2` **и временно сохранить** `python3 jq poppler-utils` в единственном runtime-стейдже (комментарий `# TODO(PR 1.4): move to runtime-document-analysis`). **[CRITICAL]** Удалять `python3` нельзя до PR 1.1: текущий preflight `WorkspaceCompute` вызывает `/usr/bin/python3` (`preflight.rs:493-503`) — образ перестанет стартовать.
+7. `.gitignore` — добавить `docker-compose.local.yml` и `config/agenthub.local.toml` (сам `docker-compose.local.yml` остаётся локальным и не коммитится в `agenthub`; шаблон стыковки переносится в `agelto/docker/agenthub/docker-compose.local.yml` в PR 1.5).
 
-**DoD PR-0A:** `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` зелёные; `git status --short` содержит ровно 5 файлов PR-0B.
-
-### PR-0B: Откатить/изолировать доменные костыли (`[REVERT / REFACTOR]`, 5 файлов)
-1. `crates/agenthub-ingest/src/magic.rs` — **откатить** хак `gsfx`/`docx -> DetectedFormat::Txt` (`git checkout -- crates/agenthub-ingest/src/magic.rs`); в PR 1.2 реализовать `ZipContainerProfile` (сохранив `xl/printersettings/` в встроенном профиле `ooxml_xlsx`). ⚠️ Между PR-0B и PR 1.2 загрузки `.gsfx` в dev-`agelto` отклоняются — допустимо (dev), агенту `agelto` использовать `pass_through=true` или ждать PR 1.2.
-2. `crates/agenthub-ingest/src/worker.rs` — **оставить** только `read_log_tail(stderr)` (L750-785) через `git add -p`; костыль глотания `IngestError::Invalid` (L290-335) откатить — он исчезает окончательно в PR 1.2 после де-сметизации `workbook_normalizer`.
-3. `config/skills/document-audit-rules/SKILL.md` — `git checkout --` (не коммитить); разделение на `packs/document-analysis/skills/workspace-document-tools/SKILL.md` и сметный скилл `agelto` — в PR 1.4.
-4. `deploy/Dockerfile` — закоммитить `ARG CARGO_BUILD_JOBS=2` **и временно сохранить** `python3 jq poppler-utils` в единственном runtime-стейдже (комментарий `# TODO(PR 1.4): move to runtime-document-analysis`). **[CRITICAL]** Удалять `python3` нельзя до PR 1.1: текущий preflight `WorkspaceCompute` вызывает `/usr/bin/python3` (`preflight.rs:493-503`) — образ перестанет стартовать.
-5. `docker-compose.local.yml` — **НЕ коммитить в `agenthub`** (`agelto_dev_agelto_network`); добавить `docker-compose.local.yml` и `config/agenthub.local.toml` в `.gitignore`; шаблон локальной стыковки — в `agelto/docker/agenthub/docker-compose.local.yml` (план 04/`agelto`).
-
-**DoD PR-0B:** `git status --short` → пусто (`docker-compose.local.yml` скрыт `.gitignore`); `cargo test --workspace` зелёный.
+**DoD PR 0.1:** `git status --short` → пусто; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` зелёные; образ `deploy/Dockerfile` собирается и стартует.
 
 ---
 
@@ -88,7 +72,7 @@
 ├── migrations/
 │   ├── 0001_init_accounts_and_leases.sql         # историческая (НЕ ТРОГАТЬ: sqlx checksum)
 │   ├── ...
-│   ├── 0008_cli_account_concurrency.sql          # PR-0A
+│   ├── 0008_cli_account_concurrency.sql          # уже влит в fe673f1
 │   └── 0009_generalize_presets_and_validators.sql# PR 1.1, EXPAND-only: новые колонки + backfill, БЕЗ DROP (§4.4)
 │   # 0010_drop_legacy_preset_columns.sql         # ОТЛОЖЕНО до v1.2 (CONTRACT-шаг, §4.4) — в этом рефакторинге НЕ создаётся
 ├── config/
@@ -428,7 +412,7 @@ UPDATE uploaded_files SET detected_format = 'xml' WHERE detected_format = 'xml_g
 ```
 + в том же релизе удалить serde alias `xml_gge`, `DEPRECATED_SKILL_ALIASES`, `PRESET_ALIASES`, deprecated поля DTO запроса.
 
-**Rollback после деплоя PR 1.2+ на бинарник PR-0B** (новые значения формата неизвестны старому коду):
+**Rollback после деплоя PR 1.2+ на бинарник PR 0.1** (новые значения формата неизвестны старому коду):
 ```sql
 UPDATE uploaded_files SET detected_format = 'xml_gge' WHERE detected_format = 'xml';
 UPDATE uploaded_files SET expires_at = now() WHERE detected_format IN ('opaque_container','docx','ods'); -- если колонки expires_at нет — DELETE незадействованных в execution_jobs
@@ -602,7 +586,7 @@ USER agenthub
 
 ```mermaid
 flowchart LR
-  A["PR-0A infra 16 files"] --> B["PR-0B revert domain hacks"]
+  A["fe673f1 (уже в main)"] --> B["PR 0.1 cleanup domain hunks"]
   B --> C["PR 1.1 additive contracts, sandbox, 0009"]
   C --> D["PR 1.2 ingest de-domainization + pack crate"]
   D --> E["PR 1.3 runners, API v1.1, skills, seeds"]
@@ -612,8 +596,7 @@ flowchart LR
 
 | PR | Содержимое (строки §4.1 с этим PR) | Почему компилируется | DoD (обязательные команды) |
 | :--- | :--- | :--- | :--- |
-| **PR-0A** | §2 | только фиксы | `cargo test --workspace` |
-| **PR-0B** | §2 | откат к закоммиченному + `read_log_tail` | `cargo test --workspace`; образ стартует (python3 ещё есть) |
+| **PR 0.1** | §2 (7 пунктов cleanup после `fe673f1`) | откат доменных кусков + `XDG_CONFIG_HOME` guard + `read_log_tail` | `git status --short` пуст; `cargo test --workspace`; образ стартует (`python3` ещё есть) |
 | **PR 1.1** | core типы (аддитивно, legacy-поля живы), `preset_loader`, `preset_compiler` хеши, `CompositeValidator`, `db/presets`, `0009`, sandbox (`PackMount`, `Validator`, inner-compute probe, deny-list, `SkillResolver`), `PreflightReport.packs` | только добавления; поведение не меняется (паков в конфиге ещё нет) | `cargo test --workspace`; `sqlx migrate run` на копии dev-БД + `cargo test -p agenthub-db`; preflight проходит **в образе без python3**: `printf 'FROM ah:dev\nUSER root\nRUN apt-get purge -y python3 jq poppler-utils && apt-get autoremove -y\nUSER agenthub\n' \| docker build -t ah:nopy -` → `docker run --rm <security_opt из docker-compose.yml> --entrypoint agenthub-preflight ah:nopy --host-only` |
 | **PR 1.2** | `magic`/`zip_profiles`/`registry`/`worker`, перенос в `agenthub-pack-document-analysis`, `packs.rs`, `main.rs`, delete smeta, `execution.rs` `build_composite_validator`, runners dev-tests, `manifest.v1` | `smeta_validator` удаляется **в том же PR**, где `execution.rs` перестаёт его вызывать; legacy-поле `enable_smeta_validator` в моделях ещё есть, но не читается | `cargo test --workspace --all-features`; `cargo test -p agenthub-server --no-default-features`; §7.3 cargo-tree гейты для `agenthub-ingest` |
 | **PR 1.3** | repair rename, `output_parse`, `lifecycle` `SkillResolver`, routes v1.1 + идемпотентность + alias, `external_validator.rs`, схемы v1.1, seed extractor, удаление legacy-полей из моделей/`db` | все потребители переведены в 1.2/1.3 | + e2e: `POST /v1/jobs` с `preset=structured-document-auditor` → 2xx + deprecation header; контракт-тесты v1 из §8 п.11 |
@@ -674,7 +657,7 @@ docker run --rm --entrypoint /opt/capability-packs/document-analysis/bin/agenthu
 ```
 
 ### 7.5. Схемы
-Все JSON-примеры из 05 §2.1/§2.2 и `config/agenthub.example.toml` валидируются против `config/schemas/*.json` тестом `crates/agenthub-server/tests/schema_examples.rs`.
+Эталонные JSON-примеры из 05 §2.1/§2.2 копируются внутрь репозитория `agenthub` в `config/schemas/examples/*.json` (CI `agenthub` **никогда не читает** файлы из `agelto`!). Тест `crates/agenthub-server/tests/schema_examples.rs` валидирует `config/schemas/examples/*.json` и `config/agenthub.example.toml` против `config/schemas/*.json`.
 
 ---
 
@@ -691,7 +674,7 @@ docker run --rm --entrypoint /opt/capability-packs/document-analysis/bin/agenthu
 9. **Extra Skills:** 5 скиллов → 422; sha mismatch → 422; имя = preset-скилл → 422; frontmatter `allowed-tools` → 422; `extra_skills_enabled=false` → 422; extra-скилл виден агенту по пути стейджинга preset-скиллов.
 10. **Ingest-ось vs sandbox-ось:** `code-architect` + xlsx при включённом паке → нормализованные артефакты есть, пак в bwrap **не** смонтирован; `--no-default-features` + xlsx → `pass_through = true`; registry worker и supervisor дают одинаковый `fingerprint()`.
 11. **Back-compat v1 (контрактные тесты, гоняются на каждом PR начиная с 1.1):** `POST /v1/jobs` без v1.1 полей с `pass_through=true`; с `role=reference` (vision сбрасывается); с `custom_json_schema` на `code-architect` (без валидатора, `native_stream` как раньше); `preset=structured-document-auditor` → alias; старый `manifest.json` с `xml_gge` читается; запрос с deprecated `methodology_config` (если поле было в v1) → 2xx + warn.
-12. **Migration 0009:** на дампе с `enable_smeta_validator=true` в нескольких версиях пресета → все версии получили `validators=[json_schema]`; `code-architect` → `[]`; старый бинарник (PR-0B) стартует на схеме после 0009.
+12. **Migration 0009:** на дампе с `enable_smeta_validator=true` в нескольких версиях пресета → все версии получили `validators=[json_schema]`; `code-architect` → `[]`; старый бинарник (PR 0.1) стартует на схеме после 0009.
 
 ---
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
 use App\Settings\LlmRoutingSettings;
-use ControLlm\Application\AgentHub\AgentHubConnection;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Database\QueryException;
 use LogicException;

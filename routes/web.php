@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
 use App\Http\Controllers\Procurement\LegacyDesktopV1CompatibilityController;
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
-use ControLlm\Laravel\Http\Controllers\AgentHubWebhookController;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Http\Middleware\ValidatePostSize;
 use Illuminate\Session\Middleware\AuthenticateSession;

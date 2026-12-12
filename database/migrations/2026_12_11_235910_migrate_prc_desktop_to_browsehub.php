@@ -88,8 +88,11 @@ SET created_at = COALESCE(created_at, clock_timestamp()),
     updated_at = COALESCE(updated_at, clock_timestamp())
 WHERE created_at IS NULL OR updated_at IS NULL;
 ALTER TABLE bh_workstations
+  ALTER COLUMN last_seen_at TYPE timestamptz(6),
+  ALTER COLUMN created_at TYPE timestamptz(6),
   ALTER COLUMN created_at SET DEFAULT clock_timestamp(),
   ALTER COLUMN created_at SET NOT NULL,
+  ALTER COLUMN updated_at TYPE timestamptz(6),
   ALTER COLUMN updated_at SET DEFAULT clock_timestamp(),
   ALTER COLUMN updated_at SET NOT NULL;
 
@@ -114,15 +117,22 @@ SET created_at = COALESCE(created_at, clock_timestamp()),
     updated_at = COALESCE(updated_at, clock_timestamp())
 WHERE created_at IS NULL OR updated_at IS NULL;
 ALTER TABLE bh_profile_bindings
+  ALTER COLUMN binding_revision SET DEFAULT 1,
+  ALTER COLUMN applied_at TYPE timestamptz(6),
+  ALTER COLUMN last_seen_at TYPE timestamptz(6),
+  ALTER COLUMN created_at TYPE timestamptz(6),
   ALTER COLUMN created_at SET DEFAULT clock_timestamp(),
   ALTER COLUMN created_at SET NOT NULL,
+  ALTER COLUMN updated_at TYPE timestamptz(6),
   ALTER COLUMN updated_at SET DEFAULT clock_timestamp(),
   ALTER COLUMN updated_at SET NOT NULL;
 
 -- 5. Outbox
 ALTER TABLE prc_desktop_centrifugo_outbox RENAME TO bh_control_outbox;
 ALTER SEQUENCE IF EXISTS prc_desktop_centrifugo_outbox_id_seq RENAME TO bh_control_outbox_id_seq;
-ALTER TABLE bh_control_outbox ALTER COLUMN created_at SET DEFAULT clock_timestamp();
+ALTER TABLE bh_control_outbox
+  ALTER COLUMN created_at TYPE timestamptz(6),
+  ALTER COLUMN created_at SET DEFAULT clock_timestamp();
 CREATE INDEX IF NOT EXISTS bh_control_outbox_partition_id_idx ON bh_control_outbox (partition, id);
 
 -- 6. Rename constraints and indexes to match bh_* schema

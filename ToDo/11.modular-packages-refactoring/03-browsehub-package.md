@@ -209,7 +209,12 @@
 | `App\Http\Controllers\BrowseHub\LegacyDesktopV1CompatibilityController` | — (1 релиз) | §5.3; метрика `browsehub_legacy_v1_requests_total{route}`. |
 | `App\Providers\BrowseHubServiceProvider` | — | Явный порядок: `BrowseHubServiceProvider`(core) -> `BrowseHubProxymaBridgeServiceProvider` -> `BrowseHubFilamentServiceProvider`; `config/browsehub.php`: `table_prefix='bh_'`, `connection=null` (=дефолтное pgsql — **инвариант**: иначе транзакции обсервера и `bh_tasks` рассоединяются; doctor-check `browsehub.same_connection`), `proxy_mode='provider'`, `centrifugo.channel_namespaces=['browsehub','desktop']` (до PR 5.1). |
 
-**Шаг 0 исполнителя (детерминированная инвентаризация 18 внешних потребителей, в план не вписаны поимённо):** `rg -l '\bDesktop(DownloadTask|Workstation|ProfileBinding|WorkstationSyncService|CentrifugoOutbox|MultipartStorage|DownloadTaskRepository|QueueInspector)\b|prc_desktop_' app/ routes/ config/ database/migrations/ tests/` -> каждый файл либо в таблице 3.2, либо переводится на `TaskQueueService::enqueue(EnqueueTaskRequest)` + строку `prc_browsehub_task_links` (в одной транзакции), либо (исторические миграции) получает строковое имя таблицы вместо `(new Model)->getTable()` по образцу §4.3 шаг 2. Критерий: после PR команда возвращает только исторические миграции и `2026_12_16_100001_*`; `php artisan migrate:fresh` на тестовой БД зелёный.
+**Точный список внешних потребителей в `agelto` (сверено по коду `grep`, 19 файлов — все перевести в PR 4.3):**
+- *Финализаторы и обработчики Process Core (8):* `app/Repositories/Procurement/Crawler/{DetailFinalizer,ListingFinalizer,StatusFinalizer}.php`, `app/Repositories/Procurement/Document/DownloadFinalizer.php`, `app/Services/Procurement/Acquisition/Listing/DesktopBrowserListingTransport.php`, `app/Services/Procurement/Acquisition/Status/StatusRefreshHandler.php`, `app/Services/Procurement/Document/DownloadHandler.php`, `app/Services/Procurement/Process/Daemons/RecoveryReconciler.php` -> перевод на `TaskQueueService::enqueue(EnqueueTaskRequest)` + `prc_browsehub_task_links` (в одной транзакции) и `markConsumedLocked()`.
+- *GC, диагностика и телеметрия (5):* `app/Repositories/Procurement/Document/ArtifactGcRepository.php`, `app/Repositories/Procurement/Network/AdapterHealthSqlHelper.php`, `app/Services/Procurement/Process/Diagnostics/{DesktopQueueInspector,ProcessDiagnosticsInspector}.php`, `app/Services/Procurement/Estimate/EstimatePipelineTelemetryService.php` -> перевод на `prc_browsehub_task_links` + `BrowseHub\Database\SchemaTables::table(...)` + нейтральные коды ошибок.
+- *Классификация ошибок (1, КРИТИЧНО):* `app/Enums/Procurement/Document/DesktopTaskError.php` -> добавить нейтральные case-ы `ChallengeBlocked = 'challenge_blocked'` (`RetryAfterPause`), `ChallengeOrHtmlPayload = 'challenge_or_html_payload'` (`RetryAfterPause`), `UpstreamErrorPage = 'upstream_error_page'` (`Retry`), `UpstreamEmptyBody = 'upstream_empty_body'` (`Retry`); legacy case-ы (`anubis_*`, `varnish_empty`) сохранить до PR 5.1, иначе при переходе на новый воркер антибот-отказы упадут в немедленный `Retry` вместо `RetryAfterPause`!
+- *Провайдер, сидер и ЕИС-контракты (5):* `app/Providers/ProxymaServiceProvider.php` (убрать 6 listener-ов + `AgeltoCatalogExtension`), `database/seeders/Platforms/Eis/EisCrawlerProxySeeder.php` (перевод на `WorkstationSyncService` + `SchemaTables`), `app/Services/Procurement/Acquisition/{AcquisitionSources,AcquisitionPlatformOutbound}.php` и `app/Services/Platforms/Eis/Sources/{EisListingSource,EisDetailSource}.php` (интерфейс `DesktopListingTransport` неизменен — 0 правок в парсерах ЕИС!).
+- *Критерий проверки после PR 4.3:* `grep -rlE '\bDesktop(DownloadTask|Workstation|ProfileBinding|WorkstationSyncService|CentrifugoOutbox|MultipartStorage|DownloadTaskRepository|QueueInspector)\b|prc_desktop_' app/ routes/ config/ database/` возвращает только исторические миграции (`2026_12_06..10_*`), `2026_12_11_235910_*`, `DesktopQueueInspector` (`coverageSignals()`) и `LegacyDesktopV1CompatibilityController`; `php artisan migrate:fresh` на тестовой БД зелёный.
 
 **`TaskQueueService::enqueue()` (семантика для переиспользования):** `INSERT ... ON CONFLICT (consumer_key, idempotency_key) WHERE status IN ('pending','leased','uploaded') DO NOTHING RETURNING *`; при 0 строк — `SELECT` существующей активной задачи и возврат `EnqueueResult{task, created:false}`. Обязан вызываться внутри транзакции вызывающего (без собственного `DB::transaction` с другим connection). Валидация `target_url`/`referer_url`/`allowed_redirect_hosts` — §8.3.
 
@@ -256,18 +261,16 @@ CREATE INDEX prc_bh_links_blob_idx ON prc_browsehub_task_links (uploaded_blob_id
 ### 4.3. Безопасный план миграции live/dev БД `agelto` (`prc_desktop_*` -> `bh_*`)
 1. Поставить на паузу браузерные стадии (`documents:stage:download`, `acquisition:stage:listing`, `acquisition:stage:detail`) и дождаться дрейна `status = 'leased'`.
 2. **Обязательный фикс исторической миграции:** в `database/migrations/2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php:5,14,21` заменить `(new DesktopDownloadTask)->getTable()` на `'prc_desktop_download_tasks'` (+ обновить SHA-256 в `schema-inventory.json`).
-3. Выполнить транзакционную миграцию `agelto/database/migrations/2026_12_16_100001_migrate_prc_desktop_to_browsehub.php`:
-   - **Дропнуть остаточные FK** на `prc_desktop_captures` (`workstation_id`) и `prc_desktop_download_tasks` (`uploaded_blob_id`, `work_id`, `document_id`, `assigned_workstation_id`) ДО переименования в `*_legacy` — иначе остаточный `ON DELETE RESTRICT` на `uploaded_blob_id` заблокирует `ArtifactGcRepository` до Фазы 5!
-   - `ALTER TABLE prc_desktop_workstations RENAME TO bh_workstations;` + `route_profile_key -> route_pool_key` + `ADD capabilities jsonb NOT NULL DEFAULT '{}'::jsonb` + переименовать все PK/UNIQUE ограничения в `bh_workstations_*`.
-   - `ALTER TABLE prc_desktop_profile_bindings RENAME TO bh_profile_bindings;` + `UPDATE bh_profile_bindings SET metadata = '{}'::jsonb WHERE metadata IS NULL; ALTER TABLE bh_profile_bindings ALTER COLUMN metadata SET DEFAULT '{}'::jsonb, ALTER COLUMN metadata SET NOT NULL;` + `platform_code -> namespace` + `route_id -> route_ref varchar(191)` + переименовать все PK/FK/UNIQUE/INDEX в `bh_profile_bindings_*`.
-   - `ALTER TABLE prc_desktop_centrifugo_outbox RENAME TO bh_control_outbox;` + переименовать PK и `id_seq` в `bh_control_outbox_*` + создать отсутствующий `INDEX bh_control_outbox_partition_id_idx (partition, id)`.
-   - Создать `bh_tasks` и `prc_browsehub_task_links`; перенести строки из `prc_desktop_download_tasks` с детерминированным `idempotency_key` (`work_id::text` для `status IN ('pending','leased','uploaded')`, `work_id::text || ':' || id::text` для `consumed`/`failed`); переименовать старую таблицу в `prc_desktop_download_tasks_legacy` (удалить вместе с `prc_desktop_captures` в Фазе 5).
+3. **Порядок миграций (единый канон с `controllm`!):**
+   - Каждая из 3 пакетных миграций `browsehub-core` (`2026_12_12_00000{1..3}_create_browsehub_*`) начинается с file-level anchor-guard `if ($this->anchorExists()) { return; }` (`000001` -> `{$p}workstations`; `000002` -> `{$p}tasks`; `000003` -> `{$p}control_outbox`).
+   - Миграция переноса в `agelto` датируется **`database/migrations/2026_12_11_235910_migrate_prc_desktop_to_browsehub.php`** (строго **раньше** `2026_12_12_000001_create_browsehub_*` и строго после всех исторических `2026_12_10_*` и `2026_12_11_235900_adopt_controllm_schema.php`!).
+   - Таким образом, `App\Providers\BrowseHubServiceProvider::boot()` вызывает `$this->loadMigrationsFrom(...)` (как `ControLlmServiceProvider`), и на live/fresh БД порядок всегда `historical -> 2026_12_11_235910_migrate_prc_desktop_to_browsehub -> 2026_12_12_00000{1..3} (no-op по anchor-guard)`, а будущие `2027_*` миграции пакета накатываются автоматически!
 
-### 4.4. [MECHANICAL][CRITICAL] Точный порядок и SQL миграции `2026_12_16_100001_migrate_prc_desktop_to_browsehub.php` (ревью Opus)
+### 4.4. [MECHANICAL][CRITICAL] Точный порядок и SQL миграции `2026_12_11_235910_migrate_prc_desktop_to_browsehub.php`
 
-Миграция выполняется в транзакции Laravel (PG DDL транзакционен; `$withinTransaction = true`). **Fail-closed:** любой неучтённый объект -> `RAISE EXCEPTION` и откат, исполнитель дописывает явный шаг. `down()` бросает `RuntimeException('irreversible: restore pg_dump storage/backups/browsehub-pre-migrate.dump')`. Перед `migrate`: `pg_dump -Fc -t 'prc_desktop_*' -f storage/backups/browsehub-pre-migrate.dump`.
+Миграция выполняется в одной транзакции Laravel (`$withinTransaction = true`). **Fail-closed:** любой неучтённый объект -> `RAISE EXCEPTION` и откат. `down()` бросает `RuntimeException('irreversible: restore pg_dump storage/backups/browsehub-pre-migrate.dump')`. Перед `migrate`: `pg_dump -Fc -t 'prc_desktop_*' -f storage/backups/browsehub-pre-migrate.dump`.
 
-**Имена legacy-колонок** (`url`, `referer`, `filename` и т.п.) исполнитель берёт **только** из `database/migrations/2026_12_08_100001_*` и `2026_12_10_100000_*` (единственный источник); колонки, отсутствующие в legacy, получают DEFAULT целевой схемы.
+Все имена колонок `prc_desktop_download_tasks` ниже **сверены 1:1** по `2026_12_08_100001`, `2026_12_09_100001`, `2026_12_09_100002`, `2026_12_10_100000`:
 
 ```sql
 -- 0. Таймауты (не вставать в очередь за долгими локами Centrifugo/воркеров)
@@ -284,7 +287,7 @@ DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM prc_desktop_download_tasks WHERE status IN ('pending','leased','uploaded')
              GROUP BY work_id HAVING count(*) > 1) THEN
     RAISE EXCEPTION 'browsehub: >1 active task per work_id'; END IF;
-  IF EXISTS (SELECT 1 FROM prc_desktop_download_tasks WHERE (kind = 'document') <> (document_id IS NOT NULL)) THEN
+  IF EXISTS (SELECT 1 FROM prc_desktop_download_tasks WHERE (task_kind = 'document') <> (document_id IS NOT NULL)) THEN
     RAISE EXCEPTION 'browsehub: violates prc_bh_links_doc_kind_check'; END IF;
   IF EXISTS (SELECT 1 FROM prc_desktop_download_tasks WHERE transport_tier IS NOT NULL
              AND transport_tier NOT IN ('session_broker','browser_fetch','browser_download','mv3_loopback','chrome_downloads')) THEN
@@ -324,7 +327,7 @@ UPDATE bh_profile_bindings SET namespace = 'default' WHERE namespace IS NULL;
 ALTER TABLE bh_profile_bindings ALTER COLUMN namespace TYPE varchar(32),
   ALTER COLUMN namespace SET DEFAULT 'default', ALTER COLUMN namespace SET NOT NULL;
 ALTER TABLE bh_profile_bindings RENAME COLUMN route_id TO route_ref;
-ALTER TABLE bh_profile_bindings ALTER COLUMN route_ref TYPE varchar(191) USING route_ref::text; -- partial UNIQUE пересоздаётся PG автоматически
+ALTER TABLE bh_profile_bindings ALTER COLUMN route_ref TYPE varchar(191) USING route_ref::text;
 
 -- 5. Outbox (Centrifugo ОСТАНОВЛЕН, §5.2 шаг 3)
 ALTER TABLE prc_desktop_centrifugo_outbox RENAME TO bh_control_outbox;
@@ -351,32 +354,40 @@ END $$;
 ```
 
 ```php
-// 7. bh_tasks: ЕДИНЫЙ DDL с пакетом (хост НЕ регистрирует пути миграций пакета -> нет двойного выполнения)
+// 7. bh_tasks: ЕДИНЫЙ DDL с пакетом (пакетная 2026_12_12_000002 позже пройдёт no-op по anchor-guard bh_tasks)
 (require base_path('vendor/axiomasoft/browsehub-core/database/migrations/2026_12_12_000002_create_browsehub_tasks_table.php'))->up();
 // prc_browsehub_task_links: DDL из §4.2 (Schema::create в этой же миграции)
 ```
 
 ```sql
--- 8. Перенос задач (id СОХРАНЯЕТСЯ — ссылки в логах/воркерах/compat остаются валидными)
-INSERT INTO bh_tasks (id, consumer_key, consumer_ref, idempotency_key, operation_kind, allow_html,
-       assigned_workstation_id, assigned_profile_name, status, transport_tier, attempts, lease_until,
-       artifact_ref, artifact_size_bytes, error_code, multipart_upload, created_at, updated_at /* , остальные по legacy-схеме */)
+-- 8. Полный перенос всех 31 колонки задач (id СОХРАНЯЕТСЯ; точные имена колонок legacy сверены по 2026_12_08..10)
+INSERT INTO bh_tasks (
+       id, consumer_key, consumer_ref, idempotency_key, operation_kind, namespace,
+       target_url, referer_url, expected_filename, route_pool_key, allow_html, max_bytes, context_payload,
+       assigned_workstation_id, assigned_profile_name, status, transport_tier, attempts,
+       lease_until, last_heartbeat_at, bytes_transferred,
+       artifact_ref, artifact_filename, artifact_mime, artifact_size_bytes, artifact_sha256,
+       error_code, error_detail, multipart_upload, created_at, updated_at)
 SELECT t.id,
-       'agelto:' || t.kind,
+       'agelto:' || t.task_kind,
        t.work_id::text,
        CASE WHEN t.status IN ('pending','leased','uploaded') THEN t.work_id::text ELSE t.work_id::text || ':' || t.id::text END,
-       CASE t.kind WHEN 'detail_part' THEN 'fetch_text' ELSE 'fetch_binary' END,
-       (t.kind = 'detail_part'),                               -- = прежний daemon `task_kind == "detail_part"`
-       t.assigned_workstation_id, t.assigned_profile_name, t.status, t.transport_tier, t.attempts, t.lease_until,
-       t.uploaded_blob_id::text, t.artifact_size_bytes,
+       CASE t.task_kind WHEN 'document' THEN 'fetch_binary' ELSE 'fetch_text' END,
+       t.platform_code,
+       t.source_url, t.referer_url, t.expected_filename, t.route_profile_key,
+       (t.task_kind = 'detail_part'),
+       t.max_bytes, COALESCE(t.context_payload, '{}'::jsonb),
+       t.assigned_workstation_id, t.assigned_profile_name, t.status, t.transport_tier, t.attempts,
+       t.lease_until, t.last_heartbeat_at, t.bytes_transferred,
+       t.uploaded_blob_id::text, t.uploaded_filename, t.uploaded_mime, t.uploaded_size_bytes, t.uploaded_sha256,
        CASE t.error_code WHEN 'anubis_blocked' THEN 'challenge_blocked' WHEN 'eis_error_page' THEN 'upstream_error_page'
                          WHEN 'varnish_empty' THEN 'upstream_empty_body' WHEN 'anubis_or_html_payload' THEN 'challenge_or_html_payload'
                          ELSE t.error_code END,
-       t.multipart_upload, t.created_at, t.updated_at
+       t.error_detail, t.multipart_upload, t.created_at, t.updated_at
 FROM prc_desktop_download_tasks t;
 
 INSERT INTO prc_browsehub_task_links (task_id, work_id, document_id, task_kind, uploaded_blob_id, is_active, created_at, updated_at)
-SELECT id, work_id, document_id, kind, uploaded_blob_id, status IN ('pending','leased','uploaded'), created_at, updated_at
+SELECT id, work_id, document_id, task_kind, uploaded_blob_id, status IN ('pending','leased','uploaded'), created_at, updated_at
 FROM prc_desktop_download_tasks;
 
 ALTER TABLE prc_desktop_download_tasks RENAME TO prc_desktop_download_tasks_legacy;
@@ -395,7 +406,7 @@ DO $$ DECLARE bh oid[] := ARRAY['bh_workstations'::regclass, 'bh_profile_binding
     RAISE EXCEPTION 'browsehub: unrenamed constraint/index on bh_* (добавить явный RENAME)'; END IF;
 END $$;
 ```
-- **Инвариант schema-parity (тест `tests/Feature/BrowseHub/BrowseHubSchemaParityTest.php`, PG17):** `information_schema.columns` (`column_name, data_type, character_maximum_length, is_nullable, column_default`) + `pg_constraint` (`contype, pg_get_constraintdef`) + `pg_indexes.indexdef` для `bh_*` после «исторические миграции + 2026_12_16_100001» **побайтно равны** результату чистого прогона 3 пакетных миграций (нормализация: имя таблицы). Расхождение типов/длин (`name`, `token_hash`, `profile_name`, `desired_generation`) исправляется явным `ALTER COLUMN ... TYPE` в шаге 3/4.
+- **Инвариант schema-parity (тест `tests/Feature/BrowseHub/BrowseHubSchemaParityTest.php`, PG17):** `information_schema.columns` (`column_name, data_type, character_maximum_length, is_nullable, column_default`) + `pg_constraint` (`contype, pg_get_constraintdef`) + `pg_indexes.indexdef` для `bh_*` после «исторические миграции + `2026_12_11_235910` + пакетные no-op» **побайтно равны** результату чистого прогона 3 пакетных миграций (нормализация: имя таблицы). Расхождение типов/длин (`name`, `token_hash`, `profile_name`, `desired_generation`) исправляется явным `ALTER COLUMN ... TYPE` в шаге 3/4.
 - Обновить SHA-256 новой миграции и `2026_12_10_100000_*` в `schema-inventory.json`.
 
 ---
@@ -459,16 +470,18 @@ END $$;
 
 ### 5.4. [ROLLOUT][SECURITY] Nginx — точные блоки (порядок важен)
 ```nginx
-# docker/host/nginx/agelto.conf (внешний периметр)
+# docker/host/nginx/agelto.conf (внешний периметр; upstream = http://127.0.0.1:8080, заголовки как в блоке /api/desktop/v1/ L56-68)
 location ^~ /api/browsehub/v1/centrifugo/ { return 404; }           # ^~ — регэкспы ниже не перехватят
 location ~ ^/api/browsehub/v1/tasks/[0-9a-f-]{36}/upload$ {
     client_max_body_size 260m;  proxy_request_buffering off;
     client_body_timeout 300s;   proxy_send_timeout 900s;  proxy_read_timeout 900s;
-    proxy_pass <тот же upstream, что у текущего /api/desktop/v1/ блока>;
+    proxy_pass http://127.0.0.1:8080;
+    # proxy_http_version 1.1 + те же proxy_set_header / proxy_hide_header, что в L57-66
 }
 location /api/browsehub/v1/ {                                         # БЕЗ ^~: иначе regex /upload не сработает!
     client_max_body_size 2m;
-    proxy_pass <тот же upstream>;
+    proxy_pass http://127.0.0.1:8080;
+    # proxy_http_version 1.1 + те же proxy_set_header / proxy_hide_header, что в L57-66
 }
 # docker/nginx/default.conf (внутренний, FastCGI) — зеркально:
 #   ^~ /api/browsehub/v1/centrifugo/ — НЕ закрывать (сюда ходит контейнер Centrifugo), но allow <docker subnet>; deny all;
@@ -491,16 +504,16 @@ location /api/browsehub/v1/ {                                         # БЕЗ ^
    - инвариант 1:1 `profile <-> route_ref` и защита от out-of-order stale ACK через `compareGenerations()`.
 4. **Concurrency & Storage Tests:** тест `TaskLeaseGate::applyClaimFilter` (пауза `document` не вызывает FIFO starvation `listing_csv`/`detail_part`), тест `TaskLifecycleObserver::lockBeforeTask` + 2-фазный `MultipartArtifactStorage` (`CopyObject` + 8 KiB prefix guard ДО квоты), тест `onFailed()` сбрасывает `is_active = false`.
 5. **Rust & MV3 Extension CI:** `cargo test --workspace`, `cargo clippy -- -D warnings`, `cargo check --target x86_64-pc-windows-gnu`, `node --test`, RAM-only Session-Broker test, `ChallengeDetector` test, и **Domain Leak Ban Gate:** `! grep -rnEi '\b(agelto|zakupki|eis|anubis|techaro|within\.website|44fz|reg_number|html_card|card\.mjs|prc_desktop)\b' worker/ packages/` -> **0 совпадений**!
-   - **[CRITICAL][PACKMAN] Дефект гейта выше:** в GNU grep `_` — word-символ, поэтому `\bagelto\b` **НЕ ловит** `AGELTO_SYNC_TOKEN`, `AGELTO_DPAPI_V1`, `agelto_extension`, а `\bprc_desktop\b` — `prc_desktop_download_tasks` (ровно то, ради чего гейт существует). Заменить на `make leak-gate`:
-     ```bash
-     EXCL=(-g '!**/Cargo.lock' -g '!**/target/**' -g '!**/vendor/**' -g '!**/node_modules/**' -g '!packages/filament/resources/lang/ru/**')
-     if rg -n -i --hidden "${EXCL[@]}" \
-          -e 'agelto' -e 'zakupki' -e 'anubis' -e 'techaro' -e 'within\.website' -e '44-?fz' -e 'reg_?number' \
-          -e 'html_card' -e 'card\.mjs' -e 'prc_desktop' -e '(^|[^a-z0-9])eis([^a-z0-9]|$)' -e 'varnish' \
-          worker/ packages/ .github/ README.md AGENTS.md; then echo 'domain leak'; exit 1; fi
-     if rg -n '\p{Cyrillic}' "${EXCL[@]}" worker/; then echo 'cyrillic in worker'; exit 1; fi
+   - **[CRITICAL][PACKMAN] Портативный `make leak-gate` (без зависимости от `rg`, т.к. `rg` может быть не установлен на хосте; работает через `python3` / `git ls-files`):**
+     ```python
+     # scripts/check-domain-leaks.py (вызывается из Makefile `leak-gate` и CI)
+     # Сканирует git ls-files в worker/, packages/, .github/, README.md, AGENTS.md
+     # (исключая Cargo.lock, target/, vendor/, node_modules/, packages/filament/resources/lang/ru/, tests/leak-gate/).
+     # 1) Подстроки (re.IGNORECASE, без \b — ловят AGELTO_SYNC_TOKEN и prc_desktop_download_tasks):
+     #    agelto|zakupki|anubis|techaro|within\.website|44-?fz|reg_?number|html_card|card\.mjs|prc_desktop|varnish|(?:^|[^a-z0-9])eis(?:[^a-z0-9]|$)
+     # 2) Кириллица [\u0400-\u04FF] в worker/.
+     # 3) Самотест на tests/leak-gate/positive.txt (содержит AGELTO_X, prc_desktop_tasks, EIS_CA) обязан дать ровно 3 совпадения!
      ```
-     (`rg` возвращает 1 при 0 совпадений — поэтому `if`, а не `!`.) Самотест гейта: `tests/leak-gate/positive.txt` с `AGELTO_X`, `prc_desktop_tasks`, `EIS_CA` обязан давать 3 совпадения (прогоняется с явным путём, исключён из основного скана).
 6. **[CONCURRENCY] Обязательные PG17-тесты гонок (2 соединения, `pg_advisory_lock` как барьер):** (a) `reconcile` vs `markUploaded` на одной задаче -> 0 deadlock, ровно один победитель; (b) upload с устаревшим `X-BrowseHub-Lease-Attempt` -> `409 lease_superseded` + `cleanupStaged` вызван; (c) два параллельных `/upload` одной задачи -> второй `409 upload_in_progress`; (d) `multipart/complete` после экспирации+re-lease -> 409 + `abort`; (e) два параллельных ACK с разными generation -> применяется только текущая; (f) `claimNext` при `applyClaimFilter` не ставит row-lock на `prc_process_work` (проверка через `SELECT ... FOR UPDATE NOWAIT` из 2-го соединения); (g) `GC` не удаляет блоб активной связки; (h) вложенный `CatalogAuthRunner` + исключение внутри -> глубина сброшена, следующий вызов снова открывает контекст.
 7. **[PACKMAN] Уточнения гейтов:** `ModuleLayoutGate` — корни `Panels`, `Plugins` (и любой вне стандартного списка packman) в `owns` (`packman.json` + `composer.json`), проверка `packman gate --only=ModuleLayoutGate`; `AttributesArchitectureGate` — `#[Api(since: '1.0')]` на ВСЕХ DTO/Enum из SPI-сигнатур (`StagedArtifact`, `StoredArtifact`, `CompletedMultipart`, `RouteDescriptor`, `UpstreamResolutionResult`, `ResolvedUpstreamProxy`, `ChallengeProfile`, `PayloadValidationResult`, `TaskCompletionEvent`, `TaskFailureEvent`, `EnqueueTaskRequest`, `EnqueueResult`, `DriverKind`, `OperationKind`, `TaskStatus`, `TransferMode`), `#[Spi(kind: SpiKind::Implement)]` на всех `Contracts/*`; `packman.json` `internal_ownership_groups: []` (filament и bridge потребляют core ТОЛЬКО через `#[Api]`/`#[Spi]`); `ConfigCompositionGate` — `ConfigChallengeProfileProvider` и все `*Options` получают массивы/DTO через DI; `ProviderSizeGate` — bridge SP делегирует 6 listener-ов + adapter + catalog extension в `Registrars/*`; Zero-Peer job: `composer update --working-dir=packages/core` (без path-repo `proxyma`) + `ZeroPeerTest`: `interface_exists('Proxyma\\Contracts\\Catalog\\CatalogQueries') === false`; bridge `composer.json`: `require-dev: axiomasoft/proxyma-filament` (phpstan) + `conflict` на несовместимые мажоры; `proxy_mode='provider'` без зарегистрированного моста -> doctor `browsehub.proxy_provider_bound = false` (не fatal на boot).
 
@@ -625,7 +638,7 @@ pub fn set_source(src: Box<dyn EnvSource>) -> Result<(), Box<dyn EnvSource>>; //
 /// BROWSEHUB_{suffix}; если нет и BROWSEHUB_COMPAT_ENV_PREFIX = P (^[A-Z][A-Z0-9]{1,15}$) — {P}_{suffix} + однократный warn "deprecated env".
 pub fn var(suffix: &str) -> Option<String>;
 ```
-- CI-проверка: `rg -n 'std::env::var|env::var_os' worker/crates/browsehub-core/src | rg -v 'src/env.rs'` -> 0 (исключение: `LOCALAPPDATA`/`XDG_*` только внутри `env.rs` через `env::platform_dir()`).
+- CI-проверка (портативная, `git grep`): `! git grep -nE 'std::env::var|env::var_os' -- 'worker/crates/browsehub-core/src' ':!worker/crates/browsehub-core/src/env.rs'` -> 0 (`LOCALAPPDATA`/`XDG_*` только внутри `env.rs` через `env::platform_dir()`).
 - Протокольные DTO (`protocol.rs`): **без** `#[serde(deny_unknown_fields)]` (аддитивные поля сервера не ломают старые воркеры); запросы несут `User-Agent: browsehub-worker/<semver>` и `X-BrowseHub-Protocol: 1`; сервер на неподдерживаемую версию — `426 protocol_unsupported`.
 
 ### 9.2. Таблица env-маппинга для станций `agelto` (задаёт инсталлятор `agelto`, НЕ код `browsehub`)
@@ -652,7 +665,10 @@ pub fn var(suffix: &str) -> Option<String>;
 3. Иначе -> ошибка `token_unreadable` (doctor: `token_decrypt_ok=false`, подсказка `store-token`).
 - Тест `windows_control.rs`: roundtrip с тестовыми `b"LEGACY_DPAPI_V1\0"` / `b"legacy entropy"` (0 доменных литералов) + повторный запуск = no-op.
 
-**SQLite state:** новый файл `{STATE_DIR}/worker.sqlite` (`bh_local_*`); если файла нет и задан `BROWSEHUB_LEGACY_STATE_DB` — однократный импорт профилей/прокси через `ATTACH '<path>?mode=ro'` (колонки — по текущим `CREATE TABLE` в `src/main.rs`; 3 legacy-таблицы не импортируются), затем `PRAGMA user_version = 1`. Исходный файл не изменяется. Desired-состояние и так восстанавливается из `/config`.
+**SQLite state (точные колонки сверены по `src/main.rs:201-247` + `src/profiles.rs:44`):** новый файл `{STATE_DIR}/worker.sqlite` (`bh_local_profiles`, `bh_local_profile_proxies`, `bh_local_tasks`); если файла нет и задан `BROWSEHUB_LEGACY_STATE_DB` — однократный импорт через `ATTACH '<path>?mode=ro' AS legacy` (3 legacy-таблицы `desktop_events`, `desktop_result_files`, `desktop_capture_provenance` НЕ импортируются!), затем `PRAGMA user_version = 1`:
+- `legacy.desktop_profiles(name TEXT PK, session TEXT, seen INTEGER[, extension_version TEXT])` -> проверить наличие `extension_version` через `PRAGMA legacy.table_info(desktop_profiles)` (добавлялась лениво в `profiles.rs:44`!) -> `bh_local_profiles(name, session, seen, extension_version)`.
+- `legacy.desktop_profile_proxies(profile TEXT PK, workstation_id, route_id, desired_generation, applied_generation, apply_status, apply_error, mode, scheme, host, port, credential_version, force_revoke, updated_at, applied_at)` -> `bh_local_profile_proxies(..., route_ref = route_id, ...)`.
+- `legacy.desktop_download_tasks(job_id TEXT PK, profile, source_url, status, staging_path, sha256, size_bytes, filename, content_type, transport_tier, updated_at)` -> `bh_local_tasks` (только незавершённые/актуальные строки). Исходный файл не изменяется. Desired-состояние и так восстанавливается из `/config`.
 
 **Native host:** воркер регистрирует манифест для `[native_host_name] + aliases` (Linux: `~/.config/{yandex-browser,chromium}/NativeMessagingHosts/<name>.json`; Windows: 2 ключа реестра × имена) с `allowed_origins: ["chrome-extension://<extension_id>/"]`; `extension_id` неизменен (тот же `.pem`). Doctor: `profile_native_hosts_ok` проверяет все имена.
 

@@ -4,10 +4,19 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Console\Commands\Procurement\Ai\RegisterAgentHubWebhookCommand;
+use App\Console\Commands\Procurement\Ai\SyncAgentHubCatalogCommand;
 use App\Notifications\TelegramLlmAlertNotifier;
 use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\ControLlm\AgeltoControLlmPlugin;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubJobClient;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubOptions;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
+use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
+use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
 use App\Services\Procurement\ControLlm\Billing\AgeltoSpendScopeResolver;
 use App\Services\Procurement\ControLlm\Filament\AgeltoPromptScopePresentation;
 use App\Services\Procurement\ControLlm\Filament\AnalysisSubjectLinkResolver;
@@ -24,9 +33,10 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\ProcessLlmIncidentGateway;
 use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
-use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
-use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
-use ControLlm\Contracts\AgentHub\AsyncOperationWake;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Configuration\ControLlmOptions;
+use ControLlm\Configuration\WireOptions;
+use ControLlm\Contracts\Async\AsyncOperationWake;
 use ControLlm\Contracts\Authorization\Authorizer;
 use ControLlm\Contracts\Billing\OpenAiCostsTransport;
 use ControLlm\Contracts\Billing\SpendScopeResolver;
@@ -34,12 +44,16 @@ use ControLlm\Contracts\Events\LlmAlertNotifier;
 use ControLlm\Contracts\Events\LlmIncidentGateway;
 use ControLlm\Contracts\Prompts\PromptScopeRegistry;
 use ControLlm\Contracts\Prompts\ReusableCorrectionProvider;
+use ControLlm\Contracts\Security\CredentialResolver;
 use ControLlm\Contracts\Settings\RoutingSettingsProvider;
 use ControLlm\Database\ControLlmSchemaSets;
 use ControLlm\Filament\Contracts\PromptScopePresentation;
 use ControLlm\Filament\Contracts\ResourceActionExtension;
 use ControLlm\Filament\Contracts\SubjectLinkResolver;
 use ControLlm\Filament\ControLlmPlugin;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Transport\ProviderEndpointPolicy;
 use ControLlm\Laravel\ControLlmServiceProvider as PackageControLlmServiceProvider;
 use ControLlm\ProxymaBridge\Contracts\ProxymaSendLockCoordinator;
 use ControLlm\ProxymaBridge\Plugins\ControLlmProxymaPlugin;
@@ -80,6 +94,28 @@ final class ControLlmServiceProvider extends ServiceProvider
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
         $this->app->bind(AgentHubWebhookTransport::class, AgentHubNetwork::class);
         $this->app->bind(AsyncOperationWake::class, AgentHubProcessWake::class);
+        $this->app->bind(AgentHubOptions::class, static fn (): AgentHubOptions => AgentHubOptions::fromConfig());
+        $this->app->bind(AgentHubProviderDriver::class, static fn (Application $app): AgentHubProviderDriver => new AgentHubProviderDriver(
+            agentHubOptions: $app->make(AgentHubOptions::class),
+            wireOptions: $app->make(WireOptions::class),
+            options: $app->make(ControLlmOptions::class),
+        ));
+        $this->app->bind(AgentHubJobClient::class, static fn (Application $app): AgentHubJobClient => new AgentHubJobClient(
+            wireOptions: $app->make(WireOptions::class),
+            endpointPolicy: $app->make(ProviderEndpointPolicy::class),
+        ));
+        $this->app->bind(AgentHubCatalogSynchronizer::class, static fn (Application $app): AgentHubCatalogSynchronizer => new AgentHubCatalogSynchronizer(
+            transport: $app->make(AgentHubCatalogTransport::class),
+            targets: $app->make(ExecutionTargetRepository::class),
+            validator: $app->make(CanonicalSchemaValidator::class),
+        ));
+        $this->app->bind(AgentHubWebhookController::class, static fn (Application $app): AgentHubWebhookController => new AgentHubWebhookController(
+            operations: $app->make(AsyncOperationRepository::class),
+            wake: $app->make(AsyncOperationWake::class),
+            options: $app->make(ControLlmOptions::class),
+            agentHubOptions: $app->make(AgentHubOptions::class),
+            credentials: $app->bound(CredentialResolver::class) ? $app->make(CredentialResolver::class) : null,
+        ));
         $this->app->bind(LlmAlertNotifier::class, TelegramLlmAlertNotifier::class);
         $this->app->bind(LlmIncidentGateway::class, ProcessLlmIncidentGateway::class);
         $this->app->bind(PromptScopeRegistry::class, fn () => $this->app->make(DocumentAnalyzerRegistry::class));
@@ -108,6 +144,13 @@ final class ControLlmServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadMigrationsFrom(ControLlmSchemaSets::migrationsPath());
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                SyncAgentHubCatalogCommand::class,
+                RegisterAgentHubWebhookCommand::class,
+            ]);
+        }
 
         $filamentFile = (new ReflectionClass(ControLlmPlugin::class))->getFileName();
         if (is_string($filamentFile)) {

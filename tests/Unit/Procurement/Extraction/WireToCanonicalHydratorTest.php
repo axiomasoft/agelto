@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Procurement\Extraction;
 
-use ControLlm\Domain\Enums\ProviderErrorCode;
-use ControLlm\Domain\Enums\ProviderErrorKind;
 use App\Enums\Procurement\Prepare\DocKitFailure;
-use ControLlm\Application\Providers\AgentHubReceiptPolicy;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
+use ControLlm\Domain\Enums\ProviderErrorCode;
+use ControLlm\Domain\Enums\ProviderErrorKind;
 
 test('hydrates compact wire format into valid canonical estimate', function (): void {
     $compact = json_encode([

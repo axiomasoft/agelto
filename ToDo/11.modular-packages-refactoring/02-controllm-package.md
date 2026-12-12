@@ -311,7 +311,7 @@ ASSERT_SQL(scope_conflict, 0 = (SELECT count(*) FROM llm_provider_call_states s
 -- 0.3 UNIQUE политик не нарушится и при NULLS NOT DISTINCT
 ASSERT_SQL(policy_dupes, 0 = (SELECT count(*) FROM (SELECT 1 FROM llm_routing_policies
   GROUP BY document_type, purpose, complexity_tier, priority HAVING count(*) > 1) d));
--- 0.4 нет запрещённого тарифа (колонка — та, к которой относится LlmAccount/LlmModel::BANNED_BILLING_TIER)
+-- 0.4 нет запрещённого тарифа (сверено по App\Models\Llm\LlmAccount.php:91 — колонка llm_accounts.billing_tier)
 ASSERT_SQL(banned_tier, 0 = (SELECT count(*) FROM llm_accounts WHERE billing_tier = 'free_noncommercial'));
 -- 0.5 PG >= 15 (UNIQUE NULLS NOT DISTINCT) — тот же минимум требует PG17-rig пакета
 ASSERT_SQL(pg_version, current_setting('server_version_num')::int >= 150000);
@@ -345,13 +345,33 @@ ASSERT_SQL(trigger_map, (SELECT array_agg(c.relname || ':' || t.tgname || ':' ||
           'prc_analysis_llm_requests:prc_analysis_llm_identity:prc_analysis_llm_identity_guard']);
 ```
 
-**Шаг 2 — `llm_provider_calls`** (nullable без DEFAULT = metadata-only, без rewrite):
+**Шаг 2 — `llm_provider_calls`** (nullable без DEFAULT = metadata-only, без rewrite; **идемпотентно на случай, если `ToDo/3`/`9`/`10` добавили колонки раньше**, с fail-closed `ASSERT` эквивалентности типов/ограничений):
 ```sql
-ALTER TABLE llm_provider_calls ADD COLUMN failure_code text NULL, ADD COLUMN timeout_phase text NULL;
-ALTER TABLE llm_provider_calls
-  ADD CONSTRAINT llm_provider_calls_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z][a-z0-9_.]{0,63}$'),
-  ADD CONSTRAINT llm_provider_calls_timeout_phase_check CHECK (timeout_phase IS NULL OR timeout_phase IN ('connect','tls','response','unknown'));
-ALTER TABLE llm_accounts ADD CONSTRAINT llm_accounts_banned_tier_check CHECK (billing_tier IS DISTINCT FROM 'free_noncommercial');
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'llm_provider_calls' AND column_name = 'failure_code') THEN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'llm_provider_calls' AND column_name = 'failure_code' AND data_type = 'text' AND is_nullable = 'YES') THEN
+      RAISE EXCEPTION 'controllm adoption: incompatible existing llm_provider_calls.failure_code';
+    END IF;
+  ELSE
+    ALTER TABLE llm_provider_calls ADD COLUMN failure_code text NULL;
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'llm_provider_calls' AND column_name = 'timeout_phase') THEN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'llm_provider_calls' AND column_name = 'timeout_phase' AND data_type = 'text' AND is_nullable = 'YES') THEN
+      RAISE EXCEPTION 'controllm adoption: incompatible existing llm_provider_calls.timeout_phase';
+    END IF;
+  ELSE
+    ALTER TABLE llm_provider_calls ADD COLUMN timeout_phase text NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_provider_calls'::regclass AND conname = 'llm_provider_calls_failure_code_check') THEN
+    ALTER TABLE llm_provider_calls ADD CONSTRAINT llm_provider_calls_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z][a-z0-9_.]{0,63}$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_provider_calls'::regclass AND conname = 'llm_provider_calls_timeout_phase_check') THEN
+    ALTER TABLE llm_provider_calls ADD CONSTRAINT llm_provider_calls_timeout_phase_check CHECK (timeout_phase IS NULL OR timeout_phase IN ('connect','tls','response','unknown'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_accounts'::regclass AND conname = 'llm_accounts_banned_tier_check') THEN
+    ALTER TABLE llm_accounts ADD CONSTRAINT llm_accounts_banned_tier_check CHECK (billing_tier IS DISTINCT FROM 'free_noncommercial');
+  END IF;
+END $$;
 ```
 
 **Шаг 3 — `llm_routing_policies`:**

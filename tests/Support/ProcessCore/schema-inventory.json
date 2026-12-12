@@ -968,17 +968,31 @@
         },
         {
             "path": "database/migrations/2026_12_11_235900_adopt_controllm_schema.php",
-            "sha256": "8a430f2a9b33c7164650cd45473915917391e4a0100747573b842cb724542d9d",
+            "sha256": "986d6560132d5b8740e4eeb13cea2425349f5c561fdecad273e1731a5dcde793",
             "action": "alter",
             "owner_item": "ControLlm schema adoption",
             "reason": "Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes)."
         },
         {
             "path": "database/migrations/2026_12_11_235910_migrate_prc_desktop_to_browsehub.php",
-            "sha256": "aac8cad6845db0b663ab4f2ae5554c6e0378c24fb43586629d34fa8eb8a54ee3",
+            "sha256": "c1f038a00d607b88ff55650c9610f46329f9f621039aa53cf4fc038db97efbd4",
             "action": "alter",
             "owner_item": "BrowseHub schema adoption",
             "reason": "Перенести prc_desktop_* таблицы в контракт axiomasoft/browsehub-core 1.0.0 (bh_workstations, bh_profile_bindings, bh_tasks, bh_control_outbox, prc_browsehub_task_links)."
+        },
+        {
+            "path": "database/migrations/2026_12_12_000100_align_llm_call_scopes_timestamp_precision.php",
+            "sha256": "f66f30dbf625f21ad19af0c731787118cf32f07aee4bd1b303d1803fe9276b40",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Idempotently align llm_call_scopes timestamp columns to timestamptz(6) for fresh-vs-adopted parity."
+        },
+        {
+            "path": "database/migrations/2026_12_12_000110_align_async_operation_kind_default.php",
+            "sha256": "dba860ff99e1df40f9b54e6609cd5eb9c47323fcaeae188a9e57bb2aeea19caa",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Align llm_async_operations.operation_kind default with neutral controllm v1.1.0 schema."
         }
     ],
     "baseline": {
@@ -2055,7 +2069,7 @@
                         "data_type": "bigint",
                         "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": "'1'::bigint"
+                        "column_default": "1"
                     },
                     {
                         "table_schema": "public",
@@ -3956,7 +3970,7 @@
                         "udt_name": "text"
                     },
                     {
-                        "column_default": "'agenthub_job'::text",
+                        "column_default": "'async_job'::text",
                         "column_name": "operation_kind",
                         "data_type": "text",
                         "is_nullable": "NO",

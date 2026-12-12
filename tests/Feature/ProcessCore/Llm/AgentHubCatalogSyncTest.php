@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
+use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
-use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
-use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
-use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
@@ -155,7 +155,7 @@ test('неизвестный metered Gemini аккаунт при sync поме�
         ->and($account->locally_enabled)->toBeFalse()
         ->and($target->locally_enabled)->toBeFalse()
         ->and(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeFalse();
 });
 
 test('sync сохраняет фактический vendor (grok/claude), не активирует неизвестные модели и нормализует тарифные ключи шлюза', function (): void {
@@ -250,7 +250,7 @@ test('AgentHub picker/launch исключает direct_api цели и треб�
         'locally_enabled' => true,
     ]);
 
-    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($directTarget->id)->exists())->toBeFalse()
+    expect(ExecutionTarget::query()->remoteSelectable()->whereKey($directTarget->id)->exists())->toBeFalse()
         ->and(fn () => DB::transaction(fn () => app(ExecutionTargetRepository::class)->selectable($directTarget->id)))->toThrow(InvalidArgumentException::class)
         ->and(fn () => ExecutionTargetSnapshot::select($directTarget->load(['account', 'model']), 'low', false))->toThrow(InvalidArgumentException::class, 'agenthub_cli');
 
@@ -279,7 +279,7 @@ test('AgentHub picker/launch исключает direct_api цели и треб�
         'locally_enabled' => true,
     ]);
 
-    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($missingRemoteTarget->id)->exists())->toBeFalse()
+    expect(ExecutionTarget::query()->remoteSelectable()->whereKey($missingRemoteTarget->id)->exists())->toBeFalse()
         ->and(fn () => ExecutionTargetSnapshot::select($missingRemoteTarget->load(['account', 'model']), 'low', false))->toThrow(InvalidArgumentException::class, 'remote_connection_id');
 
     $emptyRemoteAccount = LlmAccount::query()->create([
@@ -307,7 +307,7 @@ test('AgentHub picker/launch исключает direct_api цели и треб�
         'locally_enabled' => true,
     ]);
 
-    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($emptyRemoteTarget->id)->exists())->toBeFalse();
+    expect(ExecutionTarget::query()->remoteSelectable()->whereKey($emptyRemoteTarget->id)->exists())->toBeFalse();
 });
 
 test('пересинхронизация при смене billing_mode с subscription_quota на metered_api без подтверждённого tier отправляет аккаунт и цель в карантин', function (): void {
@@ -337,7 +337,7 @@ test('пересинхронизация при смене billing_mode с subsc
     expect($account->locally_enabled)->toBeTrue()
         ->and($account->billing_tier)->toBe('subscription_pro')
         ->and($target->locally_enabled)->toBeTrue()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeTrue();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeTrue();
 
     $repo->sync('default', 2, '2026-12-08T00:05:00Z', [[
         'account_id' => '55555555-5555-4555-8555-555555555555',
@@ -362,7 +362,7 @@ test('пересинхронизация при смене billing_mode с subsc
         ->and($account->billing_tier)->toBe('unknown_unverified')
         ->and($account->locally_enabled)->toBeFalse()
         ->and($target->locally_enabled)->toBeFalse()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeFalse();
 });
 
 test('metered цель без max_cost_usd не включается автоматически и не попадает в AgentHub picker', function (): void {
@@ -391,7 +391,7 @@ test('metered цель без max_cost_usd не включается автом�
     $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
     expect($account->locally_enabled)->toBeTrue()
         ->and($target->locally_enabled)->toBeFalse()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeFalse();
 });
 
 test('ExecutionTargetRepository::normalizePricing отклоняет расходящиеся тарифы input_per_1m и input_per_million_usd', function (): void {
@@ -705,7 +705,7 @@ test('непроверенный Gemini CLI (subscription_quota) без подт
         ->and($account->locally_enabled)->toBeFalse()
         ->and($target->locally_enabled)->toBeFalse()
         ->and(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeFalse();
 })->with(['отсутствующий billing_tier' => null, 'неподтверждённый billing_tier' => 'unknown_unverified', 'неизвестный тир' => 'trial_unverified']);
 
 test('подтверждённый Gemini CLI (subscription_quota) с billing_tier=subscription_pro активируется корректно', function (): void {
@@ -735,5 +735,5 @@ test('подтверждённый Gemini CLI (subscription_quota) с billing_ti
     expect($account->billing_tier)->toBe('subscription_pro')
         ->and($account->locally_enabled)->toBeTrue()
         ->and($target->locally_enabled)->toBeTrue()
-        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeTrue();
+        ->and(ExecutionTarget::query()->remoteSelectable()->whereKey($target->id)->exists())->toBeTrue();
 });

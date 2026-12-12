@@ -7,11 +7,11 @@ namespace App\Filament\Support;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use ControLlm\Application\Routing\SmartTargetResolver;
-use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
@@ -46,7 +46,7 @@ final class AnalysisTargetFields
 
         $remote = [];
         if (config('llm.agenthub.enabled') === true) {
-            $query = ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable();
+            $query = ExecutionTarget::query()->with(['account', 'model'])->remoteSelectable();
 
             if ($needle !== '') {
                 $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
@@ -96,7 +96,7 @@ final class AnalysisTargetFields
             return null;
         }
 
-        $target = ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()->find($id);
+        $target = ExecutionTarget::query()->with(['account', 'model'])->remoteSelectable()->find($id);
 
         return $target !== null ? self::formatTargetOption($target) : null;
     }
@@ -137,7 +137,7 @@ final class AnalysisTargetFields
             return [];
         }
 
-        $record = ExecutionTarget::query()->with('model')->agentHubSelectable()->find($targetId);
+        $record = ExecutionTarget::query()->with('model')->remoteSelectable()->find($targetId);
 
         return $record?->effectiveAllowedEfforts() ?? [];
     }

@@ -6,9 +6,19 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\CallScopeRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\ProcessCore\FinancialFixtures;
 
 test('PipelineRunStateRepository хранит состояние прогона с FK, TTL и очисткой просроченных записей, не трогая prc_settings', function (): void {
     $repo = app(PipelineRunStateRepository::class);
@@ -73,4 +83,54 @@ test('PipelineRunStateRepository хранит состояние прогона 
     $unknownRunId = ProcessUuid::random()->value;
     expect(fn () => $repo->putRunState($unknownRunId, 'extraction_context', '{}'))
         ->toThrow(QueryException::class);
+});
+
+test('PipelineRunStateRepository::pruneExpired удаляет просроченные scope-less записи llm_call_scopes и сохраняет scoped записи', function (): void {
+    $repo = app(PipelineRunStateRepository::class);
+    $callScopes = app(CallScopeRepository::class);
+
+    Provider::query()->firstOrCreate(
+        ['code' => 'gemini'],
+        ['driver' => 'gemini', 'transport_kind' => 'direct_api', 'is_active' => true],
+    );
+
+    $budget = app(FinancialReservationRepository::class);
+    $budgetAccount = 'prune-scope-test:'.Str::uuid();
+    $budget->configureAccount($budgetAccount, 'USD', 5, null, 'test', 'CallScope pruning test');
+    $period = $budget->openPeriod($budgetAccount, 'USD', '2020-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '999999');
+    $ledger = app(RequestLedger::class);
+
+    $makePhysicalCall = static function (string $suffix) use ($budgetAccount, $period, $ledger): string {
+        $seed = (string) Str::uuid();
+        $plan = new ProviderOperationPlan(
+            new RequestIdentity(hash('sha256', 'prune-scope-recipe'), hash('sha256', $suffix.'-'.$seed), OperationPurpose::Generate, 0, $seed),
+            new PinnedLlmContext('gemini', $budgetAccount, 'test/v1', 'gemini-4-hydrogen', 'test/v1', ['max_output_tokens' => 1024], []),
+            FinancialFixtures::pricing(OperationPurpose::Generate, fixed: 1_000_000, validUntil: '2099-01-01T00:00:00Z'),
+            'prune-scope:'.$seed,
+        );
+        $op = DB::transaction(fn () => $ledger->authorize($plan, (string) Str::uuid(), 1, $period, ProviderOperationIds::allocate()));
+
+        return $op->physicalCallId;
+    };
+
+    $scopelessCallId = $makePhysicalCall('scopeless');
+    $scopedCallId = $makePhysicalCall('scoped');
+    $freshScopelessCallId = $makePhysicalCall('fresh');
+
+    $expiredAt = now()->subDays(10);
+    $repo->putCallInteraction($scopelessCallId, '{"ephemeral":"scopeless"}', at: $expiredAt, ttlDays: 5);
+    $repo->putCallInteraction($scopedCallId, '{"ephemeral":"scoped"}', at: $expiredAt, ttlDays: 5);
+    DB::transaction(fn () => $callScopes->recordScopeLocked($scopedCallId, 'doc_ver:999'));
+    $repo->putCallInteraction($freshScopelessCallId, '{"ephemeral":"fresh"}', at: now(), ttlDays: 10);
+
+    $affected = $repo->pruneExpired(now());
+
+    expect($affected)->toBeGreaterThanOrEqual(2)
+        ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopelessCallId)->exists())->toBeFalse()
+        ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopedCallId)->first())
+        ->not->toBeNull()
+        ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopedCallId)->value('spend_scope_key'))->toBe('doc_ver:999')
+        ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopedCallId)->value('provider_state'))->toBeNull()
+        ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopedCallId)->value('expires_at'))->toBeNull()
+        ->and($repo->getCallInteraction($freshScopelessCallId))->toBe('{"ephemeral": "fresh"}');
 });

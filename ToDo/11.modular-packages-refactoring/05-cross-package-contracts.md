@@ -100,7 +100,7 @@ Deprecated (до v1.2): preset `structured-document-auditor` -> alias `structure
 - `container_profile_id`: `string | null` — соседнее поле на `ManifestFile` (заполняется при `detected_format == "opaque_container"`, например `"agelto_gsfx"`; в БД — `uploaded_files.container_profile_id`, миграция `0009`).
 - `raw_path` для `opaque_container` — `/workspace/raw/<file_id>.bin` (ZIP); исходное имя — `original_filename`.
 - `docx`/`ods` в v1.1 — всегда `pass_through=true` (нормализатора нет, `docx_normalizer` вне скоупа v1.1); без пака `document-analysis` — также `xlsx/xlsb/xls/xml`.
-- **Миграции БД `agenthub`:** `0009` — только expand (колонки, CHECK, `lock_timeout`, backfill `validators`); старый бинарник PR-0B обязан стартовать на схеме после `0009`. `0010` (DROP legacy-колонок, перезапись `xml_gge`) — только в v1.2 вместе с удалением alias-ов.
+- **Миграции БД `agenthub`:** `0009` — только expand (колонки, CHECK, `lock_timeout`, backfill `validators`); старый бинарник PR 0.1 обязан стартовать на схеме после `0009`. `0010` (DROP legacy-колонок, перезапись `xml_gge`) — только в v1.2 вместе с удалением alias-ов.
 - `normalized_artifacts[].kind` enum: `["workbook_summary", "formula_audit", "sheet_table", "xml_tree", "pdf_page_ref", "pdf_tables_html", "text_extract", "reference_bundle", "custom"]`.
 - Удаляются доменные значения `"xml_gge"`, `"estimate_section"`, `"gge_tree"`, `"source_index"` (`ArtifactKind::SourceIndex`).
 
@@ -148,6 +148,8 @@ interface PreparedTransport
     /**
      * Выполняет ровно одну физическую HTTP-отправку после успешного claimSend(),
      * сверяя $wire->fingerprint с запечатанным отпечатком.
+     * ОДНОРАЗОВЫЙ: повторный вызов -> \LogicException БЕЗ сети. На время sendOnce PG-локи НЕ держатся.
+     * Любой Throwable, кроме DispatchWindowExpiredException, трактуется вызывающим как unknown (fail-closed).
      *
      * @throws DispatchWindowExpiredException если окно допуска истекло ДО отправки байт на провод.
      */
@@ -169,6 +171,7 @@ interface ProviderSendGate
 
     /**
      * Записывает итог физической попытки в транспортный слой (например, Proxyma Completion::record).
+     * Идемпотентен по $physicalCallId; НИКОГДА не меняет финансовый исход вызова.
      */
     public function recordTransportOutcome(
         string $physicalCallId,
@@ -213,14 +216,14 @@ final class DispatchWindowExpiredException extends \RuntimeException
     }
 }
 ```
-- **Поведение `ProviderDispatch` (`controllm-core`):** при `catch (DispatchWindowExpiredException $e)` **не** импортирует `Proxyma`: проверяет `$proved = $e->provedNotSent && $e->transportAttemptId === $operation->physicalCallId && $call->authorization == $operation && $call->claimed`, открывает `DB::transaction()` -> `$this->requests->interruptLocked($call, provedNotSent: $proved)` -> возвращает `new SendClaimResult(null, $proved ? ProviderSendDenial::Dependency : ProviderSendDenial::PolicyReview)`.
-- **Поведение `ProxymaPreparedTransport` (`controllm-proxyma-bridge`):** при `catch (Proxyma\Domain\Execution\DispatchWindowExpired $e)` запрашивает публичный **`Proxyma\Contracts\Execution\AttemptProofQueries::isDispatchRefusedNotSent(...)`** (из `proxyma-core v1.1.0`, **ноль** обращений к `#[Internal] PackageSchema`!) и выбрасывает `DispatchWindowExpiredException(provedNotSent: $proved, transportAttemptId: $operation->physicalCallId)`.
-- **Fail-closed поля `ProviderTransportOutcome` (`controllm-core`):** вместо `?AttemptResult $networkResult` несёт пакетно-нейтральные доказательные поля (1:1 сохраняющие `isPreSendFailure()` и `hasPositivePreSendProof()`!):
-  - `public readonly ?TransportMetrics $metrics = null` *(`null` строго означает, что dispatch не стартовал!)*
+- **Поведение `ProviderDispatch` (`controllm-core`):** при `catch (DispatchWindowExpiredException $e)` **не** импортирует `Proxyma`: проверяет `$proved = $e->provedNotSent && $e->transportAttemptId === $operation->physicalCallId && $call->authorization->sameAuthorityAs($operation) && $call->claimed`, открывает `DB::transaction()` -> `$this->requests->interruptLocked($call, provedNotSent: $proved)` (идемпотентен, тот же порядок row-lock, что у reconcile) -> возвращает `new SendClaimResult(null, $proved ? ProviderSendDenial::Dependency : ProviderSendDenial::PolicyReview)`. `sameAuthorityAs()` — строгое `===` по `physicalCallId`, `logicalRequestId`, `requestEpoch`, `accountId`, `wireFingerprint` (не `==` по объекту).
+- **Поведение `ProxymaPreparedTransport` (`controllm-proxyma-bridge`):** при `catch (Proxyma\Domain\Execution\DispatchWindowExpired $e)` через `ProxymaDispatchProofVerifier` запрашивает публичный **`Proxyma\Contracts\Execution\AttemptProofQueries::isDispatchRefusedNotSent(...)`** (из `proxyma-core v1.1.0`, **ноль** обращений к `#[Internal] PackageSchema`!) **ДО** `DB::transaction` `ProviderDispatch` (SELECT без блокировок; при сомнении -> `false`) и выбрасывает `DispatchWindowExpiredException(provedNotSent: $proved, transportAttemptId: $operation->physicalCallId)`.
+- **Fail-closed поля `ProviderTransportOutcome` (`controllm-core`):** вместо `?AttemptResult $networkResult` несёт пакетно-нейтральные доказательные поля (1:1 сохраняющие `isPreSendFailure()` и `hasPositivePreSendProof()`!) + `public static function unknown(\Throwable $e): self`. Неотправка признаётся **только** по позитивному маркеру:
+  - `public readonly ?TransportMetrics $metrics` *(БЕЗ дефолта — передаётся явно; `null` = метрик нет и сам по себе НЕ доказывает неотправку)*
   - `public readonly bool $responseHeadReceived = false` *(замена `$networkResult?->head !== null`)*
   - `public readonly bool $cancelledBeforeDispatch = false` *(замена `TransportFailure::Cancelled && metrics === null`)*
   - `public readonly bool $proxyAuthFailed = false` *(замена `TransportFailure::ProxyAuth`, проверяется вместе с `($metrics?->tlsHandshakeMs ?? 0) === 0`)*
-  - `public readonly ?object $transportAttachment = null` *(непрозрачный носитель `Proxyma\Domain\Execution\AttemptResult` для `Completion::record()` в `controllm-proxyma-bridge` / `AnalysisProviderSendGate`!)*.
+  - `public readonly ?object $transportAttachment = null` *(непрозрачный носитель `Proxyma\Domain\Execution\AttemptResult` для `Completion::record()` в `controllm-proxyma-bridge` / `AnalysisProviderSendGate`; потребитель проверяет `instanceof AttemptResult`, иначе записывает `unknown`)*.
 - **Изоляция бюджетов (`ProxymaPolicyFilter`):** в `controllm-proxyma-bridge` при подготовке политики LLM-панели автоматически отсекаются чужие `probe:*` бюджеты (`withoutProbeBudgets`).
 
 ---
@@ -306,7 +309,8 @@ interface AttemptProofQueries
 {
     /**
      * Проверяет, доказан ли отказ до отправки (dispatch_outcome = 'not_dispatched').
-     * КРИТИЧНО: выполняется БЕЗ assertOutsideTransaction() — вызывается внутри DB::transaction() ProviderDispatch!
+     * Выполняется БЕЗ assertOutsideTransaction() (допустим и внутри транзакции), SELECT без блокировок.
+     * Канонический вызов — в ProxymaPreparedTransport ДО DB::transaction() ProviderDispatch; при сомнении -> false.
      */
     public function isDispatchRefusedNotSent(TenantKey $tenant, Uuid $operationId, Uuid $physicalAttemptId): bool;
 
@@ -363,6 +367,7 @@ interface CatalogAuthRunner
 {
     /**
      * Обязательно реентрантный: если контекст уже активен, просто вызывает $callback() без AuthorizationDenied!
+     * Реализация — счётчик глубины + scoped() (безопасно для долгоживущих процессов (Horizon/демоны), `03` §7.6).
      * @template T
      * @param \Closure(): T $callback
      * @return T
@@ -393,7 +398,10 @@ interface CatalogAuthRunner
   - `POST /api/browsehub/v1/tasks/{task}/multipart/complete`
   - `POST /api/browsehub/v1/centrifugo/connect` *(auth: `X-BrowseHub-Control-Proxy`, внешний Nginx ОБЯЗАН возвращать `404`!)*
   - `POST /api/browsehub/v1/centrifugo/rpc` *(auth: `X-BrowseHub-Control-Proxy`, внешний Nginx ОБЯЗАН возвращать `404`!)*
-- **Совместимость на период rolling-upgrade воркстанций:** поскольку legacy-воркеры шлют `/api/desktop/v1/downloads/*` (а не `/tasks/*`), `desktop:config`/`desktop:next`, ждут `204 No Content`, `workstation_id`, `blob_id` и `profiles[].profile`, простой prefix-alias **не работает**. В `agelto` на 1 релиз подключается тонкий `LegacyDesktopV1CompatibilityController` на точных маршрутах `/api/desktop/v1/{config,ack,downloads/*,centrifugo/*}` (либо выполняется синхронный cutover воркеров).
+- **Совместимость на период rolling-upgrade воркстанций (PR 4.3 -> PR 5.1):** поскольку legacy-воркеры шлют `/api/desktop/v1/downloads/*` (а не `/tasks/*`), `desktop:config`/`desktop:next`, ждут `204 No Content`, `workstation_id`, `blob_id` и `profiles[].profile`, простой prefix-alias **не работает**. В `agelto` на 1 релиз подключается тонкий `LegacyDesktopV1CompatibilityController` **только** на маршрутах `GET config`, `POST ack`, `POST downloads/next`, `POST downloads/{task}/{heartbeat,fail,upload}`, `POST downloads/{task}/multipart/{start,complete}`, `POST centrifugo/rpc` под `/api/desktop/v1/` (остальное -> 404; connect-proxy Centrifugo сразу идёт на `/api/browsehub/v1/centrifugo/connect`). Каждый запрос инкрементирует `browsehub_legacy_v1_requests_total{route}`; гейт входа в PR 5.1 — метрика = 0 за 24 ч (точный маппинг — `03` §5.3).
+- **Centrifugo (переходный период):** `CentrifugoOptions::$channelNamespaces` (дефолт `['browsehub']`, в `agelto` до PR 5.1 — `['browsehub','desktop']`); `connect` возвращает `result.subs` для каждого ns (`<ns>:#<workstation_id>`), outbox пишет 1 строку `method='broadcast'` на все ns; `data.type = "sync_required"` — замороженный инвариант; RPC `desktop:*` и `browsehub:*` через RPC-proxy `/api/desktop/v1/centrifugo/rpc` (compat делегирует `browsehub:*` in-process), после PR 5.1 — `/api/browsehub/v1/centrifugo/rpc`. Outbox: `bh_control_outbox`, notify-канал `browsehub_control_outbox`; **инвариант:** `CentrifugoOptions::$partitions == consumers[].postgresql.num_partitions`.
+- **Nginx (внешний `agelto.conf`):** `location ^~ /api/browsehub/v1/centrifugo/ { return 404; }`; regex `~ ^/api/browsehub/v1/tasks/[0-9a-f-]{36}/upload$` (`260m`, `proxy_request_buffering off`); `location /api/browsehub/v1/` **без `^~`** (`2m`), иначе regex `/upload` не сработает. Внутренний `default.conf`: centrifugo-маршруты — `allow <docker subnet>; deny all;`. На `/upload` снят `ValidatePostSize` и `EnforceJsonDepthMiddleware` (точные блоки — `03` §5.4).
+- **Версия протокола:** все запросы нового воркера несут `X-BrowseHub-Protocol: 1`; неизвестная версия -> `protocol_unsupported`.
 - **Удалённые эндпоинты:** `POST /api/desktop/v1/captures` НЕ переносится (подтверждён 100% write-only, 0 читателей).
 
 ### 5.2. `GET /api/browsehub/v1/config` (и RPC `browsehub:config`) + `POST /api/browsehub/v1/ack`
@@ -404,6 +412,7 @@ interface CatalogAuthRunner
   "server_time": "2026-12-11T17:00:00Z",
   "challenge_profiles": {
     "ru_gov_portal": {
+      "schema_version": 1,
       "profile_key": "ru_gov_portal",
       "body_prefix_bytes": 8192,
       "cookie_sync_domains": ["example-portal.gov.ru"],
@@ -437,6 +446,7 @@ interface CatalogAuthRunner
   ]
 }
 ```
+- **`ChallengeProfile` v1:** `schema_version: 1`; marker types — закрытый список `substring_ci | title_regex | cookie_required | header_ci | status_in`; `title_regex` — только ReDoS-safe подмножество (общие conformance-векторы Rust/JS/PHP); `cookie_sync_domains` — валидация + allowlist + `host_permissions` на сборке (`03` §8).
 - **`POST /api/browsehub/v1/ack` (`200 OK`):**
   - Запрос: `{ "profiles": [{ "profile_name": "p01", "route_ref": "uuid|null", "desired_generation": "b14:r3:e2:c3", "applied_generation": "b14:r3:e2:c3", "apply_status": "applied|blocked|revoked|error", "apply_error": null, "applied_at": "ISO8601", "extension_version": "1.3.0" }] }`.
   - Ответ: `{ "ok": true, "updated": 1 }`. (Stale out-of-order ACK отбрасывается числовым `compareGenerations()`.)
@@ -472,7 +482,7 @@ interface CatalogAuthRunner
 ### 5.4. 2-фазный контракт `ArtifactStorage`, `MultipartArtifactStorage`, `TaskLeaseGate` и порядок блокировок
 Чтобы исключить **дедлок** при записи блобов и **FIFO starvation** при паузе отдельных стадий:
 1. **`BrowseHub\Contracts\Tasks\TaskLeaseGate`:**
-   - `applyClaimFilter(Builder $query, string $tasksAlias): void` — выполняется **внутри SQL CTE ДО `ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`** (в `agelto` фильтрует нетерминальные `prc_process_work` и незапауженные `prc_control_scopes`, не блокируя `listing_csv`/`detail_part` при паузе `documents:stage:download`!).
+   - `applyClaimFilter(Builder $query, string $tasksAlias): void` — добавляет **только** `EXISTS`/`NOT EXISTS` на алиас (никаких JOIN — иначе `FOR UPDATE` захватит чужие строки); выполняется **внутри SQL CTE ДО `ORDER BY created_at, id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`** (`claimNext` — 2 фазы, без I/O в транзакции, с `lock_timeout`; `03` §7.1) (в `agelto` фильтрует нетерминальные `prc_process_work` и незапауженные `prc_control_scopes`, не блокируя `listing_csv`/`detail_part` при паузе `documents:stage:download`!).
    - `isClaimableLocked(Task $task): bool` — вторичная проверка под блокировкой.
 2. **`BrowseHub\Contracts\Storage\ArtifactStorage`** (2-фазный streaming upload):
    - `stageStream(Task $task, mixed $stream, int $expectedBytes, string $expectedSha256, ?string $filename, ?string $mime): StagedArtifact` (проверка SHA-256 + 8 KiB prefix через `PayloadValidator` **ДО** квоты и коммита!)
@@ -481,7 +491,7 @@ interface CatalogAuthRunner
 3. **`BrowseHub\Contracts\Storage\MultipartArtifactStorage`** (опциональный 2-фазный S3 multipart без прогона 256 MiB через PHP):
    - `isEnabled(): bool`, `start(...)`, `signedParts(...)`, `completeStaging(...): CompletedMultipart`, `readPrefix(CompletedMultipart $completed, int $bytes = 8192): string` (`IfMatch => $etag`), `promoteStaged(Task $task, CompletedMultipart $completed, string $sha256, int $bytes): StagedArtifact` (`CopyObject` с `CopySourceIfMatch => $etag` + резервация квоты), `abort(...)`, `deleteStaging(...)`.
 4. **`BrowseHub\Contracts\Tasks\TaskLifecycleObserver` (+ pre-lock hook от дедлока!):**
-   - `lockBeforeTask(Task $task, StagedArtifact $staged): void` — вызывается `TaskRepository::markUploaded()` **ДО** `SELECT ... FROM bh_tasks FOR UPDATE`, чтобы `agelto` жёстко соблюдал канонический порядок блокировок `prc_storage_domains -> prc_process_work -> bh_tasks -> prc_document_blobs`!
+   - `lockBeforeTask(Task $task, ?StagedArtifact $staged): void` — вызывается **ДО ЛЮБОГО** `SELECT ... FROM bh_tasks FOR UPDATE`, ведущего к observer (`markUploaded`, `markFailed`, `expire`, `reconcile`; `$staged = null` вне upload), чтобы `agelto` жёстко соблюдал канонический порядок блокировок `prc_storage_domains -> prc_process_work -> bh_tasks -> prc_document_blobs`! Одна задача = одна транзакция.
    - `onUploaded(Task $task, StoredArtifact $artifact): void` (внутри той же транзакции)
    - `onFailed(Task $task, string $errorCode, ?string $detail): void` (в `agelto` **обязательно** сбрасывает `prc_browsehub_task_links.is_active = false`!)
    - `onConsumed(Task $task): void`.
@@ -489,7 +499,13 @@ interface CatalogAuthRunner
 ### 5.5. Заголовки и нейтральные коды ошибок `browsehub`
 - Upload headers: `X-Content-SHA256`, `X-Transfer-Mode`, `X-Profile-Name`, `X-BrowseHub-Lease-Attempt`, `X-Filename-Base64`, `X-Http-Content-Type`.
 - Proxy headers: `X-BrowseHub-Proxy-Error`, `X-BrowseHub-Upstream-Status`.
-- Нейтральные коды ошибок: `challenge_blocked`, `challenge_or_html_payload`, `upstream_error_page`, `upstream_empty_body`.
+- Протокол: `X-BrowseHub-Protocol: 1` (все запросы воркера). Fencing лизы — по `(workstation, attempts)` через `X-BrowseHub-Lease-Attempt`.
+- Нейтральные коды ошибок (закрытый список v1): `challenge_blocked`, `challenge_or_html_payload`, `upstream_error_page`, `upstream_empty_body`, `lease_superseded`, `upload_in_progress`, `payload_too_large`, `sha256_mismatch`, `workstation_disabled`, `protocol_unsupported`, `secret_unavailable`, `secret_missing`. Исторические доменные коды перекодирует миграция `2026_12_11_235910` (`03` §4.4); `AdapterHealthSqlHelper`, `DesktopTaskError` и др. KEEP_IN_AGELTO-читатели сверяются с нейтральными кодами.
+
+### 5.6. Постановка задач хостом (`BrowseHub\Application\Tasks\TaskQueueService`)
+- Возвращает `#[Api] EnqueueResult { Task $task; bool $created }` (повтор с тем же ключом -> `created = false`, та же задача).
+- Идемпотентность: `UNIQUE (consumer_key, idempotency_key)` на `bh_tasks` (ключ уникален в рамках потребителя, точный DDL — `03` §4.1).
+- Хост связывает задачу со своим доменом только через `prc_browsehub_task_links` (в той же транзакции, что enqueue); `uploaded_blob_id -> prc_document_blobs ON DELETE SET NULL` (иначе GC блокируется навсегда), GC пропускает блобы активных связок (`is_active`).
 
 ---
 
@@ -499,12 +515,57 @@ interface CatalogAuthRunner
 | :--- | :--- | :--- | :--- |
 | `axiomasoft.proxyma` | `Proxyma\Contracts\Extensions\ExtensionProvider` | `contributor` | `agelto.proxyma` (`AgeltoExtensionPlugin` -> `PanelProvider`) |
 | `axiomasoft.controllm` | `ControLlm\Contracts\Providers\ProviderDriver` | `handler` (unique `key`) | Встроены: `openai`, `gemini`, `agenthub`; хост может добавить `anthropic`/`vllm` |
-| `axiomasoft.controllm` | `ControLlm\Contracts\Routing\TargetEligibilityRule` | `guard` | Встроен `ProviderPromptLimitRule` + в `agelto.controllm`: `WholePdfGeminiRule`, `ScreeningFallbackExemptionRule` |
+| `axiomasoft.controllm` | `ControLlm\Contracts\Routing\TargetEligibilityRule` | `guard` (AND, фаза Static, чистая — без Eloquent/I/O) | Встроены `ActiveAvailability`, `BillingTierGuard`, `PaidApiFallback`, `ContextWindow`, `ProviderPromptLimit`; `agelto.controllm`: `WholePdfGeminiRule` |
+| *(screening-исключение из paid-fallback)* | — (не слот) | — | `RoutingOptions::$paidFallbackExemptPurposes = ['screening']` в `agelto/config/controllm.php` (guard это выразить не может; класс `ScreeningFallbackExemptionRule` **не создаётся**) |
 | `axiomasoft.controllm` | `ControLlm\Contracts\Routing\TargetScoringRule` | `contributor` | `agelto.controllm` (`WholePdfGeminiRule`, `TerraSingleReuseScoringRule`) |
-| `axiomasoft.controllm` | `ControLlm\Contracts\Routing\PurposeAliasResolver` | `contributor` | `agelto.controllm` (`AgeltoPurposeAliasResolver`: `rows`/`attached_full` -> `extraction`) |
+| `axiomasoft.controllm` | `ControLlm\Contracts\Routing\PurposeAliasResolver` | `contributor` (первый не-null; конфликт -> ошибка при boot) | `agelto.controllm` (`AgeltoPurposeAliasResolver` по `PurposeAliasContext {PolicyLookup, TargetSelection}` — `attached_full` маппится по-разному в двух контекстах) |
+| `axiomasoft.controllm` | `ControLlm\Contracts\Prompts\PromptContextProvider` | `contributor` | `agelto.controllm` (`PromptContextGenerator` — `estimate_column_headers`; `ParsingDictionaryPromptContextProvider` — `llm_parsing_dictionaries*`) |
 | `axiomasoft.controllm` | `ControLlm\Contracts\Execution\RetryEligibilityPolicy` | `guard` | Встроена `DefaultRetryEligibilityPolicy` (`subscription_quota` zero-cost retry + строгий запрет `metered_api`) |
 | `axiomasoft.controllm` | `ControLlm\Filament\Contracts\ResourceActionExtension` | `contributor` | `agelto.controllm` (`GoldenEvalGateFilamentExtension`) |
-| `axiomasoft.browsehub` | `BrowseHub\Contracts\Tasks\TaskLeaseGate` | `guard` | `agelto.browsehub` (`AgeltoProcessCoreTaskGate` — SQL CTE + locked guard) |
-| `axiomasoft.browsehub` | `BrowseHub\Contracts\Tasks\TaskLifecycleObserver` | `event-sink` | `agelto.browsehub` (`AgeltoProcessCoreTaskObserver` — с `lockBeforeTask` + `onFailed` reset) |
+| `axiomasoft.controllm` | `ControLlm\Filament\Contracts\SubjectLinkResolver` | `handler` | `agelto.controllm` (URL на `AnalysisResource`); без привязки — ссылка не рисуется; Filament по умолчанию DENY |
+| `axiomasoft.proxyma` | `Proxyma\Contracts\Extensions\ExtensionProvider` | `contributor` | `axiomasoft.browsehub-proxyma` (`BrowseHubCatalogExtension`; регистрация только при `interface_exists`) |
+| `axiomasoft.browsehub` | `BrowseHub\Contracts\Storage\ArtifactStorage` / `MultipartArtifactStorage` | `handler` | `agelto.browsehub` (`AgeltoBlobArtifactStorage`); standalone — `FlysystemArtifactStorage` |
+| `axiomasoft.browsehub` | `BrowseHub\Contracts\Proxy\ProxyProvider` | `handler` | bridge `axiomasoft.browsehub-proxyma` (`ProxymaRouteAdapter`); standalone — `DirectProxyProvider` / `StaticConfigProxyProvider` |
+| `axiomasoft.browsehub` | `BrowseHub\Contracts\Tasks\TaskLeaseGate` | `guard` | `agelto.browsehub` (`AgeltoProcessCoreTaskGate` — EXISTS-фильтр в CTE + locked guard) |
+| `axiomasoft.browsehub` | `BrowseHub\Contracts\Tasks\TaskLifecycleObserver` | `event-sink` | `agelto.browsehub` (`AgeltoProcessCoreTaskObserver` — `lockBeforeTask(Task, ?StagedArtifact)` на всех путях + `onFailed` reset) |
 | `axiomasoft.browsehub` | `BrowseHub\Contracts\Routing\AllowedHostsResolver` | `contributor` | `agelto.browsehub` (`EisRedirectHostsResolver`) |
 | `axiomasoft.browsehub` | `BrowseHub\Contracts\Challenges\PayloadValidator` | `guard` | `agelto.browsehub` (`AgeltoPayloadValidator` -> `PlatformChallengeResolver`) |
+
+---
+
+## 7. Сводные реестры (нормативно для механической сверки 01–05)
+
+### 7.1. Коды ошибок на границах
+| Граница | Коды (closed list v1/v1.1) | Где определены |
+| :--- | :--- | :--- |
+| `agenthub` HTTP v1.1 (422 / receipt) | `capability_pack_not_allowed`, `capability_pack_unavailable`, `extra_skills_disabled`, `extra_skill_name_conflict`, `extra_skill_invalid`, `ingest_profile_unavailable`, `validator_execution_failed` | `01` §4.3–4.5, §8 |
+| `controllm` (`ControLlm\Errors\*`, prefix `controllm`) | `DispatchWindowExpiredException` (+ `provedNotSent`, `transportAttemptId`, `evidenceCode`); `llm_provider_calls.failure_code` `^[a-z][a-z0-9_.]{0,63}$`, `timeout_phase ∈ {connect,tls,response,unknown}` | `02` §4.3 шаг 2, §5.4 |
+| `browsehub` HTTP v1 (prefix `browsehub`) | `challenge_blocked`, `challenge_or_html_payload`, `upstream_error_page`, `upstream_empty_body`, `lease_superseded`, `upload_in_progress`, `payload_too_large`, `sha256_mismatch`, `workstation_disabled`, `protocol_unsupported`, `secret_unavailable`, `secret_missing` | §5.5, `03` §7 |
+
+### 7.2. Порядок миграций (Laravel сортирует по имени файла поперёк всех путей)
+| Файл | Репо | Требование порядка |
+| :--- | :--- | :--- |
+| `0009_*` (expand) / `0010_*` (v1.2, contract) | `agenthub` (sqlx) | `0009` совместима со старым бинарником PR 0.1; `0010` — только после удаления alias-ов v1.2 |
+| `2026_07_04_100029_create_llm_prompts_table.php`, `2026_12_10_100000_add_multipart_upload_to_desktop_download_tasks.php` | `agelto` | литералы `'llm_prompts'` / `'prc_desktop_download_tasks'` вместо `getTable()` (до удаления моделей) |
+| `2026_12_11_235900_adopt_controllm_schema.php` | `agelto` | строго **раньше** `2026_12_12_000001`; одна транзакция; `down()` = `LogicException` (откат только `pg_restore`) |
+| `2026_12_11_235910_migrate_prc_desktop_to_browsehub.php` | `agelto` | строго **раньше** `2026_12_12_000001_create_browsehub_*` и после `2026_12_10_*`; одна транзакция; guard «нет `leased`» и «нет `bh_*`»; создаёт `bh_tasks` через `000002::up()` и `prc_browsehub_task_links`; перекодирует error-коды |
+| `2026_12_12_00000{1..6}_create_controllm_*` | `controllm-core` | file-level anchor-guard (no-op после adoption); подключаются `loadMigrationsFrom` хоста |
+| `2026_12_12_00000{1..3}_create_browsehub_*` | `browsehub-core` | file-level anchor-guard (`workstations`, `tasks`, `control_outbox` — no-op после `2026_12_11_235910`); подключаются `loadMigrationsFrom` хоста |
+| любые новые миграции `agelto` с датой `> 2026_12_11_235900` | `agelto` | **запрещено** ссылаться на старые имена (`document_type`, `min_pages`, `llm_provider_call_states`, `gemini_interaction`); с датой `> 2026_12_11_235910` — на `prc_desktop_*` (fresh-CI `migrate` + `schema-parity` ловят нарушение) |
+
+### 7.3. Публичные ключи БД для FK хост -> пакет и межпакетные связи `agelto`
+| Связь | Тип | `ON DELETE` | Обоснование |
+| :--- | :--- | :--- | :--- |
+| `prc_proxyma_target_links.target_id -> pxm_*` | opaque `uuid`, **без FK** | — | канон Packman |
+| `prc_analysis_llm_requests -> llm_provider_calls(physical_call_id[, logical_request_id])` | FK (существующий, переживает adoption) | `RESTRICT` | ledger иммутабелен (DELETE запрещён триггером `{$p}request_identity_guard()`), ключи — публичный контракт 1.x (§1 п.7) |
+| `prc_ai_prompt_suggestions.llm_call_id -> llm_provider_calls` | FK | `RESTRICT` | то же |
+| `llm_call_scopes.spend_scope_key` | непрозрачный `text` (`'doc_ver:<bigint>'`) | — | `controllm` не знает о `prc_*`; lock-строка — только `SpendScopeLockKey::for()` |
+| `prc_browsehub_task_links.task_id -> bh_tasks` / `uploaded_blob_id -> prc_document_blobs` | по `03` §4.2 / FK хост->хост | `SET NULL` для blob | GC не блокируется; `is_active=false` на `onConsumed` И `onFailed` |
+| `bh_tasks.consumer_ref` / `artifact_ref`, `context_payload jsonb` | непрозрачные | — | `browsehub` не знает о `prc_*` |
+
+### 7.4. Инварианты, сверяемые между файлами (grep-чек при каждом изменении плана)
+- `proxyma-core v1.1.0`: **11** методов = `CatalogQueries` ×7 + `DiagnosticsQueries::inspectRoutesHealth` ×1 (+ `LazyDiagnosticsQueries`) + `AttemptProofQueries` ×3.
+- Plugin IDs: `axiomasoft.{packman,proxyma,controllm,controllm-proxyma,browsehub,browsehub-proxyma}`, `agelto.{proxyma,controllm,browsehub}`.
+- Таблицы: `pxm_*` 31, `llm_*` 17 (явный список; `llm_parsing_dictionaries*` — хост), `bh_*` 4 (`bh_workstations`, `bh_profile_bindings`, `bh_tasks`, `bh_control_outbox`).
+- Каналы Centrifugo: `browsehub:#<id>` (+ `desktop:#<id>` до PR 5.1), outbox `bh_control_outbox`, notify `browsehub_control_outbox`.
+- `agenthub`: `fe673f1` уже в `main` (в рабочем дереве только `?? docker-compose.local.yml`), единый cleanup PR 0.1; 9 crates (`core, db, sandbox, auth, ingest, runners, server, pack-document-analysis, doc-kit`).

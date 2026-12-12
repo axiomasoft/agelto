@@ -322,6 +322,11 @@ END $$;
 
 ALTER TABLE llm_call_scopes DROP COLUMN document_version_id;
 
+ALTER TABLE llm_call_scopes
+    ALTER COLUMN expires_at TYPE timestamptz(6),
+    ALTER COLUMN created_at TYPE timestamptz(6),
+    ALTER COLUMN updated_at TYPE timestamptz(6);
+
 CREATE INDEX llm_call_scopes_spend_scope_key_idx
     ON llm_call_scopes (spend_scope_key)
     WHERE spend_scope_key IS NOT NULL;
@@ -331,6 +336,9 @@ ALTER TABLE llm_call_scopes
         CHECK (spend_scope_key IS NULL OR char_length(spend_scope_key) BETWEEN 1 AND 255),
     ADD CONSTRAINT llm_call_scopes_expiry_check
         CHECK (expires_at IS NULL OR provider_state IS NOT NULL);
+
+ALTER TABLE llm_async_operations
+    ALTER COLUMN operation_kind SET DEFAULT 'async_job';
 SQL);
 
         DB::unprepared(SchemaSql::callScopeGuard($prefix));

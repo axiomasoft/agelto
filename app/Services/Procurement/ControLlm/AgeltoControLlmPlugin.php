@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm;
 
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver;
 use App\Services\Procurement\ControLlm\Prompts\ParsingDictionaryPromptContextProvider;
 use App\Services\Procurement\ControLlm\Rules\AgeltoPurposeAliasResolver;
 use App\Services\Procurement\ControLlm\Rules\TerraSingleReuseScoringRule;
 use App\Services\Procurement\ControLlm\Rules\WholePdfGeminiRule;
 use ControLlm\Contracts\Prompts\PromptContextProvider;
+use ControLlm\Contracts\Providers\ProviderDriver;
 use ControLlm\Contracts\Routing\PurposeAliasResolver;
 use ControLlm\Contracts\Routing\TargetEligibilityRule;
 use ControLlm\Contracts\Routing\TargetScoringRule;
@@ -69,6 +71,13 @@ final class AgeltoControLlmPlugin implements ExtensionPlugin, WithSlots
                 'slot' => PromptContextProvider::class,
                 'id' => 'agelto.parsing-dictionaries',
                 'implementation' => ParsingDictionaryPromptContextProvider::class,
+                'priority' => 10,
+            ],
+            [
+                'slot' => ProviderDriver::class,
+                'id' => 'agelto.agenthub',
+                'key' => 'agenthub',
+                'implementation' => AgentHubProviderDriver::class,
                 'priority' => 10,
             ],
         ];

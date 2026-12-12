@@ -211,6 +211,8 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_10_100001_create_prc_desktop_centrifugo_outbox.php` | create | Передавать Centrifugo зафиксированные уведомления о конфигурации и задачах desktop-воркеров. |
 | `2026_12_11_235900_adopt_controllm_schema.php` | alter | Адаптировать существующие таблицы llm_* к контракту axiomasoft/controllm-core 1.0.0 (scope_key, criteria jsonb, llm_call_scopes). |
 | `2026_12_11_235910_migrate_prc_desktop_to_browsehub.php` | alter | Перенести prc_desktop_* таблицы в контракт axiomasoft/browsehub-core 1.0.0 (bh_workstations, bh_profile_bindings, bh_tasks, bh_control_outbox, prc_browsehub_task_links). |
+| `2026_12_12_000100_align_llm_call_scopes_timestamp_precision.php` | keep | Idempotently align llm_call_scopes timestamp columns to timestamptz(6) for fresh-vs-adopted parity. |
+| `2026_12_12_000110_align_async_operation_kind_default.php` | keep | Align llm_async_operations.operation_kind default with neutral controllm v1.1.0 schema. |
 
 ### Legacy tables
 
@@ -7348,4 +7350,5 @@ Indexes:
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
 
 <!-- schema-inventory:end -->
+
 

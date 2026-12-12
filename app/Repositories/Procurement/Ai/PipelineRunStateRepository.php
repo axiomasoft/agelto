@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use ControLlm\Database\SchemaTables;
+use ControLlm\Infrastructure\Repositories\Request\CallScopeRepository;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -15,6 +17,10 @@ use Illuminate\Support\Facades\DB;
 final readonly class PipelineRunStateRepository
 {
     public const int DEFAULT_TTL_DAYS = 30;
+
+    public function __construct(
+        private CallScopeRepository $callScopes = new CallScopeRepository,
+    ) {}
 
     public function getRunState(string $runId, string $namespace, string $stateKey = ''): ?string
     {
@@ -229,16 +235,9 @@ final readonly class PipelineRunStateRepository
                 ->delete();
         }
 
-        // Обнуляем provider_state и expires_at (CHECK: expires_at IS NULL OR provider_state IS NOT NULL), не удаляя строки со spend_scope_key.
-        $deleted += DB::table(SchemaTables::table('call_scopes'))
-            ->whereNotNull('expires_at')
-            ->where('expires_at', '<=', $cutoff)
-            ->whereNotNull('provider_state')
-            ->update([
-                'provider_state' => null,
-                'expires_at' => null,
-                'updated_at' => $cutoff,
-            ]);
+        // Делегируем очистку llm_call_scopes в CallScopeRepository: scope-less строки удаляются,
+        // у scoped строк очищаются только provider_state и expires_at батчами FOR UPDATE SKIP LOCKED.
+        $deleted += $this->callScopes->pruneExpired(CarbonImmutable::instance($cutoff));
 
         return $deleted;
     }

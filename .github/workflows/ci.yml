@@ -248,7 +248,7 @@ jobs:
           path: ${{ runner.temp }}/phpstan
           key: ${{ steps.phpstan-restore.outputs.cache-primary-key }}
 
-  # The Rust host tools (desktop worker, document kit, supervisor) ship outside the PHP image,
+  # The Rust host tools (document kit, supervisor) ship outside the PHP image,
   # so they get their own cheap gate: rustfmt, clippy with denied warnings and every test target.
   rust:
     name: Rust tools (${{ matrix.crate }})
@@ -259,7 +259,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [agelto-supervisor, desktop-worker, estimates-kit]
+        crate: [agelto-supervisor, estimates-kit]
     defaults:
       run:
         working-directory: tools/${{ matrix.crate }}
@@ -283,25 +283,12 @@ jobs:
           key: rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles(format('tools/{0}/Cargo.lock', matrix.crate)) }}
           restore-keys: |
             rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-
-      # Ubuntu 24+ runners forbid unprivileged user namespaces through AppArmor, so the
-      # real-Chromium tests would hang on a sandbox-less Chrome. Lift that host rule instead
-      # of passing --no-sandbox, which would change what the tests prove.
-      - name: Allow the Chromium sandbox on the runner
-        if: matrix.crate == 'desktop-worker'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: rustfmt
         run: cargo fmt --check
       - name: Clippy (all targets, warnings denied)
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
-      - name: Extension and browser helper syntax, packaging scripts
-        if: matrix.crate == 'desktop-worker'
-        run: |
-          for script in extension/*.js extension/*.mjs browser/*.mjs; do
-            node --check "$script"
-          done
-          shellcheck -S warning packaging/*.sh
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && steps.cargo-restore.outputs.cache-hit != 'true'
         with:
