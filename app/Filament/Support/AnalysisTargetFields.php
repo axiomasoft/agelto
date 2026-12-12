@@ -6,6 +6,7 @@ namespace App\Filament\Support;
 
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
@@ -22,7 +23,6 @@ use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -47,27 +47,8 @@ final class AnalysisTargetFields
 
         $remote = [];
         if (config('llm.agenthub.enabled') === true) {
-            $query = ExecutionTarget::query()->with(['account', 'model'])->remoteSelectable();
-
-            if ($needle !== '') {
-                $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
-                $query->where(static function (Builder $builder) use ($pattern): void {
-                    $builder->where('remote_model_id', 'ilike', $pattern)
-                        ->orWhereHas('model', static function (Builder $modelQuery) use ($pattern): void {
-                            $modelQuery->where('display_name', 'ilike', $pattern)
-                                ->orWhere('model_key', 'ilike', $pattern);
-                        })
-                        ->orWhereHas('account', static function (Builder $accountQuery) use ($pattern): void {
-                            $accountQuery->where('label', 'ilike', $pattern)
-                                ->orWhere('remote_connection_id', 'ilike', $pattern);
-                        });
-                });
-            }
-
-            $remote = $query->orderBy('priority')
-                ->orderBy('id')
-                ->limit($limit)
-                ->get()
+            $pattern = $needle !== '' ? '%'.AdminPresentation::escapeLike($needle).'%' : null;
+            $remote = app(TargetOptionsRepository::class)->remoteTargets($pattern, $limit)
                 ->mapWithKeys(fn (ExecutionTarget $target): array => [
                     'agenthub:'.$target->id => self::formatTargetOption($target),
                 ])->all();
@@ -97,7 +78,7 @@ final class AnalysisTargetFields
             return null;
         }
 
-        $target = ExecutionTarget::query()->with(['account', 'model'])->remoteSelectable()->find($id);
+        $target = app(TargetOptionsRepository::class)->remoteTarget($id);
 
         return $target !== null ? self::formatTargetOption($target) : null;
     }
@@ -138,7 +119,7 @@ final class AnalysisTargetFields
             return [];
         }
 
-        $record = ExecutionTarget::query()->with('model')->remoteSelectable()->find($targetId);
+        $record = app(TargetOptionsRepository::class)->targetForEfforts($targetId);
 
         return $record?->effectiveAllowedEfforts() ?? [];
     }

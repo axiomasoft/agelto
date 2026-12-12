@@ -10,6 +10,7 @@ use App\Exceptions\Procurement\Ai\PrimarySelectionConflict;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Estimate\EstimateTableRepository;
 use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
 use Closure;
 use Filament\Actions\Action;
@@ -60,13 +61,7 @@ final class SelectPrimaryAction
             return $record;
         }
 
-        $promoted = Estimate::query()
-            ->where('document_version_id', $owner->document_version_id)
-            ->where('analysis_run_id', $targetRunId)
-            ->orderByRaw('CASE WHEN ordinal = ? THEN 0 ELSE 1 END', [$owner->ordinal])
-            ->orderBy('ordinal')
-            ->orderBy('id')
-            ->first();
+        $promoted = app(EstimateTableRepository::class)->promoted($owner, $targetRunId);
 
         return $promoted instanceof Estimate ? $promoted : $owner;
     }

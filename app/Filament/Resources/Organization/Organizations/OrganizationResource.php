@@ -13,6 +13,7 @@ use App\Filament\Resources\Organization\Organizations\Tables\OrganizationsTable;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Organization\Organization;
+use App\Repositories\Organization\OrganizationStoreRepository;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -63,9 +64,7 @@ final class OrganizationResource extends Resource
      */
     public static function forVisibleProcurements(?Builder $query = null, ?ProcurementPartyRole $role = null): Builder
     {
-        return ($query ?? Organization::query())->whereHas('procurementParties', fn (Builder $parties): Builder => $parties
-            ->whereIn('procurement_id', ProcurementResource::ownerVisibilityQuery()->select('prc_procurements.id'))
-            ->when($role !== null, fn (Builder $parties): Builder => $parties->where('role', $role)));
+        return app(OrganizationStoreRepository::class)->visibleThrough($query, $role, ProcurementResource::ownerVisibilityQuery());
     }
 
     /**

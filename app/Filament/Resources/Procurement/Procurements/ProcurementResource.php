@@ -6,7 +6,6 @@ namespace App\Filament\Resources\Procurement\Procurements;
 
 use App\Contracts\Procurement\Platform\ResolvesExternalCardUrl;
 use App\Dto\Procurement\Network\Http\SafeUrl;
-use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Concerns\HasOwnerVisibilityQuery;
 use App\Filament\Resources\Procurement\Procurements\Pages\ListProcurements;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
@@ -17,6 +16,7 @@ use App\Filament\Resources\Procurement\Procurements\Schemas\ProcurementInfolist;
 use App\Filament\Resources\Procurement\Procurements\Tables\ProcurementsTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use AzGuard\Filament\Authorization\FilamentGate;
@@ -28,7 +28,6 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
@@ -74,37 +73,7 @@ class ProcurementResource extends Resource implements HasOwnerVisibilityQuery
      */
     protected static function modifyEloquentQuery(Builder $query): Builder
     {
-        /** @var Builder<Procurement> $baseQuery */
-        $baseQuery = $query;
-
-        $latestDetailWork = DB::table('prc_process_work')
-            ->select(['state as detail_work_state', 'reason_code as detail_work_reason_code', 'due_at as detail_work_due_at'])
-            ->whereColumn(first: 'procurement_id', operator: '=', second: 'prc_procurements.id')
-            ->where(column: 'stage', operator: '=', value: StageCode::Detail->value)
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->limit(1);
-
-        $latestPublishedSnapshot = DB::table('prc_detail_snapshots')
-            ->select('created_at as detail_fetched_at')
-            ->whereColumn(first: 'procurement_id', operator: '=', second: 'prc_procurements.id')
-            ->where(column: 'part_key', operator: 'like', value: '%:published')
-            ->where(column: 'completeness', operator: '=', value: 'complete')
-            ->orderByDesc('created_at')
-            ->limit(1);
-
-        // Eloquent builder calls mutate and return the same instance, so the scoped query is $query itself.
-        $baseQuery->publicPlatform()->with('registry.platform')
-            ->withCount([
-                'documents' => fn (Builder $query): Builder => $query->whereNull('removed_at'),
-                'estimates',
-            ])
-            ->addSelect(['prc_procurements.*', 'detail_work.*', 'published_snapshot.detail_fetched_at'])
-            ->leftJoinLateral(query: $latestDetailWork, as: 'detail_work')
-            ->leftJoinLateral(query: $latestPublishedSnapshot, as: 'published_snapshot')
-            ->withCasts(['detail_fetched_at' => 'datetime', 'detail_work_due_at' => 'datetime']);
-
-        return $query;
+        return app(ProcurementReadRepository::class)->withLatestDetail($query);
     }
 
     /**
@@ -112,7 +81,7 @@ class ProcurementResource extends Resource implements HasOwnerVisibilityQuery
      */
     public static function ownerVisibilityQuery(): Builder
     {
-        return FilamentGate::visible(static::class, Procurement::query()->publicPlatform());
+        return FilamentGate::visible(static::class, app(ProcurementReadRepository::class)->publicProcurements());
     }
 
     public static function externalCardUrl(Procurement $record): ?string

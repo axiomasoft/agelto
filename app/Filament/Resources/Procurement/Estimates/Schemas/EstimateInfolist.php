@@ -10,6 +10,7 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\View;
@@ -57,7 +58,7 @@ class EstimateInfolist
                         TextEntry::make('documentVersion.document.title')
                             ->label('Документ')
                             ->color('primary')
-                            ->url(static fn (Estimate $record): ?string => ($document = $record->documentVersion?->document) && DocumentResource::canView($document) && DocumentResource::ownerVisibilityQuery()->whereKey($document->id)->exists()
+                            ->url(static fn (Estimate $record): ?string => ($document = $record->documentVersion?->document) && DocumentResource::canView($document) && app(DocumentTableRepository::class)->containsDocument(DocumentResource::ownerVisibilityQuery(), $document->id)
                                 ? DocumentResource::getUrl('view', ['record' => $document]) : null)
                             ->placeholder('-')
                             ->columnSpanFull(),

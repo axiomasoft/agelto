@@ -7,6 +7,8 @@ namespace App\Filament\Resources\Organization\Organizations\Tables;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Filament\Resources\Organization\Organizations\OrganizationResource;
 use App\Filament\Support\AdminPresentation;
+use App\Repositories\Organization\OrganizationOptionsRepository;
+use App\Repositories\Organization\OrganizationStoreRepository;
 use Filament\Actions\ViewAction;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
@@ -36,9 +38,7 @@ final class OrganizationsTable
             ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
                 SelectFilter::make('region_code')->label('Код региона')->searchable()
-                    ->options(static fn (): array => OrganizationResource::getEloquentQuery()
-                        ->whereNotNull('region_code')->where('region_code', '<>', '')
-                        ->distinct()->orderBy('region_code')->pluck('region_code', 'region_code')->all()),
+                    ->options(static fn (): array => app(OrganizationOptionsRepository::class)->regions(OrganizationResource::getEloquentQuery())),
                 SelectFilter::make('role')->label('Роль в закупке')
                     ->options(AdminPresentation::options(ProcurementPartyRole::class))
                     ->query(static function (Builder $query, array $data): Builder {
@@ -49,7 +49,7 @@ final class OrganizationsTable
 
                         $role = is_string($value) ? ProcurementPartyRole::tryFrom($value) : null;
 
-                        return $role === null ? $query->whereRaw('1 = 0') : OrganizationResource::forVisibleProcurements($query, $role);
+                        return $role === null ? app(OrganizationStoreRepository::class)->invalidRole($query) : OrganizationResource::forVisibleProcurements($query, $role);
                     }),
                 TernaryFilter::make('has_inn')->label('ИНН')
                     ->placeholder('Все организации')->trueLabel('Указан')->falseLabel('Отсутствует')

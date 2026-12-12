@@ -14,6 +14,7 @@ use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
+use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
@@ -29,7 +30,6 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -78,11 +78,11 @@ class ViewEstimate extends ViewRecord
                         throw ValidationException::withMessages([$field => 'Выберите цель анализа.']);
                     }
                     if ($agentHub) {
-                        $scopedTargets = self::scopedTargetsQuery($data['account'] ?? null);
-                        if ($scopedTargets === null) {
+                        $selection = self::parseAccountSelection($data['account'] ?? null);
+                        if ($selection === null) {
                             throw ValidationException::withMessages(['account' => 'Выберите доступный аккаунт AgentHub.']);
                         }
-                        if (! Str::isUuid($data[$field]) || ! $scopedTargets->whereKey($data[$field])->exists()) {
+                        if (! Str::isUuid($data[$field]) || ! app(TargetOptionsRepository::class)->hasTarget($selection, $data[$field])) {
                             throw ValidationException::withMessages(['target' => 'Выбранная модель не принадлежит выбранному аккаунту или недоступна.']);
                         }
                     }
@@ -124,7 +124,7 @@ class ViewEstimate extends ViewRecord
                 return [];
             }
 
-            $record = self::scopedTargetsQuery($get('account'))?->whereKey($target)->first();
+            $record = app(TargetOptionsRepository::class)->scopedTarget(self::parseAccountSelection($get('account')), $target);
 
             return $record?->effectiveAllowedEfforts() ?? [];
         };
@@ -158,7 +158,7 @@ class ViewEstimate extends ViewRecord
                         return;
                     }
 
-                    if (! is_string($value) || ! Str::isUuid($value) || self::scopedTargetsQuery($get('account'))?->whereKey($value)->exists() !== true) {
+                    if (! is_string($value) || ! Str::isUuid($value) || ! app(TargetOptionsRepository::class)->hasTarget(self::parseAccountSelection($get('account')), $value)) {
                         $fail('Выбранная модель не принадлежит выбранному аккаунту или недоступна.');
                     }
                 })
@@ -176,27 +176,10 @@ class ViewEstimate extends ViewRecord
     /** @return array<string, string> */
     private static function accountOptions(?string $search = null, int $limit = 50): array
     {
-        $query = LlmAccount::query()
-            ->remoteSelectable()
-            ->whereHas('executionTargets', static function (Builder $targetQuery): void {
-                /** @var Builder<ExecutionTarget> $targetQuery */
-                $targetQuery->remoteSelectable();
-            });
-
         $needle = is_string($search) ? trim($search) : '';
-        if ($needle !== '') {
-            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
-            $query->where(static function (Builder $builder) use ($pattern): void {
-                $builder->where('label', 'ilike', $pattern)
-                    ->orWhere('remote_provider', 'ilike', $pattern)
-                    ->orWhere('remote_connection_id', 'ilike', $pattern);
-            });
-        }
+        $pattern = $needle !== '' ? '%'.AdminPresentation::escapeLike($needle).'%' : null;
 
-        return $query->orderBy('label')
-            ->orderBy('id')
-            ->limit($limit)
-            ->get(['id', 'label', 'remote_provider', 'remote_connection_id'])
+        return app(TargetOptionsRepository::class)->remoteAccounts($pattern, $limit)
             ->mapWithKeys(static fn (LlmAccount $account): array => [
                 ($account->remote_connection_id ?? 'default').'|'.$account->id => self::formatAccountLabel($account),
             ])
@@ -212,15 +195,7 @@ class ViewEstimate extends ViewRecord
 
         [$connection, $accountId] = $parsed;
 
-        $account = LlmAccount::query()
-            ->remoteSelectable()
-            ->whereKey($accountId)
-            ->where('remote_connection_id', $connection)
-            ->whereHas('executionTargets', static function (Builder $targetQuery): void {
-                /** @var Builder<ExecutionTarget> $targetQuery */
-                $targetQuery->remoteSelectable();
-            })
-            ->first(['id', 'label', 'remote_provider', 'remote_connection_id']);
+        $account = app(TargetOptionsRepository::class)->remoteAccount($accountId, $connection);
 
         return $account !== null ? self::formatAccountLabel($account) : null;
     }
@@ -247,51 +222,18 @@ class ViewEstimate extends ViewRecord
         return [$connection, $accountId];
     }
 
-    /** @return Builder<ExecutionTarget>|null */
-    private static function scopedTargetsQuery(mixed $accountSelection): ?Builder
-    {
-        $parsed = self::parseAccountSelection($accountSelection);
-        if ($parsed === null) {
-            return null;
-        }
-
-        [$connection, $accountId] = $parsed;
-
-        return ExecutionTarget::query()
-            ->with(['account', 'model'])
-            ->remoteSelectable()
-            ->where('account_id', $accountId)
-            ->whereHas('account', static function (Builder $accountQuery) use ($connection): void {
-                /** @var Builder<LlmAccount> $accountQuery */
-                $accountQuery->remoteSelectable()
-                    ->where('remote_connection_id', $connection);
-            });
-    }
-
     /** @return array<string, string> */
     private static function targetOptions(mixed $accountSelection, ?string $search = null, int $limit = 50): array
     {
-        $query = self::scopedTargetsQuery($accountSelection);
-        if ($query === null) {
+        $selection = self::parseAccountSelection($accountSelection);
+        if ($selection === null) {
             return [];
         }
 
         $needle = is_string($search) ? trim($search) : '';
-        if ($needle !== '') {
-            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
-            $query->where(static function (Builder $builder) use ($pattern): void {
-                $builder->where('remote_model_id', 'ilike', $pattern)
-                    ->orWhereHas('model', static function (Builder $mq) use ($pattern): void {
-                        $mq->where('display_name', 'ilike', $pattern)
-                            ->orWhere('model_key', 'ilike', $pattern);
-                    });
-            });
-        }
+        $pattern = $needle !== '' ? '%'.AdminPresentation::escapeLike($needle).'%' : null;
 
-        return $query->orderBy('priority')
-            ->orderBy('id')
-            ->limit($limit)
-            ->get()
+        return app(TargetOptionsRepository::class)->forAccount($selection, $pattern, $limit)
             ->mapWithKeys(static fn (ExecutionTarget $target): array => [
                 $target->id => self::formatTargetLabel($target),
             ])
@@ -304,7 +246,7 @@ class ViewEstimate extends ViewRecord
             return null;
         }
 
-        $target = self::scopedTargetsQuery($accountSelection)?->whereKey($value)->first();
+        $target = app(TargetOptionsRepository::class)->scopedTarget(self::parseAccountSelection($accountSelection), $value);
 
         return $target !== null ? self::formatTargetLabel($target) : null;
     }

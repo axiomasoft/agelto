@@ -8,9 +8,8 @@ use App\Enums\Procurement\ProcurementStatus;
 use App\Filament\Resources\Procurement\Procurements\Filters\OrganizationFilter;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
-use App\Models\Procurement\Platform\Platform;
-use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use Filament\Forms\Components\TextInput;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
@@ -63,11 +62,9 @@ class ProcurementsTable
             ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
                 SelectFilter::make('registry_id')->label('Закон / реестр')->multiple()->searchable()
-                    ->options(fn (): array => Registry::query()
-                        ->whereHas('platform', fn (Builder $query): Builder => $query->where('is_public', true))
-                        ->orderBy('name')->pluck('name', 'id')->all()),
+                    ->options(fn (): array => app(PlatformCatalogRepository::class)->publicRegistries()),
                 SelectFilter::make('platform_id')->label('Площадка')->multiple()->searchable()
-                    ->options(fn (): array => Platform::query()->where('is_public', true)->orderBy('name')->pluck('name', 'id')->all()),
+                    ->options(fn (): array => app(PlatformCatalogRepository::class)->publicPlatforms()),
                 SelectFilter::make('status')->label('Статус закупки')->multiple()->options(ProcurementStatus::class)->columnSpanFull(),
                 ...($includeOrganizationFilter ? [OrganizationFilter::make()] : []),
                 SelectFilter::make('detail_state')

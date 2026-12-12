@@ -502,6 +502,7 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
                 'cost_confirmed' => true,
                 'total_cost_usd' => '0.000000',
                 'billing_mode' => 'subscription_quota',
+                'usage' => AgentHubFixtures::documentUsage(),
                 'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
             ]);
             AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/result', [
@@ -756,6 +757,7 @@ test('PublicationRepository отсекает ручное продвижение
                     'cost_confirmed' => true,
                     'total_cost_usd' => '0.000000',
                     'billing_mode' => 'subscription_quota',
+                    'usage' => AgentHubFixtures::documentUsage(),
                     'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
                 ]);
                 AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/result', [

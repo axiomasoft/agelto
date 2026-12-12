@@ -36,8 +36,8 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\ProcurementEventType;
-use App\Models\Procurement\Platform\Platform;
-use App\Models\User;
+use App\Repositories\Admin\AdministratorRepository;
+use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use BackedEnum;
 use Closure;
 use ControLlm\Domain\Enums\ComplexityTier;
@@ -46,7 +46,6 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 final class AdminPresentation
@@ -534,20 +533,9 @@ final class AdminPresentation
     /** @return array<int|string, string> */
     public static function platformSelectOptions(?string $search = null, int $limit = 50): array
     {
-        $query = Platform::query()->orderBy('name')->orderBy('id');
+        $pattern = is_string($search) && trim($search) !== '' ? '%'.self::escapeLike(trim($search)).'%' : null;
 
-        if (is_string($search) && trim($search) !== '') {
-            $pattern = '%'.self::escapeLike(trim($search)).'%';
-            $query->where(static function (Builder $builder) use ($pattern): void {
-                $builder->where('name', 'ilike', $pattern)
-                    ->orWhere('code', 'ilike', $pattern);
-            });
-        }
-
-        /** @var array<int|string, string> $options */
-        $options = $query->limit($limit)->pluck('name', 'id')->all();
-
-        return $options;
+        return app(PlatformCatalogRepository::class)->search($pattern, $limit);
     }
 
     public static function platformSelectLabel(mixed $value): ?string
@@ -556,7 +544,7 @@ final class AdminPresentation
             return null;
         }
 
-        $name = Platform::query()->whereKey((int) $value)->value('name');
+        $name = app(PlatformCatalogRepository::class)->name((int) $value);
 
         return is_string($name) && $name !== '' ? $name : null;
     }
@@ -617,7 +605,7 @@ final class AdminPresentation
         $cache = self::cache();
 
         if (! array_key_exists($id, $cache->users)) {
-            $name = User::query()->whereKey($id)->value('name');
+            $name = app(AdministratorRepository::class)->name($id);
             $cache->users[$id] = is_string($name) && $name !== '' ? $name : "#{$id}";
         }
 
@@ -662,14 +650,7 @@ final class AdminPresentation
         $codes = array_values($missing);
         $ids = array_values(array_unique($ids));
 
-        $platforms = Platform::query()
-            ->where(static function (Builder $query) use ($codes, $ids): void {
-                $query->whereIn('code', $codes);
-                if ($ids !== []) {
-                    $query->orWhereIn('id', $ids);
-                }
-            })
-            ->get(['id', 'code', 'name']);
+        $platforms = app(PlatformCatalogRepository::class)->scopeLabels($codes, $ids);
 
         foreach ($platforms as $platform) {
             $name = $platform->name;

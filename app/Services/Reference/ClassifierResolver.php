@@ -8,6 +8,7 @@ use App\Models\Reference\Kbk;
 use App\Models\Reference\Ktru;
 use App\Models\Reference\Okpd2;
 use App\Models\Reference\Okved2;
+use App\Repositories\Reference\ClassifierRepository;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -17,6 +18,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 final readonly class ClassifierResolver
 {
+    public function __construct(private ClassifierRepository $records = new ClassifierRepository) {}
+
     public function resolveOkpd2(?string $code): ?int
     {
         return $this->resolve(modelClass: Okpd2::class, code: $code);
@@ -47,7 +50,7 @@ final readonly class ClassifierResolver
         }
 
         /** @var int|null $id */
-        $id = $modelClass::query()->where('code', $code)->value('id');
+        $id = $this->records->id($modelClass, $code);
 
         return $id;
     }

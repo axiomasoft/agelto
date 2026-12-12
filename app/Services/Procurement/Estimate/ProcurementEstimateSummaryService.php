@@ -15,10 +15,10 @@ use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Estimate\EstimateSummaryRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Computes canonical procurement-level estimate aggregates using exact PHP BCMath.
@@ -31,6 +31,8 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class ProcurementEstimateSummaryService
 {
+    public function __construct(private EstimateSummaryRepository $reads = new EstimateSummaryRepository) {}
+
     public const string UNKNOWN_CURRENCY = 'UNKNOWN';
 
     /**
@@ -102,19 +104,7 @@ final readonly class ProcurementEstimateSummaryService
 
         if (EstimateResource::canViewAny()) {
             /** @var EloquentCollection<int, Estimate> $estimates */
-            $estimates = FilamentGate::visible(
-                EstimateResource::class,
-                Estimate::query()->publicPlatform(),
-            )
-                ->primary()
-                ->with(['documentVersion:id,document_id', 'analysisRun'])
-                ->where('procurement_id', $procurement->id)
-                ->whereHas('documentVersion.document', static function ($documents): void {
-                    $documents->whereNull('removed_at')
-                        ->whereColumn('prc_documents.current_version_id', 'prc_document_versions.id');
-                })
-                ->orderBy('id')
-                ->get();
+            $estimates = $this->reads->currentEstimates(EstimateResource::ownerVisibilityQuery(), $procurement->id);
         } else {
             /** @var EloquentCollection<int, Estimate> $estimates */
             $estimates = new EloquentCollection;
@@ -418,10 +408,7 @@ final readonly class ProcurementEstimateSummaryService
         /** @var EloquentCollection<int, Document> $visibleDocuments */
         $visibleDocuments = FilamentGate::visible(
             DocumentResource::class,
-            Document::query()
-                ->procurementCatalog()
-                ->whereNull('removed_at')
-                ->whereIn('id', $documentIds),
+            $this->reads->titles($documentIds),
         )->get(['id', 'title']);
 
         $titles = [];
@@ -451,12 +438,7 @@ final readonly class ProcurementEstimateSummaryService
             return [];
         }
 
-        $rows = DB::table('prc_estimate_totals')
-            ->whereIn('estimate_id', $missingTotalIds)
-            ->whereNull('parent_id')
-            ->groupBy('estimate_id')
-            ->selectRaw('estimate_id, CASE WHEN count(*) = 1 THEN min(amount) END AS amount')
-            ->get();
+        $rows = $this->reads->rootFallbacks($missingTotalIds);
 
         $fallbacks = [];
         foreach ($rows as $row) {
@@ -478,11 +460,7 @@ final readonly class ProcurementEstimateSummaryService
             return [[], 0, 0, 0, 0];
         }
 
-        $docsQuery = Document::query()
-            ->publicPlatform()
-            ->with(['currentVersion.currentAnalysisRun'])
-            ->where('procurement_id', $procurementId)
-            ->whereNull('removed_at');
+        $docsQuery = $this->reads->documents($procurementId);
 
         /** @var EloquentCollection<int, Document> $docs */
         $docs = FilamentGate::visible(DocumentResource::class, $docsQuery)->get();
@@ -514,11 +492,7 @@ final readonly class ProcurementEstimateSummaryService
         $prepareReusedVersionIds = [];
         $versionIds = $docs->pluck('current_version_id')->filter(static fn (mixed $v): bool => is_numeric($v))->map(static fn (mixed $v): int => (int) $v)->values()->all();
         if ($versionIds !== []) {
-            $reusedPrepRows = DB::table('prc_document_representations')
-                ->whereIn('document_version_id', $versionIds)
-                ->whereRaw("meta->>'reused_from_representation_id' IS NOT NULL")
-                ->distinct()
-                ->pluck('document_version_id');
+            $reusedPrepRows = $this->reads->reusedVersions($versionIds);
 
             foreach ($reusedPrepRows as $verId) {
                 if (is_numeric($verId)) {

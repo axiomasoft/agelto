@@ -6,11 +6,14 @@ namespace App\Actions\Admin;
 
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
+use App\Repositories\Admin\AdministratorRepository;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 final readonly class CreateInitialAdminAction
 {
+    public function __construct(private AdministratorRepository $admins = new AdministratorRepository) {}
+
     public function run(string $email, string $password): User
     {
         $email = $this->normalizeEmail(email: $email);
@@ -24,21 +27,13 @@ final readonly class CreateInitialAdminAction
         }
 
         $user = DB::transaction(callback: function () use ($email, $password): User {
-            $existingUsers = User::query()
-                ->whereRaw(sql: 'lower(email) = ?', bindings: [$email])
-                ->lockForUpdate()
-                ->get();
+            $existingUsers = $this->admins->lockByEmail($email);
 
             if ($existingUsers->isNotEmpty()) {
                 throw new InvalidArgumentException('Пользователь с этим email уже существует; создание администратора отменено.');
             }
 
-            $user = User::query()->create(attributes: [
-                'email' => $email,
-                'name' => 'Administrator',
-                'password' => $password,
-                'email_verified_at' => now(),
-            ]);
+            $user = $this->admins->create($email, $password);
 
             if (! $user->assignRole(SuperAdminRole::class)->applied()) {
                 throw new InvalidArgumentException('Роль SuperAdmin не назначена; администратор не создан.');

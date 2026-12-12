@@ -75,6 +75,8 @@ class AdminPanelProvider extends PanelProvider
                 ControLlmPlugin::make()
                     ->authorizeUsing(static fn (Authenticatable $user, string $ability, ?Model $record = null): bool => app(Authorizer::class)->allows($user, $ability, $record))
                     ->navigationGroup(AdminNavigationGroup::AiConnections)
+                    ->promptNavigationGroup(AdminNavigationGroup::AiPrompts)
+                    ->routingNavigationGroup(AdminNavigationGroup::AiRouting)
                     ->actionExtension(app(GoldenEvalGateFilamentExtension::class)),
             ])
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);

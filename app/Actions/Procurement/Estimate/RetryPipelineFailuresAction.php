@@ -7,17 +7,15 @@ namespace App\Actions\Procurement\Estimate;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
-use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
+use App\Repositories\Procurement\Estimate\Review\RetrySelectionRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
@@ -25,8 +23,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 final readonly class RetryPipelineFailuresAction
@@ -48,6 +44,7 @@ final readonly class RetryPipelineFailuresAction
         private RerunAnalysisAction $reruns,
         private ProcessTransaction $transactions,
         private RunStoreRepository $runs,
+        private RetrySelectionRepository $records = new RetrySelectionRepository,
     ) {}
 
     /**
@@ -74,28 +71,12 @@ final readonly class RetryPipelineFailuresAction
         // Persist the fixed target selection under $commandId BEFORE executing any item so replays
         // operate exclusively on the original batch and never grab item #51.
         $selection = $this->transactions->run(function () use ($actor, $commandId, $runId, $triggerKey, $canRequeueDiscrepancies): array {
-            DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', [$runId->value]);
-
-            $existing = LedgerRow::one(
-                'SELECT configuration_snapshot::text AS snapshot FROM prc_process_runs WHERE id = ? FOR UPDATE',
-                [$runId->value],
-            );
+            $existing = $this->runs->lockCommandSnapshot($runId);
             if ($existing !== null) {
                 return self::decodeSelection(CanonicalJson::decodeAssocObject($existing->string('snapshot')));
             }
 
-            $failedWorkRows = DB::table('prc_process_work as w')
-                ->whereIn('w.stage', self::PIPELINE_STAGES)
-                ->where('w.state', 'failed_item')
-                ->whereNotExists(static function (Builder $query): void {
-                    $query->select(DB::raw('1'))
-                        ->from('prc_process_work as s')
-                        ->whereRaw("s.work_identity->'manual_retry'->>'retry_of_work_id' = w.id::text");
-                })
-                ->orderByDesc('w.updated_at')
-                ->orderByDesc('w.id')
-                ->limit(50)
-                ->get(['w.id', 'w.transition_seq']);
+            $failedWorkRows = $this->records->unretriedFailures(self::PIPELINE_STAGES);
 
             /** @var list<array{id: string, transition_seq: int}> $workTargets */
             $workTargets = [];
@@ -111,18 +92,7 @@ final readonly class RetryPipelineFailuresAction
             /** @var list<array{document_id: int, version_id: int}> $discrepancyTargets */
             $discrepancyTargets = [];
             if ($canRequeueDiscrepancies) {
-                $discrepancyEstimates = Estimate::query()
-                    ->publicPlatform()
-                    ->primary()
-                    ->with('documentVersion:id,document_id')
-                    ->where('validation_status', EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value)
-                    ->whereHas('documentVersion.document', static function ($documents): void {
-                        $documents->whereNull('removed_at')
-                            ->whereColumn('prc_documents.current_version_id', 'prc_document_versions.id');
-                    })
-                    ->orderByDesc('id')
-                    ->limit(200)
-                    ->get(['id', 'document_version_id']);
+                $discrepancyEstimates = $this->records->discrepancies();
 
                 /** @var array<int, true> $seenDocs */
                 $seenDocs = [];
@@ -198,7 +168,7 @@ final readonly class RetryPipelineFailuresAction
                 $itemCommandId = ProcessUuid::derived("pipeline-retry-discrepancy:{$commandId->value}:{$docId}");
                 $itemRunId = ProcessUuid::derived('analysis-command:'.$itemCommandId->value);
 
-                if (LedgerRow::one('SELECT id FROM prc_process_runs WHERE id = ?', [$itemRunId->value]) !== null) {
+                if ($this->runs->hasRun($itemRunId)) {
                     $requeuedDiscrepancies++;
 
                     continue;
@@ -232,7 +202,7 @@ final readonly class RetryPipelineFailuresAction
         }
 
         $this->transactions->run(function () use ($runId, $commandId, $actor): void {
-            $runRow = LedgerRow::one('SELECT discovery_outcome FROM prc_process_runs WHERE id = ? FOR UPDATE', [$runId->value]);
+            $runRow = $this->runs->lockDiscovery($runId);
             if ($runRow !== null && $runRow->string('discovery_outcome') === 'collecting') {
                 $this->runs->completeCreatedRunLocked(
                     runId: $runId,

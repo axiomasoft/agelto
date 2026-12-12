@@ -60,7 +60,7 @@ test('возвращает упорядоченный green readiness и уби�
     expect($results)->toHaveCount(8)
         ->and(array_column(array_map(fn ($result): array => $result->toArray(), $results), 'code'))
         ->toBe(['database', 'cache', 'storage', 'release_state', 'assets', 'horizon', 'scheduler', 'process_daemons'])
-        ->and(collect($results)->every(fn ($result): bool => $result->passed))->toBeTrue()
+        ->and(collect($results)->reject(fn ($result): bool => $result->passed)->map(fn ($result): string => $result->code->value)->all())->toBe([])
         ->and(Storage::disk('local')->allFiles('health'))->toBe([])
         ->and(app(CacheFactory::class)->store()->get(ApplicationReadiness::SchedulerHeartbeatKey))->toBeString();
 });
@@ -100,7 +100,7 @@ test('readiness приложения и CLI не скрывают отсутст
 
     expect($daemons->toArray())->toBe(['code' => 'process_daemons', 'passed' => false, 'message' => 'unavailable'])
         ->and($legacy)->toHaveCount(7)
-        ->and($legacy->every(fn ($result): bool => $result->passed))->toBeTrue()
+        ->and($legacy->reject(fn ($result): bool => $result->passed)->map(fn ($result): string => $result->code->value)->all())->toBe([])
         ->and(app(ApplicationReadiness::class)->isGreen())->toBeFalse()
         ->and($payload)->not->toContain('last_error_code', 'redis_publish_failed', 'tick_failed');
 

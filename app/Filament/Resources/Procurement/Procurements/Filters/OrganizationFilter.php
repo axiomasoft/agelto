@@ -7,7 +7,8 @@ namespace App\Filament\Resources\Procurement\Procurements\Filters;
 use App\Filament\Resources\Organization\Organizations\OrganizationResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Organization\Organization;
-use App\Models\Procurement\ProcurementParty;
+use App\Repositories\Organization\OrganizationOptionsRepository;
+use App\Repositories\Procurement\ProcurementReadRepository;
 use Filament\Forms\Components\Select;
 use Filament\Tables\Filters\SelectFilter;
 use Illuminate\Database\Eloquent\Builder;
@@ -40,12 +41,8 @@ final class OrganizationFilter
 
                 // Положительный bigint. Повреждённое значение из URL даёт пустой результат.
                 $organizationId = self::id($value);
-                if ($organizationId === null) {
-                    return $query->whereRaw('1 = 0');
-                }
 
-                return $query->whereIn('prc_procurements.id', ProcurementParty::query()
-                    ->select('procurement_id')->where('organization_id', $organizationId));
+                return app(ProcurementReadRepository::class)->forOrganization($query, $organizationId);
             });
     }
 
@@ -57,17 +54,9 @@ final class OrganizationFilter
             return [];
         }
 
-        $query = OrganizationResource::forVisibleProcurements();
-        if (ctype_digit($term)) {
-            $query->where('inn', 'like', $term.'%');
-        } else {
-            $pattern = '%'.AdminPresentation::escapeLike($term).'%';
-            $query->where(static fn (Builder $names): Builder => $names
-                ->where('full_name', 'ilike', $pattern)->orWhere('short_name', 'ilike', $pattern));
-        }
+        $pattern = '%'.AdminPresentation::escapeLike($term).'%';
 
-        return $query->orderBy('full_name')->orderBy('id')->limit(self::LIMIT)
-            ->get(['id', 'full_name', 'short_name', 'inn', 'kpp'])
+        return app(OrganizationOptionsRepository::class)->search(OrganizationResource::forVisibleProcurements(), $term, $pattern, self::LIMIT)
             ->mapWithKeys(static fn (Organization $org): array => [$org->id => self::label($org)])
             ->all();
     }
@@ -79,8 +68,7 @@ final class OrganizationFilter
             return null;
         }
 
-        $org = OrganizationResource::forVisibleProcurements()->whereKey($id)
-            ->first(['id', 'full_name', 'short_name', 'inn', 'kpp']);
+        $org = app(OrganizationOptionsRepository::class)->byId(OrganizationResource::forVisibleProcurements(), $id);
 
         return $org === null ? null : self::label($org);
     }

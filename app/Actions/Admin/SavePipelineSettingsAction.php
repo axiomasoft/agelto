@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Admin;
 
+use App\Repositories\Procurement\Process\Authority\LaneSettingsRepository;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\AgeltoSettings;
 use App\Settings\AlertingAndDiagnosticsSettings;
@@ -24,6 +25,8 @@ use ReflectionProperty;
  */
 final readonly class SavePipelineSettingsAction
 {
+    public function __construct(private LaneSettingsRepository $locks = new LaneSettingsRepository) {}
+
     /** @var array<string, class-string<AgeltoSettings>> */
     public const array SETTINGS_CLASSES = [
         'pipeline_concurrency' => PipelineConcurrencySettings::class,
@@ -93,7 +96,7 @@ final readonly class SavePipelineSettingsAction
         try {
             DB::transaction(function () use ($state, $originalState, &$changedGroups, &$auditChanges): void {
                 ProcessLaneSettingsSynchronizer::acquireTransactionLock();
-                DB::table('prc_settings')->whereIn('group', array_keys(self::SETTINGS_CLASSES))->lockForUpdate()->get();
+                $this->locks->lockSettingsGroups(array_keys(self::SETTINGS_CLASSES));
 
                 $instances = [];
                 $dirtyGroups = [];

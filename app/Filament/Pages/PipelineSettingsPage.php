@@ -7,6 +7,7 @@ namespace App\Filament\Pages;
 use App\Actions\Admin\SavePipelineSettingsAction;
 use App\Enums\Telemetry\LogChannel;
 use App\Filament\Support\AdminNavigationGroup;
+use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
 use App\Settings\EstimateParsingSettings;
 use AzGuard\Filament\Concerns\AuthorizesPage;
 use BackedEnum;
@@ -189,9 +190,11 @@ final class PipelineSettingsPage extends Page
                 Section::make('Автозапуск фидеров')
                     ->schema([
                         Toggle::make('pipeline_concurrency.auto_download_enabled')
-                            ->label('Автоматическое скачивание (DocumentFeeder)'),
+                            ->label('Автоматическое скачивание (DocumentFeeder)')
+                            ->helperText('При детализации сохраняются только ссылки. Автозагрузка файлов требует включённого автоанализа.'),
                         Toggle::make('pipeline_concurrency.auto_analysis_enabled')
-                            ->label('Автоматический анализ и парсинг (AnalysisFeeder)'),
+                            ->label('Автоматический анализ и парсинг (AnalysisFeeder)')
+                            ->helperText('Пауза останавливает новые автоматические загрузки. Ручной запуск анализа доступен в документах.'),
                     ])
                     ->columns(2),
                 Section::make('Лимиты параллельных слотов пула (живая синхронизация)')
@@ -286,10 +289,7 @@ final class PipelineSettingsPage extends Page
                                         return;
                                     }
                                     $isActive = ! LlmModel::isBannedModelKey($value)
-                                        && LlmModel::query()
-                                            ->where('model_key', $value)
-                                            ->where('is_active', true)
-                                            ->exists();
+                                        && app(TargetOptionsRepository::class)->hasActiveModel($value);
                                     if (! $isActive) {
                                         $fail("Модель «{$value}» неактивна или отсутствует в каталоге LLM.");
                                     }
@@ -931,11 +931,7 @@ final class PipelineSettingsPage extends Page
     /** @return array<string, string> */
     private function triageModelOptions(): array
     {
-        $options = LlmModel::query()
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('model_key')
-            ->get(['model_key', 'display_name'])
+        $options = app(TargetOptionsRepository::class)->activeModels()
             ->mapWithKeys(static fn (LlmModel $model): array => [
                 $model->model_key => "{$model->model_key} — {$model->display_name}",
             ])

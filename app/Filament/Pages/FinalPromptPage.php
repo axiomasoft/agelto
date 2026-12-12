@@ -58,7 +58,7 @@ final class FinalPromptPage extends Page implements HasTable
         return $table
             ->query(fn (): Builder => self::canAccess()
                 ? app(AnalysisCallReadRepository::class)->forRun($this->run)
-                : LlmCall::query()->whereRaw('false'))
+                : app(AnalysisCallReadRepository::class)->inaccessible())
             ->columns([
                 TextColumn::make('purpose')
                     ->label('Назначение')

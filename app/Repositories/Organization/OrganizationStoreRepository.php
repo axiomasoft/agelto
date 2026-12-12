@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Repositories\Organization;
 
 use App\Dto\Organization\OrganizationIdentifierData;
+use App\Enums\Organization\ProcurementPartyRole;
 use App\Models\Organization\Organization;
 use App\Models\Organization\OrganizationIdentifier;
+use App\Models\Procurement\Procurement;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -85,5 +88,25 @@ final readonly class OrganizationStoreRepository
     public function update(Organization $organization, array $attributes): void
     {
         $organization->update($attributes);
+    }
+
+    /**
+     * @param  Builder<Organization>|null  $query
+     * @param  Builder<Procurement>  $procurements
+     * @return Builder<Organization>
+     */
+    public function visibleThrough(?Builder $query, ?ProcurementPartyRole $role, Builder $procurements): Builder
+    {
+        return ($query ?? Organization::query())->whereHas('procurementParties', fn (Builder $parties): Builder => $parties
+            ->whereIn('procurement_id', $procurements->select('prc_procurements.id'))
+            ->when($role !== null, fn (Builder $parties): Builder => $parties->where('role', $role)));
+    }
+
+    /** @param Builder<Organization> $query
+     * @return Builder<Organization>
+     */
+    public function invalidRole(Builder $query): Builder
+    {
+        return $query->whereRaw('1 = 0');
     }
 }

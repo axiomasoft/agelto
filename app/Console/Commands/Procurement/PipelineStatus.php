@@ -5,16 +5,12 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Core\WorkState;
-use App\Models\Procurement\Ai\Analysis;
-use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Process\Diagnostics\PipelineDiagnosticsRepository;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
@@ -27,6 +23,11 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[Signature('pipeline:status')]
 final class PipelineStatus extends Command
 {
+    public function __construct(private readonly PipelineDiagnosticsRepository $diagnostics)
+    {
+        parent::__construct();
+    }
+
     public function handle(): int
     {
         $this->info('Пайплайн EST-AI — состояние на '.now()->format('d.m.Y H:i:s'));
@@ -50,12 +51,7 @@ final class PipelineStatus extends Command
     {
         $this->line('<fg=yellow>Документы (prc_documents)</>');
 
-        $rows = Document::query()
-            ->toBase()
-            ->selectRaw('status, count(*) as total')
-            ->groupBy('status')
-            ->get()
-            ->keyBy('status');
+        $rows = $this->diagnostics->documentTotals();
 
         $labels = [
             DocumentStatus::Discovered->value => 'Discovered',
@@ -78,10 +74,7 @@ final class PipelineStatus extends Command
     {
         $this->line('<fg=yellow>Документы и AI work (prc_process_work)</>');
 
-        $rows = DB::table('prc_process_work')->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
-            ->selectRaw('stage, state, count(*) as total')
-            ->groupBy('stage', 'state')
-            ->get();
+        $rows = $this->diagnostics->stageTotals();
 
         $groups = [
             'download' => 'Download',
@@ -120,12 +113,7 @@ final class PipelineStatus extends Command
      */
     private function printUnprocessableBreakdown(): void
     {
-        $rows = Document::query()
-            ->where('status', DocumentStatus::Unprocessable->value)
-            ->toBase()
-            ->selectRaw("split_part(last_error, ':', 2) as reason, count(*) as total")
-            ->groupBy('reason')
-            ->get();
+        $rows = $this->diagnostics->unprocessableByReason();
 
         if ($rows->isEmpty()) {
             $this->line('Unprocessable: 0');
@@ -139,24 +127,14 @@ final class PipelineStatus extends Command
 
     private function printBorderlineCount(): void
     {
-        $count = Analysis::query()
-            ->where('step', AnalysisStep::Screening->value)
-            ->whereRaw("result->'decision'->>'reason' = ?", [ScreeningDecisionReason::BorderlineConfidence->value])
-            ->count();
+        $count = $this->diagnostics->borderline();
 
         $this->line("Borderline-скринингов (ждут оператора): {$count}");
     }
 
     private function printBlockedAndDeferredBreakdown(): void
     {
-        $rows = DB::table('prc_process_work')
-            ->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
-            ->whereIn('state', ['blocked', 'deferred'])
-            ->selectRaw("stage, state, COALESCE(reason_code, 'none') as reason_code, count(*) as total")
-            ->groupBy('stage', 'state', 'reason_code')
-            ->orderByDesc('total')
-            ->limit(15)
-            ->get();
+        $rows = $this->diagnostics->blockedAndDeferred();
 
         if ($rows->isEmpty()) {
             return;
@@ -165,34 +143,19 @@ final class PipelineStatus extends Command
         $this->line('<fg=yellow>Заблокированные и отложенные работы по причине</>');
         $this->table(
             ['Стадия', 'Состояние', 'Причина', 'Количество'],
-            $rows->map(static fn (object $row): array => [$row->stage, $row->state, $row->reason_code, $row->total])->all(),
+            $rows->map(static fn (\stdClass $row): array => [$row->stage, $row->state, $row->reason_code, $row->total])->all(),
         );
     }
 
     private function printRuntimeBlockers(): void
     {
-        $paused = DB::table('prc_control_scopes')
-            ->where('desired_mode', 'paused')
-            ->where(static function (Builder $query): void {
-                $query->where('scope_key', 'system')
-                    ->orWhere('scope_key', 'documents')
-                    ->orWhere('scope_key', 'like', 'documents:%');
-            })
-            ->orderBy('scope_key')
-            ->pluck('scope_key')
-            ->filter(static fn (mixed $v): bool => is_string($v))
-            ->values()
-            ->all();
+        $paused = $this->diagnostics->pausedScopes();
         if ($paused !== []) {
             $this->warn('Приостановленные scopes: '.implode(', ', $paused));
         }
 
-        $openPeriods = DB::table('llm_budget_periods')
-            ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp()')
-            ->count();
-        $availablePeriods = DB::table('llm_budget_periods')
-            ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp() AND (spent + reserved) < cap')
-            ->count();
+        $openPeriods = $this->diagnostics->openPeriods();
+        $availablePeriods = $this->diagnostics->availablePeriods();
         $this->line("Активных LLM-бюджетных периодов: {$openPeriods} (с остатком лимита: {$availablePeriods})");
     }
 }

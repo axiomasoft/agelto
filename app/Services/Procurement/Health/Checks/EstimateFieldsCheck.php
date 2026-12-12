@@ -11,6 +11,7 @@ use App\Enums\Procurement\Health\PlatformCheckKind;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Platform\Platform;
+use App\Repositories\Procurement\Health\EstimateSampleRepository;
 use App\Services\Procurement\Health\HealthCheckResultFactory;
 use App\Services\Procurement\Health\PassiveHealthCheck;
 use Carbon\CarbonInterface;
@@ -18,7 +19,9 @@ use LogicException;
 
 final readonly class EstimateFieldsCheck implements PassiveHealthCheck
 {
-    public function __construct(private HealthCheckResultFactory $results) {}
+    public function __construct(private HealthCheckResultFactory $results,
+        private EstimateSampleRepository $samples = new EstimateSampleRepository,
+    ) {}
 
     public function kind(): PlatformCheckKind
     {
@@ -28,12 +31,7 @@ final readonly class EstimateFieldsCheck implements PassiveHealthCheck
     public function run(Platform $platform, HealthBaseline $baseline, CarbonInterface $from, CarbonInterface $to): CheckResult
     {
         $minSample = $this->minSample(baseline: $baseline);
-        $estimates = Estimate::query()
-            ->where('platform_id', $platform->id)
-            ->whereBetween('updated_at', [$from, $to])
-            ->orderByDesc('updated_at')
-            ->limit($minSample)
-            ->get(['id', 'validation_status']);
+        $estimates = $this->samples->recent($platform, $from, $to, $minSample);
 
         $sample = $estimates->count();
         $badEstimates = $estimates->filter(fn (Estimate $estimate): bool => in_array(
@@ -45,9 +43,7 @@ final readonly class EstimateFieldsCheck implements PassiveHealthCheck
             ],
             strict: true,
         ))->count();
-        $items = Item::query()
-            ->whereIn('estimate_id', $estimates->modelKeys())
-            ->get(['id', 'estimate_id', 'code', 'name', 'unit', 'quantity']);
+        $items = $this->samples->items($estimates);
         $badItems = $items->filter(fn (Item $item): bool => $item->code === null || $item->code === ''
             || $item->name === '' || $item->unit === null || $item->unit === '' || $item->quantity === null)->count();
         $estimateShare = $sample === 0 ? 0 : $badEstimates / $sample;

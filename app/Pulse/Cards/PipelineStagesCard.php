@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Pulse\Cards;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Document\DocumentStatus;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Process\Diagnostics\PipelineDiagnosticsRepository;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Laravel\Pulse\Livewire\Card;
 use Livewire\Attributes\Lazy;
@@ -42,15 +41,9 @@ final class PipelineStagesCard extends Card
      */
     private function prepareRow(CarbonImmutable $since): array
     {
-        $succeeded = Document::query()
-            ->whereNotIn('status', [DocumentStatus::Discovered->value, DocumentStatus::Downloaded->value])
-            ->where('updated_at', '>=', $since)
-            ->count();
+        $succeeded = app(PipelineDiagnosticsRepository::class)->preparedSince($since);
 
-        $failed = Document::query()
-            ->where('failed_permanently', true)
-            ->where('updated_at', '>=', $since)
-            ->count();
+        $failed = app(PipelineDiagnosticsRepository::class)->failedSince($since);
 
         return $this->row(stage: 'prepare', succeeded: $succeeded, failed: $failed);
     }
@@ -61,13 +54,7 @@ final class PipelineStagesCard extends Card
     private function analysisRow(AnalysisStep $step, string $label, CarbonImmutable $since): array
     {
         /** @var Collection<string, int> $totals */
-        $totals = DB::table('prc_process_transitions as t')
-            ->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->where('w.stage', $step->value)
-            ->where('t.occurred_at', '>=', $since)
-            ->whereIn('t.new_state', ['succeeded', 'failed_item'])
-            ->selectRaw('t.new_state, count(*) as total')->groupBy('t.new_state')
-            ->pluck('total', 'new_state');
+        $totals = app(PipelineDiagnosticsRepository::class)->analysisSince($step, $since);
 
         return $this->row(
             stage: $label,

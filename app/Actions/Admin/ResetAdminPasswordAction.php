@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Actions\Admin;
 
-use App\Models\User;
+use App\Repositories\Admin\AdministratorRepository;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 final readonly class ResetAdminPasswordAction
 {
+    public function __construct(private AdministratorRepository $admins = new AdministratorRepository) {}
+
     public function run(string $email, string $password): void
     {
         $email = strtolower(trim($email));
@@ -29,26 +29,14 @@ final readonly class ResetAdminPasswordAction
         }
 
         DB::transaction(callback: function () use ($email, $password): void {
-            $users = User::query()
-                ->whereRaw(sql: 'lower(email) = ?', bindings: [$email])
-                ->lockForUpdate()
-                ->get();
+            $users = $this->admins->lockByEmail($email);
 
             if ($users->count() !== 1) {
                 throw new InvalidArgumentException('Администратор не найден или email неоднозначен.');
             }
 
             $user = $users->sole();
-            $user->forceFill([
-                'password' => $password,
-                'remember_token' => Str::random(60),
-            ])->save();
-
-            $rawTable = config('session.table', 'sessions');
-            $sessionTable = is_string($rawTable) ? $rawTable : 'sessions';
-            if ($sessionTable !== '' && Schema::hasTable($sessionTable)) {
-                DB::table($sessionTable)->where('user_id', $user->id)->delete();
-            }
+            $this->admins->resetPassword($user, $password);
         });
     }
 }

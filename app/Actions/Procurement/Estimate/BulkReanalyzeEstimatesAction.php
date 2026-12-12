@@ -6,10 +6,10 @@ namespace App\Actions\Procurement\Estimate;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Guards\Admin\Permissions\AnalysisPermission;
-use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
@@ -21,6 +21,7 @@ final readonly class BulkReanalyzeEstimatesAction
     public function __construct(
         private ManualDocumentAnalysis $manualAnalysis,
         private DocumentAnalysisRequestRepository $requests,
+        private DocumentActionRepository $records = new DocumentActionRepository,
     ) {}
 
     /**
@@ -56,7 +57,7 @@ final readonly class BulkReanalyzeEstimatesAction
             $seenDocumentIds[$documentId] = true;
 
             if (
-                ! Document::query()->procurementCatalog()->whereNull('removed_at')->whereKey($documentId)->exists()
+                ! $this->records->activeInCatalog($documentId)
                 || $this->requests->hasPending($documentId)
             ) {
                 $skipped++;

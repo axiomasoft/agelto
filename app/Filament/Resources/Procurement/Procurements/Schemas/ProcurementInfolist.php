@@ -15,6 +15,7 @@ use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use App\Services\Procurement\Estimate\ProcurementEstimateSummaryService;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -26,7 +27,6 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use WeakMap;
@@ -442,15 +442,7 @@ class ProcurementInfolist
             return $cache[$record] = [];
         }
 
-        $documents = DocumentResource::ownerVisibilityQuery()
-            ->where('procurement_id', $record->id)
-            ->where(function (Builder $query): void {
-                $query->whereHas('estimates')
-                    ->orWhereHas('analysisRuns');
-            })
-            ->with(['parentDocument.parentDocument', 'latestVersion'])
-            ->orderBy('id')
-            ->get();
+        $documents = app(DocumentTableRepository::class)->withAnalysisEvidence(DocumentResource::ownerVisibilityQuery(), $record->id);
 
         $grouped = [];
         foreach ($documents as $document) {

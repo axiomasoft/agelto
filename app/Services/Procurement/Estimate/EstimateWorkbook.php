@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Estimate;
 
 use App\Filament\Support\EstimateQuality;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Estimate\EstimateDetailRepository;
 use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -14,9 +15,11 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 final class EstimateWorkbook
 {
+    public function __construct(private EstimateDetailRepository $details = new EstimateDetailRepository) {}
+
     public function build(Estimate $estimate): Spreadsheet
     {
-        $estimate->loadMissing(['sections', 'items.resources', 'items.workType', 'totals']);
+        $this->details->loadForWorkbook($estimate);
         $book = new Spreadsheet;
         $positions = $book->getActiveSheet()->setTitle('Позиции');
         $this->row($positions, 1, ['№', 'Наименование работ и затрат', 'Ед. изм.', 'Количество', 'Базовая цена', 'Текущая цена', 'Базовая стоимость', 'Текущая стоимость', 'Валюта', 'Обоснование', 'Вид работ', 'Раздел (ID)', 'Код индекса', 'Индекс', 'Базовая единица', 'Множитель единицы', 'Дополнительные данные', 'Замечания', 'Строка', 'Раздел']);

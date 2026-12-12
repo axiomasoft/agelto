@@ -9,6 +9,7 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Repositories\Procurement\Health\PlatformHealthReadRepository;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Services\Procurement\SourceTlsTrust;
@@ -16,7 +17,6 @@ use App\Settings\AlertingAndDiagnosticsSettings;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -30,6 +30,7 @@ final readonly class PlatformCertificateCheck
         private SourceTlsTrust $trust,
         private ?StandaloneOutbound $outbound = null,
         private ?ProfileResolver $profiles = null,
+        private PlatformHealthReadRepository $platformReads = new PlatformHealthReadRepository,
     ) {}
 
     /** @return list<string> SHA-256 fingerprints of installed platform CAs */
@@ -269,7 +270,7 @@ final readonly class PlatformCertificateCheck
         }
         if ($platformId !== null) {
             try {
-                $code = DB::table('prc_platforms')->where('id', $platformId)->value('code');
+                $code = $this->platformReads->platformCode($platformId);
                 if (is_string($code) && $code !== '') {
                     return $code;
                 }
@@ -295,7 +296,7 @@ final readonly class PlatformCertificateCheck
     private function lookupPlatformId(string $platformCode): ?int
     {
         try {
-            $id = DB::table('prc_platforms')->where('code', $platformCode)->value('id');
+            $id = $this->platformReads->platformId($platformCode);
 
             return is_int($id) ? $id : null;
         } catch (QueryException) {
@@ -312,12 +313,7 @@ final readonly class PlatformCertificateCheck
 
         try {
             $origin = CanonicalOrigin::fromUrl($candidateUrl)->value();
-            $rows = DB::table('prc_source_targets')
-                ->where('capability', 'diagnostic')
-                ->where('canonical_origin', $origin)
-                ->whereNull('retired_at')
-                ->limit(2)
-                ->get(['platform_id', 'provider_key']);
+            $rows = $this->platformReads->diagnosticTargets($origin);
             if ($rows->count() !== 1) {
                 return [null, null];
             }

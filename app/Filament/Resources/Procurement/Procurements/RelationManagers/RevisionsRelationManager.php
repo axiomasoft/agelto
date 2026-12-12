@@ -8,6 +8,7 @@ use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Procurements\Related\ProcurementRevisionResource;
 use App\Models\Procurement\Procurement;
 use App\Models\Procurement\ProcurementRevision;
+use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Procurement\History\RevisionDiffService;
 use AzGuard\Filament\Authorization\FilamentGate;
 use DateTimeInterface;
@@ -97,12 +98,7 @@ class RevisionsRelationManager extends RelationManager
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Закрыть')
             ->modalContent(function (ProcurementRevision $record): HtmlString {
-                $previous = $this->ownerProcurement()->revisions()
-                    ->reorder()
-                    ->where('detected_at', '<=', Carbon::parse($this->rawDateTime($record, 'detected_at')))
-                    ->where('revision_number', '<', $record->revision_number)
-                    ->orderByDesc('revision_number')
-                    ->first();
+                $previous = app(ProcurementReadRepository::class)->previousRevision($this->ownerProcurement(), $record, Carbon::parse($this->rawDateTime($record, 'detected_at')));
 
                 if ($previous === null) {
                     return new HtmlString('<p>Предыдущая редакция не найдена.</p>');

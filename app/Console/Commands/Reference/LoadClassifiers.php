@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Reference;
 
+use App\Repositories\Reference\ClassifierRepository;
 use App\Services\Reference\ClassifierImporter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -109,11 +110,7 @@ final class LoadClassifiers extends Command
                     return;
                 }
 
-                $modelClass::query()->upsert(
-                    values: $rows,
-                    uniqueBy: ['code'],
-                    update: [...array_diff($columns, ['code']), 'attributes', 'updated_at'],
-                );
+                app(ClassifierRepository::class)->store($modelClass, $rows, $columns);
 
                 $imported += count($rows);
             });

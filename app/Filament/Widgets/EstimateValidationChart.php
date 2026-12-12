@@ -6,6 +6,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
+use App\Repositories\Procurement\Estimate\EstimateTableRepository;
 use AzGuard\Filament\Concerns\AuthorizesWidget;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Support\Collection;
@@ -30,8 +31,7 @@ final class EstimateValidationChart extends ChartWidget
     protected function getData(): array
     {
         /** @var Collection<string,int> $counts */
-        $counts = EstimateResource::ownerVisibilityQuery()->primary()->nonDuplicate()
-            ->selectRaw('validation_status, count(*) AS total')->groupBy('validation_status')->pluck('total', 'validation_status');
+        $counts = app(EstimateTableRepository::class)->validationCounts(EstimateResource::ownerVisibilityQuery());
         $labels = $data = [];
         foreach (EstimateValidationStatus::cases() as $status) {
             $labels[] = $status->label();

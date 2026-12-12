@@ -14,6 +14,7 @@ use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Estimate\EstimateTableRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -126,7 +127,7 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
      */
     public static function ownerVisibilityQuery(): Builder
     {
-        return FilamentGate::visible(static::class, Estimate::query()->publicPlatform());
+        return FilamentGate::visible(static::class, app(EstimateTableRepository::class)->publicEstimates());
     }
 
     public static function getRelations(): array

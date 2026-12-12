@@ -18,6 +18,7 @@ use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
+use App\Repositories\Procurement\Estimate\EstimateTableRepository;
 use ControLlm\Errors\OperationDenied;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -33,9 +34,7 @@ use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -253,23 +252,12 @@ class EstimatesTable
 
     private static function sourceDocumentFormatFilter(): SelectFilter
     {
-        $extensionExpr = "COALESCE(NULLIF(lower(ltrim(trim(v.extension), '.')), ''), NULLIF(lower(ltrim(trim(d.extension), '.')), ''))";
-
         return SelectFilter::make('document_extension')
             ->label('Формат исходного документа')
             ->multiple()
             ->searchable()
-            ->options(static fn (): array => EstimateResource::ownerVisibilityQuery()
-                ->toBase()
-                ->join('prc_document_versions as v', 'v.id', '=', 'prc_estimates.document_version_id')
-                ->join('prc_documents as d', 'd.id', '=', 'v.document_id')
-                ->selectRaw("{$extensionExpr} as format_key, upper({$extensionExpr}) as format_label")
-                ->whereRaw("{$extensionExpr} IS NOT NULL")
-                ->distinct()
-                ->orderBy('format_key')
-                ->pluck('format_label', 'format_key')
-                ->all())
-            ->query(static function (Builder $query, array $data) use ($extensionExpr): void {
+            ->options(static fn (): array => app(EstimateTableRepository::class)->formats(EstimateResource::ownerVisibilityQuery()))
+            ->query(static function (Builder $query, array $data): void {
                 $formats = array_values(array_filter(
                     array_map(
                         static fn (mixed $v): string => is_string($v) ? ltrim(strtolower(trim($v)), '.') : '',
@@ -280,13 +268,7 @@ class EstimatesTable
                 if ($formats === []) {
                     return;
                 }
-                $query->whereExists(static function (QueryBuilder $sub) use ($extensionExpr, $formats): void {
-                    $sub->selectRaw('1')
-                        ->from('prc_document_versions as v')
-                        ->join('prc_documents as d', 'd.id', '=', 'v.document_id')
-                        ->whereColumn('v.id', 'prc_estimates.document_version_id')
-                        ->whereIn(DB::raw($extensionExpr), $formats);
-                });
+                app(EstimateTableRepository::class)->filterFormats($query, $formats);
             });
     }
 }

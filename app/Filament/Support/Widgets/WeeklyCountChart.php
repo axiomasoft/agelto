@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Support\Widgets;
 
+use App\Repositories\Procurement\Process\Diagnostics\WeeklyCountRepository;
 use AzGuard\Filament\Concerns\AuthorizesWidget;
 use Carbon\CarbonImmutable;
 use Filament\Widgets\ChartWidget;
@@ -54,10 +55,7 @@ abstract class WeeklyCountChart extends ChartWidget
         $end = $start->addYear();
         $dateColumn = $this->dateColumn();
         /** @var Collection<string,int> $counts */
-        $counts = $this->records()
-            ->where($dateColumn, '>=', $start)->where($dateColumn, '<', $end)
-            ->selectRaw("date_trunc('week', {$dateColumn})::date AS week, count(*) AS total")
-            ->groupBy('week')->pluck('total', 'week');
+        $counts = app(WeeklyCountRepository::class)->weekly($this->records(), $dateColumn, $start, $end);
         $labels = $data = [];
         for ($week = $start->startOfWeek(1); $week < $end; $week = $week->addWeek()) {
             $labels[] = $week->max($start)->format('d.m');
