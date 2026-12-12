@@ -151,7 +151,11 @@ Integration сценарии коммитят и запускают процес
 переходят на БД родителя (`TokenDatabase::follow`). Для serial runner trait ничего не делает.
 `RedisFixtures::reset()` удаляет только ключи namespace текущего token вместо `FLUSHDB`.
 
-Параллельный запуск: каждый процесс получает свой token (`TEST_TOKEN=<имя>` либо индексы ParaTest), например
+При запуске `CORE_TEST_PARALLEL=5 make core-test-regression` наборы Unit и Feature выполняются параллельно.
+После их завершения Integration и Load выполняются отдельным последовательным запуском.
+Оба отчёта JUnit входят в инвентарь. Так дочерние процессы Integration не пересекаются с параллельными воркерами.
+
+При параллельном запуске каждый процесс получает свой token (`TEST_TOKEN=<имя>` либо индексы ParaTest), например
 три процесса `pest tests/Integration --shard=N/3` с разными token. Не используйте для проверок имена `1`, `2`, `3`,
 если эти БД заняты другим прогоном. БД worker не удаляются автоматически: `--drop-databases` относится к БД,
 которые создаёт Laravel parallel, а `RoutesToTokenDatabase` создаёт свои. Удаляйте `agelto_test_test_<token>`

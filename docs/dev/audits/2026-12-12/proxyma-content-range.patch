@@ -1,0 +1,11 @@
+--- a/packages/core/src/Infrastructure/Http/CurlTransferState.php
++++ b/packages/core/src/Infrastructure/Http/CurlTransferState.php
+@@ -18,6 +18,8 @@
+     private const array ALLOWED_RESPONSE_HEADERS = [
+         'content-type',
+         'content-length',
++        'content-range',
++        'accept-ranges',
+         'content-encoding',
+         'content-disposition',
+         'etag',

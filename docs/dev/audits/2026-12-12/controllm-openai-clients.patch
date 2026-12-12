@@ -1,0 +1,653 @@
+diff --git a/packages/core/src/Application/Providers/OpenAiChatCompletionsClient.php b/packages/core/src/Application/Providers/OpenAiChatCompletionsClient.php
+index 175403f..782dd36 100644
+--- a/packages/core/src/Application/Providers/OpenAiChatCompletionsClient.php
++++ b/packages/core/src/Application/Providers/OpenAiChatCompletionsClient.php
+@@ -6,6 +6,7 @@ namespace ControLlm\Application\Providers;
+
+ use ControLlm\Application\Execution\ProviderOperationPlan;
+ use ControLlm\Application\Execution\ProviderWireRequest;
++use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+ use ControLlm\Configuration\WireOptions;
+ use ControLlm\Contracts\Providers\ProviderWireCodec;
+ use ControLlm\Domain\Dto\Requests\GenerationResponse;
+@@ -26,8 +27,6 @@ use stdClass;
+ #[Api(since: '1.0')]
+ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
+ {
+-    private const array VALID_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+-
+     public function __construct(
+         private string $origin = 'https://api.openai.com',
+         private WireOptions $wireOptions = new WireOptions,
+@@ -62,6 +61,10 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
+             : 'response_schema';
+         $strictSchema = (bool) ($context->options['strict_schema'] ?? true);
+
++        $definition = $input->schema->definition;
++        if ($strictSchema && $definition !== []) {
++            $definition = (new OpenAiStrictSchemaCompiler)->strictify($definition);
++        }
+         $payload = [
+             'model' => $context->model,
+             'messages' => $messages,
+@@ -70,7 +73,7 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
+                 'json_schema' => [
+                     'name' => $schemaName,
+                     'strict' => $strictSchema,
+-                    'schema' => $input->schema->definition === [] ? new stdClass : $input->schema->definition,
++                    'schema' => $definition === [] ? new stdClass : $definition,
+                 ],
+             ],
+         ];
+@@ -79,18 +82,21 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
+         if (is_int($maxTokens) && $maxTokens > 0) {
+             $payload['max_completion_tokens'] = $maxTokens;
+         }
+-        if (isset($context->options['temperature']) && is_int($context->options['temperature'])) {
+-            $payload['temperature'] = $context->options['temperature'];
+-        }
+-        if (isset($context->options['top_p']) && is_int($context->options['top_p'])) {
+-            $payload['top_p'] = $context->options['top_p'];
+-        }
+-
+-        $effort = $context->thinking['effort'] ?? null;
+-        if (is_string($effort) && $effort !== '' && $effort !== 'none'
+-            && in_array($effort, self::VALID_EFFORT_LEVELS, true)) {
++        $effort = $context->thinking['effort'] ?? $context->thinking['level'] ?? null;
++        if ($effort !== null) {
++            if (! is_string($effort) || ! OpenAiResponsesClient::isAllowedEffort($context->model, $effort)) {
++                throw new InvalidArgumentException('Unsupported OpenAI Chat Completions reasoning effort.');
++            }
+             $payload['reasoning_effort'] = $effort;
+         }
++        if ($effort === null || $effort === 'none') {
++            foreach (['temperature', 'top_p'] as $key) {
++                $value = $context->options[$key] ?? null;
++                if (is_int($value) || (is_string($value) && is_numeric($value))) {
++                    $payload[$key] = is_int($value) ? $value : (float) $value;
++                }
++            }
++        }
+
+         return new ProviderWireRequest(
+             operation: $plan,
+@@ -134,8 +140,12 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
+             return new GenerationResponse('', 'REFUSAL');
+         }
+
++        if (isset($message['function_call']) || isset($message['tool_calls'])) {
++            return new GenerationResponse('', 'UNSUPPORTED', true);
++        }
++
+         $finishReason = match ($choice['finish_reason'] ?? null) {
+-            'stop', 'tool_calls' => 'STOP',
++            'stop' => 'STOP',
+             'length' => 'MAX_TOKENS',
+             'content_filter' => 'SAFETY',
+             default => 'UNSUPPORTED',
+diff --git a/packages/core/src/Application/Providers/OpenAiFileClient.php b/packages/core/src/Application/Providers/OpenAiFileClient.php
+index ddce639..fc94526 100644
+--- a/packages/core/src/Application/Providers/OpenAiFileClient.php
++++ b/packages/core/src/Application/Providers/OpenAiFileClient.php
+@@ -9,6 +9,7 @@ use ControLlm\Application\Execution\ProviderWireRequest;
+ use ControLlm\Configuration\WireOptions;
+ use ControLlm\Domain\Dto\Cache\FileAssetKey;
+ use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
++use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+ use ControLlm\Domain\Enums\AuthHeaderScheme;
+ use ControLlm\Domain\Enums\OperationPurpose;
+ use ControLlm\Errors\OperationDenied;
+@@ -82,22 +83,77 @@ final readonly class OpenAiFileClient
+         );
+     }
+
++    public function lookupFile(
++        ProviderOperationPlan $plan,
++        FileAssetKey $key,
++        string $fileId,
++        ProviderCapabilities $capabilities,
++    ): ProviderWireRequest {
++        $this->assertAssetOperation($plan, $key, $capabilities, OperationPurpose::Lookup);
++        if ($plan->identity->inputHash !== $key->hash || preg_match('/^file-[a-zA-Z0-9_-]+$/D', $fileId) !== 1) {
++            throw new OperationDenied('asset_lookup_identity_drift');
++        }
++
++        return $this->fileRequest($plan, 'GET', $fileId, $key, $capabilities);
++    }
++
++    public function deleteFile(
++        ProviderOperationPlan $plan,
++        FileAssetKey $key,
++        ProviderFileAsset $asset,
++        ProviderCapabilities $capabilities,
++    ): ProviderWireRequest {
++        $this->assertAssetOperation($plan, $key, $capabilities, OperationPurpose::Delete);
++        $asset->key->assertContext($plan->context);
++        if ($plan->identity->inputHash !== $key->hash || $asset->key->hash !== $key->hash
++            || preg_match('~^openai://files/(file-[a-zA-Z0-9_-]+)$~D', $asset->uri, $matches) !== 1) {
++            throw new OperationDenied('asset_delete_identity_drift');
++        }
++
++        return $this->fileRequest($plan, 'DELETE', $matches[1], $key, $capabilities);
++    }
++
++    private function assertAssetOperation(
++        ProviderOperationPlan $plan,
++        FileAssetKey $key,
++        ProviderCapabilities $capabilities,
++        OperationPurpose $purpose,
++    ): void {
++        if ($plan->identity->purpose !== $purpose || ! $capabilities->files) {
++            throw new OperationDenied('asset_operation_configuration_hold');
++        }
++        $capabilities->assertContext($plan->context, 'responses');
++        $key->assertContext($plan->context);
++    }
++
+     public function delete(ProviderOperationPlan $plan, string $fileId): ProviderWireRequest
+     {
+         if ($plan->identity->purpose !== OperationPurpose::Delete || $fileId === '' || preg_match('/^[a-zA-Z0-9_-]+$/D', $fileId) !== 1) {
+             throw new OperationDenied('invalid_openai_file_delete');
+         }
+
++        return $this->fileRequest($plan, 'DELETE', $fileId);
++    }
++
++    private function fileRequest(
++        ProviderOperationPlan $plan,
++        string $method,
++        string $fileId,
++        ?FileAssetKey $key = null,
++        ?ProviderCapabilities $capabilities = null,
++    ): ProviderWireRequest {
+         $resolvedOrigin = rtrim($this->origin, '/');
+
+         return new ProviderWireRequest(
+             operation: $plan,
+-            method: 'DELETE',
++            method: $method,
+             endpoint: $resolvedOrigin.'/v1/files/'.$fileId,
+             allowedOrigin: $resolvedOrigin,
+             body: '',
+             contentType: 'application/json',
+             headers: [],
++            assetKey: $key,
++            capabilities: $capabilities,
+             authScheme: AuthHeaderScheme::Bearer,
+             wireOptions: $this->wireOptions,
+         );
+diff --git a/packages/core/src/Application/Providers/OpenAiResponsesClient.php b/packages/core/src/Application/Providers/OpenAiResponsesClient.php
+index 5320d71..330e8c4 100644
+--- a/packages/core/src/Application/Providers/OpenAiResponsesClient.php
++++ b/packages/core/src/Application/Providers/OpenAiResponsesClient.php
+@@ -6,13 +6,16 @@ namespace ControLlm\Application\Providers;
+
+ use ControLlm\Application\Execution\ProviderOperationPlan;
+ use ControLlm\Application\Execution\ProviderWireRequest;
++use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+ use ControLlm\Configuration\WireOptions;
+ use ControLlm\Contracts\Providers\ProviderWireCodec;
+ use ControLlm\Domain\Dto\Requests\GenerationResponse;
++use ControLlm\Domain\Dto\Requests\InlineFileAttachment;
+ use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+ use ControLlm\Domain\Enums\AuthHeaderScheme;
+ use ControLlm\Domain\Enums\OperationPurpose;
+ use ControLlm\Errors\OperationDenied;
++use ControLlm\Infrastructure\Eloquent\LlmModel;
+ use InvalidArgumentException;
+ use JsonException;
+ use Override;
+@@ -25,10 +28,8 @@ use stdClass;
+ #[Api(since: '1.0')]
+ final readonly class OpenAiResponsesClient implements ProviderWireCodec
+ {
+-    private const array VALID_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+-
+     /** @var list<string> */
+-    private const array ALLOWED_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
++    private const array ALLOWED_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+     public static function isAllowedEffort(string $model, string $effort): bool
+     {
+@@ -56,104 +57,181 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
+         private WireOptions $wireOptions = new WireOptions,
+     ) {}
+
++    public static function resolvePlannedCacheTtl(
++        int $expectedPrefixReuses = 1,
++        ?string $requestedCacheTtl = null,
++        ?string $snapshotPlannedCacheTtl = null,
++    ): string {
++        if ($expectedPrefixReuses < 1 || ! in_array($requestedCacheTtl, [null, 'none', '30m', '12h'], true)
++            || ($expectedPrefixReuses >= 2 && $requestedCacheTtl === 'none')) {
++            throw new InvalidArgumentException('Invalid expected_prefix_reuses or prompt_cache_ttl.');
++        }
++        $ttl = $expectedPrefixReuses === 1 ? 'none' : ($requestedCacheTtl ?? '30m');
++        if ($snapshotPlannedCacheTtl !== null && $ttl !== $snapshotPlannedCacheTtl) {
++            throw new InvalidArgumentException('OpenAI plannedCacheTtl differs from the pricing reservation.');
++        }
++
++        return $ttl;
++    }
++
+     #[Override]
+     public function compileGeneration(ProviderOperationPlan $plan, string $origin): ProviderWireRequest
++    {
++        return $this->compile($plan, $origin, OperationPurpose::Generate);
++    }
++
++    public function compileInputTokenCount(ProviderOperationPlan $plan, string $origin = ''): ProviderWireRequest
++    {
++        return $this->compile($plan, $origin, OperationPurpose::InputTokenCount);
++    }
++
++    private function compile(ProviderOperationPlan $plan, string $origin, OperationPurpose $purpose): ProviderWireRequest
+     {
+         $resolvedOrigin = rtrim($origin !== '' ? $origin : $this->origin, '/');
+         $context = $plan->context;
+         $input = $plan->generation;
+-        if ($plan->identity->purpose !== OperationPurpose::Generate || $input === null) {
+-            throw new InvalidArgumentException('Unsupported OpenAI Responses generation operation.');
++        if ($plan->identity->purpose !== $purpose || $input === null || LlmModel::isBannedModelKey($context->model)) {
++            throw new InvalidArgumentException($purpose === OperationPurpose::InputTokenCount
++                ? 'Unsupported OpenAI Responses input_tokens operation.'
++                : 'Unsupported OpenAI Responses operation or model.');
++        }
++        if (($context->options['background'] ?? false) !== false) {
++            throw new InvalidArgumentException('Unsupported background processing.');
++        }
++        if (($context->options['file_detail'] ?? 'high') !== 'high') {
++            throw new InvalidArgumentException('Unsupported file_detail: low resolution is not permitted.');
+         }
+
+-        $contentParts = [];
+-        foreach ($input->files as $file) {
+-            if ($file->key->context->provider !== $context->provider || $file->key->context->model !== $context->model) {
+-                throw new OperationDenied('file_context_mismatch');
+-            }
+-            $fileId = str_starts_with($file->uri, 'openai://files/')
+-                ? substr($file->uri, strlen('openai://files/'))
+-                : $file->uri;
+-            $contentParts[] = [
+-                'type' => 'input_file',
+-                'file_id' => $fileId,
+-            ];
++        $reuses = $context->options['expected_prefix_reuses'] ?? 1;
++        $requested = $context->options['prompt_cache_ttl'] ?? null;
++        if (! is_int($reuses) || ($requested !== null && ! is_string($requested))) {
++            throw new InvalidArgumentException('Invalid expected_prefix_reuses or prompt_cache_ttl.');
+         }
+-        foreach ($input->inlineFiles as $attachment) {
+-            if (str_starts_with($attachment->mimeType, 'image/')) {
+-                $contentParts[] = [
+-                    'type' => 'input_image',
+-                    'image_url' => 'data:'.$attachment->mimeType.';base64,'.$attachment->base64Data,
+-                ];
+-            } else {
+-                $contentParts[] = [
+-                    'type' => 'input_file',
+-                    'filename' => 'attachment.bin',
+-                    'file_data' => 'data:'.$attachment->mimeType.';base64,'.$attachment->base64Data,
+-                ];
++        $ttl = self::resolvePlannedCacheTtl($reuses, $requested, $plan->pricing->plannedCacheTtl);
++        $cache = ['mode' => 'explicit'];
++        $developer = ['type' => 'input_text', 'text' => $input->system->content];
++        if ($ttl !== 'none') {
++            if ($input->capabilities?->promptCacheBreakpoints !== true || $input->system->content === '') {
++                throw new InvalidArgumentException('Missing prompt_cache_breakpoint capability or developer prompt.');
+             }
++            $input->capabilities->assertContext($context, 'responses');
++            if (! in_array($ttl, $input->capabilities->promptCacheTtls, true)) {
++                throw new InvalidArgumentException('Requested cache lifetime is not supported.');
++            }
++            $cache['ttl'] = $ttl;
++            $developer['prompt_cache_breakpoint'] = $cache;
+         }
+-        $contentParts[] = [
+-            'type' => 'input_text',
+-            'text' => $input->user,
+-        ];
+
++        $messages = [];
++        if ($input->system->content !== '') {
++            $messages[] = ['role' => 'developer', 'content' => [$developer]];
++        }
++        $messages[] = ['role' => 'user', 'content' => $this->userContent($plan)];
+         $schemaName = is_string($context->options['schema_name'] ?? null) && $context->options['schema_name'] !== ''
+             ? $context->options['schema_name']
+             : 'response_schema';
+         $strictSchema = (bool) ($context->options['strict_schema'] ?? true);
+-
++        $definition = $input->schema->definition;
++        if ($strictSchema && $definition !== []) {
++            $definition = (new OpenAiStrictSchemaCompiler)->strictify($definition);
++        }
+         $payload = [
+             'model' => $context->model,
+-            'input' => [[
+-                'role' => 'user',
+-                'content' => $contentParts,
+-            ]],
++            'input' => $messages,
+             'text' => [
+                 'format' => [
+                     'type' => 'json_schema',
+                     'name' => $schemaName,
+                     'strict' => $strictSchema,
+-                    'schema' => $input->schema->definition === [] ? new stdClass : $input->schema->definition,
++                    'schema' => $definition === [] ? new stdClass : $definition,
+                 ],
+             ],
+-            'store' => false,
+         ];
+
+-        if ($input->system->content !== '') {
+-            $payload['instructions'] = $input->system->content;
+-        }
+-
+-        $maxTokens = $context->options['max_output_tokens'] ?? null;
+-        if (is_int($maxTokens) && $maxTokens > 0) {
+-            $payload['max_output_tokens'] = $maxTokens;
+-        }
+-        if (isset($context->options['temperature']) && is_int($context->options['temperature'])) {
+-            $payload['temperature'] = $context->options['temperature'];
+-        }
+-        if (isset($context->options['top_p']) && is_int($context->options['top_p'])) {
+-            $payload['top_p'] = $context->options['top_p'];
+-        }
+-
+-        $effort = $context->thinking['effort'] ?? null;
+-        if (is_string($effort) && $effort !== '' && $effort !== 'none'
+-            && in_array($effort, self::VALID_EFFORT_LEVELS, true)) {
++        $effort = $context->thinking['effort'] ?? $context->thinking['level'] ?? null;
++        if ($effort !== null) {
++            if (! is_string($effort) || ! self::isAllowedEffort($context->model, $effort)) {
++                throw new InvalidArgumentException('Invalid effort or unsupported effort none for this model.');
++            }
+             $payload['reasoning'] = ['effort' => $effort];
+         }
++        $path = '/v1/responses';
++        if ($purpose === OperationPurpose::InputTokenCount) {
++            $path .= '/input_tokens';
++        } else {
++            $payload['store'] = false;
++            $payload['prompt_cache_options'] = $cache;
++            $maxTokens = $context->options['max_output_tokens'] ?? null;
++            if (is_int($maxTokens) && $maxTokens > 0) {
++                $payload['max_output_tokens'] = $maxTokens;
++            }
++            if (($context->options['include_encrypted_reasoning'] ?? false) === true) {
++                $payload['include'] = ['reasoning.encrypted_content'];
++            }
++            if ($effort === null || $effort === 'none') {
++                foreach (['temperature', 'top_p'] as $key) {
++                    $value = $context->options[$key] ?? null;
++                    if (is_int($value) || (is_string($value) && is_numeric($value))) {
++                        $payload[$key] = is_int($value) ? $value : (float) $value;
++                    }
++                }
++            }
++        }
+
+         return new ProviderWireRequest(
+             operation: $plan,
+             method: 'POST',
+-            endpoint: $resolvedOrigin.'/v1/responses',
++            endpoint: $resolvedOrigin.$path,
+             allowedOrigin: $resolvedOrigin,
+             body: $payload,
+             contentType: 'application/json',
+             headers: $this->passthroughHeaders($context->options),
++            capabilities: $input->capabilities,
+             authScheme: AuthHeaderScheme::Bearer,
+             wireOptions: $this->wireOptions,
+         );
+     }
+
++    /** @return list<array<string, string>> */
++    private function userContent(ProviderOperationPlan $plan): array
++    {
++        $input = $plan->generation ?? throw new InvalidArgumentException('Missing generation input.');
++        $bytes = 0;
++        $parts = [];
++        if ($input->files !== [] && $input->capabilities !== null) {
++            $input->capabilities->assertContext($plan->context, 'responses');
++            if (! $input->capabilities->files) {
++                throw new OperationDenied('files_unsupported');
++            }
++        }
++        foreach ($input->files as $file) {
++            $file->key->assertContext($plan->context);
++            if ($file->key->context->model !== $plan->context->model || ! $file->usable()) {
++                throw new OperationDenied('file_context_mismatch');
++            }
++            $bytes += $file->fileSizeBytes ?? throw new InvalidArgumentException('Missing fileSizeBytes.');
++            if ($bytes > InlineFileAttachment::MAX_DECODED_BYTES) {
++                throw new InvalidArgumentException('Combined attachments exceed 50 MiB.');
++            }
++            $fileId = str_starts_with($file->uri, 'openai://files/')
++                ? substr($file->uri, strlen('openai://files/'))
++                : $file->uri;
++            $parts[] = ['type' => 'input_file', 'file_id' => $fileId, 'detail' => 'high'];
++        }
++        foreach ($input->inlineFiles as $attachment) {
++            $bytes += $attachment->decodedBytes;
++            if ($bytes > InlineFileAttachment::MAX_DECODED_BYTES) {
++                throw new InvalidArgumentException('Combined attachments exceed 50 MiB.');
++            }
++            $parts[] = str_starts_with($attachment->mimeType, 'image/')
++                ? ['type' => 'input_image', 'image_url' => $attachment->dataUri(), 'detail' => $attachment->detail]
++                : ['type' => 'input_file', 'filename' => $attachment->filename, 'file_data' => $attachment->dataUri(), 'detail' => $attachment->detail];
++        }
++        $parts[] = ['type' => 'input_text', 'text' => $input->user];
++
++        return $parts;
++    }
++
+     #[Override]
+     public function decodeGeneration(VerifiedReceipt $receipt): GenerationResponse
+     {
+@@ -172,13 +250,32 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
+             return new GenerationResponse('', 'UNSUPPORTED', true);
+         }
+
++        if (isset($decoded['choices']) && ! isset($decoded['output'])) {
++            return (new OpenAiChatCompletionsClient($this->origin, $this->wireOptions))->decode($body);
++        }
++        if (($decoded['status'] ?? null) === 'incomplete') {
++            $details = $decoded['incomplete_details'] ?? null;
++
++            return match (is_array($details) ? ($details['reason'] ?? null) : null) {
++                'max_output_tokens', 'max_tokens' => new GenerationResponse('', 'MAX_TOKENS'),
++                'content_filter' => new GenerationResponse('', 'SAFETY'),
++                default => new GenerationResponse('', 'UNSUPPORTED', true),
++            };
++        }
++        if (($decoded['status'] ?? null) !== 'completed') {
++            return new GenerationResponse('', 'UNSUPPORTED', true);
++        }
++
+         $textParts = [];
+         $outputs = $decoded['output'] ?? [];
+         if (is_array($outputs)) {
+             foreach ($outputs as $item) {
+-                if (! is_array($item) || ($item['type'] ?? null) !== 'message') {
++                if (is_array($item) && ($item['type'] ?? null) === 'reasoning') {
+                     continue;
+                 }
++                if (! is_array($item) || ($item['type'] ?? null) !== 'message') {
++                    return new GenerationResponse('', 'UNSUPPORTED', true);
++                }
+                 $contents = $item['content'] ?? [];
+                 if (! is_array($contents)) {
+                     continue;
+@@ -201,24 +298,33 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
+             $textParts[] = $decoded['output_text'];
+         }
+
+-        $status = $decoded['status'] ?? null;
+-        $incompleteReason = is_array($decoded['incomplete_details'] ?? null)
+-            ? ($decoded['incomplete_details']['reason'] ?? null)
+-            : null;
+-
+-        $finishReason = match ($status) {
+-            'completed' => 'STOP',
+-            'incomplete' => $incompleteReason === 'max_output_tokens' ? 'MAX_TOKENS' : 'UNSUPPORTED',
+-            'failed', 'cancelled' => 'UNSUPPORTED',
+-            default => 'UNSUPPORTED',
+-        };
+-
+-        return new GenerationResponse(implode('', $textParts), $finishReason, $finishReason === 'UNSUPPORTED');
++        return $textParts === []
++            ? new GenerationResponse('', 'UNSUPPORTED', true)
++            : new GenerationResponse(implode('', $textParts), 'STOP');
+     }
+
+     #[Override]
+     public function isUncachedGenerationBody(string $body): bool
+     {
++        try {
++            $decoded = json_decode($body, associative: true, depth: 64, flags: JSON_THROW_ON_ERROR);
++        } catch (JsonException) {
++            return false;
++        }
++        if (! is_array($decoded) || ! is_array($decoded['input'] ?? null)) {
++            return false;
++        }
++        foreach ($decoded['input'] as $message) {
++            if (! is_array($message) || ! is_array($message['content'] ?? null)) {
++                return false;
++            }
++            foreach ($message['content'] as $part) {
++                if (is_array($part) && isset($part['prompt_cache_breakpoint'])) {
++                    return false;
++                }
++            }
++        }
++
+         return true;
+     }
+
+diff --git a/packages/core/tests/Unit/OpenAiClientsTest.php b/packages/core/tests/Unit/OpenAiClientsTest.php
+new file mode 100644
+index 0000000..d31270e
+--- /dev/null
++++ b/packages/core/tests/Unit/OpenAiClientsTest.php
+@@ -0,0 +1,117 @@
++<?php
++
++declare(strict_types=1);
++
++namespace ControLlm\Core\Tests\Unit;
++
++use ControLlm\Application\Execution\ProviderGenerationInput;
++use ControLlm\Application\Execution\ProviderOperationPlan;
++use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
++use ControLlm\Application\Providers\OpenAiFileClient;
++use ControLlm\Application\Providers\OpenAiResponsesClient;
++use ControLlm\Domain\Dto\Cache\FileAssetKey;
++use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
++use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
++use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
++use ControLlm\Domain\Dto\Requests\PricingSnapshot;
++use ControLlm\Domain\Dto\Requests\PromptSnapshot;
++use ControLlm\Domain\Dto\Requests\RequestIdentity;
++use ControLlm\Domain\Dto\Schema\ProviderSchema;
++use ControLlm\Domain\Enums\OperationPurpose;
++use ControLlm\Errors\OperationDenied;
++use InvalidArgumentException;
++
++function openAiClientPlan(
++    OperationPurpose $purpose,
++    int $reuses = 1,
++    string $reserved = 'none',
++    bool $breakpoints = true,
++    ?FileAssetKey $file = null,
++    array $thinking = ['effort' => 'medium'],
++): ProviderOperationPlan {
++    $ctx = new PinnedLlmContext('openai', 'fixture', 'v1', 'test-model', 'policy/1', [
++        'max_output_tokens' => 100,
++        'temperature' => '0.5',
++        'expected_prefix_reuses' => $reuses,
++        'prompt_cache_ttl' => '30m',
++    ], $thinking);
++    $caps = new ProviderCapabilities($ctx, 'responses', 'v1', '2099-12-31T23:59:59Z', true, false, false, 1, 1024, 3600, 'test', ['30m'], $breakpoints);
++    $schema = new ProviderSchema(['type' => 'object', 'properties' => ['ok' => ['type' => 'boolean']]], [], str_repeat('c', 64));
++    $pricing = new PricingSnapshot('USD', 'test/1', $purpose, 1000, 100, 100, true, 100_000, 200_000, 200_000, 0, 0, 0, 0, 'test', '2099-12-31T23:59:59Z',
++        schemaVersion: 2, cacheWrite30mPerMillion: 125_000, plannedCacheTtl: $reserved);
++
++    return new ProviderOperationPlan(
++        new RequestIdentity(str_repeat('a', 64), $file?->hash ?? str_repeat('b', 64), $purpose, 0, '00000000-0000-4000-8000-000000000001'),
++        $ctx, $pricing, 'correlation',
++        generation: $file === null ? new ProviderGenerationInput(new PromptSnapshot('fixed instructions', 1), 'document', $schema, capabilities: $caps) : null,
++    );
++}
++
++it('uses strict schemas and omits sampling parameters with reasoning in both codecs', function (): void {
++    $plan = openAiClientPlan(OperationPurpose::Generate);
++    $chat = json_decode((new OpenAiChatCompletionsClient)->compileGeneration($plan, '')->body, true, flags: JSON_THROW_ON_ERROR);
++    $response = json_decode((new OpenAiResponsesClient)->compileGeneration($plan, '')->body, true, flags: JSON_THROW_ON_ERROR);
++    expect($chat['response_format']['json_schema']['schema']['additionalProperties'])->toBeFalse()
++        ->and($response['text']['format']['schema']['additionalProperties'])->toBeFalse()
++        ->and($response['prompt_cache_options'])->toBe(['mode' => 'explicit'])
++        ->and($chat)->not->toHaveKey('temperature')
++        ->and($response)->not->toHaveKey('temperature');
++});
++
++it('matches count and generation inputs and binds the breakpoint to a supported reservation', function (): void {
++    $client = new OpenAiResponsesClient;
++    $generate = $client->compileGeneration(openAiClientPlan(OperationPurpose::Generate, 3, '30m'), '');
++    $count = $client->compileInputTokenCount(openAiClientPlan(OperationPurpose::InputTokenCount, 3, '30m'));
++    $body = json_decode($generate->body, true, flags: JSON_THROW_ON_ERROR);
++    $countBody = json_decode($count->body, true, flags: JSON_THROW_ON_ERROR);
++
++    expect($client->isUncachedGenerationBody($generate->body))->toBeFalse()
++        ->and($body['input'][0]['role'])->toBe('developer')
++        ->and($body['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['mode' => 'explicit', 'ttl' => '30m'])
++        ->and($body['input'][1]['content'][0])->not->toHaveKey('prompt_cache_breakpoint')
++        ->and($countBody['input'])->toBe($body['input'])
++        ->and($countBody['text'])->toBe($body['text'])
++        ->and($countBody)->not->toHaveKey('max_output_tokens')
++        ->and(fn () => $client->compileGeneration(openAiClientPlan(OperationPurpose::Generate, 3), ''))->toThrow(InvalidArgumentException::class, 'plannedCacheTtl')
++        ->and(fn () => $client->compileGeneration(openAiClientPlan(OperationPurpose::Generate, 3, '30m', false), ''))->toThrow(InvalidArgumentException::class, 'prompt_cache_breakpoint');
++});
++
++it('does not pass partial JSON or tool requests to the structured parser', function (): void {
++    $client = new OpenAiResponsesClient;
++    $partial = $client->decode('{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output_text":"{"}');
++    $tool = '{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{}]}}]}';
++    expect($partial->finishReason)->toBe('MAX_TOKENS')
++        ->and($partial->modelJson)->toBe('')
++        ->and($client->decode('{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}')->finishReason)->toBe('SAFETY')
++        ->and($client->decode('{"status":"completed","output":[{"type":"function_call"}]}')->unexpectedContent)->toBeTrue()
++        ->and($client->decode($tool)->unexpectedContent)->toBeTrue()
++        ->and((new OpenAiChatCompletionsClient)->decode($tool)->finishReason)->toBe('UNSUPPORTED');
++});
++
++it('requires the same pinned file for lookup and deletion', function (): void {
++    $client = new OpenAiFileClient;
++    $plan = openAiClientPlan(OperationPurpose::Generate);
++    $caps = $plan->generation->capabilities;
++    $key = new FileAssetKey($plan->context, hash('sha256', 'document'), 'application/pdf');
++    $asset = new ProviderFileAsset($key, 'openai://files/file-doc', 'ACTIVE', '2099-12-31T23:59:59Z', 8);
++    $lookup = openAiClientPlan(OperationPurpose::Lookup, file: $key);
++    $delete = openAiClientPlan(OperationPurpose::Delete, file: $key);
++    $other = new FileAssetKey($plan->context, hash('sha256', 'other'), 'application/pdf');
++    expect($client->lookupFile($lookup, $key, 'file-doc', $caps)->method)->toBe('GET')
++        ->and($client->deleteFile($delete, $key, $asset, $caps)->method)->toBe('DELETE')
++        ->and(fn () => $client->deleteFile($lookup, $key, $asset, $caps))->toThrow(OperationDenied::class)
++        ->and(fn () => $client->deleteFile($delete, $other, $asset, $caps))->toThrow(OperationDenied::class, 'asset_delete_identity_drift');
++});
++
++it('preserves the maximum reasoning level without sampling and rejects unrecognized efforts', function (): void {
++    $client = new OpenAiChatCompletionsClient;
++    foreach (['effort', 'level'] as $option) {
++        $plan = openAiClientPlan(OperationPurpose::Generate, thinking: [$option => 'max']);
++        $body = json_decode($client->compileGeneration($plan, '')->body, true, flags: JSON_THROW_ON_ERROR);
++        expect($body['reasoning_effort'] ?? null)->toBe('max')
++            ->and($body)->not->toHaveKey('temperature');
++    }
++
++    $invalid = openAiClientPlan(OperationPurpose::Generate, thinking: ['effort' => 'unknown']);
++    expect(fn () => $client->compileGeneration($invalid, ''))->toThrow(InvalidArgumentException::class);
++});

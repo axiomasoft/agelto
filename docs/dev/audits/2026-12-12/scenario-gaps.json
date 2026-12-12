@@ -1,0 +1,221 @@
+{
+  "junit_run": "20261212T055609.828079Z-2940666",
+  "scope": "Historical scenario identifiers absent from both JUnit reports after applying path and test transfers. Missing identity does not by itself establish lost behavior.",
+  "absent_identifiers": 76,
+  "files": [
+    {
+      "path": "tests/Feature/Ai/BenchFormatsTest.php",
+      "path_exists": true,
+      "names": [
+        "forceKind = null даёт сегодняшнее поведение резолвера байт-в-байт",
+        "принуждение kind отдаёт именно его — отсутствующий вариант даёт null (not_applicable)"
+      ]
+    },
+    {
+      "path": "tests/Feature/Ai/DocumentTypeAxisTest.php",
+      "path_exists": true,
+      "names": [
+        "битый document_type отвергается БД на llm_prompts",
+        "битый document_type отвергается БД на llm_routes",
+        "битый document_type отвергается БД на prc_ai_analyses",
+        "битый document_type отвергается БД на prc_ai_corrections",
+        "битый document_type отвергается БД на prc_ai_dataset_examples",
+        "битый document_type отвергается БД на prc_ai_eval_runs",
+        "битый document_type отвергается БД на prc_ai_fixtures",
+        "битый owner_document_type отвергается БД на prc_ai_fixtures",
+        "битый task отвергается БД на prc_ai_dataset_examples",
+        "битый task отвергается БД на prc_ai_eval_runs",
+        "дубль кросс-документного маршрута — единый ключ (document_type, purpose, priority, shadow) отвергает повтор"
+      ]
+    },
+    {
+      "path": "tests/Feature/Ai/EvalMetricsTest.php",
+      "path_exists": true,
+      "names": [
+        "пустой эталон без строк даёт row_coverage=1.0 (нет строк для сверки)",
+        "расширение EvalMetrics не ломает существующие ключи per_field/overall/row_coverage — passport/totals/quality добавлены отдельно"
+      ]
+    },
+    {
+      "path": "tests/Feature/Ai/EvalRunTest.php",
+      "path_exists": true,
+      "names": [
+        "--dry-run пропускает реальные LLM-вызовы даже с непустым датасетом",
+        "пустой датасет без --dry-run пишет EvalRun-заглушку без единого LLM-вызова"
+      ]
+    },
+    {
+      "path": "tests/Feature/Ai/PromptCompositionTest.php",
+      "path_exists": true,
+      "names": [
+        "печатный «№ п/п» не живёт в текстах промтов — словари только в #[Alias] и §2 спеки"
+      ]
+    },
+    {
+      "path": "tests/Feature/Ai/ScreeningEvalTest.php",
+      "path_exists": true,
+      "names": [
+        "--dry-run → ноль вызовов",
+        "extraction-ветка осталась зелёной (существующие кейсы EvalRun не сломаны)",
+        "пустой датасет task=screening → заглушка EvalRun без вызовов"
+      ]
+    },
+    {
+      "path": "tests/Feature/Filament/EstimateResourceTest.php",
+      "path_exists": true,
+      "names": [
+        "список смет открывается и показывает счётчик помеченных позиций"
+      ]
+    },
+    {
+      "path": "tests/Feature/Llm/PromptComposerTest.php",
+      "path_exists": true,
+      "names": [
+        "контракт без синонимов не добавляет пустого разделителя к правилам"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/AiCorrectionTest.php",
+      "path_exists": true,
+      "names": [
+        "scope active выбирает только не заменённые и не теневые анализы",
+        "теневой анализ не конфликтует с активным боевым анализом той же версии и шага"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/History/ProcurementTimelineBuilderTest.php",
+      "path_exists": true,
+      "names": [
+        "история только с discovered использует статус одной ревизии без выдуманной длительности"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/Pipeline/StuckCheckTest.php",
+      "path_exists": true,
+      "names": [
+        "модель НЕактивного маршрута близко к eol_date не алертит",
+        "модель активного маршрута ближе порога к eol_date — алерт с преемником"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/Prepare/RepresentationContractTest.php",
+      "path_exists": true,
+      "names": [
+        "резолвер без представлений отдаёт оригинал версии",
+        "резолвер с представлением pdf отдаёт его вместо оригинала"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/Prepare/RepresentationPolicyTest.php",
+      "path_exists": false,
+      "names": [
+        "forceKind перебивает политику даже если политика указывает на другой kind",
+        "отсутствие всех kind ов политики отдаёт null при fallback_to_source = false",
+        "отсутствие всех kind ов политики отдаёт оригинал версии при fallback_to_source = true",
+        "политика по формату выбрана из конфига — подменённый config() меняет результат резолвера",
+        "формат вне карты policy идёт по default"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "path_exists": true,
+      "names": [
+        "retry repairs a corrupt pre-existing content-addressed object through staging",
+        "streamed representation uses stream IO for upload and verification"
+      ]
+    },
+    {
+      "path": "tests/Feature/Procurement/Screening/ScreeningResultSchemaMigrationTest.php",
+      "path_exists": false,
+      "names": [
+        "database rejects a newly written active succeeded flat screening result"
+      ]
+    },
+    {
+      "path": "tests/Feature/Storage/DiskBackfillTest.php",
+      "path_exists": false,
+      "names": [
+        "перенос estimate-raw-results считает эталон с источника — колонки хэша у носителя нет",
+        "перенос копирует объект потоком и обновляет диск записи после совпадения хэша",
+        "повторный прогон переноса идемпотентен: расхождений нет, диск не меняется повторно",
+        "подменённый объект на приёмнике даёт расхождение: запись не обновляется, код возврата ненулевой",
+        "прерванный прогон продолжается с --from-id: более ранние записи не трогаются повторно"
+      ]
+    },
+    {
+      "path": "tests/Unit/Llm/ContractAttributeReaderTest.php",
+      "path_exists": true,
+      "names": [
+        "caseAliases отдаёт синонимы кейсов enum через #[Alias], кейс без атрибута — без ключа",
+        "отдаёт описание и алиасы для свойства, несущего оба атрибута"
+      ]
+    },
+    {
+      "path": "tests/Unit/Llm/PromptContextGeneratorTest.php",
+      "path_exists": true,
+      "names": [
+        "rulesHash — стабильный sha1 системной части, чувствительный к содержимому",
+        "контракт без единого #[Alias] даёт пустой блок, а не заголовок без содержимого",
+        "синонимы #[Alias] замыкания доезжают до блока — и словаря, и контрактов ответа"
+      ]
+    },
+    {
+      "path": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+      "path_exists": true,
+      "names": [
+        "гидрирует словарь синонимов заголовков таблицы позиций (спека 08 §2.1)"
+      ]
+    },
+    {
+      "path": "tests/Unit/Procurement/Ai/StoredScreeningResultTest.php",
+      "path_exists": true,
+      "names": [
+        "детерминированно переносит flat unknown result и восстанавливает его",
+        "отклоняет legacy result без точного decision carrier"
+      ]
+    },
+    {
+      "path": "tests/Unit/Procurement/Prepare/ArchiveEntryValidatorTest.php",
+      "path_exists": true,
+      "names": [
+        "отклоняет hostile пути, коллизии и special entry with data set \"dataset \"wildcard brackets\"\""
+      ]
+    },
+    {
+      "path": "tests/Unit/Procurement/SourceControl/SourceControlPolicyTest.php",
+      "path_exists": true,
+      "names": [
+        "ошибка конфига валит разбор с адресом ошибки with data set \"dataset \"не все виды\"\"",
+        "ошибка конфига валит разбор с адресом ошибки with data set \"dataset \"опечатка в виде\"\"",
+        "ошибка конфига валит разбор с адресом ошибки with data set \"dataset \"строка вместо enum\"\""
+      ]
+    },
+    {
+      "path": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php",
+      "path_exists": false,
+      "names": [
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"403 — блокировка\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"404 — не найдено (по конфигу)\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"407 — прокси\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"408 — таймаут\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"410 — прочий\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"429 — лимит\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"502 — 5xx по умолчанию\"\"",
+        "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"503 — площадка лежит\"\"",
+        "исключения транспорта по типу, без разбора текста: прокси, соединение, прочее",
+        "карточка: сеть, прокси и чужая страница — недоступность; прочее — ошибка нашего кода",
+        "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (InvalidContent, 'invalid_content'))\"",
+        "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (LayoutDrift, 'layout_drift'), …)\"",
+        "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, true, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (EmptyBody, 'empty_body'))\"",
+        "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(403, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceBlocked, 'source_blocked'))\"",
+        "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(500, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceUnavailable, 'source_unavailable'))\"",
+        "пустое тело при 2xx — EmptyBody; пустая выдача с заголовком — норма",
+        "скачанный блок без обязательных колонок — изменилась структура",
+        "успешный блок и пустой блок не являются отказом with data set \"(0, 0)\"",
+        "успешный блок и пустой блок не являются отказом with data set \"(10, 10)\"",
+        "успешный ответ без единой распознанной записи — ответ не по формату",
+        "частичные ошибки строк классифицируются как неполный блок"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+diff --git a/packages/filament/resources/lang/en/controllm.php b/packages/filament/resources/lang/en/controllm.php
+index 3a18cf6..5aa0579 100644
+--- a/packages/filament/resources/lang/en/controllm.php
++++ b/packages/filament/resources/lang/en/controllm.php
+@@ -4,6 +4,11 @@ declare(strict_types=1);
+
+ return [
+     'navigation' => [
++        'providers' => 'AI Providers',
++        'models' => 'LLM Models',
++        'accounts' => 'Accounts & Quotas',
++        'policies' => 'Routing Policies',
++        'instructions' => 'Prompts',
+         'group' => 'LLM Control',
+         'connections' => 'AI Connections',
+         'routing' => 'AI Routing',
+diff --git a/packages/filament/resources/lang/ru/controllm.php b/packages/filament/resources/lang/ru/controllm.php
+index e8d7fd1..aa8abf6 100644
+--- a/packages/filament/resources/lang/ru/controllm.php
++++ b/packages/filament/resources/lang/ru/controllm.php
+@@ -4,6 +4,11 @@ declare(strict_types=1);
+
+ return [
+     'navigation' => [
++        'providers' => 'Провайдеры',
++        'models' => 'Модели',
++        'accounts' => 'Аккаунты и квоты',
++        'policies' => 'Правила выбора модели',
++        'instructions' => 'Инструкции',
+         'group' => 'Управление LLM',
+         'connections' => 'Подключения ИИ',
+         'routing' => 'Маршрутизация ИИ',
+diff --git a/packages/filament/src/ControLlmPlugin.php b/packages/filament/src/ControLlmPlugin.php
+index a553d09..ce5824b 100644
+--- a/packages/filament/src/ControLlmPlugin.php
++++ b/packages/filament/src/ControLlmPlugin.php
+@@ -39,6 +39,10 @@ final class ControLlmPlugin implements Plugin
+
+     private string|UnitEnum|null $navigationGroup = null;
+
++    private string|UnitEnum|null $promptNavigationGroup = null;
++
++    private string|UnitEnum|null $routingNavigationGroup = null;
++
+     private ?SubjectLinkResolver $subjectLinkResolver = null;
+
+     private ?PromptScopePresentation $promptScopePresentation = null;
+@@ -117,6 +121,30 @@ final class ControLlmPlugin implements Plugin
+         return is_string($label) ? $label : null;
+     }
+
++    public function routingNavigationGroup(string|UnitEnum|null $group): static
++    {
++        $this->routingNavigationGroup = $group;
++
++        return $this;
++    }
++
++    public function getRoutingNavigationGroup(): string|UnitEnum|null
++    {
++        return $this->routingNavigationGroup ?? $this->getNavigationGroup();
++    }
++
++    public function promptNavigationGroup(string|UnitEnum|null $group): static
++    {
++        $this->promptNavigationGroup = $group;
++
++        return $this;
++    }
++
++    public function getPromptNavigationGroup(): string|UnitEnum|null
++    {
++        return $this->promptNavigationGroup ?? $this->getNavigationGroup();
++    }
++
+     public function subjectLinkResolver(SubjectLinkResolver $resolver): static
+     {
+         $this->subjectLinkResolver = $resolver;
+diff --git a/packages/filament/src/Pages/PromptCompositionPage.php b/packages/filament/src/Pages/PromptCompositionPage.php
+index 46e5b23..d320fc4 100644
+--- a/packages/filament/src/Pages/PromptCompositionPage.php
++++ b/packages/filament/src/Pages/PromptCompositionPage.php
+@@ -44,7 +44,7 @@ final class PromptCompositionPage extends Page
+     #[Override]
+     public static function getNavigationGroup(): string|UnitEnum|null
+     {
+-        return ControLlmPlugin::get()->getNavigationGroup();
++        return ControLlmPlugin::get()->getPromptNavigationGroup();
+     }
+
+     #[Override]
+diff --git a/packages/filament/src/Resources/LlmAccounts/LlmAccountResource.php b/packages/filament/src/Resources/LlmAccounts/LlmAccountResource.php
+index 254f611..e9b3648 100644
+--- a/packages/filament/src/Resources/LlmAccounts/LlmAccountResource.php
++++ b/packages/filament/src/Resources/LlmAccounts/LlmAccountResource.php
+@@ -50,7 +50,7 @@ final class LlmAccountResource extends Resource
+     #[Override]
+     public static function getNavigationLabel(): string
+     {
+-        return 'Accounts & Quotas';
++        return __('controllm::controllm.navigation.accounts');
+     }
+
+     #[Override]
+diff --git a/packages/filament/src/Resources/LlmModels/LlmModelResource.php b/packages/filament/src/Resources/LlmModels/LlmModelResource.php
+index 1c13bd3..50ad342 100644
+--- a/packages/filament/src/Resources/LlmModels/LlmModelResource.php
++++ b/packages/filament/src/Resources/LlmModels/LlmModelResource.php
+@@ -46,7 +46,7 @@ final class LlmModelResource extends Resource
+     #[Override]
+     public static function getNavigationLabel(): string
+     {
+-        return 'LLM Models';
++        return __('controllm::controllm.navigation.models');
+     }
+
+     #[Override]
+diff --git a/packages/filament/src/Resources/LlmModels/Pages/EditLlmModel.php b/packages/filament/src/Resources/LlmModels/Pages/EditLlmModel.php
+index aed83af..39ecc8a 100644
+--- a/packages/filament/src/Resources/LlmModels/Pages/EditLlmModel.php
++++ b/packages/filament/src/Resources/LlmModels/Pages/EditLlmModel.php
+@@ -6,6 +6,7 @@ namespace ControLlm\Filament\Resources\LlmModels\Pages;
+
+ use ControLlm\Filament\Resources\LlmModels\LlmModelResource;
+ use ControLlm\Filament\Resources\LlmModels\Schemas\LlmModelForm;
++use ControLlm\Infrastructure\Eloquent\LlmModel;
+ use Filament\Resources\Pages\EditRecord;
+ use Override;
+ use Packman\Attributes\Api;
+@@ -22,6 +23,16 @@ final class EditLlmModel extends EditRecord
+     #[Override]
+     protected function mutateFormDataBeforeSave(array $data): array
+     {
++        $model = $this->getRecord();
++        if ($model instanceof LlmModel) {
++            // Fields unknown to the form must survive. Submitted lists such as TTLs replace the whole list.
++            foreach (['capabilities', 'pricing'] as $field) {
++                if (is_array($data[$field] ?? null)) {
++                    $data[$field] = array_replace($model->{$field}, $data[$field]);
++                }
++            }
++        }
++
+         return LlmModelForm::sanitizePayload($data);
+     }
+ }
+diff --git a/packages/filament/src/Resources/LlmRoutingPolicies/LlmRoutingPolicyResource.php b/packages/filament/src/Resources/LlmRoutingPolicies/LlmRoutingPolicyResource.php
+index 8fef18b..66da561 100644
+--- a/packages/filament/src/Resources/LlmRoutingPolicies/LlmRoutingPolicyResource.php
++++ b/packages/filament/src/Resources/LlmRoutingPolicies/LlmRoutingPolicyResource.php
+@@ -39,13 +39,13 @@ final class LlmRoutingPolicyResource extends Resource
+     #[Override]
+     public static function getNavigationGroup(): string|UnitEnum|null
+     {
+-        return ControLlmPlugin::get()->getNavigationGroup();
++        return ControLlmPlugin::get()->getRoutingNavigationGroup();
+     }
+
+     #[Override]
+     public static function getNavigationLabel(): string
+     {
+-        return 'Routing Policies';
++        return __('controllm::controllm.navigation.policies');
+     }
+
+     #[Override]
+diff --git a/packages/filament/src/Resources/Prompts/PromptResource.php b/packages/filament/src/Resources/Prompts/PromptResource.php
+index 5357cff..f8aea3b 100644
+--- a/packages/filament/src/Resources/Prompts/PromptResource.php
++++ b/packages/filament/src/Resources/Prompts/PromptResource.php
+@@ -40,13 +40,13 @@ final class PromptResource extends Resource
+     #[Override]
+     public static function getNavigationGroup(): string|UnitEnum|null
+     {
+-        return ControLlmPlugin::get()->getNavigationGroup();
++        return ControLlmPlugin::get()->getPromptNavigationGroup();
+     }
+
+     #[Override]
+     public static function getNavigationLabel(): string
+     {
+-        return 'Prompts';
++        return __('controllm::controllm.navigation.instructions');
+     }
+
+     #[Override]
+diff --git a/packages/filament/src/Resources/Providers/ProviderResource.php b/packages/filament/src/Resources/Providers/ProviderResource.php
+index 5ce1524..f19c1bb 100644
+--- a/packages/filament/src/Resources/Providers/ProviderResource.php
++++ b/packages/filament/src/Resources/Providers/ProviderResource.php
+@@ -43,7 +43,7 @@ final class ProviderResource extends Resource
+     #[Override]
+     public static function getNavigationLabel(): string
+     {
+-        return 'AI Providers';
++        return __('controllm::controllm.navigation.providers');
+     }
+
+     #[Override]
