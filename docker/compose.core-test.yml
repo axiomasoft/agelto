@@ -108,6 +108,7 @@ x-runtime: &runtime
     - core-storage:/var/www/html/storage
     - core-bootstrap:/var/www/html/bootstrap/cache
     - core-pest:/var/www/html/vendor/pestphp/pest/.temp
+    - core-mutation:/var/www/html/vendor/pestphp/pest-plugin-mutate/.temp
     - core-prompts:/var/www/html/resources/ai/prompts
     - core-estimate-prompts:/var/www/html/resources/estimates/ai/prompts
   networks: [core]
@@ -256,5 +257,6 @@ volumes:
   core-storage:
   core-bootstrap:
   core-pest:
+  core-mutation:
   core-prompts:
   core-estimate-prompts:

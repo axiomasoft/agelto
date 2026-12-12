@@ -139,18 +139,18 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(len(self.inventory["baseline"]["tables"]), 166)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
         self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2092)
-        for table, field, kind in (
-            ("prc_document_blobs", "evicted_at", "timestamptz"),
-            ("prc_documents", "retention_pinned_at", "timestamptz"),
-            ("prc_storage_reservations", "repair_deletion_generation", "int8"),
-            ("prc_storage_reservations", "repair_restore_work_id", "uuid"),
-            ("prc_storage_reservations", "repair_restore_generation", "int8"),
-            ("prc_process_outbox", "apply_failures", "int4"),
+        for table, field, kind, nullable in (
+            ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
+            ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),
+            ("prc_storage_reservations", "repair_deletion_generation", "int8", "YES"),
+            ("prc_storage_reservations", "repair_restore_work_id", "uuid", "YES"),
+            ("prc_storage_reservations", "repair_restore_generation", "int8", "YES"),
+            ("prc_process_outbox", "apply_failures", "int4", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
                 found = [(c["udt_name"], c["is_nullable"]) for c in columns if c["column_name"] == field]
-                self.assertEqual(found, [(kind, "YES")])
+                self.assertEqual(found, [(kind, nullable)])
         adapter_columns = {c["column_name"]: (c["udt_name"], c["is_nullable"])
                            for c in self.inventory["baseline"]["tables"]["prc_outbound_operations"]["columns"]
                            if c["column_name"] in ("adapter_health_id", "adapter_health_epoch")}

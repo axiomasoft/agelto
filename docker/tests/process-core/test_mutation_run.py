@@ -45,7 +45,18 @@ class MutationRunTest(unittest.TestCase):
         with self.assertRaisesRegex(mutation.MutationRunError, 'exited 255'):
             mutation.verify(PROFILE, 255, GOOD)
 
-    def test_only_the_application_namespace_maps_to_a_source_file(self):
+    def test_llm_profile_tracks_the_installed_package_without_broad_vendor_coverage(self):
+        profile = mutation.load_profile('llm-cost')
+        command = mutation.mutate_command(profile)
+        root = 'vendor/axiomasoft/controllm-core/src/'
+        self.assertIn('--coverage-filter=' + root, command)
+        self.assertIn('--path=' + root, command)
+        self.assertIn('--covered-only', command)
+        self.assertEqual(root + 'Domain/Dto/Requests/CostMath.php', mutation.class_path(profile.classes[0]))
+        with self.assertRaises(mutation.MutationRunError):
+            mutation.class_path(r'ControLlm\..\Other')
+
+    def test_only_approved_namespaces_map_to_source_files(self):
         self.assertEqual(SOURCE, mutation.class_path(CLASS))
         with self.assertRaises(mutation.MutationRunError):
             mutation.class_path('Vendor\\Thing')

@@ -33,9 +33,10 @@ PROFILES_FORMAT = "mutation-profiles/v1"
 PLUGIN_TEMP = "vendor/pestphp/pest-plugin-mutate/.temp/mutations"
 BUDGET_SECONDS = 2400
 PCOV = ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
-        "-d", "pcov.exclude=~(vendor|storage|node_modules)~"]
+        "-d", "pcov.exclude=~/(?:vendor/(?!axiomasoft/controllm-core/src/)|storage/|node_modules/)~"]
 BROKEN_CHILD_MARKERS = ("Fatal error", "Failed to open stream", "ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА")
-NAMESPACE_ROOTS = {"App\\": "app/"}
+CONTROL_SOURCES = "vendor/axiomasoft/controllm-core/src/"
+NAMESPACE_ROOTS = {"App\\": "app/", "ControLlm\\": CONTROL_SOURCES}
 
 
 class MutationRunError(RuntimeError):
@@ -80,6 +81,8 @@ def load_profile(name: str, path: Path = PROFILES) -> Profile:
 
 
 def class_path(cls: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z_]\w*(?:\\[a-zA-Z_]\w*)+", cls):
+        raise MutationRunError("invalid PHP class name")
     for prefix, folder in NAMESPACE_ROOTS.items():
         if cls.startswith(prefix):
             return folder + cls.removeprefix(prefix).replace("\\", "/") + ".php"
@@ -87,8 +90,11 @@ def class_path(cls: str) -> str:
 
 
 def mutate_command(profile: Profile) -> list[str]:
+    roots = sorted({folder for prefix, folder in NAMESPACE_ROOTS.items()
+                    if any(cls.startswith(prefix) for cls in profile.classes)})
+    filters = ["--coverage-filter=" + folder for folder in roots]
     return ["php", "-d", "memory_limit=1G", *PCOV, "./vendor/bin/pest", "--no-tia", "--mutate", "--covered-only",
-            "--class=" + ",".join(profile.classes), *profile.tests]
+            "--path=" + ",".join(roots), *filters, "--class=" + ",".join(profile.classes), *profile.tests]
 
 
 def parse_outcome(output: str) -> Outcome:

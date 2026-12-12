@@ -4,9 +4,9 @@
     "profiles": {
         "llm-cost": {
             "classes": [
-                "App\\Dto\\Llm\\Requests\\CostMath",
-                "App\\Dto\\Llm\\Requests\\PricingSnapshot",
-                "App\\Services\\Llm\\ReportMoney"
+                "ControLlm\\Domain\\Dto\\Requests\\CostMath",
+                "ControLlm\\Domain\\Dto\\Requests\\PricingSnapshot",
+                "ControLlm\\Application\\Billing\\ReportMoney"
             ],
             "tests": [
                 "tests/Unit/Llm/Accounting/CostMathAndPricingSnapshotTest.php",

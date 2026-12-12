@@ -33,7 +33,7 @@ ENV_FILE = ROOT / "docker/tests/process-core/rig.env"
 REPORTS = ROOT / "storage/app/testing/process-core/reports"
 SERVICES = {"app", "core-postgres", "core-redis", "object-storage", "fixture-http",
             "fixture-proxy", "fake-gemini", "horizon", "scheduler", "browser"}
-VOLUMES = {"core-postgres", "core-redis", "core-objects", "core-storage", "core-bootstrap", "core-pest",
+VOLUMES = {"core-postgres", "core-redis", "core-objects", "core-storage", "core-bootstrap", "core-pest", "core-mutation",
            "core-prompts", "core-estimate-prompts"}
 RUNTIME_INPUTS = ROOT / "docker/tests/process-core/runtime-inputs"
 FUTURE = set()
