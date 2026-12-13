@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Platform;
 
 use App\Models\Procurement\Platform\Okpd2Node;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Единственная точка записи карты «код ОКПД2 → id НСИ» (`prc_okpd2_nodes`): пишет только то,
@@ -33,5 +34,20 @@ final readonly class Okpd2NodeStoreRepository
                 'synced_at' => $syncedAt,
             ],
         );
+    }
+
+    /**
+     * Пишет весь обход одной транзакцией: прерванный прогон не оставляет карту
+     * наполовину обновлённой с новым synced_at.
+     *
+     * @param  iterable<array{code: string, external_id: string, parent_code: string|null, level: int, name: string}>  $nodes
+     */
+    public function storeAll(int $platformId, iterable $nodes, Carbon $syncedAt): void
+    {
+        DB::transaction(function () use ($platformId, $nodes, $syncedAt): void {
+            foreach ($nodes as $node) {
+                $this->storeOrUpdate(platformId: $platformId, node: $node, syncedAt: $syncedAt);
+            }
+        });
     }
 }

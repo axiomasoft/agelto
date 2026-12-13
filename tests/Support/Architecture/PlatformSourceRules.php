@@ -166,6 +166,7 @@ final class PlatformSourceRules
                 'App\Services\Platforms\Eis\Documents\EisRedirectHostsResolver',
                 'App\Services\Platforms\Eis\Documents\PlatformChallengeProfileProvider',
                 'App\\Services\\Platforms\\Eis\\EisDefinition',
+                'App\Services\Platforms\Eis\Validators\EisChallengeDetector',
             ],
             'app/Services/Platforms/Eis/Diagnostics/ListingFilterCheck.php' => [
                 'App\\Services\\Procurement\\Network\\Contracts\\DiagnosticCheck',
