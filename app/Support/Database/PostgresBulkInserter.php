@@ -13,18 +13,30 @@ use UnexpectedValueException;
 /**
  * Пакетная вставка в PostgreSQL через UNNEST(...) с типизированным кодированием массивов
  * и очисткой NUL-байтов для UTF-8 text/jsonb.
+ *
+ * @phpstan-type ColumnMap array<string, 'int2'|'int4'|'int8'|'text'|'numeric'|'jsonb'|'bool'>
  */
 final readonly class PostgresBulkInserter
 {
     /**
-     * @param  array<string, 'int2'|'int4'|'int8'|'text'|'numeric'|'jsonb'|'bool'>  $columns
+     * @param  ColumnMap  $columns
      * @param  list<array<string, mixed>>  $rows
      * @return list<object>
      */
     public static function bulkInsert(string $table, array $columns, array $rows, ?string $returning = null): array
     {
+        return self::bulkInsertWithCount($table, $columns, $rows, $returning)['rows'];
+    }
+
+    /**
+     * @param  ColumnMap  $columns
+     * @param  list<array<string, mixed>>  $rows
+     * @return array{affected:int, rows:list<object>}
+     */
+    public static function bulkInsertWithCount(string $table, array $columns, array $rows, ?string $returning = null): array
+    {
         if ($rows === []) {
-            return [];
+            return ['affected' => 0, 'rows' => []];
         }
 
         $names = array_keys($columns);
@@ -44,21 +56,19 @@ final readonly class PostgresBulkInserter
         $select = implode(', ', array_map(static fn (string $name): string => "v.{$name}", $names));
         $sql = "INSERT INTO {$table} ({$list}, created_at, updated_at) SELECT {$select}, clock_timestamp(), clock_timestamp()"
             .' FROM UNNEST('.implode(', ', $arrays).") AS v({$list})";
-        if ($returning !== null) {
-            $result = [];
-            foreach (DB::select($sql." RETURNING {$returning}", $bindings) as $row) {
-                if (! is_object($row)) {
-                    throw new UnexpectedValueException('Expected object from INSERT RETURNING.');
-                }
-                $result[] = $row;
-            }
-
-            return $result;
+        if ($returning === null) {
+            return ['affected' => DB::affectingStatement($sql, $bindings), 'rows' => []];
         }
 
-        DB::statement($sql, $bindings);
+        $result = [];
+        foreach (DB::select($sql." RETURNING {$returning}", $bindings) as $row) {
+            if (! is_object($row)) {
+                throw new UnexpectedValueException('Expected object from INSERT RETURNING.');
+            }
+            $result[] = $row;
+        }
 
-        return [];
+        return ['affected' => count($result), 'rows' => $result];
     }
 
     /** @param list<mixed> $values */

@@ -6,7 +6,6 @@ namespace App\Services\Procurement\Extraction\Publication;
 
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
-use App\Repositories\Procurement\Process\Support\CallerTransaction;
 
 final readonly class EstimateWriter
 {
@@ -14,7 +13,6 @@ final readonly class EstimateWriter
 
     public function writeEstimate(CanonicalEstimateDocument $estimate): void
     {
-        CallerTransaction::require('Estimate materialization');
         $this->materialization->writeEstimate($estimate);
     }
 }

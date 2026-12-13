@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Estimate\Publication;
 
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Support\Database\PostgresBulkInserter;
 use Illuminate\Support\Facades\DB;
 
+/** @phpstan-import-type ColumnMap from PostgresBulkInserter */
 final readonly class EstimateMaterializationRepository
 {
     public function writeEstimate(CanonicalEstimateDocument $estimate): void
     {
+        CallerTransaction::require('Estimate materialization');
         $now = DB::raw('clock_timestamp()');
         $id = DB::table('prc_estimates')->insertGetId([...$estimate->header, 'raw_result' => $estimate->rawResult, 'created_at' => $now, 'updated_at' => $now]);
         $sections = $this->insertSections(self::withEstimate($id, $estimate->sections), self::withEstimate($id, $estimate->subsections));
@@ -30,6 +35,29 @@ final readonly class EstimateMaterializationRepository
     }
 
     /**
+     * PostgreSQL может пропустить строку без исключения, если BEFORE-триггер вернул NULL.
+     *
+     * @param  ColumnMap  $columns
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<object>
+     */
+    private function insertBatch(string $table, array $columns, array $rows, ?string $returning = null): array
+    {
+        $inserted = PostgresBulkInserter::bulkInsertWithCount($table, $columns, $rows, $returning);
+        if ($inserted['affected'] !== count($rows)) {
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
+        return $inserted['rows'];
+    }
+
+    /** @param array<array-key, int> $ids */
+    private function relatedId(array $ids, int|string $key): int
+    {
+        return $ids[$key] ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $sectionRows
      * @param  list<array<string, mixed>>  $subsectionRows
      * @return array<int, int>
@@ -39,18 +67,21 @@ final readonly class EstimateMaterializationRepository
         $sectionColumns = ['estimate_id' => 'int8', 'parent_id' => 'int8', 'position' => 'int4', 'title' => 'text',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'];
         $sections = [];
-        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_sections', $sectionColumns, $sectionRows, 'position, id') as $inserted) {
+        foreach ($this->insertBatch('prc_estimate_sections', $sectionColumns, $sectionRows, 'position, id') as $inserted) {
             $sections[$this->returnedInt($inserted, 'position')] = $this->returnedInt($inserted, 'id');
         }
         foreach ($subsectionRows as &$subsectionRow) {
             /** @var int|null $parentPosition */
             $parentPosition = $subsectionRow['parent_position'];
-            $subsectionRow['parent_id'] = $parentPosition === null ? null : $sections[$parentPosition];
+            $subsectionRow['parent_id'] = $parentPosition === null ? null : $this->relatedId($sections, $parentPosition);
             unset($subsectionRow['parent_position']);
         }
         unset($subsectionRow);
-        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_sections', $sectionColumns, $subsectionRows, 'position, id') as $inserted) {
+        foreach ($this->insertBatch('prc_estimate_sections', $sectionColumns, $subsectionRows, 'position, id') as $inserted) {
             $sections[$this->returnedInt($inserted, 'position')] = $this->returnedInt($inserted, 'id');
+        }
+        if (count($sections) !== count($sectionRows) + count($subsectionRows)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
 
         return $sections;
@@ -68,8 +99,11 @@ final readonly class EstimateMaterializationRepository
             'profit_code' => 'text', 'profit_rate' => 'numeric', 'profit_rate_curr' => 'numeric',
         ];
         $workTypes = [];
-        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_work_types', $columns, $workTypeRows, 'title, id') as $inserted) {
+        foreach ($this->insertBatch('prc_estimate_work_types', $columns, $workTypeRows, 'title, id') as $inserted) {
             $workTypes[$this->returnedString($inserted, 'title')] = $this->returnedInt($inserted, 'id');
+        }
+        if (count($workTypes) !== count($workTypeRows)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
 
         return $workTypes;
@@ -92,11 +126,16 @@ final readonly class EstimateMaterializationRepository
             $itemRows = [];
             foreach (array_slice($estimate->items, $offset, 1000) as $row) {
                 $itemRows[] = [...$row['columns'], 'estimate_id' => $estimateId, 'row_index' => $row['row_index'],
-                    'section_id' => $row['section_position'] === null ? null : $sections[$row['section_position']],
-                    'work_type_id' => $row['work_type_name'] === null || $row['work_type_name'] === '' ? null : $workTypes[$row['work_type_name']]];
+                    'section_id' => $row['section_position'] === null ? null : $this->relatedId($sections, $row['section_position']),
+                    'work_type_id' => $row['work_type_name'] === null || $row['work_type_name'] === '' ? null : $this->relatedId($workTypes, $row['work_type_name'])];
             }
 
-            foreach (PostgresBulkInserter::bulkInsert('prc_estimate_items', $itemColumns, $itemRows, 'row_index, id') as $inserted) {
+            if ($estimate->resources === []) {
+                $this->insertBatch('prc_estimate_items', $itemColumns, $itemRows);
+
+                continue;
+            }
+            foreach ($this->insertBatch('prc_estimate_items', $itemColumns, $itemRows, 'row_index, id') as $inserted) {
                 $items[$this->returnedInt($inserted, 'row_index')] = $this->returnedInt($inserted, 'id');
             }
         }
@@ -109,12 +148,12 @@ final readonly class EstimateMaterializationRepository
         for ($offset = 0, $count = count($estimate->resources); $offset < $count; $offset += 1000) {
             $resourceRows = [];
             foreach (array_slice($estimate->resources, $offset, 1000) as $row) {
-                $row['item_id'] = $items[$row['row_index']];
+                $row['item_id'] = $this->relatedId($items, $row['row_index']);
                 unset($row['row_index']);
                 $resourceRows[] = $row;
             }
 
-            PostgresBulkInserter::bulkInsert('prc_estimate_resources', $resourceColumns, $resourceRows);
+            $this->insertBatch('prc_estimate_resources', $resourceColumns, $resourceRows);
         }
     }
 
@@ -122,7 +161,7 @@ final readonly class EstimateMaterializationRepository
     private function insertTotals(int $estimateId, array $totalRows): void
     {
         $nodes = [];
-        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_totals', ['estimate_id' => 'int8', 'position' => 'int4', 'label' => 'text',
+        foreach ($this->insertBatch('prc_estimate_totals', ['estimate_id' => 'int8', 'position' => 'int4', 'label' => 'text',
             'kind' => 'text', 'rate' => 'numeric', 'amount' => 'numeric', 'chapter_number' => 'int2',
             'source_node_id' => 'text', 'source_parent_node_id' => 'text',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'], self::withEstimate($estimateId, $totalRows), 'source_node_id, id') as $inserted) {
@@ -131,13 +170,16 @@ final readonly class EstimateMaterializationRepository
         $childIds = $parentIds = [];
         foreach ($totalRows as $node) {
             if ($node['source_parent_node_id'] !== null) {
-                $childIds[] = $nodes[$node['source_node_id']];
-                $parentIds[] = $nodes[$node['source_parent_node_id']];
+                $childIds[] = $this->relatedId($nodes, $node['source_node_id']);
+                $parentIds[] = $this->relatedId($nodes, $node['source_parent_node_id']);
             }
         }
         if ($childIds !== []) {
-            DB::update('UPDATE prc_estimate_totals AS t SET parent_id = v.parent_id FROM UNNEST(?::int8[], ?::int8[]) AS v(id, parent_id) WHERE t.id = v.id',
-                [PostgresBulkInserter::pgIntArray($childIds), PostgresBulkInserter::pgIntArray($parentIds)]);
+            $updated = DB::update('UPDATE prc_estimate_totals AS t SET parent_id = v.parent_id FROM UNNEST(?::int8[], ?::int8[]) AS v(id, parent_id) WHERE t.id = v.id AND t.estimate_id = ?',
+                [PostgresBulkInserter::pgIntArray($childIds), PostgresBulkInserter::pgIntArray($parentIds), $estimateId]);
+            if ($updated !== count($childIds)) {
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            }
         }
     }
 

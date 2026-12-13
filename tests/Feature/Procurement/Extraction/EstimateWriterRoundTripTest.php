@@ -22,12 +22,15 @@ use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Estimate\Resource;
 use App\Models\Procurement\Estimate\Total;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
@@ -87,6 +90,104 @@ function createPersistedRunForWriterTest(int $ordinal): AnalysisRunSnapshot
 
     return $run;
 }
+
+function writerDocumentWithLinks(AnalysisRunSnapshot $run, array $replace = []): CanonicalEstimateDocument
+{
+    return new CanonicalEstimateDocument(...array_replace([
+        'header' => [
+            'uuid' => ProcessUuid::random()->value, 'analysis_run_id' => $run->id->value,
+            'document_version_id' => $run->documentVersionId, 'ordinal' => 1, 'validation_status' => 'valid',
+        ],
+        'sections' => [['position' => 0, 'title' => 'Раздел']],
+        'subsections' => [['position' => 1, 'parent_position' => 0, 'title' => 'Подраздел']],
+        'workTypes' => [['position' => 2, 'title' => 'Земляные работы']],
+        'items' => [['row_index' => 2, 'section_position' => 1, 'work_type_name' => 'Земляные работы', 'columns' => ['name' => 'Выемка']]],
+        'resources' => [['row_index' => 2, 'resource_type' => 'labor', 'name' => 'Рабочие', 'is_deductible' => false]],
+        'totals' => [
+            ['position' => 1, 'source_node_id' => '1', 'source_parent_node_id' => '0', 'label' => 'Работы'],
+            ['position' => 2, 'source_node_id' => '0', 'source_parent_node_id' => null, 'label' => 'Всего'],
+        ],
+    ], $replace));
+}
+
+test('репозиторий не пишет смету без транзакции вызывающего', function (): void {
+    $document = new CanonicalEstimateDocument([], [], [], [], [], [], []);
+    DB::rollBack();
+    try {
+        expect(fn () => app(EstimateMaterializationRepository::class)->writeEstimate($document))
+            ->toThrow(LogicException::class, 'Estimate materialization must run inside the caller ledger transaction.');
+    } finally {
+        DB::beginTransaction();
+    }
+});
+
+test('неоднозначная или отсутствующая локальная ссылка отменяет запись сметы', function (array $replace, BlockedReason $reason): void {
+    $run = createPersistedRunForWriterTest(6);
+    $document = writerDocumentWithLinks($run, $replace);
+    expect(fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document)))
+        ->toThrow(PublicationBlocked::class, 'Domain publication is blocked: '.$reason->value)
+        ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
+})->with([
+    'подраздел повторяет позицию раздела' => [[
+        'subsections' => [['position' => 0, 'parent_position' => 0, 'title' => 'Подраздел']],
+    ], BlockedReason::ChunkConflict],
+    'виды работ совпадают по названию' => [[
+        'workTypes' => [['position' => 2, 'title' => 'Земляные работы'], ['position' => 3, 'title' => 'Земляные работы']],
+    ], BlockedReason::ChunkConflict],
+    'родитель подраздела отсутствует' => [['sections' => []], BlockedReason::ExtractionIncomplete],
+    'подраздел позиции отсутствует' => [['subsections' => []], BlockedReason::ExtractionIncomplete],
+    'вид работ позиции отсутствует' => [['workTypes' => []], BlockedReason::ExtractionIncomplete],
+    'позиция ресурса отсутствует' => [['items' => []], BlockedReason::ExtractionIncomplete],
+    'родитель итога отсутствует' => [[
+        'totals' => [['position' => 1, 'source_node_id' => '1', 'source_parent_node_id' => '0', 'label' => 'Работы']],
+    ], BlockedReason::ExtractionIncomplete],
+]);
+
+test('пропуск строки PostgreSQL без исключения откатывает смету и допускает повтор', function (string $operation, bool $withResources): void {
+    $run = createPersistedRunForWriterTest(7);
+    $document = writerDocumentWithLinks($run, $withResources ? [] : ['resources' => []]);
+    $write = fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document));
+    $level = DB::transactionLevel();
+    DB::beginTransaction();
+    try {
+        DB::unprepared('CREATE FUNCTION pg_temp.skip_estimate_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$');
+        DB::unprepared("CREATE TRIGGER skip_estimate_row BEFORE {$operation} FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_estimate_row()");
+        expect($write)->toThrow(PublicationBlocked::class, 'Domain publication is blocked: '.BlockedReason::ExtractionIncomplete->value)
+            ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
+    } finally {
+        // Откат DDL удалит и триггер, и его функцию даже при падении проверки.
+        DB::rollBack($level);
+    }
+
+    $write();
+    $id = DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->soleValue('id');
+    $totals = DB::table('prc_estimate_totals')->where('estimate_id', $id)->get()->keyBy('source_node_id');
+    $item = DB::table('prc_estimate_items')->where('estimate_id', $id)->sole();
+    expect($totals['1']->parent_id)->toBe($totals['0']->id)
+        ->and(DB::table('prc_estimate_resources')->where('item_id', $item->id)->count())->toBe((int) $withResources);
+})->with([
+    'позиция без ресурсов' => ['INSERT ON prc_estimate_items', false],
+    'ресурс' => ['INSERT ON prc_estimate_resources', true],
+    'ссылка на родительский итог' => ['UPDATE ON prc_estimate_totals', true],
+]);
+
+test('пакет без зависимых строк не возвращает ключи из PostgreSQL', function (bool $withResources): void {
+    $run = createPersistedRunForWriterTest(8);
+    $document = writerDocumentWithLinks($run, $withResources ? [] : ['resources' => []]);
+    $table = $withResources ? 'prc_estimate_resources' : 'prc_estimate_items';
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document));
+        $inserts = collect(DB::getQueryLog())->pluck('query')
+            ->filter(fn (string $sql): bool => str_contains(strtolower($sql), 'insert into '.$table));
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect(strtolower($inserts->sole()))->toContain('unnest(')->not->toContain('returning');
+})->with(['позиции без ресурсов' => false, 'ресурсы' => true]);
 
 test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля из attached и stitched контрактов без потерь', function (): void {
     $run = createPersistedRunForWriterTest(1);
