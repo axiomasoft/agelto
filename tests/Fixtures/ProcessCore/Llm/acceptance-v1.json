@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-12",
+    "contract_hashes_refreshed_at": "2026-12-13",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-12 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Source originals and label quality have not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -124,7 +124,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Extraction/ExtractionProgress.php",
-            "sha256": "eaed7a62239ccb4cbf09a3bd9a308f8d8d71ec6020f162aaa8263fbb79bbd176"
+            "sha256": "cccbb006ccaf4c5c8d6eb9aeab262e36f9066b4e5c5c2a7d319327769c98073d"
         },
         {
             "path": "app/Dto/Procurement/Ai/Output/FlatTotalNode.php",
@@ -288,7 +288,7 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "a0858d662398bd231e1d58e7cb3cc020a2939141da613a9484d0d4b9eb7964c3"
+            "sha256": "9c616f0110db76d07b6e0f00ea4e4f2850104f876658c0a6a487fcd3ce70b050"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
@@ -297,22 +297,22 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "e62dd7cbbfddb58f5218640fa3f363bab3c2208e85e9e0c271ca3eb8c0e07c8c",
+            "sha256": "fcfcf651886d54626de2deb46d51254f8e2c79d63caf97c498646f7b7e03f931",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
         {
             "path": "app/Services/Procurement/Extraction/Pipeline/ChunkCommitter.php",
-            "sha256": "ae77f97576f75a4b643b925c95cb569249fa9445a76340085df86eeeaedab8a9"
+            "sha256": "857944b48c5dac911c28f8e3421e0521151d86e6a1fb81d32fd4c796c6d01349"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionHandler.php",
-            "sha256": "24769816569d965fd7c2c7d780da5e22eb07de01f3788f420bc9cec08d7738fd",
+            "sha256": "3ad0f05a8acb1407edb6c8336a2bd13b9df736c0ef3230ce641c4d13c5861b13",
             "original_sha256": "be4478b13121bf76b3795f3a7da75c392eb0ec7e811e18003afe6f1d7f8136ee"
         },
         {
             "path": "app/Services/Procurement/Process/Daemons/RecoveryReconciler.php",
-            "sha256": "087e2474c11a055c793b40f45fb29d027d27f1f1746d34bb164dde36c7798588",
+            "sha256": "c7aa530802f26b3007d10162a30e35b78c5b5962a8815341fbf74c31a6121a8e",
             "original_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b",
             "before_polish_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b"
         },
@@ -522,7 +522,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/ExtractionFinalizationTest.php",
-            "sha256": "58219bab7884fba34898c175196f0c5ec45193bdacd6f2ffa2f37ffcb1daabd9",
+            "sha256": "f68e66a4eda46d764d4f526cc2393b2720983304d180cd68f83855a5f75e1eef",
             "original_path": "tests/Feature/ProcessCore/Llm/T22ExtractionFinalizationTest.php",
             "original_sha256": "7427c8ef9e0ac77dd474b693b800e52fce0e3531f142d071a60aed2a9c067069",
             "before_polish_sha256": "ea260fe6a8aeb088c82b26c85b0108d041af1d708fd1c3377e5b15ac9be8a142"
