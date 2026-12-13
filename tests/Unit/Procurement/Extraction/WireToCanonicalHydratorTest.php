@@ -104,10 +104,18 @@ test('agenthub receipt policy classifies hub error codes strictly', function ():
 
 test('doc kit runner validates compact json when binary built', function (): void {
     $runner = new DocKitRunner;
+    // The input is resolved before the binary is looked up, so a missing file is MissingInput either way.
+    self::assertSame(DocKitFailure::MissingInput, $runner->validateEstimateJson('/nonexistent.json'));
     if (! $runner->isAvailable()) {
         // In containerized test rigs where `tools/doc-kit/target` is not mounted,
-        // verify the typed `Unavailable` failure without skipping the test case.
-        self::assertSame(DocKitFailure::Unavailable, $runner->validateEstimateJson('/nonexistent.json'));
+        // verify the typed `Unavailable` failure on an existing input without skipping the test case.
+        $existing = tempnam(sys_get_temp_dir(), 'dockit_unavail_');
+        self::assertIsString($existing);
+        try {
+            self::assertSame(DocKitFailure::Unavailable, $runner->validateEstimateJson($existing));
+        } finally {
+            @unlink($existing);
+        }
 
         return;
     }

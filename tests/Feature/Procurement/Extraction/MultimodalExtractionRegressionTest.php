@@ -1836,6 +1836,9 @@ test('CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent 
 
     $attachedProp = new ReflectionProperty(AttachedEstimateContract::class, 'sharedValidator');
     $attachedProp->setValue(null, null);
+    // schema() caches the compiled schema and skips the validator once cached; reset both so
+    // the shared validator is created here and its reuse by validate() is observable.
+    (new ReflectionProperty(AttachedEstimateContract::class, 'cachedSchema'))->setValue(null, null);
     AttachedEstimateContract::schema();
     $vInst = $attachedProp->getValue(null);
     try {
