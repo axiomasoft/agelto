@@ -262,6 +262,13 @@ final readonly class ProviderNetwork
             $context->tick();
             $revalidate();
             $now = DatabaseClock::now($db);
+            if ($reservation instanceof DemandWait) {
+                // Proxyma grants a permit only within its inline window before the slot. Re-reserve after
+                // each chunk instead of sleeping until retryAt: the permit then holds the slot early and the
+                // remaining wait runs with the permit, so the claim transaction re-checks every owner fence
+                // after the wait instead of racing a change made at the very end of it.
+                break;
+            }
         }
         if (! $context->canStart($needed)) {
             throw SliceExhausted::forWork($context->lease()->workId->value->value);
