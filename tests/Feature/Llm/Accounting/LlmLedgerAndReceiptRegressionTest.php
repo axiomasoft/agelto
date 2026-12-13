@@ -802,7 +802,7 @@ test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFil
     $plan = new ProviderOperationPlan(
         new RequestIdentity(hash('sha256', 'w3-ah-rec'), hash('sha256', 'w3-ah-in'), OperationPurpose::Generate, 0, (string) Str::uuid7()),
         new PinnedLlmContext('agenthub', 'w3-ah-exp', 'v1', 'gemini-4-neon', 'policy/1', ['connection_id' => 'w3_https', 'failover_policy' => 'none', 'billing_mode' => 'subscription_quota'], []),
-        FinancialFixtures::pricing(),
+        FinancialFixtures::subscriptionPricing(),
         'w3-ah-corr',
     );
     $op = DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $period));
@@ -1651,7 +1651,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
         $screenPlan = new ProviderOperationPlan(
             new RequestIdentity($recipeHash, $screenLease->inputHash->hex, OperationPurpose::Generate, 0, $runId->value),
             $pinnedLlm,
-            FinancialFixtures::pricing(),
+            FinancialFixtures::subscriptionPricing(),
             $screenWork->value->value,
         );
         $screenOp = DB::transaction(fn () => app(RequestRepository::class)->authorize($screenPlan, $screenLease->attemptId->value, $screenLease->generation, $period));
@@ -2082,17 +2082,12 @@ test('handleBilledErrorReceipt использует catalogAccountId, откло
     $finance->configureAccount('astra2-shared-budget', 'USD', 1, null, 'test', 'astra2 #3');
     $period = $finance->openPeriod('astra2-shared-budget', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '10.00');
 
-    // Ambiguous legacy call (catalogAccountId = null) -> neither account touched!
+    // Ambiguous legacy call (catalogAccountId = null): ControLlm refuses to authorize it at all,
+    // so no call, receipt or account state can be attributed to the wrong sibling.
     $legacyPlan = wave3Plan('astra2-legacy-ambig', 'astra2-shared-budget', 'openai');
-    $legacyOp = DB::transaction(fn () => $requests->authorize($legacyPlan, LedgerFixtures::uuid()->value, 1, $period));
-    expect(FinancialFixtures::claim($legacyOp))->toBeTrue();
-    $legacyReceipt = app(RequestLedger::class)->capture(
-        $requests->get($legacyOp->physicalCallId),
-        429,
-        '{"error":{"code":"insufficient_quota","type":"insufficient_quota","message":"Quota exceeded"}}',
-    );
+    expect(fn () => DB::transaction(fn () => $requests->authorize($legacyPlan, LedgerFixtures::uuid()->value, 1, $period)))
+        ->toThrow(OperationDenied::class, 'ambiguous_catalog_account');
     $resolver = app(SmartTargetResolver::class);
-    $resolver->handleBilledErrorReceipt($legacyReceipt);
     expect($acc1->fresh()->status)->toBe('active')
         ->and($acc2->fresh()->status)->toBe('active');
 
@@ -2232,7 +2227,7 @@ test('CallerExecutionPort проверяет связку Screening, а RuntimeC
         $screenPlan = new ProviderOperationPlan(
             new RequestIdentity($recipeHash, $screenLease->inputHash->hex, OperationPurpose::Generate, 0, $runId->value),
             $pinnedLlm,
-            FinancialFixtures::pricing(),
+            FinancialFixtures::subscriptionPricing(),
             $screenWork->value->value,
         );
         $screenOp = DB::transaction(fn () => app(RequestRepository::class)->authorize($screenPlan, $screenLease->attemptId->value, $screenLease->generation, $period));
@@ -2353,7 +2348,7 @@ test('recovery_expired работает для UNKNOWN_OUTCOME и cancelled work
             $plan = new ProviderOperationPlan(
                 new RequestIdentity($win->run->recipe->hash->hex, $lease->inputHash->hex, OperationPurpose::Generate, 0, $runId->value),
                 $pinnedLlm,
-                FinancialFixtures::pricing(),
+                FinancialFixtures::subscriptionPricing(),
                 $work->value->value,
             );
             $op = DB::transaction(fn () => app(RequestRepository::class)->authorize($plan, $lease->attemptId->value, $lease->generation, $period));

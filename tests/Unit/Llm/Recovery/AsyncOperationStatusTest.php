@@ -140,11 +140,18 @@ test('репозиторий различает активные и термин
         ->withArgs(static function (string $sql, array $bindings) use ($job, $physical, $expectedTerminalPgArray): bool {
             return str_contains($sql, 'NOT (remote_status::text = ANY(?::text[]))')
                 && $bindings[0] === $job
-                && $bindings[1] === 'completed'
-                && $bindings[5] === $physical
-                && $bindings[8] === $expectedTerminalPgArray
-                && $bindings[9] === 'completed'
-                && $bindings[10] === 'completed';
+                && $bindings[1] === $expectedTerminalPgArray
+                && $bindings[2] === 'completed'
+                && $bindings[3] === $expectedTerminalPgArray
+                && $bindings[4] === false
+                && $bindings[5] === 10
+                && $bindings[6] === 200
+                && $bindings[8] === $physical
+                && $bindings[9] === $job
+                && $bindings[10] === $job
+                && $bindings[11] === $expectedTerminalPgArray
+                && $bindings[12] === 'completed'
+                && $bindings[13] === false;
         })
         ->andReturn(1);
 

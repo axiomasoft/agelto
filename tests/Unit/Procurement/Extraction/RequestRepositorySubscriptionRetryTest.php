@@ -126,10 +126,11 @@ test('RequestRepository разрешает безопасный повтор п�
     expect(fn () => DB::transaction(fn () => $requests->authorize($unverified, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
         ->toThrow(OperationDenied::class, 'banned_billing_tier');
 
-    // 3. subscription_quota с ненулевым фактическим списанием -> retry_charge_unproven
+    // 3. subscription_quota с ненулевым фактическим списанием: ControLlm отвергает саму квитанцию,
+    //    деньги по подписке не списываются, и такая попытка не становится основанием для повтора.
     $nonzeroSubPlan = makeSubscriptionRetryPlan($account, 'subscription_quota');
     $nzAuth = DB::transaction(fn () => $requests->authorize($nonzeroSubPlan, (string) Str::uuid(), 1, $periodId, ProviderOperationIds::allocate()));
-    DB::transaction(function () use ($requests, $nzAuth): void {
+    expect(fn () => DB::transaction(function () use ($requests, $nzAuth): void {
         $requests->claimFinancialLocked($nzAuth);
         $call = $requests->get($nzAuth->physicalCallId);
         $requests->acceptReceiptLocked(new VerifiedReceipt(
@@ -139,8 +140,6 @@ test('RequestRepository разрешает безопасный повтор п�
             '{"error":"paid_fallback"}',
             new ReceiptAssessment(ReceiptOutcome::BilledError, '0.01000000', 'agenthub/1:fallback_paid'),
         ));
-    });
-
-    expect(fn () => DB::transaction(fn () => $requests->authorize($nonzeroSubPlan, (string) Str::uuid(), 2, $periodId, ProviderOperationIds::allocate())))
-        ->toThrow(OperationDenied::class, 'retry_charge_unproven');
+    }))->toThrow(OperationDenied::class, 'subscription_quota_monetary_charge_prohibited');
+    expect(DB::table('llm_provider_calls')->where('physical_call_id', $nzAuth->physicalCallId)->value('receipt_state'))->not->toBe('verified');
 });

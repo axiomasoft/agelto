@@ -56,6 +56,13 @@ final class FinancialFixtures implements ReceiptPolicy
             1_000_000, 1_000_000, 1_000_000, $fixed, 0, 0, 0, 'fixture conservative context/output/thinking maxima', $validUntil);
     }
 
+    /** Subscription quota carries no money: zero rates, like ControLlm's subscription_quota:strict snapshot. */
+    public static function subscriptionPricing(OperationPurpose $purpose = OperationPurpose::Generate, string $validUntil = '2099-01-01T00:00:00Z'): PricingSnapshot
+    {
+        return new PricingSnapshot('USD', 'fixture-subscription/1', $purpose, 1000, 4096, 1000, false,
+            0, 0, 0, 0, 0, 0, 0, 'fixture:subscription_quota:strict', $validUntil);
+    }
+
     public static function genericPlan(string $seed, OperationPurpose $purpose = OperationPurpose::Generate): ProviderOperationPlan
     {
         return new ProviderOperationPlan(new RequestIdentity(hash('sha256', 'fixture-recipe'), hash('sha256', $seed), $purpose, 0,
