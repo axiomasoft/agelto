@@ -9,6 +9,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\DB;
@@ -128,7 +129,7 @@ test('смена приоритета при отказе не возвраща�
     Http::assertNothingSent();
 });
 
-test('повреждённый снимок модели завершает только свою ручную заявку', function (?string $value): void {
+test('повреждённая ручная команда завершает только свою заявку', function (string $field, mixed $value): void {
     [$run, $documentId] = PageRuntimeFixtures::preparedBacklog(2);
     $other = DB::table('prc_documents')->where('id', '<>', $documentId)->sole();
     $actor = User::factory()->create()->id;
@@ -136,10 +137,12 @@ test('повреждённый снимок модели завершает то
     $manual->request($documentId, ProcessUuid::random(), $run->recipe->llm, $actor);
     $request = DB::table('prc_process_runs')->where('kind', 'manual')->sole();
     $snapshot = json_decode($request->configuration_snapshot, true, flags: JSON_THROW_ON_ERROR);
-    $snapshot['llm'] = $value;
-    DB::table('prc_process_runs')->where('id', $request->id)->update([
-        'configuration_snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
-    ]);
+    if ($field !== 'hash') {
+        $snapshot[$field] = $field === 'document_id' && $value === 'other' ? $other->id : $value;
+    }
+    $hash = $field === 'hash' ? str_repeat('0', 64) : CanonicalJson::hash($snapshot);
+    DB::update("UPDATE prc_process_runs SET configuration_snapshot = ?::jsonb, configuration_hash = decode(?, 'hex') WHERE id = ?",
+        [CanonicalJson::encode($snapshot), $hash, $request->id]);
     $manual->request($other->id, ProcessUuid::random(), $run->recipe->llm, $actor);
 
     expect($manual->reconcile())->toBe(2)
@@ -148,4 +151,39 @@ test('повреждённый снимок модели завершает то
         ->and($manual->reconcile())->toBe(0)
         ->and(DB::table('llm_provider_requests')->count())->toBe(0);
     Http::assertNothingSent();
-})->with(['незакрытый JSON' => ['{'], 'неверный состав полей' => ['{}'], 'нет значения' => [null]]);
+})->with([
+    'незакрытый JSON' => ['llm', '{'],
+    'неверный состав полей' => ['llm', '{}'],
+    'нет модели' => ['llm', null],
+    'подменённый документ' => ['document_id', 'other'],
+    'нечисловой документ' => ['document_id', 'не указан'],
+    'переполнение идентификатора версии' => ['restore_version_id', str_repeat('9', 40)],
+    'неверный флаг повторного анализа' => ['force_fresh', 'нет'],
+    'неопределённый флаг повторного анализа' => ['force_fresh', null],
+    'утраченная версия восстановления' => ['restore_version_id', null],
+    'нет версии для повтора' => ['previous_analysis_run_id', '12345678-0000-0000-0000-123456789012'],
+    'неверный идентификатор команды' => ['command_id', 'other'],
+    'другая операция' => ['pipeline', 'other'],
+    'изменённый хеш' => ['hash', null],
+]);
+
+test('изменение команды между чтением и захватом блокировки требует новой сверки', function (): void {
+    [$run, $documentId] = PageRuntimeFixtures::prepared();
+    $manual = app(ManualDocumentAnalysis::class);
+    $manual->request($documentId, ProcessUuid::random(), $run->recipe->llm, User::factory()->create()->id);
+    $changed = false;
+    DB::listen(static function ($query) use (&$changed): void {
+        if (! $changed && str_contains($query->sql, 'AS archive_attempted')) {
+            $changed = true;
+            DB::table('prc_process_runs')->where('kind', 'manual')->update(['configuration_schema_version' => 999]);
+        }
+    });
+
+    expect($manual->reconcile())->toBe(0)
+        ->and($changed)->toBeTrue()
+        ->and(DB::table('prc_process_runs')->where('kind', 'manual')->soleValue('discovery_outcome'))->toBe('collecting')
+        ->and($manual->reconcile())->toBe(1)
+        ->and(DB::table('prc_process_runs')->where('kind', 'manual')->soleValue('discovery_reason_code'))->toBe('document_analysis_unavailable')
+        ->and(DB::table('prc_analysis_runs')->count())->toBe(0);
+    Http::assertNothingSent();
+});

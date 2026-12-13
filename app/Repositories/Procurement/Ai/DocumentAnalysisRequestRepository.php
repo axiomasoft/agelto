@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\RunKind;
@@ -88,19 +89,22 @@ final readonly class DocumentAnalysisRequestRepository
     /** @return list<LedgerRow> */
     public function pending(): array
     {
-        return LedgerRow::all("SELECT r.id, r.requested_by, d.id AS document_id, d.current_version_id, d.head_generation,
-                r.configuration_snapshot->>'command_id' AS command_id, r.configuration_snapshot->>'llm' AS llm,
-                COALESCE((r.configuration_snapshot->>'force_fresh')::boolean, false) AS force_fresh,
-                (r.configuration_snapshot->>'restore_version_id')::bigint AS restore_version_id,
-                r.configuration_snapshot->>'previous_analysis_run_id' AS previous_analysis_run_id,
+        // Типы полей JSON проверяются по одной заявке. Ошибка приведения в SELECT
+        // остановила бы все 50 команд. Документ берём из независимого ключа запуска.
+        return LedgerRow::all("SELECT r.id, r.trigger_key, r.requested_by, r.xmin::text, r.ctid::text,
+                r.configuration_snapshot::text AS configuration, r.configuration_schema_version,
+                encode(r.configuration_hash, 'hex') AS configuration_hash,
+                d.id AS document_id, d.current_version_id, d.head_generation,
                 EXISTS (SELECT 1 FROM prc_process_runs o WHERE o.trigger_key='archive-member-restore:' || r.id::text) AS archive_attempted,
                 v.parent_version_id, d.parent_document_id, b.deletion_marked_at IS NOT NULL AS deletion_marked, b.disk, b.object_key
             FROM prc_process_runs r
-            JOIN prc_documents d ON d.id=CASE WHEN r.trigger_key LIKE ? THEN (r.configuration_snapshot->>'document_id')::bigint END
+            LEFT JOIN prc_documents d ON d.id = CASE
+                WHEN pg_input_is_valid(split_part(r.trigger_key, ':', 2), 'bigint')
+                THEN split_part(r.trigger_key, ':', 2)::bigint END
             LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
             LEFT JOIN prc_document_blobs b ON b.id=v.blob_id
-            WHERE r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
-              AND (d.removed_at IS NOT NULL
+            WHERE r.trigger_key LIKE ? AND r.kind='manual' AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+              AND (d.id IS NULL OR d.removed_at IS NOT NULL
                   OR (r.configuration_snapshot->>'restore_version_id' IS NOT NULL
                       AND r.configuration_snapshot->>'restore_version_id' IS DISTINCT FROM d.current_version_id::text)
                   OR (NOT EXISTS (
@@ -114,14 +118,50 @@ final readonly class DocumentAnalysisRequestRepository
             ORDER BY r.requested_at,r.id LIMIT 50", [self::TRIGGER_PREFIX.'%']);
     }
 
-    /** The caller already holds the document lock. */
-    public function lockPending(ProcessUuid $id): bool
+    public function command(LedgerRow $request): ManualAnalysisCommand
+    {
+        $payload = get_object_vars(CanonicalJson::decodeObject($request->string('configuration')));
+        $documentId = $request->nullableInt('document_id');
+        $actorId = $request->nullableInt('requested_by');
+        $restore = $payload['restore_version_id'] ?? null;
+        $previous = $payload['previous_analysis_run_id'] ?? null;
+        $forceFresh = $payload['force_fresh'] ?? false;
+        $archive = $payload['archive_deletion_generation'] ?? null;
+        // В версии 1 отсутствующие параметры опускаются, явный null теряет привязку.
+        if ($request->int('configuration_schema_version') !== 1 || in_array(null, $payload, true)
+            || ! hash_equals($request->string('configuration_hash'), CanonicalJson::hash($payload))
+            || $documentId === null || $actorId === null
+            || ($payload['pipeline'] ?? null) !== 'document_analysis'
+            || ($payload['document_id'] ?? null) !== $documentId
+            || ! is_string($payload['command_id'] ?? null) || ! is_string($payload['llm'] ?? null)
+            || ! is_bool($forceFresh)
+            || ($restore !== null && (! is_int($restore) || $restore < 1))
+            || ($previous !== null && (! is_string($previous) || $restore === null))
+            || ($archive !== null && (! is_int($archive) || $archive < 0 || $restore === null))) {
+            throw new \InvalidArgumentException('Неверные параметры ручного анализа.');
+        }
+
+        $command = new ProcessUuid($payload['command_id']);
+        $id = ProcessUuid::derived('analysis-command:'.$command->value);
+        if ($request->string('id') !== $id->value || $request->string('trigger_key') !== self::prefix($documentId).$command->value) {
+            throw new \InvalidArgumentException('Команда не соответствует заявке на анализ.');
+        }
+
+        return new ManualAnalysisCommand(
+            requestId: $id, commandId: $command, actorId: $actorId, documentId: $documentId,
+            context: PinnedLlmContext::restore($payload['llm']), forceFresh: $forceFresh,
+            restoreVersionId: $restore, previousRunId: $previous === null ? null : new ProcessUuid($previous),
+        );
+    }
+
+    /** xmin и ctid используются только между чтением очереди и блокировкой той же строки. */
+    public function lockPending(LedgerRow $request): bool
     {
         CallerTransaction::require('Manual document analysis allocation');
 
-        return LedgerRow::one("SELECT id FROM prc_process_runs WHERE id=? AND trigger_key LIKE ?
+        return LedgerRow::one("SELECT id FROM prc_process_runs WHERE id=? AND xmin::text=? AND ctid::text=?
             AND discovery_outcome='collecting' AND cancel_requested_at IS NULL FOR UPDATE",
-            [$id->value, self::TRIGGER_PREFIX.'%']) !== null;
+            [$request->string('id'), $request->string('xmin'), $request->string('ctid')]) !== null;
     }
 
     public function hasPending(int $documentId): bool

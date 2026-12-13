@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
@@ -77,22 +78,48 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         foreach ($this->requests->pending() as $request) {
             $heartbeat?->__invoke();
             try {
-                $hasFile = $this->hasFile($request);
+                $command = $this->requests->command($request);
+            } catch (\JsonException|InvalidArgumentException $failure) {
+                $changes += (int) $this->rejectInvalid($request, $failure);
+
+                continue;
+            }
+            try {
+                $hasFile = $this->hasFile($request, $command->restoreVersionId);
             } catch (FilesystemException $failure) {
                 ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
                 continue;
             }
 
-            $changes += (int) $this->advance($request, $hasFile);
+            $changes += (int) $this->advance($request, $command, $hasFile);
         }
 
         return $changes;
     }
 
-    private function hasFile(LedgerRow $request): bool
+    private function rejectInvalid(LedgerRow $request, \Throwable $failure): bool
     {
-        $restoreVersionId = $request->nullableInt('restore_version_id');
+        $id = new ProcessUuid($request->string('id'));
+        $rejected = $this->transactions->run(function () use ($request, $id): bool {
+            if (! $this->requests->lockPending($request)) {
+                return false;
+            }
+            $this->fail($id, 'document_analysis_unavailable');
+
+            return true;
+        });
+        if ($rejected) {
+            ProcessLog::deliveryWarning('manual_analysis_unavailable', [
+                'request_id' => $id->value, 'reason' => 'invalid_snapshot',
+            ], $failure);
+        }
+
+        return $rejected;
+    }
+
+    private function hasFile(LedgerRow $request, ?int $restoreVersionId): bool
+    {
         if ($request->bool('deletion_marked')
             || ($restoreVersionId !== null && $restoreVersionId !== $request->nullableInt('current_version_id'))) {
             return false;
@@ -103,15 +130,15 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         return $disk !== null && $key !== null && Storage::disk($disk)->fileExists($key);
     }
 
-    private function advance(LedgerRow $request, bool $hasFile): bool
+    private function advance(LedgerRow $request, ManualAnalysisCommand $command, bool $hasFile): bool
     {
-        $documentId = $request->int('document_id');
-        $id = new ProcessUuid($request->string('id'));
+        $documentId = $command->documentId;
+        $id = $command->requestId;
         $versionId = $request->nullableInt('current_version_id');
 
-        return $this->transactions->run(function () use ($request, $hasFile, $documentId, $id, $versionId): bool {
+        return $this->transactions->run(function () use ($request, $command, $hasFile, $documentId, $id, $versionId): bool {
             $head = $this->requests->lockDocumentHead($documentId);
-            if ($head === null || ! $this->requests->lockPending($id)
+            if ($head === null || ! $this->requests->lockPending($request)
                 || $head->int('head_generation') !== $request->int('head_generation')
                 || $head->nullableInt('current_version_id') !== $versionId) {
                 return false;
@@ -121,13 +148,13 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
 
                 return true;
             }
-            $restoreVersionId = $request->nullableInt('restore_version_id');
+            $restoreVersionId = $command->restoreVersionId;
             if ($restoreVersionId !== null && $restoreVersionId !== $versionId) {
                 $this->fail($id, 'document_version_changed');
 
                 return true;
             }
-            $previous = $request->nullableString('previous_analysis_run_id');
+            $previous = $command->previousRunId?->value;
             if ($previous !== null && $previous !== $head->nullableString('current_analysis_run_id')) {
                 $this->fail($id, 'document_version_changed');
 
@@ -149,7 +176,7 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
                 $pending = $archive === null
                     ? $this->documents->ensureAnalysisDownloadLocked($documentId, $id, $head->int('head_generation'))
                     : $parent !== null && $restoreVersionId !== null && ! $request->bool('archive_attempted')
-                        && $this->documents->reprepare($parent, $id, $request->int('requested_by'), archiveVersionId: $archive);
+                        && $this->documents->reprepare($parent, $id, $command->actorId, archiveVersionId: $archive);
                 if ($pending) {
                     return false;
                 }
@@ -158,12 +185,13 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
                 return true;
             }
 
-            return $this->startAnalysis($request, $id, $versionId, $head->nullableString('current_analysis_run_id'));
+            return $this->startAnalysis($command, $versionId, $head->nullableString('current_analysis_run_id'));
         });
     }
 
-    private function startAnalysis(LedgerRow $request, ProcessUuid $id, int $versionId, ?string $previousRun): bool
+    private function startAnalysis(ManualAnalysisCommand $command, int $versionId, ?string $previousRun): bool
     {
+        $id = $command->requestId;
         $candidate = $previousRun === null ? $this->analyses->preparedCandidate($versionId) : null;
         if ($previousRun === null && $candidate === null) {
             if (! $this->documents->preparationEnded($versionId)) {
@@ -177,14 +205,12 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
             return false;
         }
 
-        $actor = $request->int('requested_by');
         try {
-            $context = self::restoreContext($request);
             if ($candidate !== null) {
-                $this->firstAnalysis->launchPreparedCandidate($candidate, $context, $actor, $id, $request->bool('force_fresh'));
+                $this->firstAnalysis->launchPreparedCandidate($candidate, $command->context, $command->actorId, $id, $command->forceFresh);
             } else {
-                $this->reruns->runFromRun(new ProcessUuid($previousRun), $context,
-                    commandId: new ProcessUuid($request->string('command_id')), actorId: $actor, requestQueued: true);
+                $this->reruns->runFromRun(new ProcessUuid($previousRun), $command->context,
+                    commandId: $command->commandId, actorId: $command->actorId, requestQueued: true);
             }
         } catch (AnalysisReuseConflict) {
             return false;
@@ -198,15 +224,6 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         }
 
         return true;
-    }
-
-    private static function restoreContext(LedgerRow $request): PinnedLlmContext
-    {
-        try {
-            return PinnedLlmContext::restore($request->nullableString('llm') ?? '');
-        } catch (\JsonException $failure) {
-            throw new InvalidArgumentException('Некорректный снимок модели в заявке.', previous: $failure);
-        }
     }
 
     private function fail(ProcessUuid $id, string $reason): void
