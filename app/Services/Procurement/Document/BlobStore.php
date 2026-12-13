@@ -35,6 +35,8 @@ use League\Flysystem\UnableToReadFile;
 /** Platform-free bounded immutable uploads. An uncertain write never releases its reservation. */
 final readonly class BlobStore
 {
+    private const int PREFIX_BYTES = 8192;
+
     public function __construct(private StorageCapacityRepository $capacity, private ArtifactGarbageCollector $gc,
         private PrepareWorkspace $workspace, private ArtifactRepairRepository $artifacts) {}
 
@@ -245,8 +247,7 @@ final readonly class BlobStore
             throw new ArtifactUnavailable("Не удалось сохранить запись архива в object storage: {$key}");
         }
         $this->capacity->assertStoredUploadLease($reservation);
-        $reader = $this->streamingReader($disk);
-        if (! $this->matchesBlob(disk: $reader, key: $key, expectedHash: $upload->hash, expectedSize: $upload->sizeBytes, execution: null)) {
+        if (! $this->matchesBlob(disk: $disk, key: $key, expectedHash: $upload->hash, expectedSize: $upload->sizeBytes, execution: null)) {
             throw new ArtifactUnavailable("Object storage вернул неполную или другую запись архива: {$key}");
         }
 
@@ -261,62 +262,42 @@ final readonly class BlobStore
     public function verifyBlobReference(BlobReference $blob, ?ExecutionContext $execution = null, ?\Closure $observe = null): string
     {
         TransactionGuard::forbidActive('Object I/O');
-        $disk = $this->streamingReader(Storage::disk($blob->disk));
-        if (! $disk->exists($blob->objectKey)) {
-            throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
-        }
-        $stream = $disk->readStream($blob->objectKey);
-        if (! is_resource($stream)) {
-            throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.');
-        }
         $prefix = '';
-        try {
-            $context = hash_init('sha256');
-            $bytes = 0;
-            while (! feof($stream)) {
-                $execution?->tick();
-                $readLength = max(1, min(8192, $blob->sizeBytes - $bytes + 1));
-                $chunk = fread($stream, $readLength);
-                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                    throw new ArtifactUnavailable('Pre-catalogued blob read failed.');
-                }
-                if ($chunk === '') {
-                    continue;
-                }
-                $length = strlen($chunk);
-                $bytes += $length;
-                if ($bytes > $blob->sizeBytes) {
-                    throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.');
-                }
-                hash_update($context, $chunk);
-                $observe?->__invoke($chunk);
-                if (strlen($prefix) < 8192) {
-                    $prefix .= substr($chunk, 0, 8192 - strlen($prefix));
-                }
+        foreach ($this->cataloguedChunks($blob, self::PREFIX_BYTES, $execution) as $chunk) {
+            $observe?->__invoke($chunk);
+            if (strlen($prefix) < self::PREFIX_BYTES) {
+                $prefix .= substr($chunk, 0, self::PREFIX_BYTES - strlen($prefix));
             }
-            $actualHash = hash_final($context);
-            if ($bytes !== $blob->sizeBytes) {
-                throw new BlobIntegrityMismatchException('Pre-catalogued blob size mismatch (truncated object).');
-            }
-            if (! hash_equals($blob->hash->hex, $actualHash)) {
-                throw new BlobIntegrityMismatchException('Pre-catalogued blob SHA-256 mismatch.');
-            }
-
-            return $prefix;
-        } finally {
-            fclose($stream);
         }
+
+        return $prefix;
     }
 
-    /**
-     * Single-pass bounded read of a pre-catalogued blob with exact size and SHA-256 verification.
-     */
+    /** Полное чтение с проверкой допустимого размера до обращения к хранилищу. */
     public function readVerifiedBytes(BlobReference $blob, int $maxBytes, ?ExecutionContext $execution = null): string
     {
         TransactionGuard::forbidActive('Object I/O');
         if ($maxBytes < 1 || $blob->sizeBytes > $maxBytes) {
             throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds allowed byte ceiling.');
         }
+
+        $buffer = '';
+        foreach ($this->cataloguedChunks($blob, 65536, $execution) as $chunk) {
+            $buffer .= $chunk;
+        }
+
+        return $buffer;
+    }
+
+    /**
+     * Оба потребителя дочитывают объект до сверки размера и SHA-256. Ошибки наблюдателя
+     * остаются у вызывающего кода и не классифицируются как сбой чтения объекта.
+     *
+     * @param  int<1, max>  $chunkSize
+     * @return \Generator<int, non-empty-string, void, void>
+     */
+    private function cataloguedChunks(BlobReference $blob, int $chunkSize, ?ExecutionContext $execution): \Generator
+    {
         $disk = $this->streamingReader(Storage::disk($blob->disk));
         if (! $disk->exists($blob->objectKey)) {
             throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
@@ -325,37 +306,26 @@ final readonly class BlobStore
         if (! is_resource($stream)) {
             throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.');
         }
+
         try {
-            $context = hash_init('sha256');
-            $bytes = 0;
-            $buffer = '';
-            while (! feof($stream)) {
-                $execution?->tick();
-                $readLength = max(1, min(65536, $blob->sizeBytes - $bytes + 1));
-                $chunk = fread($stream, $readLength);
-                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                    throw new ArtifactUnavailable('Pre-catalogued blob read failed.');
-                }
-                if ($chunk === '') {
-                    continue;
-                }
-                $length = strlen($chunk);
-                $bytes += $length;
-                if ($bytes > $blob->sizeBytes || $bytes > $maxBytes) {
-                    throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.');
-                }
-                hash_update($context, $chunk);
-                $buffer .= $chunk;
-            }
-            $actualHash = hash_final($context);
-            if ($bytes !== $blob->sizeBytes) {
+            $hashed = yield from BoundedStreamHasher::chunks(
+                source: $stream,
+                maxBytes: $blob->sizeBytes,
+                chunkSize: $chunkSize,
+                capReadLength: true,
+                onTick: $execution === null ? null : $execution->tick(...),
+            );
+            if ($hashed->bytes !== $blob->sizeBytes) {
                 throw new BlobIntegrityMismatchException('Pre-catalogued blob size mismatch (truncated object).');
             }
-            if (! hash_equals($blob->hash->hex, $actualHash)) {
+            if (! hash_equals($blob->hash->hex, $hashed->sha256)) {
                 throw new BlobIntegrityMismatchException('Pre-catalogued blob SHA-256 mismatch.');
             }
-
-            return $buffer;
+        } catch (BoundedStreamException $exception) {
+            throw match ($exception->reason) {
+                BoundedStreamException::REASON_OVERFLOW => new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.', previous: $exception),
+                default => new ArtifactUnavailable('Pre-catalogued blob read failed.', previous: $exception),
+            };
         } finally {
             fclose($stream);
         }
@@ -394,6 +364,7 @@ final readonly class BlobStore
                 sink: $sink,
                 chunkSize: 65536,
                 hash: true,
+                capReadLength: true,
                 onTick: $execution === null ? null : static fn () => $execution->tick(),
             );
             if ($hashed->bytes !== $size || $hashed->sha256 !== $expected->hex) {
@@ -410,15 +381,16 @@ final readonly class BlobStore
     {
         TransactionGuard::forbidActive('Object I/O');
         $this->capacity->assertStaged($reservation);
-        $stream = Storage::disk($reservation->disk)->readStream($reservation->objectKey());
+        $stream = $this->streamingReader(Storage::disk($reservation->disk))->readStream($reservation->objectKey());
         if (! is_resource($stream)) {
             throw new ArtifactUnavailable('Immutable object unavailable.');
         }
         try {
             $hashed = BoundedStreamHasher::process(
                 source: $stream,
-                maxBytes: $reservation->byteUpperBound,
+                maxBytes: min($reservation->byteUpperBound, $size),
                 chunkSize: 8192,
+                capReadLength: true,
                 onTick: $execution === null ? null : static fn () => $execution->tick(),
             );
             if ($hashed->bytes !== $size || $hashed->sha256 !== $expected->hex) {
@@ -428,7 +400,10 @@ final readonly class BlobStore
             return new VerifiedArtifact($reservation, $expected, $size);
         } catch (BoundedStreamException $exception) {
             throw match ($exception->reason) {
-                BoundedStreamException::REASON_OVERFLOW => new ArtifactUnavailable('Stored object exceeds reservation.', previous: $exception),
+                BoundedStreamException::REASON_OVERFLOW => new ArtifactUnavailable(
+                    $size < $reservation->byteUpperBound ? 'Immutable object verification failed.' : 'Stored object exceeds reservation.',
+                    previous: $exception,
+                ),
                 default => new ArtifactUnavailable('Object verification read failed.', previous: $exception),
             };
         } finally {
@@ -491,7 +466,7 @@ final readonly class BlobStore
         if ($remote && config("filesystems.disks.{$blob->disk}.driver") !== 's3') {
             throw new ArtifactUnavailable('Canonical repair requires a local or S3 disk.');
         }
-        $source = Storage::disk($artifact->reservation->disk)->readStream($artifact->reservation->objectKey());
+        $source = $this->streamingReader(Storage::disk($artifact->reservation->disk))->readStream($artifact->reservation->objectKey());
         if (! is_resource($source)) {
             throw new ArtifactUnavailable('Verified repair source unavailable.');
         }
@@ -794,6 +769,7 @@ final readonly class BlobStore
                 source: $stream,
                 maxBytes: $expectedSize,
                 chunkSize: 8192,
+                capReadLength: true,
                 onTick: $tick,
             );
 

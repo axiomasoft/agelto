@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support\Streams;
 
 use Closure;
+use Generator;
 
 /**
  * Потоковое чтение, ограниченное по байтам, с опциональной записью в sink и подсчётом SHA-256.
@@ -26,13 +27,38 @@ final readonly class BoundedStreamHasher
         bool $capReadLength = false,
         ?Closure $onTick = null,
     ): StreamHashResult {
+        $chunks = self::chunks($source, $maxBytes, $chunkSize, $hash, $capReadLength, $onTick);
+        foreach ($chunks as $chunk) {
+            if ($sink !== null && fwrite($sink, $chunk) !== strlen($chunk)) {
+                throw new BoundedStreamException(BoundedStreamException::REASON_WRITE, 'Bounded stream write failed.');
+            }
+        }
+
+        return $chunks->getReturn();
+    }
+
+    /**
+     * Порции выдаются после проверки лимита. Итог доступен только при полном чтении до EOF.
+     * Поток принадлежит вызывающему коду.
+     *
+     * @param  resource  $source
+     * @param  int<1, max>  $chunkSize
+     * @param  (Closure(): void)|null  $onTick
+     * @return Generator<int, non-empty-string, void, StreamHashResult>
+     */
+    public static function chunks(
+        $source,
+        int $maxBytes,
+        int $chunkSize,
+        bool $hash = true,
+        bool $capReadLength = false,
+        ?Closure $onTick = null,
+    ): Generator {
         $context = $hash ? hash_init('sha256') : null;
         $bytes = 0;
 
         while (! feof($source)) {
-            if ($onTick !== null) {
-                $onTick();
-            }
+            $onTick?->__invoke();
 
             $readLength = $capReadLength
                 ? max(1, min($chunkSize, $maxBytes - $bytes + 1))
@@ -42,9 +68,11 @@ final readonly class BoundedStreamHasher
             if ($chunk === false || ($chunk === '' && ! feof($source))) {
                 throw new BoundedStreamException(BoundedStreamException::REASON_READ, 'Bounded stream read failed.');
             }
+            if ($chunk === '') {
+                break;
+            }
 
-            $length = strlen($chunk);
-            $bytes += $length;
+            $bytes += strlen($chunk);
             if ($bytes > $maxBytes) {
                 throw new BoundedStreamException(BoundedStreamException::REASON_OVERFLOW, 'Bounded stream exceeded byte ceiling.');
             }
@@ -53,9 +81,7 @@ final readonly class BoundedStreamHasher
                 hash_update($context, $chunk);
             }
 
-            if ($sink !== null && fwrite($sink, $chunk) !== $length) {
-                throw new BoundedStreamException(BoundedStreamException::REASON_WRITE, 'Bounded stream write failed.');
-            }
+            yield $chunk;
         }
 
         return new StreamHashResult(

@@ -32,6 +32,7 @@ use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -407,6 +408,40 @@ test('очистка спула после наблюдения отсутств
         @rmdir($barrierDir);
         @rmdir($parentDir);
     }
+});
+
+test('проверка загруженного объекта S3 включает потоковый режим до чтения тела', function (): void {
+    $requests = [];
+    $bytes = str_repeat('s', 8193);
+    $disk = Storage::build([
+        'driver' => 's3',
+        'bucket' => 'crash-recovery',
+        'region' => 'us-east-1',
+        'credentials' => ['key' => 'test-key', 'secret' => 'test-secret'],
+        'stream_reads' => false,
+        'http_handler' => static function (RequestInterface $request, array $options) use (&$requests, $bytes): FulfilledPromise {
+            $requests[] = [$request->getMethod(), $options['stream'] ?? false];
+
+            return new FulfilledPromise(new Response(200, [], $bytes));
+        },
+    ]);
+    Storage::set('staged-s3', $disk);
+    $reservation = DocumentStorageFixtures::reservation(DocumentStorageFixtures::domain(), strlen($bytes), 'staged-s3');
+    $capacity = app(StorageCapacityRepository::class);
+    $capacity->beginWrite($reservation);
+    $capacity->finishWrite($reservation);
+    $store = app(BlobStore::class);
+    $hash = ContentHash::of($bytes);
+    $verified = $store->verify($reservation, $hash, strlen($bytes));
+    expect($verified->hash)->toEqual($hash)
+        ->and($requests)->toBe([['GET', true]]);
+
+    $blob = new BlobReference($reservation->id, $reservation->domainId, $hash, $reservation->disk, $reservation->objectKey(), strlen($bytes));
+    DB::transaction(function () use ($store, $blob): void {
+        expect(fn () => $store->verifyBlobReference($blob))->toThrow(DomainException::class)
+            ->and(fn () => $store->readVerifiedBytes($blob, $blob->sizeBytes))->toThrow(DomainException::class);
+    });
+    expect($requests)->toHaveCount(1);
 });
 
 test('запись большого объекта S3 укладывается в один HTTP-запрос даже при ответе 503', function (): void {
