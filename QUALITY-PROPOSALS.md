@@ -4,7 +4,7 @@
 - 1–11 — CI, quality gates и тестовая инфраструктура;
 - 12–18 — краулинг, desktop-worker, очередь загрузок, архивы и разбор документов;
 - 20–29 — безопасность, миграции, транзакции и биллинг;
-- 30–36 — новые гейты CI и глубокие проверки.
+- 30–37 — новые гейты CI и глубокие проверки.
 
 ## CI и quality gates
 
@@ -181,41 +181,30 @@ Squawk-гейт в preflight ловит операции, которые бер�
 (строки 26–27: проверка `instanceof` и ранний `return false`).
 
 ### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
-`cargo-deny` в задаче `Rust supply chain` красный с момента появления `tools/estimates-kit` (прогон
-`48935836504`): `agenthub-doc-kit` из тега `v1.2.0-rc.1` держит `calamine =0.26.1`, а с ним `zip 2.2.3` и
-`quick-xml 0.31` — 11 уязвимостей (RUSTSEC-2025-0168, RUSTSEC-2026-0194/0195/0367/0368/0369/0429/0436/0545/
-0548/0628: запись за пределы каталога при распаковке, паники и неограниченная память на подложенных
-`.xlsx`/`.xls`/`.ods`). estimates-kit разбирает сметы от заказчиков, то есть недоверенный ввод, поэтому
-игнорировать их в `tools/deny.toml` нельзя. Исправление уже есть в ветке `refactor/ci-polish-20261212`
-репозитория `axiomasoft/agenthub` (`calamine =0.40.0`, `zip 9.1`, `quick-xml 0.42`). Действие владельца:
-принять её в `main` agenthub и выпустить тег, затем поднять `tag` в `tools/estimates-kit/Cargo.toml`,
-обновить `Cargo.lock` (`cargo update -p agenthub-doc-kit`) и проверить `bash docker/scripts/cargo-deny-tools.sh`.
+Решено в ветке `refactor/ci-polish-20261213`: `tools/estimates-kit` закреплён на коммите `dac2f75` ветки
+`refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` (`calamine 0.40.0`, `zip 9.9.0`,
+`quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые. Осталось: после слияния ветки agenthub и
+выпуска тега заменить `rev` на `tag`.
 
 ### 34. Packman: не запрещать действия Filament на страницах без ресурса (вход в панель)
-Packman 0.1.4 (`3acb1e0`) регистрирует `Action::configureUsing()` после AzGuard и для включённой защиты
-запрещает любое действие на Livewire-компоненте без ресурса, если это не исключённый виджет. Страница входа
-`Filament\Auth\Pages\Login` ресурса не имеет, поэтому кнопка «Войти» пропадала со страницы `/admin/login`,
-и `Playwright clean install acceptance` падал на `e2e/auth.setup.ts` (прогон `49080184179`). AzGuard в той же
-ситуации разрешает действие. В этой ветке сделан локальный обход в `AdminPanelProvider::boot()`: important
-`Action::configureUsing()` (выполняется после Packman) ставит `authorize(true)` только действиям
-`authenticate`, которые есть лишь у страницы входа. Подкласс Login не подошёл: он меняет action маршрута
-`admin/login`, и `AdminRouteInventoryTest` сверяет его с замороженной матрицей ролей. Предложение: в Packman разрешать страницы без ресурса так же, как
-AzGuard, выпустить версию и поднять пин; после этого локальный обход можно убрать.
+Решено: в `axiomasoft/packman` ветка `fix/allow-resourceless-filament-actions` (`f4291529`, CI зелёный)
+разрешает действия на SimplePage (вход, регистрация, сброс пароля, подтверждение почты, MFA) и оставляет
+запрет для прочих компонентов без ресурса. Пин Packman поднят на `f4291529`, обход в `AdminPanelProvider`
+удалён. Осталось: после слияния ветки Packman перезакрепить пин на merge-коммит.
 
 ### 35. `ProviderJointSendTest`: fences потребителя не перепроверяются после ожидания слота
-Тест «Proxyma ожидание slot повторно проверяет каждый consumer fence без HTTP или финансового claim» падает
-на наборах process pause, provider pause, handler hold, owner cancellation и analysis head drift (`denial`
-равен null, строка 279). На `1f04a35e` (прогон `49009062111`) тест проходил. Регрессия пришла с `ff37609f`,
-`2e32930c`, `16e241e5` (новое ожидание в `ProviderNetwork::await`, цикл `AnalysisProviderSendGate`) и пином
-Proxyma `68e3c896` → `8bd830d9`. Локально тест не запускается: нет Docker и `pdo_pgsql`. Причина не
-установлена, поэтому код допуска здесь не менялся: ошибка в проверке прав отправки может разрешить отправку
-после паузы или отмены. Нужен разбор владельцем с прогоном этого теста в rig.
+Решено: Proxyma выдаёт permit только в окне 1 с до слота, а `ProviderNetwork::await()` после `16e241e5` спал
+на `DemandWait` до самого `retryAt`, поэтому permit появлялся в момент claim и изменение в конце ожидания
+проигрывало гонку. Теперь после каждого шага ожидания (≤500 мс) резерв повторяется, permit берётся заранее,
+и транзакция claim перепроверяет fences владельца после ожидания.
 
 ### 36. Playwright: сценарии e2e не обновлены под ControLlm (английские подписи, новый путь prompts)
-После возврата кнопки входа (см. §34) `Playwright clean install acceptance` доходит до сценариев, и падают два
-(прогоны `49081755009`, `49083269545`): `e2e/operator-workflow.spec.ts` ищет поле `/^Код/` и «Адрес API», а форма
-создания провайдера ControLlm показывает английские подписи «Provider code», «API Base URL»;
-`e2e/admin-navigation-responsive.spec.ts` открывает `/admin/procurement/ai/prompts`, который переехал на
-`/admin/ai/prompts`, и получает 404. Решение за владельцем: либо перевести подписи форм ControLlm на русский,
-либо обновить селекторы e2e; путь prompts в e2e нужно поправить на `/admin/ai/prompts`.
+Решено в e2e: сценарии используют подписи формы ControLlm и путь `/admin/ai/prompts` (редирект со старого
+пути намеренно не покрывает prompts).
 
+### 37. ControLlm: перевести подписи форм и карточек на русский
+Формы и карточки ресурсов ControLlm (15 файлов, около 200 подписей: «Provider code», «API Base URL»,
+«Prompt Settings» и т. д.) заданы английскими строками в коде, хотя у пакета есть `resources/lang/ru`, а
+`docs/operators/panel/ai-setup.md` описывает русские подписи («Код провайдера», «Адрес API»). Предлагается
+перевести подписи в ControLlm через `__('controllm::…')` с файлами en/ru, затем вернуть русские селекторы в
+`e2e/operator-workflow.spec.ts` и `e2e/admin-navigation-responsive.spec.ts`.
