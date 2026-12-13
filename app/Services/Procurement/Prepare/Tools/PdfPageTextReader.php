@@ -9,6 +9,11 @@ use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Support\Config\TypedConfig;
+use App\Support\Streams\BoundedStreamException;
+use App\Support\Streams\BoundedStreamHasher;
+use App\Support\Time\Monotonic;
+use Closure;
+use Generator;
 
 /** Извлечение текста с сохранением границ страниц и бюджета одного PDF. */
 final readonly class PdfPageTextReader
@@ -48,37 +53,107 @@ final readonly class PdfPageTextReader
         $pdf = $this->process->inputPath($pdf);
         $bin = TypedConfig::nonEmptyString('ai.tools.pdftotext_bin', 'pdftotext');
         $remaining = $this->maxOutputBytes;
-        $output = $this->run([$bin, '-layout', '-enc', 'UTF-8', $pdf, '-'], $pdf, $remaining);
-        // Достаточно места для завершающего разделителя и одного лишнего фрагмента.
-        $pages = explode("\f", $output, $count + 2);
-        if (end($pages) === '') {
-            array_pop($pages);
-        }
+        $pages = [];
+        $this->run([$bin, '-layout', '-enc', 'UTF-8', $pdf, '-'], $pdf, $remaining, function ($stream) use ($count, &$pages): void {
+            $pages = $this->splitPages($stream, $count);
+        });
         if (count($pages) === $count) {
             return $pages;
         }
 
-        // При лишних разделителях повторная выгрузка по страницам сохраняет общий лимит партии.
-        unset($pages, $output);
+        // При несовпадении числа страниц учитываем все байты повтора, включая удалённые разделители.
+        unset($pages);
         $perPage = [];
         for ($p = 1; $p <= $count; $p++) {
             if ($remaining <= 0) {
                 throw new ToolFailed('tool_output_limit', reason: 'tool_output_limit');
             }
-            $page = $this->run(
+            $page = '';
+            $this->run(
                 [$bin, '-layout', '-enc', 'UTF-8', '-f', (string) $p, '-l', (string) $p, $pdf, '-'],
                 $pdf,
                 $remaining,
+                function ($stream) use (&$page, &$remaining): void {
+                    foreach ($this->chunks($stream, $remaining) as $chunk) {
+                        $remaining -= strlen($chunk);
+                        $page .= str_replace("\f", '', $chunk);
+                    }
+                },
             );
-            $remaining -= strlen($page);
-            $perPage[] = str_replace("\f", '', $page);
+            $perPage[] = $page;
         }
 
         return $perPage;
     }
 
-    /** @param non-empty-list<string> $command */
-    private function run(array $command, string $inputPath, int $maxOutputBytes): string
+    /**
+     * Разделитель завершает даже пустую страницу. После последнего разделителя
+     * добавляем страницу только при наличии текста, включая пробельные байты.
+     *
+     * @param  resource  $stream
+     * @return list<string>
+     */
+    private function splitPages($stream, int $count): array
+    {
+        $pages = [];
+        $page = '';
+        foreach ($this->chunks($stream, $this->maxOutputBytes) as $chunk) {
+            $offset = 0;
+            while ($offset < strlen($chunk)) {
+                if (count($pages) >= $count) {
+                    return [];
+                }
+                $end = strpos($chunk, "\f", $offset);
+                if ($end === false) {
+                    $page .= substr($chunk, $offset);
+
+                    break;
+                }
+                $page .= substr($chunk, $offset, $end - $offset);
+                $pages[] = $page;
+                $page = '';
+                $offset = $end + 1;
+            }
+        }
+        if ($page !== '') {
+            $pages[] = $page;
+        }
+
+        return $pages;
+    }
+
+    /**
+     * @param  resource  $stream
+     * @return Generator<int, non-empty-string, void, void>
+     */
+    private function chunks($stream, int $limit): Generator
+    {
+        $size = fstat($stream)['size'] ?? null;
+        try {
+            $read = yield from BoundedStreamHasher::chunks($stream, $limit, 65536, hash: false, capReadLength: true,
+                onTick: function (): void {
+                    $this->execution?->tick();
+                    if (Monotonic::seconds() >= $this->deadline) {
+                        throw new ToolFailed('page_timeout', reason: 'page_timeout');
+                    }
+                });
+        } catch (BoundedStreamException $failure) {
+            if ($failure->reason === BoundedStreamException::REASON_OVERFLOW) {
+                throw new ToolFailed('tool_output_limit', reason: 'tool_output_limit');
+            }
+
+            throw new ToolFailed('page_ocr_error', reason: 'invalid_output');
+        }
+        if ($read->bytes !== $size) {
+            throw new ToolFailed('page_ocr_error', reason: 'invalid_output');
+        }
+    }
+
+    /**
+     * @param  non-empty-list<string>  $command
+     * @param  (Closure(resource): void)|null  $consumeOutput
+     */
+    private function run(array $command, string $inputPath, int $maxOutputBytes, ?Closure $consumeOutput = null): string
     {
         return $this->process->run(
             $command,
@@ -87,6 +162,7 @@ final readonly class PdfPageTextReader
             $this->deadline,
             $this->policy->tmpBytes,
             inputPath: $inputPath,
+            consumeOutput: $consumeOutput,
             maxOutputBytes: $maxOutputBytes,
         );
     }
