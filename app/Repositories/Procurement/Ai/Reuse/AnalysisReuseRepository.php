@@ -31,6 +31,8 @@ final readonly class AnalysisReuseRepository
      * Даже при windowed_structured после скрининга модель может получить оригинал.
      * Сравниваем и исходные байты, и представление. Прежние копии не служат
      * источниками, поскольку до введения этой проверки они могли перенять чужой результат.
+     * У prc_analysis_runs нет created_at, а id — случайный UUID: все подходящие источники
+     * равноценны по recipe/representation hash, и ORDER BY id даёт лишь детерминированный выбор.
      */
     public function findSource(AnalysisRunSnapshot $target, string $verifierVersion): ?LedgerRow
     {
@@ -67,7 +69,7 @@ final readonly class AnalysisReuseRepository
                        )
                    )
                )
-             ORDER BY r.created_at DESC, r.id DESC
+             ORDER BY r.id DESC
              LIMIT 1",
             [
                 $target->documentVersionId,
