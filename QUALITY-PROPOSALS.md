@@ -181,10 +181,9 @@ Squawk-гейт в preflight ловит операции, которые бер�
 (строки 26–27: проверка `instanceof` и ранний `return false`).
 
 ### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
-Решено: ветка `refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` влита в `main` (`a47e7ee`),
-`tools/estimates-kit` закреплён на коммите `dac2f75` из `main` (`calamine 0.40.0`, `zip 9.9.0`,
-`quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые. Осталось: после выпуска тега в
-`axiomasoft/agenthub` заменить `rev` на `tag`.
+Решено: ветка `refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` влита в `main` (`a47e7ee`) и
+выпущен тег `v1.2.0-rc.2`; `tools/estimates-kit` закреплён на `tag = "v1.2.0-rc.2"` (`calamine 0.40.0`,
+`zip 9.9.0`, `quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые.
 
 ### 34. Packman: не запрещать действия Filament на страницах без ресурса (вход в панель)
 Решено: ветка `fix/allow-resourceless-filament-actions` репозитория `axiomasoft/packman` влита в `main`

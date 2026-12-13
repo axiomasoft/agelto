@@ -17,7 +17,7 @@ dependencies = [
 [[package]]
 name = "agenthub-doc-kit"
 version = "0.1.0"
-source = "git+https://github.com/axiomasoft/agenthub.git?rev=dac2f75aa981fe5040fc0e606e912d92a2b885e5#dac2f75aa981fe5040fc0e606e912d92a2b885e5"
+source = "git+https://github.com/axiomasoft/agenthub.git?tag=v1.2.0-rc.2#a47e7ee273e24cd92c86d736007f9bbda6175c89"
 dependencies = [
  "calamine",
  "clap",
