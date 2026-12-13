@@ -40,7 +40,7 @@ status: living
 ## Настройка разбора смет
 
 Для настройки из файла используйте общий `LlmEstimateSeeder`. По умолчанию он читает
-[`resources/llm/list.example.json`](../../../resources/llm/list.example.json). Для своего стенда
+[`resources/llm/list.example.json`](https://github.com/axiomasoft/agelto/blob/main/resources/llm/list.example.json). Для своего стенда
 скопируйте образец в `resources/llm/list.json`. Каждый элемент `accounts` задаёт провайдера
 из каталога и имя переменной окружения. Например, второй ключ того же провайдера можно задать
 как `{"provider":"openai","key_env":"OPENAI_SECOND_API_KEY","local_router":true}`.
