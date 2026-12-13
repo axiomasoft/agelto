@@ -56,8 +56,8 @@ $exceptions = [
         ['acquireProcurements:one' => 1, 'acquireProcurements:selectOne' => 1],
     ],
     'app/Support/Database/PostgresBulkInserter.php' => [
-        'Database', 'Низкоуровневая пакетная вставка с поддержкой RETURNING.',
-        ['bulkInsert:select' => 1, 'bulkInsert:statement' => 1],
+        'Database', 'Пакетная вставка с подсчётом затронутых строк либо выдачей ключей через RETURNING.',
+        ['bulkInsertWithCount:select' => 1, 'bulkInsertWithCount:affectingStatement' => 1],
     ],
     'app/Support/Database/SqlRow.php' => [
         'Database', 'Примитивы чтения одной строки и списка типизированных строк.',
