@@ -1836,8 +1836,11 @@ test('CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent 
 
     $attachedProp = new ReflectionProperty(AttachedEstimateContract::class, 'sharedValidator');
     $attachedProp->setValue(null, null);
+    $cachedSchemaProp = new ReflectionProperty(AttachedEstimateContract::class, 'cachedSchema');
+    $cachedSchemaProp->setValue(null, null);
     AttachedEstimateContract::schema();
     $vInst = $attachedProp->getValue(null);
+    expect($vInst)->not->toBeNull();
     try {
         (new AttachedEstimateContract)->validate(json_encode(['estimates' => []], JSON_THROW_ON_ERROR), AttachedEstimateContract::schema());
     } catch (InvalidArgumentException) {

@@ -130,6 +130,9 @@ final readonly class DocKitRunner
 
     private function resolveInput(string $input): string|DocKitFailure
     {
+        if ($this->binary() === null) {
+            return DocKitFailure::Unavailable;
+        }
         $resolved = realpath($input);
         if ($resolved === false || ! is_file($resolved) || str_starts_with($resolved, '-')) {
             return DocKitFailure::MissingInput;

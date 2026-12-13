@@ -56,6 +56,12 @@ final class FinancialFixtures implements ReceiptPolicy
             1_000_000, 1_000_000, 1_000_000, $fixed, 0, 0, 0, 'fixture conservative context/output/thinking maxima', $validUntil);
     }
 
+    public static function zeroPricing(OperationPurpose $purpose = OperationPurpose::Generate, string $validUntil = '2027-01-01T00:00:00Z'): PricingSnapshot
+    {
+        return new PricingSnapshot('USD', 'subscription-zero/1', $purpose, 1000, 4096, 1000, false,
+            0, 0, 0, 0, 0, 0, 0, 'subscription quota zero monetary pricing', $validUntil);
+    }
+
     public static function genericPlan(string $seed, OperationPurpose $purpose = OperationPurpose::Generate): ProviderOperationPlan
     {
         return new ProviderOperationPlan(new RequestIdentity(hash('sha256', 'fixture-recipe'), hash('sha256', $seed), $purpose, 0,

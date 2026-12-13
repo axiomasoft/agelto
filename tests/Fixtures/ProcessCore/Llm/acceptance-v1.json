@@ -218,7 +218,7 @@
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Infrastructure/Repositories/Request/RequestRepository.php",
-            "sha256": "e2148fe42d4980e2c9a175ecb779e5e5d9ee0456b62ad4161ebb4e40d67a09b0",
+            "sha256": "230835613e87f59e95506296ada3f4e0b455769cecc8ce140c3f1dac0111295c",
             "original_sha256": "af8bad8ca42c63f8706ad15e115163eab187b83663fe46495cc97b20c7b42d0e"
         },
         {
@@ -240,7 +240,7 @@
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Providers/GeminiGenerateContentClient.php",
-            "sha256": "f4b1cdeee6cbf86135f6b732afe7beb8337f586f1c148be3cd801fe3e2d22487"
+            "sha256": "f572bc14f9436b0fdeec28b65aceb87538ada0fb67cf742c796b8ddffd070ce8"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Schema/CanonicalJson.php",
@@ -292,12 +292,12 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "1508897e5f304f3dce117d596d56c88f3ee1f5136398f11fb91e6ec5b5c62a11",
+            "sha256": "915936d38928a014d39759ca55a150c829237c93fbb1c2f0114448ca7539ab74",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "fcfcf651886d54626de2deb46d51254f8e2c79d63caf97c498646f7b7e03f931",
+            "sha256": "caf90d1dfe93ce02a144368e6c703d7885e258d8cc74452d36ffdab2844c62e7",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
@@ -312,7 +312,7 @@
         },
         {
             "path": "app/Services/Procurement/Process/Daemons/RecoveryReconciler.php",
-            "sha256": "c7aa530802f26b3007d10162a30e35b78c5b5962a8815341fbf74c31a6121a8e",
+            "sha256": "4efa98963f5836b604c5e5d02fb9e90a07ebc5bfd1da5744fe521a5893d620f4",
             "original_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b",
             "before_polish_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b"
         },

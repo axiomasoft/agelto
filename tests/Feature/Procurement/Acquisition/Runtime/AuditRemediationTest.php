@@ -235,9 +235,8 @@ test('секреты скрываются в URL SQL и вложенном ко�
 
 test('retention удаляет ограниченную порцию просроченных объектов и оставляет свежие', function (): void {
     $action = app(StoreRawFetchArtifactAction::class);
-    $this->travel(-31)->days();
     $old = $action->execute('s3', 'raw/test', ['id' => 1], 'old', 'txt');
-    $this->travelBack();
+    DB::statement("UPDATE prc_raw_artifacts SET last_seen_at = clock_timestamp() - interval '31 days' WHERE path = ?", [$old]);
     $fresh = $action->execute('s3', 'raw/test', ['id' => 2], 'fresh', 'txt');
     expect(Artisan::call('process:retention', ['--limit' => 1]))->toBe(0)
         ->and(Schema::hasTable('prc_source_incidents'))->toBeFalse();

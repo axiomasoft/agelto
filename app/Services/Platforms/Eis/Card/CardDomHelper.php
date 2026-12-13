@@ -6,7 +6,6 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Procurement\Parsing\Rules\CardDomRule;
 use App\Enums\Telemetry\LogChannel;
-use App\Support\Numbers\EstimateBcMath;
 use Symfony\Component\DomCrawler\Crawler;
 
 final readonly class CardDomHelper
@@ -122,7 +121,7 @@ final readonly class CardDomHelper
             return $amount;
         }
         if (is_numeric($amount) && preg_match('/^\d{1,16}\.\d{3,}$/D', $amount) === 1) {
-            $rounded = EstimateBcMath::round($amount, 2);
+            $rounded = bcround($amount, 2, \RoundingMode::HalfAwayFromZero);
 
             return preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $rounded) === 1 ? $rounded : null;
         }

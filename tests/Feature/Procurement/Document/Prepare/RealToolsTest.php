@@ -35,9 +35,8 @@ test('реальный OCR сохраняет native и scanned текст, пу
     expect($batch->anchoredText)->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]')
         ->and(array_map(fn ($p) => $p->status, $batch->pages))->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::ProvedBlank])
         ->and($batch->pages[2]->evidence)->toContain('raster_blank:')
-        ->and(glob($workspace.'/*.active'))->toBe([]);
-    $sidecars = glob($workspace.'/*.sidecar');
-    expect(file_get_contents($sidecars[0]))->not->toContain('NATIVE ANCHOR ONE');
+        ->and(glob($workspace.'/*.active'))->toBe([])
+        ->and(glob($workspace.'/*.sidecar'))->toBe([]);
 });
 
 test('исчерпание бюджета OCR не исключает цифровую страницу и доказанный пробел', function (): void {
