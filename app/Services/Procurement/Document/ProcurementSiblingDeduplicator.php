@@ -15,6 +15,7 @@ use App\Repositories\Procurement\Estimate\Dedup\EstimateSiblingRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
+use App\Services\Procurement\Document\Dedup\EstimateSiblingMatcher;
 use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
@@ -28,6 +29,8 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  *
  * Format priority matrix (smaller = higher fidelity):
  * 1: gge/xml -> 2: gsfx -> 3: arps -> 4: xlsx/xls/ods -> 5: pdf (digital) -> 6: pdf (scanned) -> 7: docx/doc/rtf.
+ *
+ * @phpstan-import-type EstimateCandidate from EstimateSiblingMatcher
  */
 final readonly class ProcurementSiblingDeduplicator
 {
@@ -255,79 +258,50 @@ final readonly class ProcurementSiblingDeduplicator
             return 0;
         }
 
-        $rows = $this->estimates->lockEstimateCandidates($procurementId);
-
-        if ($rows === []) {
-            return 0;
-        }
-
-        /** @var array<int, array{id: int, document_id: int, estimate_number: string, total_amount: numeric-string|null, currency: string, rows: int, priority: int, current_duplicate_of: ?int}> $entries */
-        $entries = [];
-        foreach ($rows as $row) {
+        /** @var array<array-key, array<array-key, list<EstimateCandidate>>> $groups */
+        $groups = [];
+        $current = [];
+        foreach ($this->estimates->lockEstimateCandidates($procurementId) as $row) {
             $id = $row->int('id');
-            $entries[$id] = [
+            $current[$id] = $row->nullableInt('duplicate_of_estimate_id');
+            $amount = $this->normalizeDecimal($row->nullableString('total_amount'));
+            if ($amount === null) {
+                continue;
+            }
+
+            $currency = self::normalizeCurrency($row->nullableString('currency'));
+            $number = self::normalizeEstimateNumber($row->nullableString('estimate_number'));
+            $groups[$currency][$number][] = [
                 'id' => $id,
                 'document_id' => $row->int('document_id'),
-                'estimate_number' => self::normalizeEstimateNumber($row->nullableString('estimate_number')),
-                'total_amount' => $this->normalizeDecimal($row->nullableString('total_amount')),
-                'currency' => self::normalizeCurrency($row->nullableString('currency')),
-                'rows' => max(0, $row->nullableInt('rows_extracted') ?? $row->int('item_count')),
+                'total_amount' => $amount,
+                'rows' => max(0, $row->int('item_count')),
                 'priority' => self::formatPriority(
                     $row->nullableString('document_extension'),
                     $row->string('document_title'),
                     $row->nullableString('repr_meta'),
                 ),
-                'current_duplicate_of' => $row->nullableInt('duplicate_of_estimate_id'),
             ];
         }
 
-        // Sort highest-fidelity candidates first so each duplicate matches directly against a canonical anchor.
-        $orderedIds = array_keys($entries);
-        usort($orderedIds, static function (int $leftId, int $rightId) use ($entries): int {
-            return ($entries[$leftId]['priority'] <=> $entries[$rightId]['priority'])
-                ?: ($leftId <=> $rightId);
-        });
-
-        /** @var list<int> $clusterAnchors */
-        $clusterAnchors = [];
-        /** @var list<non-empty-list<int>> $clusterMembers */
-        $clusterMembers = [];
-        /** @var array<int, array<string, true>> $fingerprints */
-        $fingerprints = [];
-        foreach ($orderedIds as $candidateId) {
-            $matchedIndex = null;
-            foreach ($clusterAnchors as $idx => $anchorId) {
-                if ($entries[$candidateId]['document_id'] === $entries[$anchorId]['document_id']) {
-                    continue;
-                }
-                if ($this->estimatesMatch($entries[$anchorId], $entries[$candidateId], $fingerprints)) {
-                    $matchedIndex = $idx;
-                    break;
-                }
-            }
-            if ($matchedIndex === null) {
-                $clusterAnchors[] = $candidateId;
-                $clusterMembers[] = [$candidateId];
-            } else {
-                $clusterMembers[$matchedIndex][] = $candidateId;
+        $matcher = new EstimateSiblingMatcher($this->estimates);
+        $duplicates = [];
+        foreach ($groups as $byNumber) {
+            foreach ($byNumber as $number => $candidates) {
+                $duplicates += $matcher->match($candidates, unnumbered: $number === '');
             }
         }
 
-        $updated = 0;
-        foreach ($clusterAnchors as $idx => $canonicalId) {
-            $members = $clusterMembers[$idx];
-            if ($entries[$canonicalId]['current_duplicate_of'] !== null) {
-                $updated += $this->estimates->clearDuplicate($canonicalId);
-            }
-            for ($k = 1, $m = count($members); $k < $m; $k++) {
-                $dupId = $members[$k];
-                if ($entries[$dupId]['current_duplicate_of'] !== $canonicalId) {
-                    $updated += $this->estimates->markDuplicate($canonicalId, $dupId);
-                }
+        // Проверяем все прежние ссылки, включая одиночные сметы и записи без суммы.
+        $changes = [];
+        foreach ($current as $id => $previous) {
+            $next = $duplicates[$id] ?? null;
+            if ($previous !== $next) {
+                $changes[$id] = $next;
             }
         }
 
-        return $updated;
+        return $this->estimates->updateDuplicates($changes);
     }
 
     /**
@@ -700,78 +674,6 @@ final readonly class ProcurementSiblingDeduplicator
             $tokens[$token] = true;
             if (count($tokens) >= 60) {
                 break;
-            }
-        }
-
-        return $tokens;
-    }
-
-    /**
-     * @param  array{id: int, document_id: int, estimate_number: string, total_amount: numeric-string|null, currency: string, rows: int, priority: int, current_duplicate_of: ?int}  $a
-     * @param  array{id: int, document_id: int, estimate_number: string, total_amount: numeric-string|null, currency: string, rows: int, priority: int, current_duplicate_of: ?int}  $b
-     * @param  array<int, array<string, true>>  $fingerprints
-     */
-    private function estimatesMatch(array $a, array $b, array &$fingerprints): bool
-    {
-        if ($a['total_amount'] === null || $b['total_amount'] === null) {
-            return false;
-        }
-        if ($a['currency'] !== $b['currency']) {
-            return false;
-        }
-
-        $diff = bcsub($a['total_amount'], $b['total_amount'], 4);
-        $absDiff = bccomp($diff, '0', 4) < 0 ? bcsub('0', $diff, 4) : $diff;
-        if (bccomp($absDiff, '0.0500', 4) > 0) {
-            return false;
-        }
-
-        $maxRows = max($a['rows'], $b['rows'], 1);
-        $rowRatio = bcdiv((string) abs($a['rows'] - $b['rows']), (string) $maxRows, 6);
-        if (bccomp($rowRatio, '0.020000', 6) > 0) {
-            return false;
-        }
-
-        if ($a['estimate_number'] !== '' && $b['estimate_number'] !== '') {
-            return $a['estimate_number'] === $b['estimate_number'];
-        }
-
-        if ($a['estimate_number'] !== '' || $b['estimate_number'] !== '') {
-            return false;
-        }
-
-        // Fallback when both estimates have no estimate_number: require matching section/item fingerprint.
-        $fpA = $fingerprints[$a['id']] ??= $this->loadFingerprint($a['id']);
-        $fpB = $fingerprints[$b['id']] ??= $this->loadFingerprint($b['id']);
-        if ($fpA === [] || $fpB === []) {
-            return false;
-        }
-
-        $intersection = count(array_intersect_key($fpA, $fpB));
-        $union = count($fpA + $fpB);
-
-        return ($intersection / $union) >= 0.7;
-    }
-
-    /** @return array<string, true> */
-    private function loadFingerprint(int $estimateId): array
-    {
-        $tokens = [];
-        $sections = $this->estimates->firstSectionTitles($estimateId);
-        foreach ($sections as $section) {
-            $norm = mb_strtolower(trim($section->string('title')), 'UTF-8');
-            if ($norm !== '') {
-                $tokens['s:'.$norm] = true;
-            }
-        }
-        $items = $this->estimates->firstItemCodesAndNames($estimateId);
-        foreach ($items as $item) {
-            $code = mb_strtolower(trim((string) ($item->nullableString('code') ?? '')), 'UTF-8');
-            $name = mb_strtolower(trim($item->string('name')), 'UTF-8');
-            if ($code !== '') {
-                $tokens['c:'.$code] = true;
-            } elseif ($name !== '') {
-                $tokens['n:'.mb_substr($name, 0, 64, 'UTF-8')] = true;
             }
         }
 

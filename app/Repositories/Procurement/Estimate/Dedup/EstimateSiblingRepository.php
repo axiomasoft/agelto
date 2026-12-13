@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Estimate\Dedup;
 
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Support\Database\PostgresBulkInserter;
 use Illuminate\Support\Facades\DB;
 
 final readonly class EstimateSiblingRepository
 {
+    private const int FINGERPRINT_BATCH_SIZE = 64;
+
+    private const int UPDATE_BATCH_SIZE = 500;
+
     private static function activePrimaryEstimateSqlFilter(): string
     {
         return "NOT EXISTS (
@@ -40,32 +45,45 @@ final readonly class EstimateSiblingRepository
                 )";
     }
 
-    public function clearDuplicate(int $canonicalId): int
+    /** @param  array<int, int|null>  $changes  ID заблокированной сметы → новый канон или NULL. */
+    public function updateDuplicates(array $changes): int
     {
-        return DB::update(
-            'UPDATE prc_estimates SET duplicate_of_estimate_id = NULL, updated_at = clock_timestamp() WHERE id = ?',
-            [$canonicalId],
-        );
+        $updated = 0;
+        foreach (array_chunk($changes, self::UPDATE_BATCH_SIZE, preserve_keys: true) as $batch) {
+            $updated += DB::update(
+                'UPDATE prc_estimates e
+                 SET duplicate_of_estimate_id = links.canonical_id, updated_at = clock_timestamp()
+                 FROM unnest(?::bigint[], ?::bigint[]) AS links(id, canonical_id)
+                 WHERE e.id = links.id AND e.duplicate_of_estimate_id IS DISTINCT FROM links.canonical_id',
+                [PostgresBulkInserter::pgIntArray(array_keys($batch)), PostgresBulkInserter::pgIntArray(array_values($batch))],
+            );
+        }
+
+        return $updated;
     }
 
-    public function markDuplicate(int $canonicalId, int $dupId): int
+    /**
+     * Два независимых предела на одну смету. UNION ALL не перемножает разделы и позиции.
+     *
+     * @param  list<int>  $estimateIds
+     * @return \Generator<int, LedgerRow>
+     */
+    public function fingerprintRows(array $estimateIds): \Generator
     {
-        return DB::update(
-            'UPDATE prc_estimates SET duplicate_of_estimate_id = ?, updated_at = clock_timestamp() WHERE id = ?',
-            [$canonicalId, $dupId],
-        );
-    }
-
-    /** @return list<LedgerRow> */
-    public function firstSectionTitles(int $estimateId): array
-    {
-        return LedgerRow::all('SELECT title FROM prc_estimate_sections WHERE estimate_id = ? ORDER BY position ASC LIMIT 50', [$estimateId]);
-    }
-
-    /** @return list<LedgerRow> */
-    public function firstItemCodesAndNames(int $estimateId): array
-    {
-        return LedgerRow::all('SELECT code, name FROM prc_estimate_items WHERE estimate_id = ? ORDER BY row_index ASC LIMIT 50', [$estimateId]);
+        foreach (array_chunk($estimateIds, self::FINGERPRINT_BATCH_SIZE) as $batch) {
+            yield from LedgerRow::cursor(
+                'SELECT e.id AS estimate_id, part.title, part.code, part.name
+                 FROM unnest(?::bigint[]) AS e(id)
+                 CROSS JOIN LATERAL (
+                     (SELECT title, NULL::text AS code, NULL::text AS name
+                      FROM prc_estimate_sections WHERE estimate_id = e.id ORDER BY position, id LIMIT 50)
+                     UNION ALL
+                     (SELECT NULL::text, code, name
+                      FROM prc_estimate_items WHERE estimate_id = e.id ORDER BY row_index LIMIT 50)
+                 ) AS part',
+                [PostgresBulkInserter::pgIntArray($batch)],
+            );
+        }
     }
 
     /** @return list<LedgerRow> */
@@ -76,14 +94,14 @@ final readonly class EstimateSiblingRepository
         $primaryFilter = self::activePrimaryEstimateSqlFilter();
 
         return LedgerRow::all(
-            "SELECT e.id, e.document_version_id, e.analysis_run_id, e.estimate_number,
-                    e.total_amount::text AS total_amount, e.currency, e.rows_extracted,
+            "SELECT e.id, e.estimate_number,
+                    e.total_amount::text AS total_amount, e.currency,
                     e.duplicate_of_estimate_id,
                     d.id AS document_id, d.title AS document_title, d.extension AS document_extension,
                     (SELECT r.meta::text FROM prc_document_representations r
                      WHERE r.document_version_id = e.document_version_id AND r.range_key = 'complete'
                      ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, r.id DESC LIMIT 1) AS repr_meta,
-                    (SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id = e.id) AS item_count
+                    COALESCE(e.rows_extracted, (SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id = e.id)) AS item_count
              FROM prc_estimates e
              JOIN prc_document_versions v ON v.id = e.document_version_id
              JOIN prc_documents d ON d.id = v.document_id
