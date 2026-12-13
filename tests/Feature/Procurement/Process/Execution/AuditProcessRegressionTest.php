@@ -467,7 +467,7 @@ test('WorkRunner классифицирует транзиентный сбой 
             || ! str_contains($query, 'due_at = GREATEST(')
             || ($bindings[0] ?? null) !== 'deferred'
             || ($bindings[1] ?? null) !== 'storage_unavailable'
-            || ($bindings[11] ?? null) !== $work3->value->value) {
+            || ! in_array($work3->value->value, $bindings, true)) {
             return;
         }
         $retryAt = $bindings[2];
@@ -482,13 +482,14 @@ test('WorkRunner классифицирует транзиентный сбой 
 
     expect($retryAt)->not->toBeNull()->and($beforeFinalizeAt)->not->toBeNull();
     $deferral = DB::selectOne(
-        'SELECT extract(epoch FROM ?::timestamptz - ?::timestamptz) AS retry_in,
+        'SELECT reason_code, extract(epoch FROM ?::timestamptz - ?::timestamptz) AS retry_in,
                 due_at >= ?::timestamptz AS respects_retry_at,
                 due_at <= ?::timestamptz + (?::timestamptz - ?::timestamptz) * 0.1 AS bounded_jitter
          FROM prc_process_work WHERE id = ?',
         [$retryAt, $beforeFinalizeAt, $retryAt, $retryAt, $retryAt, $beforeFinalizeAt, $work3->value->value],
     );
-    expect((float) $deferral->retry_in)->toBeGreaterThan(29.0)->toBeLessThanOrEqual(35.0)
+    expect($deferral->reason_code)->toBe('storage_unavailable')
+        ->and((float) $deferral->retry_in)->toBeGreaterThan(29.0)->toBeLessThanOrEqual(35.0)
         ->and($deferral->respects_retry_at)->toBeTrue()
         ->and($deferral->bounded_jitter)->toBeTrue();
 });
