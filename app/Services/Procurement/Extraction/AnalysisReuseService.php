@@ -306,7 +306,7 @@ final readonly class AnalysisReuseService
 
             $reason = match ($disposition) {
                 ScreeningDisposition::Ignore => ScreeningDecisionReason::IgnoreRule,
-                ScreeningDisposition::Retain => ScreeningDecisionReason::LowConfidence,
+                ScreeningDisposition::Retain => ScreeningDecisionReason::KnownTypeNoAnalyzer,
                 ScreeningDisposition::Extract => ScreeningDecisionReason::AnalyzerAvailable,
             };
 

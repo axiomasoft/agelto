@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publishAtomically, verifyDistribution } from './verify-dist.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const finalDirectory = join(repositoryRoot, 'var/private-documentation');
-const temporaryDirectory = await mkdtemp(join(tmpdir(), 'agelto-documentation-'));
+await mkdir(dirname(finalDirectory), { recursive: true });
+const temporaryDirectory = await mkdtemp(join(dirname(finalDirectory), '.private-documentation-build-'));
 const artifactDirectory = join(temporaryDirectory, 'private-documentation');
 const siteDirectory = join(artifactDirectory, 'site');
 const manifestPath = join(artifactDirectory, 'manifest.json');

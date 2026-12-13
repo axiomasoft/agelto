@@ -6,14 +6,12 @@ namespace App\Filament\Resources\Procurement\Health\PlatformChecks\Tables;
 
 use App\Enums\Procurement\Health\PlatformCheckKind;
 use App\Enums\Procurement\Health\PlatformCheckVerdict;
+use App\Filament\Support\AdminDateFilter;
 use App\Filament\Support\AdminPresentation;
 use Filament\Actions\ViewAction;
-use Filament\Forms\Components\DatePicker;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
 
 class PlatformChecksTable
 {
@@ -38,23 +36,10 @@ class PlatformChecksTable
                 SelectFilter::make('platform_id')->label('Площадка')->relationship('platform', 'name'),
                 SelectFilter::make('check_kind')->label('Проверка')->options(AdminPresentation::options(PlatformCheckKind::class)),
                 SelectFilter::make('verdict')->label('Результат')->options(AdminPresentation::options(PlatformCheckVerdict::class)),
-                self::checkedAtRangeFilter(),
+                AdminDateFilter::make('checked_at', 'Время проверки'),
             ])
             ->recordActions([
                 ViewAction::make(),
             ]);
-    }
-
-    private static function checkedAtRangeFilter(): Filter
-    {
-        return Filter::make('checked_at')
-            ->label('Время проверки')
-            ->schema([
-                DatePicker::make('from')->native(false)->displayFormat('d.m.Y')->label('С'),
-                DatePicker::make('until')->native(false)->displayFormat('d.m.Y')->label('По'),
-            ])
-            ->query(static fn (Builder $query, array $data): Builder => $query
-                ->when($data['from'] ?? null, static fn (Builder $query, mixed $date): Builder => is_string($date) ? $query->whereDate('checked_at', '>=', $date) : $query)
-                ->when($data['until'] ?? null, static fn (Builder $query, mixed $date): Builder => is_string($date) ? $query->whereDate('checked_at', '<=', $date) : $query));
     }
 }

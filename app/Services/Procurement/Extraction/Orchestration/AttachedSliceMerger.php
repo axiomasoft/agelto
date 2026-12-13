@@ -432,12 +432,27 @@ final readonly class AttachedSliceMerger
      */
     private function mergeDuplicateRowFields(array $existing, array $incoming): array
     {
-        foreach (['code', 'unit', 'quantity', 'unit_price_base', 'unit_price_curr', 'index_code', 'index_value',
-            'total_price_base', 'total_price_curr', 'work_type_name', 'vor_formula', 'vor_project_link',
-            'equipment_costs', 'ks3_amounts'] as $field) {
+        foreach (['source_position_number', 'code', 'unit', 'quantity', 'unit_price_base', 'unit_price_curr', 'index_code', 'index_value',
+            'total_price_base', 'total_price_curr', 'fot_curr', 'nr_rate_base', 'nr_coeff', 'nr_rate_applied', 'nr_amount',
+            'sp_rate_base', 'sp_coeff', 'sp_rate_applied', 'sp_amount', 'work_type_name', 'vor_formula', 'vor_project_link'] as $field) {
             if (($existing[$field] ?? null) === null && isset($incoming[$field])) {
                 $existing[$field] = $incoming[$field];
             }
+        }
+        if (($existing['nr_table_item'] ?? null) === null && isset($incoming['nr_table_item'])) {
+            $existing['nr_table_item'] = $incoming['nr_table_item'];
+        }
+        if (($existing['equipment_costs'] ?? null) === null && isset($incoming['equipment_costs'])) {
+            $existing['equipment_costs'] = $incoming['equipment_costs'];
+        }
+        if (($existing['ks3_amounts'] ?? null) === null && isset($incoming['ks3_amounts'])) {
+            $existing['ks3_amounts'] = $incoming['ks3_amounts'];
+        }
+        if (($existing['quality'] ?? null) === null && isset($incoming['quality'])) {
+            $existing['quality'] = $incoming['quality'];
+        }
+        if (($existing['modifiers'] ?? []) === [] && ($incoming['modifiers'] ?? []) !== []) {
+            $existing['modifiers'] = $incoming['modifiers'];
         }
         if (($existing['resources'] ?? []) === [] && ($incoming['resources'] ?? []) !== []) {
             $existing['resources'] = $incoming['resources'];

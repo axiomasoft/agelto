@@ -37,6 +37,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         private ?ExtractionArithmeticPolicy $arithmetic = null,
         private bool $allowEmptySubslice = false,
         private bool $validateTotalParents = true,
+        private EstimateArithmeticVerifier $verifier = new EstimateArithmeticVerifier,
     ) {}
 
     public static function configuredArithmetic(): ExtractionArithmeticPolicy
@@ -172,7 +173,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
             if ($price === null || $total === null) {
                 continue;
             }
-            $outcome = (new EstimateArithmeticVerifier)->checkDualRoundingEquation(
+            $outcome = $this->verifier->checkDualRoundingEquation(
                 quantity: $quantity,
                 price: (new MoneyDecimal($price))->numeric(),
                 actualTotal: (new MoneyDecimal($total))->numeric(),
@@ -230,8 +231,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         $actual = (new MoneyDecimal($total))->numeric();
         $priceNormalized = (new MoneyDecimal($price))->numeric();
 
-        $verifier = new EstimateArithmeticVerifier;
-        $outcome = $verifier->checkDualRoundingEquation(
+        $outcome = $this->verifier->checkDualRoundingEquation(
             quantity: $quantity,
             price: $priceNormalized,
             actualTotal: $actual,

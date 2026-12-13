@@ -88,8 +88,6 @@ final readonly class AcquisitionHandler implements StageHandler
         }
         $settings = AcquisitionConfiguration::decode(
             new VersionedPayload($run->string('configuration_snapshot'), $run->int('configuration_schema_version')));
-        $profileId = $settings->routeProfileIdForStage($this->stage);
-        $expectedPolicyVersion = $settings->routePolicyVersionForStage($this->stage);
         try {
             app(BindingAdapter::class)->snapshotProfile($settings, $this->stage);
         } catch (\DomainException $failure) {
@@ -213,7 +211,7 @@ final readonly class AcquisitionHandler implements StageHandler
         if (! $settings->hasStageRouteProfile($this->stage)) {
             $stageProfileKey = $definition->stageRouteProfileKey($this->stage);
             if ($stageProfileKey !== null) {
-                $stageRoute = app(ProfileResolver::class)->snapshot(key: $stageProfileKey);
+                $stageRoute = $this->routes->snapshot(key: $stageProfileKey);
                 if ($stageRoute !== null) {
                     return new ProcessUuid($stageRoute->string('id'));
                 }

@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
@@ -200,6 +201,15 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             file_put_contents($outputJson, json_encode([
                 'ok' => false,
                 'error_type' => 'validation',
+                'violation' => $exception->violation->value,
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchivePasswordProtectedException $exception) {
+            file_put_contents($outputJson, json_encode([
+                'ok' => false,
+                'error_type' => 'password_protected',
                 'message' => $exception->getMessage(),
             ], JSON_THROW_ON_ERROR));
 
@@ -270,6 +280,15 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             file_put_contents($metaJson, json_encode([
                 'ok' => false,
                 'error_type' => 'validation',
+                'violation' => $exception->violation->value,
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchivePasswordProtectedException $exception) {
+            file_put_contents($metaJson, json_encode([
+                'ok' => false,
+                'error_type' => 'password_protected',
                 'message' => $exception->getMessage(),
             ], JSON_THROW_ON_ERROR));
 
@@ -795,9 +814,21 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             ? $payload['message']
             : 'ошибка обработки ZIP-архива';
 
-        return ($payload['error_type'] ?? null) === 'validation'
-            ? new ArchiveValidationException($message)
-            : new ArchiveUnsupportedException($message);
+        $errorType = $payload['error_type'] ?? null;
+        if ($errorType === 'password_protected') {
+            return new ArchivePasswordProtectedException($message);
+        }
+
+        if ($errorType === 'validation') {
+            $violationRaw = $payload['violation'] ?? null;
+            $violation = is_string($violationRaw)
+                ? (ArchiveViolation::tryFrom($violationRaw) ?? ArchiveViolation::ResourceLimit)
+                : ArchiveViolation::ResourceLimit;
+
+            return new ArchiveValidationException($message, $violation);
+        }
+
+        return new ArchiveUnsupportedException($message);
     }
 
     private function mapSubprocessFailure(ToolFailed $exception, ?float $deadlineAt, string $fallbackMessage): \Throwable

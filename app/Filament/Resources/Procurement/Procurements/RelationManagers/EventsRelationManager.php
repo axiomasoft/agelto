@@ -9,13 +9,12 @@ use App\Enums\Procurement\ProcurementEventType;
 use App\Enums\Procurement\ProcurementStatus;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Procurements\Related\ProcurementEventResource;
+use App\Filament\Support\AdminDateFilter;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Procurement;
 use AzGuard\Filament\Authorization\FilamentGate;
-use Filament\Forms\Components\DatePicker;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
@@ -93,15 +92,7 @@ class EventsRelationManager extends RelationManager
                     ->label('Тип события')
                     ->options(AdminPresentation::options(ProcurementEventType::class)),
                 self::historyPeriodFilter('occurred_at'),
-                Filter::make('occurred_at')
-                    ->label('Окно дат')
-                    ->schema([
-                        DatePicker::make('from')->native(false)->displayFormat('d.m.Y')->label('С'),
-                        DatePicker::make('until')->native(false)->displayFormat('d.m.Y')->label('По'),
-                    ])
-                    ->query(static fn (Builder $query, array $data): Builder => $query
-                        ->when($data['from'] ?? null, static fn (Builder $query, mixed $date): Builder => is_string($date) ? $query->whereDate('occurred_at', '>=', $date) : $query)
-                        ->when($data['until'] ?? null, static fn (Builder $query, mixed $date): Builder => is_string($date) ? $query->whereDate('occurred_at', '<=', $date) : $query)),
+                AdminDateFilter::make('occurred_at', 'Окно дат'),
             ])
             ->defaultSort('occurred_at', 'desc');
     }

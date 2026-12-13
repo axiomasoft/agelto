@@ -8,18 +8,16 @@ use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\ControlScope;
-use App\Models\User;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
-use Filament\Notifications\Notification;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Auth;
 
 final class ControlScopesTable
 {
@@ -57,17 +55,17 @@ final class ControlScopesTable
             ->recordActions([
                 self::command('pause', 'Пауза', 'danger', ProcessControlPermission::PauseScope, ControlMode::Enabled)
                     ->action(function (Action $action, ControlScope $record, array $data): void {
-                        $actor = self::authorizeActor(ProcessControlPermission::PauseScope);
+                        $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::PauseScope);
                         $version = OperatorActionInput::confirmedVersion($action, 'pause', $record->id, $data);
-                        self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->pauseScope(
+                        OperatorActionReporter::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->pauseScope(
                             $actor, $record->scope_key, $version, OperatorActionInput::reason($data),
                         )), 'Область поставлена на паузу');
                     }),
                 self::command('resume', 'Возобновить', 'success', ProcessControlPermission::ResumeScope, ControlMode::Paused)
                     ->action(function (Action $action, ControlScope $record, array $data): void {
-                        $actor = self::authorizeActor(ProcessControlPermission::ResumeScope);
+                        $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::ResumeScope);
                         $version = OperatorActionInput::confirmedVersion($action, 'resume', $record->id, $data);
-                        self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->resumeScope(
+                        OperatorActionReporter::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->resumeScope(
                             $actor, $record->scope_key, $version, OperatorActionInput::reason($data),
                         )), 'Пауза области снята');
                     }),
@@ -81,39 +79,12 @@ final class ControlScopesTable
         return Action::make($name)
             ->label($label)
             ->color($color)
-            ->authorize(static fn (): bool => self::canPerform($permission))
+            ->authorize(static fn (): bool => OperatorActionReporter::canPerform($permission))
             ->visible(static fn (ControlScope $record): bool => $record->desired_mode === $visibleWhen)
             ->schema([
                 OperatorActionInput::versionField($name, 'control_version'),
                 Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT),
             ])
             ->requiresConfirmation();
-    }
-
-    /** Конфликт версии не ошибка UI: оператор видел устаревшую строку и перечитает таблицу. */
-    private static function report(OperatorCommandResult $result, string $success): void
-    {
-        $notification = Notification::make();
-        if ($result->status->isSettled()) {
-            $notification->title($success)->success();
-        } else {
-            $notification->title('Команда не применена: '.$result->status->value)->warning();
-        }
-        $notification->send();
-    }
-
-    private static function canPerform(ProcessControlPermission $permission): bool
-    {
-        $user = Auth::user();
-
-        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
-    }
-
-    private static function authorizeActor(ProcessControlPermission $permission): User
-    {
-        $user = Auth::user();
-        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
-
-        return $user;
     }
 }

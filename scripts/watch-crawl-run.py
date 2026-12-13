@@ -23,7 +23,10 @@ def read_snapshot(command, run_id):
                 stdout, _ = process.communicate(timeout=60)
             except subprocess.TimeoutExpired:
                 # The dev entry point starts Compose through make and a shell.
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 process.communicate()
                 return None, "command_timeout"
             if process.returncode:
@@ -52,7 +55,7 @@ def record_daily(directory, zone, current, previous):
     if current["read_error"]:
         summary = f"Ошибка чтения {current['read_error']}. Последний успешный снимок {current['last_success_at']}."
     else:
-        counts = ", ".join(f"{key}={value}" for key, value in snapshot.get("required", {}).items())
+        counts = ", ".join(f"{key}={value}" for key, value in (snapshot.get("required") or {}).items())
         summary = f"Состояние {snapshot.get('state')}, выдача {snapshot.get('discovery')}. {counts}."
     with report.open("a", encoding="utf-8") as stream:
         stream.write(f"\n{local:%H:%M:%S} Наблюдатель {current['run_id']}. {summary} Свободно {free:.2f} ГиБ.\n")
@@ -80,7 +83,12 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.exit(1, f"An observer already holds {lock.name}\n")
-        previous = json.loads(path.read_text()) if path.exists() else {}
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if not isinstance(previous, dict):
+                previous = {}
+        except (OSError, ValueError):
+            previous = {}
         if previous and previous.get("run_id") != run_id:
             parser.exit(1, "Checkpoint belongs to another run.\n")
         lock.seek(0)
@@ -101,7 +109,10 @@ def main():
             if args.report_timezone:
                 record_daily(args.directory, args.report_timezone, current, previous)
             pending = path.with_suffix(".tmp")
-            pending.write_text(json.dumps(current, ensure_ascii=False) + "\n")
+            with pending.open("w", encoding="utf-8") as handle:
+                handle.write(json.dumps(current, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
             pending.replace(path)
             if snapshot is not None and snapshot["terminal"]:
                 return

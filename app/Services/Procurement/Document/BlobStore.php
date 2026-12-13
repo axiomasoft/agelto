@@ -165,18 +165,22 @@ final readonly class BlobStore
             $this->workspace->beginFileWrite($reservation);
             $writerRecorded = true;
             $writing = true;
-            if ($disk->exists($reservation->objectKey())) {
-                throw new ArtifactUnavailable('Immutable upload key already exists.');
+            try {
+                if ($disk->exists($reservation->objectKey())) {
+                    throw new ArtifactUnavailable('Immutable upload key already exists.');
+                }
+                if (! rewind($spool)) {
+                    throw new ArtifactUnavailable('Temporary upload stream cannot be rewound.');
+                }
+                $execution?->tick();
+                $options = $remote ? $this->remoteWriteOptions($reservation->disk, $reservation, $spool, $size) : [];
+                $putStarted = true;
+                $confirmed = $remote
+                    ? $disk->put($reservation->objectKey(), $spool, $options)
+                    : $disk->put($reservation->objectKey(), $spool);
+            } catch (FilesystemException $failure) {
+                throw new ArtifactUnavailable('Object write failed.', previous: $failure);
             }
-            if (! rewind($spool)) {
-                throw new ArtifactUnavailable('Temporary upload stream cannot be rewound.');
-            }
-            $execution?->tick();
-            $options = $remote ? $this->remoteWriteOptions($reservation->disk, $reservation, $spool, $size) : [];
-            $putStarted = true;
-            $confirmed = $remote
-                ? $disk->put($reservation->objectKey(), $spool, $options)
-                : $disk->put($reservation->objectKey(), $spool);
             if (! $confirmed) {
                 throw new ArtifactUnavailable('Object write unconfirmed.');
             }
@@ -234,7 +238,11 @@ final readonly class BlobStore
             }
             $this->capacity->assertStoredUploadLease($reservation);
             $started = true;
-            $confirmed = $remote ? $disk->put(path: $key, contents: $source, options: $options) : $disk->put(path: $key, contents: $source);
+            try {
+                $confirmed = $remote ? $disk->put(path: $key, contents: $source, options: $options) : $disk->put(path: $key, contents: $source);
+            } catch (FilesystemException $failure) {
+                throw new ArtifactUnavailable("Не удалось сохранить запись архива в object storage: {$key}", previous: $failure);
+            }
         } finally {
             if ($writeClaimAcquired && (! $remote || ! $started || $confirmed)) {
                 $this->capacity->finishStoppedWrite($reservation);
@@ -299,10 +307,14 @@ final readonly class BlobStore
     private function cataloguedChunks(BlobReference $blob, int $chunkSize, ?ExecutionContext $execution): \Generator
     {
         $disk = $this->streamingReader(Storage::disk($blob->disk));
-        if (! $disk->exists($blob->objectKey)) {
-            throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
+        try {
+            if (! $disk->exists($blob->objectKey)) {
+                throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
+            }
+            $stream = $disk->readStream($blob->objectKey);
+        } catch (FilesystemException $failure) {
+            throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.', previous: $failure);
         }
-        $stream = $disk->readStream($blob->objectKey);
         if (! is_resource($stream)) {
             throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.');
         }
@@ -381,7 +393,11 @@ final readonly class BlobStore
     {
         TransactionGuard::forbidActive('Object I/O');
         $this->capacity->assertStaged($reservation);
-        $stream = $this->streamingReader(Storage::disk($reservation->disk))->readStream($reservation->objectKey());
+        try {
+            $stream = $this->streamingReader(Storage::disk($reservation->disk))->readStream($reservation->objectKey());
+        } catch (FilesystemException $failure) {
+            throw new ArtifactUnavailable('Immutable object unavailable.', previous: $failure);
+        }
         if (! is_resource($stream)) {
             throw new ArtifactUnavailable('Immutable object unavailable.');
         }
@@ -466,7 +482,11 @@ final readonly class BlobStore
         if ($remote && config("filesystems.disks.{$blob->disk}.driver") !== 's3') {
             throw new ArtifactUnavailable('Canonical repair requires a local or S3 disk.');
         }
-        $source = $this->streamingReader(Storage::disk($artifact->reservation->disk))->readStream($artifact->reservation->objectKey());
+        try {
+            $source = $this->streamingReader(Storage::disk($artifact->reservation->disk))->readStream($artifact->reservation->objectKey());
+        } catch (FilesystemException $failure) {
+            throw new ArtifactUnavailable('Verified repair source unavailable.', previous: $failure);
+        }
         if (! is_resource($source)) {
             throw new ArtifactUnavailable('Verified repair source unavailable.');
         }
@@ -529,9 +549,13 @@ final readonly class BlobStore
             }
             // A previous write may have completed before the catalogue transaction failed.
             if (! $evicted || ! $this->matches($disk, $key, $artifact, $execution)) {
-                $confirmed = $remote
-                    ? $disk->put($key, $uploadStream, $options)
-                    : $this->replaceLocalBlob($disk, $key, $source, $artifact, $execution);
+                try {
+                    $confirmed = $remote
+                        ? $disk->put($key, $uploadStream, $options)
+                        : $this->replaceLocalBlob($disk, $key, $source, $artifact, $execution);
+                } catch (FilesystemException $failure) {
+                    throw new ArtifactUnavailable('Immutable duplicate repair unconfirmed.', previous: $failure);
+                }
                 if (! $confirmed || ! $this->matches($disk, $key, $artifact, $execution)) {
                     throw new ArtifactUnavailable('Immutable duplicate repair unconfirmed.');
                 }
@@ -608,7 +632,11 @@ final readonly class BlobStore
                 throw new ArtifactUnavailable('Local repair temporary file verification failed.');
             }
 
-            return $disk->move($part, $key);
+            try {
+                return $disk->move($part, $key);
+            } catch (FilesystemException $failure) {
+                throw new ArtifactUnavailable('Local repair atomic move failed.', previous: $failure);
+            }
         } finally {
             fclose($sink);
             $this->removeStoppedPart($disk, $key);

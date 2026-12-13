@@ -7,6 +7,7 @@ namespace App\Doctor\Diagnostics;
 use App\Services\Health\ReleaseStateReadiness;
 use Laravel\Doctor\Diagnostic;
 use Laravel\Doctor\Results\DiagnosticResult;
+use Throwable;
 
 final class InitialAdminIsReady extends Diagnostic
 {
@@ -21,9 +22,13 @@ final class InitialAdminIsReady extends Diagnostic
 
     public function check(): DiagnosticResult
     {
-        return $this->readiness->initialAdminIsReady()
-            ? $this->pass('ready')
-            : $this->fail('missing');
+        try {
+            return $this->readiness->initialAdminIsReady()
+                ? $this->pass('ready')
+                : $this->fail('missing');
+        } catch (Throwable) {
+            return $this->fail('missing');
+        }
     }
 
     protected function messages(): array

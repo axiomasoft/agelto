@@ -9,6 +9,7 @@ use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Process\Support\TelemetryValue;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -98,14 +99,19 @@ final readonly class EstimatePipelineReadRepository
             $query = DB::table('prc_analysis_runs as reused')
                 ->join('prc_analysis_llm_requests as req', 'req.analysis_run_id', '=', 'reused.reused_from_run_id')
                 ->join('llm_provider_calls as call', 'call.physical_call_id', '=', 'req.physical_call_id')
+                ->join('llm_provider_requests as lreq', 'lreq.logical_request_id', '=', 'call.logical_request_id')
                 ->leftJoin('llm_budget_reservations as res', 'res.id', '=', 'call.reservation_id')
                 ->leftJoin('llm_budget_periods as period', 'period.id', '=', 'res.period_id')
-                ->leftJoin('llm_budget_accounts as acc', 'acc.account_id', '=', 'call.account_id');
+                ->leftJoin('llm_budget_accounts as acc', static function (JoinClause $join): void {
+                    $join->on('acc.account_id', '=', 'call.account_id')
+                        ->whereRaw('(period.currency IS NULL OR acc.currency = period.currency)');
+                });
 
             $currencyExpr = "UPPER(COALESCE(NULLIF(BTRIM(period.currency), ''), NULLIF(BTRIM(acc.currency), ''), 'UNKNOWN'))";
 
             $rows = $query
                 ->whereNotNull('reused.reused_from_run_id')
+                ->whereRaw("COALESCE(lreq.context_json->>'billing_mode', lreq.context_json->'options'->>'billing_mode', '') <> 'subscription_quota'")
                 ->selectRaw("{$currencyExpr} AS currency")
                 ->selectRaw('ROUND(COALESCE(SUM(call.cost_actual), 0), 8)::text AS total_cost')
                 ->selectRaw('COUNT(*) FILTER (WHERE call.cost_actual IS NOT NULL) AS known_calls')

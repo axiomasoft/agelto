@@ -80,6 +80,25 @@ final readonly class RequestProfile
         }
     }
 
+    public function withCharsetDefault(?string $charsetDefault): self
+    {
+        return new self(
+            code: $this->code,
+            connectSeconds: $this->connectSeconds,
+            lowSpeedSeconds: $this->lowSpeedSeconds,
+            totalSeconds: $this->totalSeconds,
+            maxEntityBytes: $this->maxEntityBytes,
+            maxTextBytes: $this->maxTextBytes,
+            redirects: $this->redirects,
+            attempts: $this->attempts,
+            distinctRoutes: $this->distinctRoutes,
+            delaysMs: $this->delaysMs,
+            responseKind: $this->responseKind,
+            charsetDefault: $charsetDefault,
+            version: $this->version,
+        );
+    }
+
     /**
      * Стабильная JSON-граница endpoint policy: точный набор ключей, без коэрции типов.
      *

@@ -95,6 +95,7 @@ final readonly class AgeltoBrowseHubTasks
         ?string $taskId = null,
         string $taskKind = self::KIND_LISTING_CSV,
         ?ExecutionLease $lease = null,
+        ?bool $allowHtml = null,
     ): Task {
         if ($maxBytes < 1) {
             throw new \InvalidArgumentException('BrowseHub text task max_bytes must be positive.');
@@ -116,7 +117,7 @@ final readonly class AgeltoBrowseHubTasks
             refererUrl: $refererUrl,
             expectedFilename: $expectedFilename,
             routeProfileKey: $routeProfileKey,
-            allowHtml: $taskKind === self::KIND_DETAIL_PART,
+            allowHtml: $allowHtml ?? ($taskKind === self::KIND_DETAIL_PART),
             maxBytes: $maxBytes,
             contextPayload: $contextPayload,
             taskId: $taskId,
@@ -131,7 +132,7 @@ final readonly class AgeltoBrowseHubTasks
             $eligibility = $this->workstations->checkClaimEligibility(
                 $binding->string('workstation_id'),
                 $binding->string('profile_name'),
-                $binding->nullableString('route_pool_key') ?? 'direct',
+                $binding->nullableString('route_pool_key'),
             );
 
             if ($eligibility['eligible']

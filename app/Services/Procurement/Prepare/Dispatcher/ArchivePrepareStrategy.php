@@ -148,7 +148,7 @@ final readonly class ArchivePrepareStrategy implements StagePrepareStrategy
         } catch (ArchiveUnsupportedException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveUnsupported, $exception->getMessage()));
         } catch (ArchiveValidationException $exception) {
-            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ZipBomb, $exception->getMessage()));
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, $exception->violation->unprocessableReason(), $exception->getMessage()));
         } catch (OperationBudgetExceeded|SliceExhausted) {
             $persistArchiveProgress();
 

@@ -252,9 +252,13 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                         return true;
                     }
                 }]), app(RuntimeCaller::class), $plan, $this->context, allowPausedOwner: true), function () use ($requiredDuration): bool {
-                    $this->context->tick();
+                    try {
+                        $this->context->tick();
 
-                    return $this->context->canStart($requiredDuration);
+                        return $this->context->canStart($requiredDuration);
+                    } catch (ExecutionInterrupted|SliceExhausted) {
+                        return false;
+                    }
                 }, app(ProxymaDispatchProofVerifier::class), TenantKey::system()), null);
         } catch (JointProviderSendRejected $denied) {
             return $denied->result instanceof SendClaimResult ? $denied->result : new SendClaimResult(null, ProviderSendDenial::RateLimit);

@@ -27,9 +27,9 @@ use BrowseHub\Laravel\BrowseHubServiceProvider as PackageBrowseHubServiceProvide
 use BrowseHub\ProxymaBridge\BrowseHubProxymaBridgeServiceProvider;
 use BrowseHub\ProxymaBridge\Contracts\CatalogAuthRunner;
 use BrowseHub\ProxymaBridge\Plugins\BrowseHubProxymaPlugin;
-use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\ServiceProvider;
 use Override;
+use Packman\Plugins\Laravel\ExtensionRegistrar;
 
 /**
  * Registers BrowseHub core, Proxyma bridge, Filament plugin, host adapters, and package migrations.
@@ -39,15 +39,7 @@ final class BrowseHubServiceProvider extends ServiceProvider
     #[Override]
     public function register(): void
     {
-        $config = $this->app->make(ConfigRepository::class);
-        $packmanPlugins = $config->get('packman.plugins', []);
-        if (! is_array($packmanPlugins)) {
-            $packmanPlugins = [];
-        }
-        if (! in_array(AgeltoBrowseHubPlugin::class, $packmanPlugins, true)) {
-            $packmanPlugins[] = AgeltoBrowseHubPlugin::class;
-            $config->set('packman.plugins', $packmanPlugins);
-        }
+        ExtensionRegistrar::builtInFor($this->app, AgeltoBrowseHubPlugin::class);
 
         $this->app->bind(Authorizer::class, AgeltoBrowseHubAuthorizer::class);
         $this->app->bind(ChallengeProfileProvider::class, AgeltoBrowseHubPlugin::adapter('profiles', ChallengeProfileProvider::class));

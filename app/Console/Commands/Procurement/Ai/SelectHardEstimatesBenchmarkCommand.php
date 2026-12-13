@@ -33,9 +33,18 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
     {
         $limit = max(1, min(500, (int) $this->option('limit')));
         $rawRunId = $this->option('run-id');
-        $runId = is_string($rawRunId) && trim($rawRunId) !== ''
-            ? (string) preg_replace('/[^a-zA-Z0-9._-]+/', '-', trim($rawRunId))
-            : 'bench-'.gmdate('Ymd-His');
+        if (is_string($rawRunId) && trim($rawRunId) !== '') {
+            $sanitized = (string) preg_replace('/[^a-zA-Z0-9._-]+/', '-', trim($rawRunId));
+            $sanitized = ltrim($sanitized, '.');
+            if ($sanitized === '' || str_contains($sanitized, '..')) {
+                $this->error('Invalid --run-id: path traversal segments and leading dots are not allowed.');
+
+                return self::FAILURE;
+            }
+            $runId = $sanitized;
+        } else {
+            $runId = 'bench-'.gmdate('Ymd-His');
+        }
         $onlyDownloaded = (bool) $this->option('only-downloaded');
         $includeAll = (bool) $this->option('include-all-types');
         $maxPerProcurement = max(1, (int) $this->option('max-per-procurement'));

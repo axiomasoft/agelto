@@ -57,7 +57,8 @@ final readonly class HardEstimateCandidateRepository
                  LIMIT 1
              ) e ON true
              LEFT JOIN prc_analysis_runs ar ON ar.id = COALESCE(v.published_analysis_run_id, v.current_analysis_run_id)
-             WHERE d.failed_permanently = false
+             WHERE d.removed_at IS NULL
+               AND d.failed_permanently = false
                AND lower(coalesce(d.extension, '')) NOT IN ('zip', 'rar', '7z', 'sig', 'p7s', 'json', 'html', 'txt', 'xml', 'onetoc2', 'bak')
                AND (
                    e.id IS NOT NULL

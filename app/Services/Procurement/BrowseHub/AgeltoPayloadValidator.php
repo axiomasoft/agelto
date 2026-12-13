@@ -45,7 +45,8 @@ final readonly class AgeltoPayloadValidator implements PayloadValidator
                 );
             }
 
-            if (preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1) {
+            $normalizedPrefix = str_starts_with($prefix, "\xEF\xBB\xBF") ? substr($prefix, 3) : $prefix;
+            if (preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $normalizedPrefix) === 1) {
                 return PayloadValidationResult::rejected(
                     BrowseHubErrorCode::ChallengeOrHtmlPayload->wireCode(),
                     'Unexpected HTML markup rejected.',
@@ -62,7 +63,10 @@ final readonly class AgeltoPayloadValidator implements PayloadValidator
             );
         }
 
-        if ($this->challenges->isTransientErrorHtml($prefix, $platform)) {
+        // Для крупных HTML-карточек (>8 KiB) маркеры валидной карточки могут лежать за пределами префикса;
+        // широкую проверку transient-текста («Регламентные работы» и т.п.) выполняет полный разбор после декодирования.
+        $isTruncatedAllowedHtml = $allowHtml && strlen($prefix) >= 8192;
+        if (! $isTruncatedAllowedHtml && $this->challenges->isTransientErrorHtml($prefix, $platform)) {
             return PayloadValidationResult::rejected(
                 BrowseHubErrorCode::UpstreamErrorPage->wireCode(),
                 'Upstream error page rejected.',

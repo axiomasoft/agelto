@@ -63,11 +63,10 @@ class CandidateRunsRelationManager extends RelationManager
         })->columns([
             TextColumn::make('is_primary')->label('Роль')->badge()->state(fn (AnalysisRun $record): string => $record->is_primary ? 'Основная' : 'Кандидат'),
             TextColumn::make('model_label')->label('Модель ИИ'),
-            TextColumn::make('input_mode')->label('Способ разбора')->formatStateUsing(AdminPresentation::formatter(AnalysisInputMode::class))->formatStateUsing(fn (string $state): string => $state === 'windowed_structured' ? 'Оконный' : 'Диалог с файлом'),
-            TextColumn::make('execution_state')->label('Состояние разбора')->formatStateUsing(AdminPresentation::formatter(WorkState::class))->badge()->state(fn (AnalysisRun $record): string => match ($record->execution_state->value) {
-                'succeeded' => 'Готова', 'failed_item' => 'Ошибка', 'cancelled' => 'Отменён', 'superseded' => 'Устарел',
-                'blocked' => 'Заблокирован', 'deferred' => 'Отложен', 'running' => 'Выполняется', default => 'В очереди',
-            }),
+            TextColumn::make('input_mode')->label('Способ разбора')->formatStateUsing(AdminPresentation::formatter(AnalysisInputMode::class)),
+            TextColumn::make('execution_state')->label('Состояние разбора')->badge()
+                ->formatStateUsing(AdminPresentation::formatter(WorkState::class))
+                ->color(fn (mixed $state): string => $state instanceof WorkState ? AdminPresentation::color(WorkState::class, $state) : 'gray'),
             TextColumn::make('estimate_count')->label('Найдено смет'),
             TextColumn::make('extracted')->label('Извлечено позиций'),
             TextColumn::make('total')->label('Всего позиций')->placeholder('—'),

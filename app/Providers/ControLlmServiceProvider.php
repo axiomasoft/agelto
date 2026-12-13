@@ -72,15 +72,7 @@ final class ControLlmServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $config = $this->app->make(ConfigRepository::class);
-        $packmanPlugins = $config->get('packman.plugins', []);
-        if (! is_array($packmanPlugins)) {
-            $packmanPlugins = [];
-        }
-        if (! in_array(AgeltoControLlmPlugin::class, $packmanPlugins, true)) {
-            $packmanPlugins[] = AgeltoControLlmPlugin::class;
-            $config->set('packman.plugins', $packmanPlugins);
-        }
+        ExtensionRegistrar::builtInFor($this->app, AgeltoControLlmPlugin::class);
 
         $this->app->bind(RoutingSettingsProvider::class, SpatieLlmRoutingSettingsAdapter::class);
         $this->app->bind(SpendScopeResolver::class, AgeltoSpendScopeResolver::class);

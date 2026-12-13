@@ -1016,14 +1016,14 @@
         },
         {
             "path": "database/migrations/2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php",
-            "sha256": "3040cf55f5421084f1a720bceaf51eea62b16c230fa2180982a570c5ae6bb577",
+            "sha256": "4a622e0bb415fa3e98f105ee41615dcc8290f1e4c46aed9cf0482c1ab525e219",
             "action": "alter",
             "owner_item": "Desktop listing CSV transport",
             "reason": "Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга."
         },
         {
             "path": "database/migrations/2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php",
-            "sha256": "87c87b69e19b8f91e5092d0728ed5b31528edbde799128d7c798b60adea7161b",
+            "sha256": "90ff99d4065cd750b75f4f316a4dbdacd42a7a2cb07101f420e13631321eb4a4",
             "action": "alter",
             "owner_item": "Desktop detail part transport",
             "reason": "Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов."
@@ -1114,14 +1114,14 @@
         },
         {
             "path": "database/migrations/2026_12_12_020100_create_prc_estimate_patches.php",
-            "sha256": "31d2ea8a65ce79a3493519332e0b0ed80249a8961cabd90e992ed9c583ab8d32",
+            "sha256": "eec7a0f5deb31976cedcd06e779878e31960d63508760115cf8da5ca507e5e4b",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Версии исправлений смет."
         },
         {
             "path": "database/migrations/2026_12_12_020200_archive_expired_document_representations.php",
-            "sha256": "2e4da7112c05daa22683251e4a80e8c19d6db1308aa03382230f72d9ce25f18e",
+            "sha256": "2837aed7a6eb87b00c735b954367c59131f194429ff5e26bb2b3f05e38d3a246",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Архив метаданных заменённых представлений."

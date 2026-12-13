@@ -72,7 +72,8 @@ final readonly class MetricProjector
         }
 
         try {
-            return $this->transaction->run(fn (): ProjectionApplyStatus => $this->applyLocked($reducer, $key, $eventId));
+            // maxAttempts=1: 55P03 при rebuild означает занятый gate и должен сразу вернуть Maintenance без 3x ретраев.
+            return $this->transaction->run(fn (): ProjectionApplyStatus => $this->applyLocked($reducer, $key, $eventId), maxAttempts: 1);
         } catch (QueryException $failure) {
             // Rebuild держит state FOR UPDATE на всю свою bounded tx: короткий lock_timeout (см. applyLocked)
             // означает «gate занят», а не сбой projector — событие остаётся unapplied и придёт позже.

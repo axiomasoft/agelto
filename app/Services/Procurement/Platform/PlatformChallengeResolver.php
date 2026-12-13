@@ -25,7 +25,7 @@ final readonly class PlatformChallengeResolver
             }
         }
 
-        return self::matchesGenericAnubisHtml($body);
+        return false;
     }
 
     public function isChallengeResponse(string $body, ?string $setCookie = null, ?PlatformCode $platform = null): bool
@@ -36,8 +36,7 @@ final readonly class PlatformChallengeResolver
             }
         }
 
-        return self::matchesGenericAnubisHtml($body)
-            || ($setCookie !== null && preg_match('/techaro\.lol-anubis-/i', $setCookie) === 1);
+        return false;
     }
 
     public function isTransientErrorHtml(string $body, ?PlatformCode $platform = null): bool
@@ -65,9 +64,14 @@ final readonly class PlatformChallengeResolver
             return [];
         }
 
+        $matchedDefinition = false;
         $resolved = [];
         foreach ($this->registry->all() as $definition) {
-            if ($definition->code->value !== $platform->value || $definition->challengeDetector === null) {
+            if ($definition->code->value !== $platform->value) {
+                continue;
+            }
+            $matchedDefinition = true;
+            if ($definition->challengeDetector === null) {
                 continue;
             }
             $detector = $this->container->make($definition->challengeDetector);
@@ -79,17 +83,40 @@ final readonly class PlatformChallengeResolver
             $resolved[] = $detector;
         }
 
-        return $resolved;
-    }
-
-    private static function matchesGenericAnubisHtml(string $body): bool
-    {
-        if ($body === '') {
-            return false;
+        if ($matchedDefinition) {
+            return $resolved;
         }
 
-        return str_contains($body, 'id="anubis_challenge"')
-            || str_contains($body, "id='anubis_challenge'")
-            || str_contains($body, '/.within.website/x/');
+        return $this->fallbackDetectors();
+    }
+
+    /** @return list<PlatformChallengeDetector> */
+    private function fallbackDetectors(): array
+    {
+        if (! $this->container->bound('config')) {
+            return [];
+        }
+
+        $config = $this->container->make('config');
+        $classes = $config->get('platforms.fallback_challenge_detectors', []);
+        if (! is_array($classes)) {
+            return [];
+        }
+
+        $resolved = [];
+        foreach ($classes as $index => $detectorClass) {
+            if (! is_string($detectorClass) || $detectorClass === '') {
+                continue;
+            }
+            $detector = $this->container->make($detectorClass);
+            if (! $detector instanceof PlatformChallengeDetector) {
+                throw new InvalidPlatformDefinition(
+                    'platforms.fallback_challenge_detectors.'.$index.': incompatible container binding.',
+                );
+            }
+            $resolved[] = $detector;
+        }
+
+        return $resolved;
     }
 }

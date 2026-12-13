@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
+use App\Support\Files\PipelineTemporaryFile;
 use ZipArchive;
 
 /**
@@ -12,6 +13,8 @@ use ZipArchive;
  */
 final class DocumentExtensionDetector
 {
+    private const int MAX_STREAM_INSPECTION_BYTES = 16 * 1024 * 1024;
+
     private const array IGNORED_URL_EXTENSIONS = [
         'html', 'htm', 'php', 'asp', 'aspx', 'jsp', 'do', 'action', 'cgi',
     ];
@@ -85,20 +88,22 @@ final class DocumentExtensionDetector
             }
 
             if ($localPath === null && is_resource($stream) && is_string($contentHead) && $contentHead !== ''
-                && (str_starts_with($contentHead, 'PK') || str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"))) {
+                && (self::hasZipSignature($contentHead) || str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"))) {
                 $meta = stream_get_meta_data($stream);
                 if ($meta['seekable'] === true && @rewind($stream)) {
-                    $candidate = tempnam(sys_get_temp_dir(), 'ext-det-');
-                    if (is_string($candidate)) {
-                        $dest = @fopen($candidate, 'wb');
-                        if (is_resource($dest)) {
-                            @stream_copy_to_stream($stream, $dest);
-                            fclose($dest);
+                    $candidate = PipelineTemporaryFile::create(prefix: 'ext-det-', extension: 'bin');
+                    $dest = @fopen($candidate, 'wb');
+                    if (is_resource($dest)) {
+                        $copied = @stream_copy_to_stream($stream, $dest, self::MAX_STREAM_INSPECTION_BYTES + 1);
+                        fclose($dest);
+                        if (is_int($copied) && $copied <= self::MAX_STREAM_INSPECTION_BYTES) {
                             $tempPath = $candidate;
                             $localPath = $candidate;
                         } else {
                             @unlink($candidate);
                         }
+                    } else {
+                        @unlink($candidate);
                     }
                 }
             }
@@ -243,7 +248,7 @@ final class DocumentExtensionDetector
             str_starts_with($contentHead, "7z\xbc\xaf'\x1c") => '7z',
             str_starts_with($contentHead, "Rar!\x1a\x07\0"), str_starts_with($contentHead, "Rar!\x1a\x07\x01\0") => 'rar',
             str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => self::resolveOle2Extension($contentHead, $normalizedMime, $nameExtension, $localPath),
-            str_starts_with($contentHead, "PK\x03\x04"), str_starts_with($contentHead, "PK\x05\x06"), str_starts_with($contentHead, 'PK') => self::resolveZipExtension($contentHead, $normalizedMime, $nameExtension, $localPath),
+            self::hasZipSignature($contentHead) => self::resolveZipExtension($contentHead, $normalizedMime, $nameExtension, $localPath),
             default => self::detectStructuredTextOrCms($contentHead, $nameExtension),
         };
     }
@@ -537,6 +542,13 @@ final class DocumentExtensionDetector
         $stripped = preg_replace('/^(?:<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^>]*>|\s)+/is', '', $trimmed);
 
         return is_string($stripped) ? ltrim($stripped) : $trimmed;
+    }
+
+    private static function hasZipSignature(string $bytes): bool
+    {
+        return str_starts_with($bytes, "PK\x03\x04")
+            || str_starts_with($bytes, "PK\x05\x06")
+            || str_starts_with($bytes, "PK\x07\x08");
     }
 
     private static function normalize(string $raw): ?string

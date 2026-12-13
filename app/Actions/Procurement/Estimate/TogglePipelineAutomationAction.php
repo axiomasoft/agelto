@@ -6,8 +6,10 @@ namespace App\Actions\Procurement\Estimate;
 
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\User;
+use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 
 final readonly class TogglePipelineAutomationAction
 {
@@ -26,9 +28,6 @@ final readonly class TogglePipelineAutomationAction
      */
     private function setFlag(User $actor, string $property, bool $desiredEnabled): bool
     {
-        $settings = app(PipelineConcurrencySettings::class);
-        $current = (bool) $settings->{$property};
-
         $requiredPermission = $desiredEnabled
             ? ProcessControlPermission::ResumeScope
             : ProcessControlPermission::PauseScope;
@@ -39,11 +38,15 @@ final readonly class TogglePipelineAutomationAction
                 : 'Недостаточно прав для постановки автоматизации конвейера на паузу.');
         }
 
-        if ($current !== $desiredEnabled) {
-            $settings->{$property} = $desiredEnabled;
-            $settings->save();
-        }
+        return DB::transaction(static function () use ($property, $desiredEnabled): bool {
+            ProcessLaneSettingsSynchronizer::acquireTransactionLock();
+            $settings = app(PipelineConcurrencySettings::class);
+            if ((bool) $settings->{$property} !== $desiredEnabled) {
+                $settings->{$property} = $desiredEnabled;
+                $settings->save();
+            }
 
-        return (bool) $settings->{$property};
+            return (bool) $settings->{$property};
+        });
     }
 }

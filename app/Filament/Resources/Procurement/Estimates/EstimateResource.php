@@ -73,19 +73,17 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
         $documentId = $estimate->documentVersion?->document_id;
         $visited = [];
         while ($documentId !== null && ! isset($visited[$documentId])) {
-            $document = DocumentResource::ownerVisibilityQuery()->find($documentId);
+            $document = DocumentResource::ownerVisibilityQuery()
+                ->with(['parentDocument.parentDocument'])
+                ->find($documentId);
             if ($document === null || ! DocumentResource::canView($document)) {
                 return null;
             }
             // sourceDownloadUrl() already inherits the parent archive URL; walk the chain here instead,
             // so every ancestor passes the visibility check and the archive label stays truthful.
-            $target = DocumentResource::sourceDownloadTarget($document);
-            if ($target === null) {
-                return null;
-            }
-            $url = DocumentResource::sourceDownloadUrl($document);
-            if ($target->is($document) && $url !== null) {
-                return ['url' => $url, 'archive' => $visited !== [], 'filename' => $document->title];
+            $ownUrl = DocumentResource::ownSourceDownloadUrl($document);
+            if ($ownUrl !== null) {
+                return ['url' => $ownUrl, 'archive' => $visited !== [], 'filename' => $document->title];
             }
 
             $visited[$documentId] = true;

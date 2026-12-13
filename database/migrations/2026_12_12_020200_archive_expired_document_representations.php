@@ -79,16 +79,22 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (DB::table('prc_document_representation_retirements')->exists()) {
-            throw new LogicException('Нельзя удалить историю ранее освобождённых представлений.');
-        }
-        DB::unprepared(<<<'SQL'
-            DROP TRIGGER prc_representations_expiry ON prc_document_representations;
-            CREATE OR REPLACE TRIGGER prc_representations_immutable BEFORE UPDATE OR DELETE ON prc_document_representations
-                FOR EACH ROW EXECUTE FUNCTION prc_document_immutable_guard();
-            DROP FUNCTION prc_archive_expired_representation();
-            DROP FUNCTION prc_expirable_representations(integer);
-            DROP TABLE prc_document_representation_retirements;
-            SQL);
+        DB::transaction(static function (): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement('LOCK TABLE prc_document_representation_retirements IN ACCESS EXCLUSIVE MODE');
+
+            if (DB::table('prc_document_representation_retirements')->exists()) {
+                throw new LogicException('Нельзя удалить историю ранее освобождённых представлений.');
+            }
+
+            DB::unprepared(<<<'SQL'
+                DROP TRIGGER prc_representations_expiry ON prc_document_representations;
+                CREATE OR REPLACE TRIGGER prc_representations_immutable BEFORE UPDATE OR DELETE ON prc_document_representations
+                    FOR EACH ROW EXECUTE FUNCTION prc_document_immutable_guard();
+                DROP FUNCTION prc_archive_expired_representation();
+                DROP FUNCTION prc_expirable_representations(integer);
+                DROP TABLE prc_document_representation_retirements;
+                SQL);
+        });
     }
 };

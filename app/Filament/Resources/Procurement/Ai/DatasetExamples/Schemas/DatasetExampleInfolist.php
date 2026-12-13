@@ -23,10 +23,14 @@ final class DatasetExampleInfolist
                 ->description('Снимок связывает эталонный документ с проверенным результатом AI и его происхождением.')
                 ->schema([
                     TextEntry::make('fixture.code')->label('Код образца')->placeholder('—')
-                        ->url(fn (DatasetExample $record): ?string => $record->fixture === null ? null : FixtureResource::getUrl('view', ['record' => $record->fixture])),
+                        ->url(fn (DatasetExample $record): ?string => $record->fixture !== null && FixtureResource::canView($record->fixture)
+                            ? FixtureResource::getUrl('view', ['record' => $record->fixture])
+                            : null),
                     TextEntry::make('documentVersion.document.title')->label('Документ')->placeholder('—')->columnSpanFull(),
                     TextEntry::make('analysis.id')->label('Результат анализа')->placeholder('—')
-                        ->url(fn (DatasetExample $record): ?string => $record->analysis === null ? null : AnalysisResource::getUrl('view', ['record' => $record->analysis])),
+                        ->url(fn (DatasetExample $record): ?string => $record->analysis !== null && AnalysisResource::canView($record->analysis)
+                            ? AnalysisResource::getUrl('view', ['record' => $record->analysis])
+                            : null),
                     TextEntry::make('task')->label('Что проверяли')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))->badge(),
                     TextEntry::make('document_type')->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))->badge(),
                     TextEntry::make('source')->label('Источник')->badge(),

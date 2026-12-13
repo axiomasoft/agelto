@@ -53,6 +53,10 @@ final readonly class RarArchiveAdapter implements ArchiveFormatAdapter
 
             $isDirectory = $this->rarBool($entry['XADIsDirectory'] ?? false) || str_ends_with($path, '/') || str_ends_with($path, '\\');
             $isLink = $this->rarBool($entry['XADIsLink'] ?? false) || $this->rarBool($entry['XADIsHardLink'] ?? false);
+            $isSpecial = $this->rarBool($entry['XADIsFIFO'] ?? false)
+                || $this->rarBool($entry['XADIsCharacterDevice'] ?? false)
+                || $this->rarBool($entry['XADIsBlockDevice'] ?? false)
+                || $this->rarBool($entry['XADIsResourceFork'] ?? false);
             $isEncrypted = $this->rarBool($entry['XADIsEncrypted'] ?? false);
 
             // Solid RAR members may omit XADCompressedSize; validator falls back to physical archive size.
@@ -69,7 +73,7 @@ final readonly class RarArchiveAdapter implements ArchiveFormatAdapter
                 compressedSize: $compressedSize,
                 isDirectory: $isDirectory,
                 isEncrypted: $isEncrypted,
-                type: $isLink ? 'symlink' : ($isDirectory ? 'directory' : 'file'),
+                type: $isLink ? 'symlink' : ($isSpecial ? 'special' : ($isDirectory ? 'directory' : 'file')),
                 rawPath: $rawPath,
                 entryIndex: $entryIndex,
             );

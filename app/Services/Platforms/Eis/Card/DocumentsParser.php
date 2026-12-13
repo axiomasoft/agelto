@@ -71,6 +71,7 @@ final readonly class DocumentsParser
                     $incomplete = true;
                 }
 
+                $titleMap = $this->indexLinkTitles($block);
                 foreach ($extracted as $item) {
                     $href = $item['url'];
                     $externalId = $this->externalIdFromHref($href);
@@ -80,7 +81,7 @@ final readonly class DocumentsParser
                         continue;
                     }
 
-                    $attrTitle = $this->linkTitleAttribute($block, $href);
+                    $attrTitle = $titleMap[$href] ?? $titleMap[$this->absoluteUrl($href)] ?? null;
                     $title = $attrTitle !== null && trim($attrTitle) !== ''
                         ? trim($attrTitle)
                         : ($item['title'] !== null && trim($item['title']) !== '' ? trim($item['title']) : '');
@@ -129,17 +130,23 @@ final readonly class DocumentsParser
         }
     }
 
-    private function linkTitleAttribute(Crawler $block, string $href): ?string
+    /** @return array<string, ?string> */
+    private function indexLinkTitles(Crawler $block): array
     {
+        $map = [];
         foreach ($block->filter('a[href]') as $node) {
             $link = new Crawler($node);
             $linkHref = $link->attr('href');
-            if ($linkHref === $href || (is_string($linkHref) && $this->absoluteUrl($linkHref) === $href)) {
-                return $link->attr('title');
+            if (! is_string($linkHref) || $linkHref === '') {
+                continue;
             }
+            $title = $link->attr('title');
+            $map[$linkHref] ??= $title;
+            $abs = $this->absoluteUrl($linkHref);
+            $map[$abs] ??= $title;
         }
 
-        return null;
+        return $map;
     }
 
     private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
@@ -233,42 +240,7 @@ final readonly class DocumentsParser
 
     private function externalIdFromHref(?string $href): ?string
     {
-        if ($href === null || $href === '') {
-            return null;
-        }
-
-        $path = parse_url($href, PHP_URL_PATH);
-        $query = parse_url($href, PHP_URL_QUERY);
-
-        if (! is_string($query)) {
-            return null;
-        }
-
-        parse_str($query, $params);
-
-        if (is_string($path)) {
-            if (preg_match('~^/223/([a-z0-9]+)/public/download/download\.html$~i', $path, $m) === 1
-                && isset($params['id']) && is_string($params['id']) && ctype_digit($params['id'])) {
-                return '223:'.strtolower($m[1]).':'.$params['id'];
-            }
-
-            if (preg_match('~^/epz/main/public/download/downloadDocument\.html$~i', $path) === 1
-                && isset($params['id']) && is_string($params['id']) && $params['id'] !== '') {
-                return 'epz:'.$params['id'];
-            }
-
-            if (preg_match('~^/pgz/documentdownload$~i', $path) === 1
-                && isset($params['documentId']) && is_string($params['documentId']) && $params['documentId'] !== '') {
-                return 'pgz:'.$params['documentId'];
-            }
-
-            if (preg_match('~^/44fz/filestore/public/1\.0/download/([a-z0-9]+)/file\.html$~i', $path) === 1
-                && isset($params['uid']) && is_string($params['uid']) && $params['uid'] !== '') {
-                return $params['uid'];
-            }
-        }
-
-        return isset($params['uid']) && is_string($params['uid']) && $params['uid'] !== '' ? $params['uid'] : null;
+        return EisDocumentIdExtractor::fromUrl($href);
     }
 
     private function absoluteUrl(string $href): string

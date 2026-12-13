@@ -44,7 +44,7 @@ final readonly class RawArtifactRepository
     public function observe(string $disk, string $path): void
     {
         DB::table((new RawArtifact)->getTable())->upsert([
-            ['id' => hash('sha256', $disk.':'.$path), 'disk' => $disk, 'path' => $path, 'last_seen_at' => now()],
+            ['id' => hash('sha256', $disk.':'.$path), 'disk' => $disk, 'path' => $path, 'last_seen_at' => DB::raw('clock_timestamp()')],
         ], ['id'], ['last_seen_at' => DB::raw('GREATEST(prc_raw_artifacts.last_seen_at, EXCLUDED.last_seen_at)')]);
     }
 }

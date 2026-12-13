@@ -3,9 +3,9 @@
 FROM rust:1-bookworm AS builder
 
 WORKDIR /build
-COPY tools/agelto-supervisor/Cargo.toml tools/agelto-supervisor/Cargo.lock* ./
+COPY tools/agelto-supervisor/Cargo.toml tools/agelto-supervisor/Cargo.lock ./
 COPY tools/agelto-supervisor/src ./src
-RUN cargo build --release --locked 2>/dev/null || cargo build --release
+RUN cargo build --release --locked
 
 FROM debian:bookworm-slim AS runtime
 

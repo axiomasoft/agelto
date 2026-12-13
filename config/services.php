@@ -43,7 +43,7 @@ return [
 
     // Telegram-транспорт PipelineAlert; без настройки алерт записывается в лог.
     'telegram' => [
-        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'bot_token' => $secret('TELEGRAM_BOT_TOKEN'),
         'chat_id' => env('TELEGRAM_CHAT_ID'),
     ],
 

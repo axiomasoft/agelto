@@ -37,7 +37,9 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Organization\ProcurementPartyRole;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Errors\FailureNode;
+use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -51,7 +53,6 @@ use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
 use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\Contracts\DetailPartsSource;
-use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\Contracts\StatusSource;
 use Illuminate\Support\Str;
@@ -59,7 +60,6 @@ use Symfony\Component\DomCrawler\Crawler;
 
 final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 {
-    /** @phpstan-ignore constructor.unusedParameter */
     public function __construct(
         private EisPolicy $policy,
         private EisCardRoutes $routes,
@@ -67,7 +67,6 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         private PlatformOutbound $outbound,
         private ProcessUuid $targetId,
         private ?DetailRuleSetDto $rules = null,
-        ?DomExtractor $dom = null,
         private ?DesktopListingTransport $desktopTransport = null,
     ) {}
 
@@ -285,7 +284,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             if ($useDesktop && $outcome->physicalRequestId !== null) {
                 $this->desktopTransport->reject(
                     $outcome->physicalRequestId,
-                    'varnish_empty_body',
+                    DesktopTaskError::VarnishEmpty->value,
                     'EIS detail response returned 0-byte body (Varnish cold cache).',
                 );
             }
@@ -305,7 +304,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             if ($useDesktop && $outcome->physicalRequestId !== null) {
                 $this->desktopTransport->reject(
                     $outcome->physicalRequestId,
-                    $isWaf ? 'anubis_or_html_payload' : 'transient_error_html',
+                    $isWaf ? DesktopTaskError::AntibotOrHtmlPayload->value : DesktopTaskError::UpstreamErrorPage->value,
                     'EIS detail response rejected as WAF or transient HTML.',
                 );
             }
@@ -633,13 +632,27 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             : null;
         if (! is_array($parsed)) {
             $reason = $parsed?->assessmentReason() ?? AssessmentReason::InvalidResponse;
+            $code = $parsed !== null ? FailureNode::code($parsed) : 'crawl.http_status';
             CardDomHelper::logWarning('XML-печатная форма ЕИС не разобрана', [
                 'reg_number' => $request->identity->value->value,
                 'part' => $part,
                 'http_status' => $response->status,
-                'reason' => $parsed !== null ? FailureNode::code($parsed) : 'crawl.http_status',
+                'reason' => $code,
+                'recovery' => $parsed?->recovery()->value ?? 'fallback',
+                'alert_signal' => $parsed?->recovery() === FailureRecovery::Escalate ? 'eis_xml_unexpected_schema' : null,
                 'html_fallback' => $this->policy->detailSourceMode !== 'xml',
             ]);
+            if ($this->policy->detailSourceMode === 'xml' && $parsed?->recovery() === FailureRecovery::Retry) {
+                $retry = new FetchDeferred(
+                    reason: NetworkDeferralReason::DependencyUnavailable,
+                    retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))),
+                );
+                if ($desktopTaskId !== null && $this->desktopTransport !== null) {
+                    $this->desktopTransport->reject($desktopTaskId, DesktopTaskError::UpstreamErrorPage->value, 'Retryable EIS XML parse failure: '.$code);
+                }
+
+                return $retry;
+            }
             $outcome = new FetchItemRejected(
                 ItemFailureReason::ContractRejected,
                 new ResponseAssessment(Completeness::Unavailable, $reason, ContentHash::of($body)),

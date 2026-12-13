@@ -108,7 +108,7 @@ def validate_root_makefile(path: Path) -> list[str]:
 
 
 def validate_recipes(definitions: dict[str, list[str]]) -> None:
-    forbidden = re.compile(r"curl\s*\|\s*sh|\beval\b|\|\|\s*true|git\s+pull|down\s+--volumes")
+    forbidden = re.compile(r"curl[^\n|]*\|\s*(?:ba)?sh|\beval\b|\|\|\s*true|git\s+pull|down\s+--volumes")
     for target, lines in definitions.items():
         recipe = "\n".join(lines)
         if target in {"help", "FORCE"}:

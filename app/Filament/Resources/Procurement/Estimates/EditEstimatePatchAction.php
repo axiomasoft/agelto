@@ -54,11 +54,15 @@ final class EditEstimatePatchAction
             ->action(function (array $data) use ($estimate): void {
                 $actor = Auth::user();
                 abort_if($actor === null, 403);
-                if (! is_string($data['hash']) || ! is_numeric($data['revision']) || ! is_string($data['operations']) || ! is_string($data['reason'])) {
+                $hash = $data['hash'] ?? null;
+                $revision = $data['revision'] ?? null;
+                $operations = $data['operations'] ?? null;
+                $reason = $data['reason'] ?? null;
+                if (! is_string($hash) || ! is_numeric($revision) || ! is_string($operations) || ! is_string($reason)) {
                     throw ValidationException::withMessages(['operations' => 'Проверьте данные исправления.']);
                 }
                 try {
-                    app(ReviewEstimatePatch::class)->save($estimate, $actor, $data['hash'], (int) $data['revision'], $data['operations'], $data['reason']);
+                    app(ReviewEstimatePatch::class)->save($estimate, $actor, $hash, (int) $revision, $operations, $reason);
                 } catch (InvalidArgumentException $exception) {
                     throw ValidationException::withMessages(['operations' => $exception->getMessage()]);
                 }

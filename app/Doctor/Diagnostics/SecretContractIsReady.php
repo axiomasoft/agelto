@@ -29,7 +29,7 @@ final class SecretContractIsReady extends Diagnostic
         }
 
         $wireDigestKey = config(key: 'proxyma.wire.digest_key');
-        if (! is_string($wireDigestKey) || strlen($wireDigestKey) < 32 || trim($wireDigestKey) === '') {
+        if (! is_string($wireDigestKey) || strlen(trim($wireDigestKey)) < 32) {
             return $this->fail('wire_digest_key');
         }
 

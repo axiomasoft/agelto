@@ -204,6 +204,7 @@ final readonly class WorkMutationRepository
             "UPDATE prc_process_work
              SET state = 'cancelled', reason_code = 'cancelled', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
+                 quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
                  checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
                  checkpoint_seq = CASE WHEN ?::boolean OR checkpoint IS NULL THEN checkpoint_seq ELSE checkpoint_seq + 1 END,
@@ -423,7 +424,9 @@ final readonly class WorkMutationRepository
              FROM prc_operation_intents WHERE id = ?",
             [$oldIntentId],
         );
-        DB::update("UPDATE prc_operation_intents SET state = 'terminal' WHERE id = ? AND state = 'active'", [$oldIntentId]);
+        if ($oldIntentId !== null) {
+            DB::update("UPDATE prc_operation_intents SET state = 'terminal' WHERE id = ? AND state = 'active'", [$oldIntentId]);
+        }
         // Without an existing intent, the entire unchanged typed input is the conservative policy identity.
         $semantic = new ContentHash($oldIntent?->string('semantic') ?? $snapshot->inputHash->hex);
         $access = new ContentHash($oldIntent?->string('access') ?? $snapshot->inputHash->hex);
@@ -471,6 +474,7 @@ final readonly class WorkMutationRepository
             "UPDATE prc_process_work
              SET state = 'superseded', reason_code = 'manual_retry', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
+                 quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = NULL, checkpoint_schema_version = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND state = 'blocked' AND (reason_code = 'handler_fault_limit' OR quarantine_tier IS NOT NULL)
              RETURNING generation, transition_seq",

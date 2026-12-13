@@ -8,16 +8,26 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-final readonly class PipelineAlertRepository
+final class PipelineAlertRepository
 {
     private const string ACTIVE_SETTINGS_GROUP = 'pipeline_alert_active';
 
     private const string PENDING_RESOLVED_SETTINGS_GROUP = 'pipeline_alert_pending_resolved';
 
+    private bool $settingsTableConfirmed = false;
+
     public function settingsTableAvailable(): bool
     {
+        if ($this->settingsTableConfirmed) {
+            return true;
+        }
         try {
-            return Schema::hasTable('prc_settings');
+            $available = Schema::hasTable('prc_settings');
+            if ($available) {
+                $this->settingsTableConfirmed = true;
+            }
+
+            return $available;
         } catch (\Throwable) {
             return false;
         }

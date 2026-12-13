@@ -14,6 +14,7 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /** Open manual Process runs are the durable queue before a document has an analysis input. */
@@ -182,6 +183,47 @@ final readonly class DocumentAnalysisRequestRepository
     {
         return DB::table('prc_process_runs')->where('trigger_key', 'like', self::prefix($documentId).'%')
             ->where('discovery_outcome', 'collecting')->whereNull('cancel_requested_at')->exists();
+    }
+
+    /**
+     * @param  list<int>  $documentIds
+     * @return array<int, true>
+     */
+    public function pendingDocumentIds(array $documentIds): array
+    {
+        if ($documentIds === []) {
+            return [];
+        }
+
+        $prefixLen = strlen(self::TRIGGER_PREFIX);
+        $keys = DB::table('prc_process_runs')
+            ->where('discovery_outcome', 'collecting')
+            ->whereNull('cancel_requested_at')
+            ->where(static function (Builder $query) use ($documentIds): void {
+                foreach ($documentIds as $documentId) {
+                    $query->orWhere('trigger_key', 'like', self::prefix($documentId).'%');
+                }
+            })
+            ->pluck('trigger_key')
+            ->all();
+
+        $pending = [];
+        foreach ($keys as $key) {
+            if (! is_string($key) || ! str_starts_with($key, self::TRIGGER_PREFIX)) {
+                continue;
+            }
+            $rest = substr($key, $prefixLen);
+            $colon = strpos($rest, ':');
+            if ($colon === false) {
+                continue;
+            }
+            $idPart = substr($rest, 0, $colon);
+            if (ctype_digit($idPart)) {
+                $pending[(int) $idPart] = true;
+            }
+        }
+
+        return $pending;
     }
 
     private static function prefix(int $documentId): string

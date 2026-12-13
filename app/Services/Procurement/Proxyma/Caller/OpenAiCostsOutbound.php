@@ -59,6 +59,9 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
         $effectiveTimeoutSeconds = min($profile->totalSeconds, $timeoutSeconds);
 
         $safeUrl = new SafeUrl($url);
+        if (! $safeUrl->origin->equals($canonicalOrigin)) {
+            throw new \InvalidArgumentException('OpenAI Costs API URL origin does not match the pinned origin.');
+        }
         $plan = new OutboundRequestPlan(
             ProcessUuid::random(),
             new ProcessUuid($target->string('id')),
@@ -106,7 +109,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
                 $plan,
                 $context,
                 new CallerGate($routes),
-                $this->urls ?? new UrlPolicy([$safeUrl->origin]),
+                $this->urls ?? new UrlPolicy([$canonicalOrigin]),
                 new TransferBudget($profile->maxEntityBytes, $profile->maxEntityBytes),
                 $payload,
             );

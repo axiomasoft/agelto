@@ -34,7 +34,7 @@ final readonly class UiAuthorizer implements Authorizer
             'operations.budgets.read', 'operations.health.read', 'operations.attempts.read', 'operations.audit.read',
             'operations.bindings.read', 'operations.policy.read' => ProxyPermission::View,
             'catalog.endpoint.upsert', 'catalog.route.upsert', 'catalog.profile.upsert' => $this->upsertPermission($ability, $tenant, $resourceId),
-            'catalog.endpoint.rotate-credentials', 'catalog.route.set-enabled', 'binding.update',
+            'catalog.endpoint.rotate-credentials', 'catalog.route.set-enabled', 'catalog.budget.configure', 'binding.update',
             'policy.update', 'policy.scope.entity.edit', 'policy.scope.tenant.edit', 'policy.scope.global.edit', 'policy.scope.panel.edit',
             'policy.timeout.edit', 'policy.retry.edit', 'policy.http.edit', 'policy.route.edit', 'policy.destination.edit',
             'health.reset' => ProxyPermission::Update,

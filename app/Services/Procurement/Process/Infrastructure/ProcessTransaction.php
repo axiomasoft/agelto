@@ -70,6 +70,7 @@ final readonly class ProcessTransaction
                         $inTx = self::hasOpenTransaction();
                         if ($inTx) {
                             DB::purge();
+                            app()->forgetScopedInstances();
                         }
                     } catch (\Throwable) {
                     }

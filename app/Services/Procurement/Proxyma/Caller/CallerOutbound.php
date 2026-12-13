@@ -219,8 +219,13 @@ final readonly class CallerOutbound
             $evidence ??= $response !== null && $last !== null && $response->status >= 400 && $response->body instanceof DecodedTextBody
                 ? new FinalHttpResponseEvidence($last, $response->status, $response->body) : null;
 
-            return new TransportDeferred(E\NetworkDeferralReason::tryFrom($result->reason->value) ?? E\NetworkDeferralReason::NoRoute,
-                new RetryAt($result->retryAt->value), $evidence, $last, $partialResponse);
+            return new TransportDeferred(
+                self::mapDeferralReason($result->reason),
+                new RetryAt($result->retryAt->value),
+                $evidence,
+                $last,
+                $partialResponse,
+            );
         }
 
         if ($result instanceof X\ExecutionBlocked && $result->reason === X\BlockedReason::EmptyProfile) {
@@ -250,9 +255,44 @@ final readonly class CallerOutbound
             ]);
         }
 
-        return new TransportBlocked($result instanceof X\ExecutionBlocked
-            ? (E\NetworkBlockedReason::tryFrom($result->reason->value) ?? E\NetworkBlockedReason::ConfigurationHold)
-            : E\NetworkBlockedReason::PolicyReview, $last, $blockedEvidence);
+        return new TransportBlocked(
+            $result instanceof X\ExecutionBlocked
+                ? self::mapBlockedReason($result->reason)
+                : E\NetworkBlockedReason::PolicyReview,
+            $last,
+            $blockedEvidence,
+        );
+    }
+
+    private static function mapDeferralReason(X\DeferralReason $reason): E\NetworkDeferralReason
+    {
+        return match ($reason) {
+            X\DeferralReason::RateLimit, X\DeferralReason::QuotaWindowExhausted => E\NetworkDeferralReason::RateLimit,
+            X\DeferralReason::CapacityWait => E\NetworkDeferralReason::CapacityWait,
+            X\DeferralReason::TargetCooldown, X\DeferralReason::RouteCooldown => E\NetworkDeferralReason::TargetCooldown,
+            X\DeferralReason::SliceExhausted => E\NetworkDeferralReason::SliceExhausted,
+            X\DeferralReason::DependencyUnavailable => E\NetworkDeferralReason::DependencyUnavailable,
+            X\DeferralReason::AttemptsExhausted => E\NetworkDeferralReason::AttemptsExhausted,
+            X\DeferralReason::NoHealthyRoute => E\NetworkDeferralReason::NoRoute,
+        };
+    }
+
+    private static function mapBlockedReason(X\BlockedReason $reason): E\NetworkBlockedReason
+    {
+        return match ($reason) {
+            X\BlockedReason::OwnerPaused => E\NetworkBlockedReason::Paused,
+            X\BlockedReason::OwnerLost => E\NetworkBlockedReason::OwnerLost,
+            X\BlockedReason::TargetRetired => E\NetworkBlockedReason::TargetRetired,
+            X\BlockedReason::UrlPolicyDenied => E\NetworkBlockedReason::UrlPolicyDenied,
+            X\BlockedReason::CredentialHold => E\NetworkBlockedReason::CredentialHold,
+            X\BlockedReason::PolicyReview => E\NetworkBlockedReason::PolicyReview,
+            X\BlockedReason::EmptyProfile,
+            X\BlockedReason::DirectRouteNotAllowed,
+            X\BlockedReason::CrossTenantDenied,
+            X\BlockedReason::ConfigurationHold,
+            X\BlockedReason::WireFingerprintConflict,
+            X\BlockedReason::AlreadyClaimed => E\NetworkBlockedReason::ConfigurationHold,
+        };
     }
 
     private function canRevalidateStalePreauthorization(X\ExecutionBlocked $result, OutboundRequestPlan $plan): bool

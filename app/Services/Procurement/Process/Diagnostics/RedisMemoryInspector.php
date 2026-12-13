@@ -62,6 +62,20 @@ final readonly class RedisMemoryInspector
             $candidates[] = is_string($queueConn) && $queueConn !== '' ? $queueConn : 'default';
         }
 
+        $processQueues = config('process.queues');
+        if (is_array($processQueues)) {
+            foreach ($processQueues as $queueSpec) {
+                $queueConnectionName = is_array($queueSpec) ? ($queueSpec['connection'] ?? null) : null;
+                if (! is_string($queueConnectionName) || $queueConnectionName === '') {
+                    continue;
+                }
+                if (config("queue.connections.{$queueConnectionName}.driver") === 'redis') {
+                    $redisConn = config("queue.connections.{$queueConnectionName}.connection");
+                    $candidates[] = is_string($redisConn) && $redisConn !== '' ? $redisConn : 'default';
+                }
+            }
+        }
+
         if (config('cache.default') === 'redis' || (config('settings.cache.enabled') === true && config('settings.cache.store') === 'redis')) {
             $cacheConn = config('cache.stores.redis.connection');
             $candidates[] = is_string($cacheConn) && $cacheConn !== '' ? $cacheConn : 'cache';

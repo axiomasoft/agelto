@@ -32,6 +32,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $input_schema_version
  * @property WorkState $state
  * @property string|null $reason_code
+ * @property string|null $quarantine_tier
+ * @property CarbonImmutable|null $quarantined_at
  * @property CarbonImmutable|null $due_at
  * @property CarbonImmutable|null $provider_recovery_due_at
  * @property int $priority

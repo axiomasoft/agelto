@@ -21,6 +21,9 @@ import argparse
 import io
 import json
 import os
+import re
+import shutil
+import stat
 import sys
 import urllib.parse
 import urllib.request
@@ -121,8 +124,27 @@ def markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_MEMBER_BYTES = 32 * 1024 * 1024
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _read_bounded(stream, max_bytes: int, label: str) -> bytes:
+    data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"{label} exceeds maximum allowed size ({max_bytes} bytes)")
+    return data
+
+
 def api(path: str, token: str) -> urllib.request.Request:
-    request = urllib.request.Request(path if path.startswith("https://") else API + path)
+    if path.startswith("https://"):
+        parsed = urllib.parse.urlparse(path)
+        if parsed.netloc != "api.github.com":
+            raise ValueError(f"Refusing to send GitHub token to unexpected host: {parsed.netloc}")
+        url = path
+    else:
+        url = API + path
+    request = urllib.request.Request(url)
     request.add_header("Accept", "application/vnd.github+json")
     request.add_header("X-GitHub-Api-Version", "2022-11-28")
     # Unredirected: the artifact download redirects to signed blob storage, which must not get the token.
@@ -136,6 +158,8 @@ def get_json(path: str, token: str) -> dict:
 
 
 def collect(repo: str, workflow: str, branch: str | None, runs: int, prefixes: tuple[str, ...], out: Path, token: str) -> int:
+    if not REPO_RE.fullmatch(repo):
+        raise ValueError(f"Invalid repository identifier: {repo!r}")
     query = {"status": "completed", "per_page": str(min(runs, 100))}
     if branch:
         query["branch"] = branch
@@ -151,20 +175,39 @@ def collect(repo: str, workflow: str, branch: str | None, runs: int, prefixes: t
             if target.exists():
                 continue
             with urllib.request.urlopen(api(artifact["archive_download_url"], token), timeout=300) as response:
-                archive = zipfile.ZipFile(io.BytesIO(response.read()))
-            # Keep only the JUnit reports; the artifacts also carry large rig logs and dumps.
-            members = [name for name in archive.namelist()
-                       if Path(name).name.startswith("junit") and name.endswith(".xml")
-                       and not Path(name).is_absolute() and ".." not in Path(name).parts]
-            target.mkdir(parents=True)
-            for name in members:
-                archive.extract(name, target)
-            (target / "meta.json").write_text(json.dumps({
-                "artifact_id": artifact["id"], "name": artifact["name"], "run_id": run["id"],
-                "run_attempt": run.get("run_attempt"), "head_sha": run["head_sha"],
-                "head_branch": run["head_branch"], "created_at": artifact["created_at"],
-            }, indent=2))
-            stored += 1
+                payload = _read_bounded(response, MAX_ARCHIVE_BYTES, f"artifact {artifact['id']}")
+            staging = out / f".tmp-{artifact['id']}-{os.getpid()}"
+            if staging.exists():
+                shutil.rmtree(staging)
+            try:
+                staging.mkdir(parents=True)
+                with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                    # Keep only regular JUnit XML reports; reject symlinks, traversal and oversized members.
+                    for info in archive.infolist():
+                        rel = Path(info.filename)
+                        if info.is_dir() or not (rel.name.startswith("junit") and rel.name.endswith(".xml")):
+                            continue
+                        if rel.is_absolute() or ".." in rel.parts:
+                            continue
+                        mode = info.external_attr >> 16
+                        if stat.S_ISLNK(mode):
+                            continue
+                        if info.file_size > MAX_MEMBER_BYTES:
+                            raise ValueError(f"JUnit member {info.filename} exceeds {MAX_MEMBER_BYTES} bytes")
+                        dest = staging / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        with archive.open(info, "r") as src:
+                            dest.write_bytes(_read_bounded(src, MAX_MEMBER_BYTES, info.filename))
+                (staging / "meta.json").write_text(json.dumps({
+                    "artifact_id": artifact["id"], "name": artifact["name"], "run_id": run["id"],
+                    "run_attempt": run.get("run_attempt"), "head_sha": run["head_sha"],
+                    "head_branch": run["head_branch"], "created_at": artifact["created_at"],
+                }, indent=2))
+                staging.rename(target)
+                stored += 1
+            except Exception:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
     return stored
 
 

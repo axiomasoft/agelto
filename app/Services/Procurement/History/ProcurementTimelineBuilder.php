@@ -63,7 +63,7 @@ final readonly class ProcurementTimelineBuilder
             $isInitialStatus = $activeStatus === null;
 
             if ($activeStatus !== null && $activeSince !== null) {
-                $byStatus[$activeStatus->value] = ($byStatus[$activeStatus->value] ?? 0) + (int) $activeSince->diffInSeconds($this->occurredAt($event));
+                $byStatus[$activeStatus->value] = ($byStatus[$activeStatus->value] ?? 0) + max(0, (int) abs($activeSince->diffInSeconds($this->occurredAt($event))));
             }
 
             $activeStatus = $newStatus;
@@ -81,12 +81,14 @@ final readonly class ProcurementTimelineBuilder
             }
         }
 
+        $rawPublishedAt = $procurement->getRawOriginal('published_at');
+
         return new ProcurementDurations(
             discoveredAt: $discoveredAt,
-            publishedAt: $this->rawDate($procurement->getRawOriginal('published_at'), 'published_at'),
+            publishedAt: $rawPublishedAt === null ? null : $this->rawDate($rawPublishedAt, 'published_at'),
             terminalStatus: $terminalStatus,
             terminalAt: $terminalAt,
-            totalDuration: $discoveredAt !== null && $terminalAt !== null ? (int) $discoveredAt->diffInSeconds($terminalAt) : null,
+            totalDuration: $discoveredAt !== null && $terminalAt !== null ? max(0, (int) abs($discoveredAt->diffInSeconds($terminalAt))) : null,
             byStatus: $byStatus,
         );
     }

@@ -142,7 +142,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable(Dependency::Database, $exception) : $exception;
         }
 
-        return CheckpointResult::refused(CheckpointStatus::InputSuperseded);
+        throw new DependencyUnavailable(Dependency::ProcessAuthority);
     }
 
     public function claim(WorkId $id, DeliveryGeneration $delivery): ClaimResult
@@ -183,6 +183,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             "UPDATE prc_process_work
              SET state = 'superseded', reason_code = 'input_invalidated', generation = generation + 1, owner_token = NULL,
                  lease_until = NULL, dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
+                 quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
                  checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()

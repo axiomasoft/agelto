@@ -90,6 +90,10 @@ def _load_validated_certificate_pem(urls: list[str], source: Path | None, cached
 
     last_error: Exception | None = None
     for candidate in urls:
+        parsed_url = urlparse(candidate)
+        if parsed_url.scheme not in ("http", "https"):
+            last_error = ValueError(f"Unsupported URL scheme for certificate source: {candidate}")
+            continue
         try:
             with urlopen(candidate, timeout=15) as response:
                 data = response.read(65537)
@@ -100,11 +104,19 @@ def _load_validated_certificate_pem(urls: list[str], source: Path | None, cached
 
 
 def _assert_rsa_or_ec_without_gost(pem: bytes, source_label: str) -> None:
-    subprocess.run(["openssl", "x509", "-noout", "-checkend", "0"], input=pem, check=True)
+    subprocess.run(
+        ["openssl", "x509", "-noout", "-checkend", "0"],
+        input=pem,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        check=True,
+    )
     text_proc = subprocess.run(
         ["openssl", "x509", "-noout", "-text"],
         input=pem,
         capture_output=True,
+        timeout=10,
         check=True,
     )
     cert_text = text_proc.stdout.decode("utf-8", errors="replace")
@@ -121,8 +133,11 @@ def prepare(source, destination):
     if destination.is_file() and not source:
         for block in re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
                                 destination.read_bytes(), re.S):
-            der = ssl.PEM_cert_to_DER_cert(block.decode("ascii"))
-            cached[hashlib.sha256(der).hexdigest()] = der
+            try:
+                der = ssl.PEM_cert_to_DER_cert(block.decode("ascii"))
+                cached[hashlib.sha256(der).hexdigest()] = der
+            except (UnicodeDecodeError, ValueError, ssl.SSLError):
+                continue
     bundle = []
     for entry_key, entry_value in manifest.items():
         urls, fingerprint = _candidate_urls(entry_key, entry_value)

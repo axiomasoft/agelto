@@ -29,7 +29,7 @@ Route::match(['GET', 'HEAD'], 'admin/documentation/{path?}', PrivateDocumentatio
     ->name('admin.documentation.show');
 
 Route::prefix('api/desktop/v1')
-    ->middleware([ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class, 'throttle:240,1'])
+    ->middleware(['throttle:240,1', ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::get('config', [LegacyDesktopV1CompatibilityController::class, 'config'])->name('desktop.v1.config');
@@ -46,7 +46,7 @@ Route::prefix('api/desktop/v1')
     });
 
 Route::prefix('api/desktop/v1/centrifugo')
-    ->middleware([ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class, 'throttle:2400,1'])
+    ->middleware(['throttle:2400,1', ObserveDesktopTraffic::class, EnforceJsonDepthMiddleware::class])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::post('rpc', [LegacyDesktopV1CompatibilityController::class, 'rpc'])->name('desktop.v1.centrifugo.rpc');
@@ -55,7 +55,7 @@ Route::prefix('api/desktop/v1/centrifugo')
 // Потоковый бинарный upload (до 256 MiB): БЕЗ ValidatePostSize, EnforceJsonDepthMiddleware и web/CSRF.
 Route::post('api/desktop/v1/downloads/{task}/upload', [LegacyDesktopV1CompatibilityController::class, 'upload'])
     ->whereUuid('task')
-    ->middleware([ObserveDesktopTraffic::class, 'throttle:120,1'])
+    ->middleware(['throttle:120,1', ObserveDesktopTraffic::class])
     ->withoutMiddleware(['web', ValidatePostSize::class, EnforceJsonDepthMiddleware::class])
     ->name('desktop.v1.downloads.upload');
 

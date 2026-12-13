@@ -25,6 +25,7 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
 use App\Exceptions\Procurement\Prepare\PreparationSourceSuperseded;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\InputSuperseded;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\ProxySlotUnavailable;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -110,6 +111,14 @@ final readonly class WorkRunner
         try {
             memory_reset_peak_usage();
             $outcome = $this->registry->handler($lease->stage)->execute($snapshot->input, $context);
+        } catch (InputSuperseded|ManualRestoreSuperseded|PreparationSourceSuperseded) {
+            ProcessLog::deliveryWarning('input_superseded', [
+                'work_id' => $lease->workId->value->value,
+                'stage' => $lease->stage->value,
+                'generation' => $lease->generation,
+            ]);
+
+            return $this->finalize($context->lease(), fn () => $this->finalizer->finishInputSuperseded($context->lease()));
         } catch (LeaseLost) {
             ProcessLog::deliveryWarning('lease_lost', [
                 'work_id' => $lease->workId->value->value,
@@ -119,17 +128,16 @@ final readonly class WorkRunner
 
             return DeliveryOutcome::LeaseLost;
         } catch (ProxySlotUnavailable) {
-            $outcome = new StageDeferred(DeferralReason::ProxyWait, new RetryAt($context->dbNow()->value->modify('+3 seconds')));
+            $retry = $this->safeRetryAt(3, 2);
+            if ($retry === null) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
+            $outcome = new StageDeferred(DeferralReason::ProxyWait, $retry);
         } catch (SliceExhausted) {
-            $outcome = $this->sliceOutcome($lease, $context);
-        } catch (ManualRestoreSuperseded|PreparationSourceSuperseded) {
-            ProcessLog::deliveryWarning('input_superseded', [
-                'work_id' => $lease->workId->value->value,
-                'stage' => $lease->stage->value,
-                'generation' => $lease->generation,
-            ]);
-
-            return $this->finalize($context->lease(), fn () => $this->finalizer->finishInputSuperseded($context->lease()));
+            $outcome = $this->safeSliceOutcome($lease, $context);
+            if ($outcome === null) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
         } catch (DependencyUnavailable $unavailable) {
             $reason = $unavailable->dependency->deferral();
             if ($reason === null) {
@@ -139,7 +147,11 @@ final readonly class WorkRunner
                 return DeliveryOutcome::DependencyUnavailable;
             }
             ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
-            $outcome = new StageDeferred($reason, $this->retryAt());
+            $retry = $this->safeRetryAt();
+            if ($retry === null) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
+            $outcome = new StageDeferred($reason, $retry);
         } catch (\PDOException $failure) {
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 return $this->finishFault($context, $failure);
@@ -149,7 +161,11 @@ final readonly class WorkRunner
                 return DeliveryOutcome::DependencyUnavailable;
             }
             // The database answered: release the work now instead of waiting for lease expiry.
-            $outcome = new StageDeferred(DeferralReason::DependencyUnavailable, $this->retryAt());
+            $retry = $this->safeRetryAt();
+            if ($retry === null) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
+            $outcome = new StageDeferred(DeferralReason::DependencyUnavailable, $retry);
         } catch (\Throwable $fault) {
             return $this->finishFault($context, $fault);
         }
@@ -158,7 +174,10 @@ final readonly class WorkRunner
         // среза на следующий запрос. Немедленная выдача в ready зациклила бы попытки.
         $baseline = $lease->checkpoint->stageProgress ?? $this->registry->initialProgress($lease->stage);
         if ($outcome instanceof StagePartial && $outcome->checkpoint == $baseline) {
-            $outcome = $this->sliceOutcome($lease, $context);
+            $outcome = $this->safeSliceOutcome($lease, $context);
+            if ($outcome === null) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
         }
 
         return $this->finalize($context->lease(), fn () => $this->finalizer->finish($context->lease(), $outcome));
@@ -215,7 +234,7 @@ final readonly class WorkRunner
     }
 
     /** Устойчивый прогресс сохраняется как Partial (ready); без него — deferred(slice_exhausted). */
-    private function sliceOutcome(ExecutionLease $initial, ExecutionContext $context): StageOutcome
+    private function safeSliceOutcome(ExecutionLease $initial, ExecutionContext $context): ?StageOutcome
     {
         $current = $context->lease();
         $checkpoint = $current->checkpoint;
@@ -225,15 +244,29 @@ final readonly class WorkRunner
             && $checkpoint->stageProgress != $baseline) {
             return new StagePartial($checkpoint->stageProgress, new MissingParts(['remaining_work']));
         }
+        $retry = $this->safeRetryAt();
 
-        return new StageDeferred(DeferralReason::SliceExhausted, $this->retryAt());
+        return $retry === null ? null : new StageDeferred(DeferralReason::SliceExhausted, $retry);
     }
 
-    private function retryAt(): RetryAt
+    private function safeRetryAt(int $baseSeconds = self::RETRY_SECONDS, int $jitterSeconds = self::RETRY_JITTER_SECONDS): ?RetryAt
     {
-        $seconds = self::RETRY_SECONDS + random_int(0, self::RETRY_JITTER_SECONDS);
+        try {
+            $seconds = $baseSeconds + ($jitterSeconds > 0 ? random_int(0, $jitterSeconds) : 0);
 
-        return new RetryAt($this->clock->dbNow()->value->add(new \DateInterval('PT'.$seconds.'S')));
+            return new RetryAt($this->clock->dbNow()->value->add(new \DateInterval('PT'.$seconds.'S')));
+        } catch (DependencyUnavailable $unavailable) {
+            ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
+
+            return null;
+        } catch (\PDOException $failure) {
+            if (! DatabaseFailureClassifier::isTransient($failure)) {
+                throw $failure;
+            }
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
+
+            return null;
+        }
     }
 
     /** Неподдерживаемая queue schema: видимый incident; саму работу восстановят durable scanners. */

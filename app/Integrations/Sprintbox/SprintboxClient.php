@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Integrations\Sprintbox;
 
 use App\Integrations\Sprintbox\Dto\TaskStatusDto;
+use App\Integrations\Sprintbox\Enums\SprintboxErrorReason;
 use App\Integrations\Sprintbox\Exceptions\SprintboxApiException;
 use App\Integrations\Sprintbox\Exceptions\SprintboxException;
 use App\Integrations\Sprintbox\Resources\BackupsResource;
@@ -71,15 +72,19 @@ class SprintboxClient
         $normalized = ltrim($endpoint, '/');
         $url = $this->config->baseUrl.'/'.$normalized;
         $secrets = [$this->config->apiKey, $this->config->login];
+        $readOnly = in_array($normalized, self::READ_ONLY_ENDPOINTS, true);
 
         try {
-            $response = $this->newRequest(in_array($normalized, self::READ_ONLY_ENDPOINTS, true))->post($url, $payload);
+            $response = $this->newRequest($readOnly)->post($url, $payload);
         } catch (Throwable $e) {
+            $reason = $this->classifyTransportException($e, $readOnly);
+
             throw new SprintboxException(
                 sprintf('Sprintbox request failed on %s: %s', $normalized, $e->getMessage()),
                 (int) $e->getCode(),
                 $e,
                 $secrets,
+                $reason,
             );
         }
 
@@ -106,11 +111,14 @@ class SprintboxClient
             if (microtime(true) >= $deadline) {
                 throw new SprintboxException(
                     sprintf('Timed out waiting for Sprintbox task %s (last status: %s)', $taskId, $status->status),
+                    reason: SprintboxErrorReason::Timeout,
                 );
             }
 
             if ($pollIntervalSeconds > 0) {
                 sleep($pollIntervalSeconds);
+            } else {
+                usleep(1_000);
             }
         }
     }
@@ -119,6 +127,7 @@ class SprintboxClient
     {
         $request = Http::asJson()
             ->acceptJson()
+            ->connectTimeout(min(10, $this->config->timeout))
             ->timeout($this->config->timeout)
             // Guzzle не снимает AUTH-LOGIN/AUTH-KEY при редиректе на другой хост.
             ->withoutRedirecting()
@@ -139,7 +148,7 @@ class SprintboxClient
                 }
 
                 if ($exception instanceof RequestException) {
-                    return $exception->response->serverError();
+                    return $exception->response->status() === 429 || $exception->response->serverError();
                 }
 
                 return false;
@@ -161,12 +170,15 @@ class SprintboxClient
         $errorBlock = is_array($body) && isset($body['error']) ? $body['error'] : null;
         $hasError = $errorBlock !== null && $errorBlock !== false && $errorBlock !== '';
 
-        if ($response->failed() || $hasError) {
+        $status = $response->status();
+        $isNonSuccess = $status < 200 || $status >= 300;
+
+        if ($isNonSuccess || $hasError) {
             [$errorCode, $errorDescription] = $this->extractError($errorBlock, $response);
 
             throw new SprintboxApiException(
                 endpoint: $endpoint,
-                httpStatus: $response->status(),
+                httpStatus: $status,
                 apiErrorCode: $errorCode,
                 apiErrorDescription: $errorDescription,
                 responseBody: $body,
@@ -176,10 +188,11 @@ class SprintboxClient
 
         if (! is_array($body)) {
             throw new SprintboxException(
-                sprintf('Invalid JSON response from Sprintbox on %s (HTTP %d)', $endpoint, $response->status()),
-                $response->status(),
+                sprintf('Invalid JSON response from Sprintbox on %s (HTTP %d)', $endpoint, $status),
+                $status,
                 null,
                 $secrets,
+                SprintboxErrorReason::InvalidResponse,
             );
         }
 
@@ -217,5 +230,23 @@ class SprintboxClient
         $rawBody = trim($response->body());
 
         return [null, $rawBody !== '' ? mb_substr($rawBody, 0, 300) : 'HTTP '.$response->status()];
+    }
+
+    private function classifyTransportException(Throwable $exception, bool $readOnly): SprintboxErrorReason
+    {
+        if (! $readOnly) {
+            return SprintboxErrorReason::AmbiguousMutation;
+        }
+
+        $message = strtolower($exception->getMessage());
+        if (str_contains($message, 'timed out') || str_contains($message, 'timeout') || str_contains($message, 'curl error 28')) {
+            return SprintboxErrorReason::Timeout;
+        }
+
+        if ($exception instanceof ConnectionException) {
+            return SprintboxErrorReason::Network;
+        }
+
+        return SprintboxErrorReason::ApiError;
     }
 }

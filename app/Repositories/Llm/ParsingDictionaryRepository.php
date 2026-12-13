@@ -72,7 +72,7 @@ final readonly class ParsingDictionaryRepository
 
     public function currentVersion(): string
     {
-        $raw = $this->store()->get(self::VERSION_KEY);
+        $raw = $this->cacheGet(self::VERSION_KEY);
 
         if (is_string($raw) && $raw !== '') {
             return $raw;
@@ -81,11 +81,11 @@ final readonly class ParsingDictionaryRepository
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $candidate = $this->generateVersionToken();
 
-            if ($this->store()->add(self::VERSION_KEY, $candidate, self::VERSION_TTL_SECONDS)) {
+            if ($this->cacheAdd(self::VERSION_KEY, $candidate, self::VERSION_TTL_SECONDS)) {
                 return $candidate;
             }
 
-            $existing = $this->store()->get(self::VERSION_KEY);
+            $existing = $this->cacheGet(self::VERSION_KEY);
 
             if (is_string($existing) && $existing !== '') {
                 return $existing;
@@ -93,7 +93,7 @@ final readonly class ParsingDictionaryRepository
         }
 
         $fallback = $this->generateVersionToken();
-        $this->store()->put(self::VERSION_KEY, $fallback, self::VERSION_TTL_SECONDS);
+        $this->cachePut(self::VERSION_KEY, $fallback, self::VERSION_TTL_SECONDS);
 
         return $fallback;
     }
@@ -107,7 +107,7 @@ final readonly class ParsingDictionaryRepository
     {
         $version = $this->currentVersion();
         $key = self::cacheKeyForCode($code, $version);
-        $cached = $this->store()->get($key);
+        $cached = $this->cacheGet($key);
 
         if (is_array($cached)) {
             if ($cached === []) {
@@ -139,7 +139,7 @@ final readonly class ParsingDictionaryRepository
     {
         $version = $this->currentVersion();
         $key = self::cacheKeyForPreview($id, $version);
-        $cached = $this->store()->get($key);
+        $cached = $this->cacheGet($key);
 
         if (is_array($cached)) {
             if ($cached === []) {
@@ -181,7 +181,7 @@ final readonly class ParsingDictionaryRepository
     {
         $version = $this->currentVersion();
         $key = self::cacheKeyForStep($documentType, $step, $version);
-        $cached = $this->store()->get($key);
+        $cached = $this->cacheGet($key);
 
         if (is_array($cached)) {
             /** @var list<DictionaryPayload> $cached */
@@ -271,13 +271,13 @@ final readonly class ParsingDictionaryRepository
             return;
         }
 
-        $this->store()->put($key, $payload, self::TTL_SECONDS);
+        $this->cachePut($key, $payload, self::TTL_SECONDS);
     }
 
     private function bumpVersion(): string
     {
         $next = $this->generateVersionToken();
-        $this->store()->put(self::VERSION_KEY, $next, self::VERSION_TTL_SECONDS);
+        $this->cachePut(self::VERSION_KEY, $next, self::VERSION_TTL_SECONDS);
 
         return $next;
     }
@@ -323,8 +323,38 @@ final readonly class ParsingDictionaryRepository
         ];
     }
 
+    private function cacheGet(string $key): mixed
+    {
+        try {
+            return $this->store()->get($key);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function cacheAdd(string $key, mixed $value, int $ttl): bool
+    {
+        try {
+            return $this->store()->add($key, $value, $ttl);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function cachePut(string $key, mixed $value, int $ttl): void
+    {
+        try {
+            $this->store()->put($key, $value, $ttl);
+        } catch (\Throwable) {
+        }
+    }
+
     private function store(): CacheRepository
     {
-        return Cache::store('redis');
+        try {
+            return Cache::store('redis');
+        } catch (\Throwable) {
+            return Cache::store();
+        }
     }
 }

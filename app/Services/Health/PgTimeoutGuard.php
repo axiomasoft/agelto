@@ -73,11 +73,18 @@ final readonly class PgTimeoutGuard
 
             return $result;
         } catch (Throwable $failure) {
-            $connection->statement('ROLLBACK TO SAVEPOINT agelto_readiness_timeouts');
+            try {
+                $connection->statement('ROLLBACK TO SAVEPOINT agelto_readiness_timeouts');
+            } catch (Throwable) {
+                // Keep the original failure unmasked if the connection was dropped.
+            }
 
             throw $failure;
         } finally {
-            $connection->statement('RELEASE SAVEPOINT agelto_readiness_timeouts');
+            try {
+                $connection->statement('RELEASE SAVEPOINT agelto_readiness_timeouts');
+            } catch (Throwable) {
+            }
         }
     }
 
@@ -117,10 +124,22 @@ final readonly class PgTimeoutGuard
         }
 
         $connection->statement('SET statement_timeout = '.$this->remainingBudgetMs($deadlineNs));
+        $failed = false;
         try {
             $callback();
+        } catch (Throwable $failure) {
+            $failed = true;
+
+            throw $failure;
         } finally {
-            $connection->selectOne("SELECT set_config('statement_timeout', ?, false)", [$original], useReadPdo: false);
+            try {
+                $connection->selectOne("SELECT set_config('statement_timeout', ?, false)", [$original], useReadPdo: false);
+            } catch (Throwable $restoreFailure) {
+                $connection->disconnect();
+                if (! $failed) {
+                    throw $restoreFailure;
+                }
+            }
         }
     }
 

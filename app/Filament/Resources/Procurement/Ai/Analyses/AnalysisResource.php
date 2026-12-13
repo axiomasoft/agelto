@@ -69,7 +69,14 @@ class AnalysisResource extends Resource implements HasOwnerVisibilityQuery
         $analyses = $query;
 
         // Eloquent builder calls mutate and return the same instance, so the scoped query is $query itself.
-        $analyses->publicPlatform()->with(['documentVersion.document.fixture', 'documentVersion.document.parentDocument', 'estimates.platform', 'reviewedBy']);
+        $analyses->publicPlatform()->with([
+            'documentVersion.document.fixture',
+            'documentVersion.document.parentDocument',
+            'documentVersion.document.currentVersion',
+            'documentVersion.document.latestVersion',
+            'estimates.platform',
+            'reviewedBy',
+        ]);
 
         return $query;
     }

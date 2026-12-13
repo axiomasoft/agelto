@@ -12,7 +12,9 @@ use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
+use App\Support\SecretRedactor;
 use AzGuard\Filament\Concerns\AuthorizesRelationManager;
+use DomainException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -21,6 +23,8 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
+use InvalidArgumentException;
+use RuntimeException;
 
 class VersionsRelationManager extends RelationManager
 {
@@ -89,13 +93,23 @@ class VersionsRelationManager extends RelationManager
 
                         $userId = Auth::id();
                         $reason = is_string($data['reason'] ?? null) ? $data['reason'] : 'Активация через админ-панель';
-                        app(ParsingRuleManager::class)->activate(
-                            ruleSetId: $record->rule_set_id,
-                            versionId: $record->id,
-                            actorType: ParsingRuleActorType::User,
-                            actorId: is_int($userId) ? $userId : null,
-                            reason: $reason,
-                        );
+                        try {
+                            app(ParsingRuleManager::class)->activate(
+                                ruleSetId: $record->rule_set_id,
+                                versionId: $record->id,
+                                actorType: ParsingRuleActorType::User,
+                                actorId: is_int($userId) ? $userId : null,
+                                reason: $reason,
+                            );
+                        } catch (DomainException|InvalidArgumentException|RuntimeException $e) {
+                            Notification::make()
+                                ->title('Не удалось активировать версию')
+                                ->body(SecretRedactor::text($e->getMessage()))
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
 
                         Notification::make()
                             ->title(sprintf('Версия v%d активирована', $record->version))
@@ -121,13 +135,23 @@ class VersionsRelationManager extends RelationManager
 
                         $userId = Auth::id();
                         $reason = is_string($data['reason'] ?? null) ? $data['reason'] : 'Откат через админ-панель';
-                        app(ParsingRuleManager::class)->rollback(
-                            ruleSetId: $record->rule_set_id,
-                            targetVersionId: $record->id,
-                            actorType: ParsingRuleActorType::User,
-                            actorId: is_int($userId) ? $userId : null,
-                            reason: $reason,
-                        );
+                        try {
+                            app(ParsingRuleManager::class)->rollback(
+                                ruleSetId: $record->rule_set_id,
+                                targetVersionId: $record->id,
+                                actorType: ParsingRuleActorType::User,
+                                actorId: is_int($userId) ? $userId : null,
+                                reason: $reason,
+                            );
+                        } catch (DomainException|InvalidArgumentException|RuntimeException $e) {
+                            Notification::make()
+                                ->title('Не удалось выполнить откат')
+                                ->body(SecretRedactor::text($e->getMessage()))
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
 
                         Notification::make()
                             ->title(sprintf('Выполнен откат к версии v%d', $record->version))

@@ -161,9 +161,17 @@ final readonly class NativeEstimateParser
     private function parseGsfx(string $localZip, ?ArchiveBudget $budget, ?float $deadlineAt, ?ExecutionContext $execution = null): array
     {
         $budget ??= ArchiveBudget::fromConfig();
+        $archiveSize = @filesize($localZip);
         $entries = $this->entryValidator->validate(
-            entries: $this->extractor->listEntries(archivePath: $localZip, format: 'zip', deadlineAt: $deadlineAt),
+            entries: $this->extractor->listEntries(
+                archivePath: $localZip,
+                format: 'zip',
+                deadlineAt: $deadlineAt,
+                maxEntries: $budget->maxEntries,
+                execution: $execution,
+            ),
             budget: $budget,
+            archiveSizeBytes: is_int($archiveSize) ? $archiveSize : null,
         );
 
         $dataEntry = $this->findArchiveEntryCaseInsensitive($entries, 'data.xml');

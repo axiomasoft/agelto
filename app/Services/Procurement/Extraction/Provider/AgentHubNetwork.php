@@ -46,16 +46,21 @@ use ControLlm\Errors\OperationDenied;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 
-final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhookTransport
+final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhookTransport
 {
     public const int JOB_MAX_BYTES = 37_748_736; // 36 MiB HTTP envelope for up-to-16 MiB decoded result + raw_output wrapper
 
+    private static ?string $profileCacheDigest = null;
+
+    /** @var array<string, array{id: string, timeout: int}> */
+    private static array $firstByOriginCache = [];
+
     public function __construct(
-        private CallerOutbound $outbound,
-        private OutboundOperationRepository $operations,
-        private ProcessTransaction $transactions,
-        private ProfileResolver $profiles,
-        private SourceCatalogRepository $targets,
+        private readonly CallerOutbound $outbound,
+        private readonly OutboundOperationRepository $operations,
+        private readonly ProcessTransaction $transactions,
+        private readonly ProfileResolver $profiles,
+        private readonly SourceCatalogRepository $targets,
     ) {}
 
     public function fetchCatalog(string $connectionId): array
@@ -294,27 +299,48 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
             return $baseCode;
         }
 
-        $first = null;
-        foreach (array_keys($configured) as $id) {
-            try {
-                $candidate = AgeltoAgentHubConnection::configured((string) $id);
-            } catch (OperationDenied) {
-                continue;
+        $enabled = (bool) config('llm.agenthub.enabled', false);
+        $rawCredentials = config('llm.credentials', []);
+        $credentialPresence = [];
+        if (is_array($rawCredentials)) {
+            foreach ($rawCredentials as $credKey => $credValue) {
+                $credentialPresence[(string) $credKey] = is_string($credValue) && trim($credValue) !== '';
             }
-            if ($candidate->origin === $connection->origin) {
-                $first = $candidate;
-
-                break;
-            }
+            ksort($credentialPresence);
         }
 
-        if ($first === null || $first->id === $connection->id) {
+        $digest = hash('sha256', (string) json_encode([
+            'enabled' => $enabled,
+            'connections' => $configured,
+            'credentials' => $credentialPresence,
+        ]));
+        if (self::$profileCacheDigest !== $digest) {
+            $firstByOrigin = [];
+            foreach (array_keys($configured) as $id) {
+                try {
+                    $candidate = AgeltoAgentHubConnection::configured((string) $id);
+                } catch (OperationDenied) {
+                    continue;
+                }
+                if (! isset($firstByOrigin[$candidate->origin])) {
+                    $firstByOrigin[$candidate->origin] = [
+                        'id' => $candidate->id,
+                        'timeout' => $candidate->timeout,
+                    ];
+                }
+            }
+            self::$firstByOriginCache = $firstByOrigin;
+            self::$profileCacheDigest = $digest;
+        }
+
+        $first = self::$firstByOriginCache[$connection->origin] ?? null;
+        if ($first === null || $first['id'] === $connection->id) {
             return $baseCode;
         }
 
         $sameTimeout = $baseCode === 'agenthub.catalog'
-            ? min($first->timeout, 20) === min($connection->timeout, 20)
-            : $first->timeout === $connection->timeout;
+            ? min($first['timeout'], 20) === min($connection->timeout, 20)
+            : $first['timeout'] === $connection->timeout;
 
         return $sameTimeout
             ? $baseCode

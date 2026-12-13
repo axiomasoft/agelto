@@ -7,7 +7,7 @@
         "host": "github.com",
         "path": "axiomasoft/azguard"
       },
-      "commit": "4d37134a38bbd675dabb926d8e96682815153f9d",
+      "commit": "60160d069b2ad7e60971c2be8c0b78cfe0e995f0",
       "packages": [
         {
           "name": "axiomasoft/azguard",
@@ -27,7 +27,7 @@
         "host": "github.com",
         "path": "axiomasoft/proxyma"
       },
-      "commit": "8bd830d94b0037f509188bdfcd73bbf4a82dde38",
+      "commit": "6436f04bd931025fb207ee492ecee09c98496a7c",
       "packages": [
         {
           "name": "axiomasoft/proxyma-core",
@@ -47,7 +47,7 @@
         "host": "github.com",
         "path": "axiomasoft/packman"
       },
-      "commit": "144fdaed8af878d31791044196d4c50d406cb7d7",
+      "commit": "8c6c7a8504baefecb858a6785790dd95e391a442",
       "packages": [
         {
           "name": "axiomasoft/packman",
@@ -82,7 +82,7 @@
         "host": "github.com",
         "path": "axiomasoft/controllm"
       },
-      "commit": "42b98a971cca1892e3d0b88bfd562791394770f7",
+      "commit": "14099b38361a5ac893e676ee19bce658750208cd",
       "packages": [
         {
           "name": "axiomasoft/controllm-core",
@@ -107,7 +107,7 @@
         "host": "github.com",
         "path": "axiomasoft/browsehub"
       },
-      "commit": "992261dc578e15aa91252d315de8d1b85b6c341e",
+      "commit": "7ec1c2cfb75c5e952735fd60501197e0ffff9cc9",
       "packages": [
         {
           "name": "axiomasoft/browsehub-core",

@@ -66,7 +66,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(data, mime, None if name.endswith(".html") else name)
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.send_error(400)
         if not 0 <= length <= 65536:
             return self.send_error(413)
         body = self.rfile.read(length)
@@ -113,18 +116,23 @@ def smoke(worker, chrome):
             *(f"{key}={value}" for key, value in environment.items()),
             "BROWSEHUB_SYNC_TOKEN=local-fixture", "BROWSEHUB_ALLOW_PRIVATE_TARGETS=true",
             *cli, "daemon", *driver, "--server", server.origin, "--interval-ms", "1000",
-        ], check=True)
+        ], check=True, timeout=15)
         try:
             completed = server.done.wait(70)
             doctor = subprocess.run([*cli, "doctor", *driver], capture_output=True, text=True,
                                     cwd=home, env=environment, timeout=10)
-            status = json.loads(doctor.stdout or "{}")
+            try:
+                status = json.loads(doctor.stdout or "{}")
+            except json.JSONDecodeError:
+                status = {}
+                if doctor.stderr:
+                    print(doctor.stderr.strip())
             ready = doctor.returncode == 0 and status.get("ready") is True
             print(json.dumps({"bytes_and_hash": server.results, "doctor_ready": ready,
                               "daemon_reported_profiles": status.get("checks", {}).get("cdp_ready_profiles")}))
             return completed and ready and server.results == dict.fromkeys(FIXTURES, True)
         finally:
-            subprocess.run(["systemctl", "--user", "stop", unit], check=False)
+            subprocess.run(["systemctl", "--user", "stop", unit], check=False, timeout=15)
             server.shutdown()
 
 

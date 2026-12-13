@@ -46,18 +46,24 @@ class CrawlerResource extends Resource
 
     public static function searchAction(): Action
     {
-        $url = static function (Crawler $record): ?string {
+        /** @var \WeakMap<Crawler, ?string> $cache */
+        $cache = new \WeakMap;
+        $url = static function (Crawler $record) use ($cache): ?string {
+            if (isset($cache[$record])) {
+                return $cache[$record];
+            }
+
             $code = $record->registry?->platform?->code;
             if (! is_string($code)) {
-                return null;
+                return $cache[$record] = null;
             }
             $ui = app(PlatformUiResolver::class)->resolve(new PlatformCode($code));
 
-            return $ui instanceof ResolvesProfileSearchUrl ? $ui->searchUrl($record) : null;
+            return $cache[$record] = ($ui instanceof ResolvesProfileSearchUrl ? $ui->searchUrl($record) : null);
         };
 
         return Action::make('searchOnPlatform')->label('Поиск на площадке')
-            ->url($url)->visible(fn (Crawler $record): bool => $url($record) !== null)->openUrlInNewTab();
+            ->url($url)->visible(static fn (Crawler $record): bool => $url($record) !== null)->openUrlInNewTab();
     }
 
     public static function form(Schema $schema): Schema

@@ -53,6 +53,7 @@ final readonly class DaemonTransactionBoundary
                 throw $failure;
             }
             DB::purge();
+            app()->forgetScopedInstances();
         }
 
         return true;

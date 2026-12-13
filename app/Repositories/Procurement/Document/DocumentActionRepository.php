@@ -54,6 +54,33 @@ final readonly class DocumentActionRepository
         return Document::query()->procurementCatalog()->whereNull('removed_at')->whereKey($documentId)->exists();
     }
 
+    /**
+     * @param  list<int>  $documentIds
+     * @return array<int, true>
+     */
+    public function activeIdsInCatalog(array $documentIds): array
+    {
+        if ($documentIds === []) {
+            return [];
+        }
+
+        $ids = Document::query()
+            ->procurementCatalog()
+            ->whereNull('removed_at')
+            ->whereIn('id', $documentIds)
+            ->pluck('id')
+            ->all();
+
+        $active = [];
+        foreach ($ids as $id) {
+            if (is_int($id) || (is_string($id) && ctype_digit($id))) {
+                $active[(int) $id] = true;
+            }
+        }
+
+        return $active;
+    }
+
     /** @return Collection<int, \stdClass> */
     public function protocolCandidates(int $procurementId): Collection
     {

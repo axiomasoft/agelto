@@ -1502,7 +1502,7 @@ final readonly class AnalysisGeneration
         ProviderCall $call,
         VerifiedReceipt $receipt,
         array $headers,
-    ): void {
+    ): bool {
         $resolver = $this->resolveSmartResolver();
         $classification = $resolver?->classifyProviderError(
             providerCode: $context->provider,
@@ -1528,7 +1528,7 @@ final readonly class AnalysisGeneration
 
         $account = $this->findCatalogAccount($context);
         if ($resolver === null || $account === null) {
-            return;
+            return false;
         }
 
         $provenSafeFailure = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry
@@ -1593,6 +1593,8 @@ final readonly class AnalysisGeneration
 
             throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
         }
+
+        return true;
     }
 
     private function consumeSettledIfFinalized(ExecutionLease $lease, ProviderCall $call): void
@@ -1692,8 +1694,9 @@ final readonly class AnalysisGeneration
         ?SendClaimResult $claimResult,
         array $headers,
     ): never {
+        $handledByResolver = false;
         if ($receipt !== null) {
-            $this->handleFailureAndFailover(
+            $handledByResolver = $this->handleFailureAndFailover(
                 context: $llmContext,
                 purpose: $purpose,
                 run: $run,
@@ -1715,7 +1718,9 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
         }
         if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
-            app(SmartTargetResolver::class)->handleBilledErrorReceipt($receipt);
+            if (! $handledByResolver) {
+                $this->resolveSmartResolver()?->handleBilledErrorReceipt($receipt);
+            }
 
             throw new OperationDenied('provider_error_review');
         }

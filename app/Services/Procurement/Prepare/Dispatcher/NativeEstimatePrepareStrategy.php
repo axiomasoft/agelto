@@ -99,7 +99,7 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
         } catch (ArchiveUnsupportedException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveUnsupported, $exception->getMessage()));
         } catch (ArchiveValidationException $exception) {
-            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ZipBomb, $exception->getMessage()));
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, $exception->violation->unprocessableReason(), $exception->getMessage()));
         } catch (OperationBudgetExceeded) {
             return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
         } catch (ExecutionInterrupted|ToolCleanupUnconfirmed|ToolUnavailable|ArtifactUnavailable $exception) {
@@ -128,7 +128,7 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
         } catch (ArchiveUnsupportedException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveUnsupported, $exception->getMessage()));
         } catch (ArchiveValidationException $exception) {
-            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ZipBomb, $exception->getMessage()));
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, $exception->violation->unprocessableReason(), $exception->getMessage()));
         } catch (OperationBudgetExceeded) {
             return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
         }
@@ -210,29 +210,43 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
         }
 
         $extractPath = $workspaceDir.'/gsfx_attachments';
+        if (! is_dir($extractPath) && ! mkdir($extractPath, 0700, true) && ! is_dir($extractPath)) {
+            throw new RuntimeException("не удалось создать временную директорию: {$extractPath}");
+        }
         $totalBytes = 0;
         $childIds = [];
 
         foreach ($attachments as $index => $entry) {
             $execution->tick();
             ArchiveWorkspaceHelper::assertWithinDeadline($wallDeadline);
-            $targetPath = $extractPath.'/'.$entry->path;
-            $directory = dirname($targetPath);
-            if (! is_dir($directory) && ! mkdir($directory, 0700, true) && ! is_dir($directory)) {
-                throw new RuntimeException("не удалось создать временную директорию: {$directory}");
-            }
+            $targetPath = $extractPath.'/entry-'.$index.'.bin';
 
-            $this->extractor->extractEntry($localZip, 'zip', $entry, $targetPath, $budget, $totalBytes, $wallDeadline);
-            $execution->tick();
-            $expanded = $this->expandArchiveEntry->execute(
-                parent: $document,
-                parentVersion: $version,
-                entryPath: $entry->path,
-                localPath: $targetPath,
-                childOrdinal: $index + 1,
-            );
-            $childIds[] = $expanded->document_id;
-            @unlink($targetPath);
+            try {
+                $this->extractor->extractEntry(
+                    archivePath: $localZip,
+                    format: 'zip',
+                    entry: $entry,
+                    targetPath: $targetPath,
+                    budget: $budget,
+                    totalBytes: $totalBytes,
+                    deadlineAt: $wallDeadline,
+                    workspaceDirectory: $workspaceDir,
+                    execution: $execution,
+                );
+                $execution->tick();
+                $expanded = $this->expandArchiveEntry->execute(
+                    parent: $document,
+                    parentVersion: $version,
+                    entryPath: $entry->path,
+                    localPath: $targetPath,
+                    childOrdinal: $index + 1,
+                );
+                $childIds[] = $expanded->document_id;
+            } finally {
+                if (is_file($targetPath) || is_link($targetPath)) {
+                    @unlink($targetPath);
+                }
+            }
         }
 
         return $childIds;

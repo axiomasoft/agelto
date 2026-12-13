@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Models;
 
-use AzGuard\Authorization\Internal\Authorizer;
 use AzGuard\Changes\ChangeResult;
 use AzGuard\Concerns\Subjects\HasAzGuard;
 use AzGuard\Contracts\Subjects\AzGuardSubject;
-use AzGuard\Exceptions\Authorization\RecursionDetectedException;
 use AzGuard\Kernel\Identity\AssignmentScopeRef;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
@@ -54,15 +52,8 @@ class User extends Authenticatable implements AzGuardSubject, FilamentUser
     public function hasPermission(string|UnitEnum $permission, Model|AssignmentScopeRef|null $on = null, ?string $guard = null, ?string $panelId = null): bool
     {
         $resolvedGuard = $guard ?? $panelId;
-        $access = $this->azguardAccess($resolvedGuard, [$permission]);
 
-        try {
-            return $access->hasPermission($permission, $on, $resolvedGuard);
-        } catch (RecursionDetectedException) {
-            [, $key] = app(Authorizer::class)->resolve($this, $permission, $access->panel()->id());
-
-            return $access->isSuperAdmin($on) || $access->permissionSet($on)->covers($key);
-        }
+        return $this->azguardAccess($resolvedGuard, [$permission])->hasPermission($permission, $on, $resolvedGuard);
     }
 
     /**

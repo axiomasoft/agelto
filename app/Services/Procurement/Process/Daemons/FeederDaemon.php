@@ -73,36 +73,46 @@ final class FeederDaemon implements ProcessDaemon
         }
         $wakes = $this->delivery->claim(OutboxKind::FeederWake);
         $now = $this->clock->monotonicNs();
-        if ($wakes === [] && $this->nextFullTickNs !== null && $now < $this->nextFullTickNs) {
+        $fullTick = $this->nextFullTickNs === null || $now >= $this->nextFullTickNs;
+        if ($wakes === [] && ! $fullTick) {
             return $this->delivery->completed(OutboxKind::FeederWake, 0);
         }
 
         try {
             $granted = 0;
             $firstFailure = null;
-            foreach ($this->producers as $name => $producer) {
-                DaemonStopRequested::checkpoint($heartbeat);
-                try {
-                    $granted += $producer->reconcile($heartbeat);
-                } catch (\Throwable $failure) {
-                    if ($boundary->mustAbort($failure)) {
-                        throw $failure;
+            if ($fullTick) {
+                foreach ($this->producers as $name => $producer) {
+                    DaemonStopRequested::checkpoint($heartbeat);
+                    try {
+                        $granted += $producer->reconcile($heartbeat);
+                    } catch (\Throwable $failure) {
+                        if ($boundary->mustAbort($failure)) {
+                            throw $failure;
+                        }
+                        $firstFailure ??= $failure;
+                        ProcessLog::daemonError(
+                            daemon: 'feed',
+                            code: 'feed_producer_failed',
+                            failure: $failure,
+                            context: ['producer' => $name],
+                        );
                     }
-                    $firstFailure ??= $failure;
-                    ProcessLog::daemonError(
-                        daemon: 'feed',
-                        code: 'feed_producer_failed',
-                        failure: $failure,
-                        context: ['producer' => $name],
-                    );
+                    $boundary->assertClean();
                 }
-                $boundary->assertClean();
             }
             $parentByLane = array_column($this->process->lanes(), 'parentKey', 'key');
             $decodedWakes = $this->decodeWakes(wakes: $wakes, parentByLane: $parentByLane);
+            $wokenLanes = [];
+            foreach ($decodedWakes['valid'] as $item) {
+                $wokenLanes[$item['parentLane']] = true;
+            }
             $failedLanes = [];
             foreach ($parentByLane as $lane => $parent) {
                 if ($parent !== null) {
+                    continue;
+                }
+                if (! $fullTick && ! isset($wokenLanes[$lane])) {
                     continue;
                 }
                 DaemonStopRequested::checkpoint($heartbeat);
@@ -137,7 +147,9 @@ final class FeederDaemon implements ProcessDaemon
 
             throw $failure;
         }
-        $this->nextFullTickNs = $now + DaemonPolicy::jittered($this->policy->feedTickSeconds, $this->policy->feedJitterPercent) * 1_000_000;
+        if ($fullTick) {
+            $this->nextFullTickNs = $now + DaemonPolicy::jittered($this->policy->feedTickSeconds, $this->policy->feedJitterPercent) * 1_000_000;
+        }
 
         return $this->delivery->completed(OutboxKind::FeederWake, $granted + $consumed);
     }

@@ -149,10 +149,20 @@ final readonly class LegacyDesktopV1CompatibilityController
             : (is_string($validated['error'] ?? null) ? $validated['error'] : null);
 
         $binding = $this->workstations->findBinding($workstation->id, $profileName);
-        $desiredGen = self::normalizeGeneration($validated['desired_generation'] ?? null)
-            ?? $binding->desired_generation
-            ?? 'b0';
         $appliedGen = self::normalizeGeneration($validated['applied_generation'] ?? null);
+        $explicitDesired = self::normalizeGeneration($validated['desired_generation'] ?? null);
+        if ($explicitDesired !== null) {
+            $desiredGen = $explicitDesired;
+        } elseif ($appliedGen !== null) {
+            $desiredGen = $appliedGen;
+        } elseif ($binding === null) {
+            $desiredGen = 'b0';
+        } elseif ($binding->apply_status === 'pending_sync' && $binding->desired_generation !== $binding->applied_generation) {
+            // Do not fabricate the newer desired_generation when a legacy worker omits both generations during a rotation.
+            $desiredGen = $binding->applied_generation ?? 'b0';
+        } else {
+            $desiredGen = $binding->desired_generation ?? 'b0';
+        }
 
         $forwarded = Request::create('/', 'POST', [
             'profiles' => [[
@@ -165,11 +175,7 @@ final readonly class LegacyDesktopV1CompatibilityController
                 'applied_at' => $validated['applied_at'] ?? null,
                 'extension_version' => $validated['extension_version'] ?? null,
             ]],
-        ], server: [
-            'HTTP_ACCEPT' => 'application/json',
-            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
-            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
-        ]);
+        ], server: $this->forwardedServer($request));
 
         return $this->syncController->ack($forwarded);
     }
@@ -203,11 +209,7 @@ final readonly class LegacyDesktopV1CompatibilityController
             $payload['lease_seconds'] = (int) $validated['lease_seconds'];
         }
 
-        $forwarded = Request::create('/', 'POST', $payload, server: [
-            'HTTP_ACCEPT' => 'application/json',
-            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
-            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
-        ]);
+        $forwarded = Request::create('/', 'POST', $payload, server: $this->forwardedServer($request));
 
         $response = $this->taskController->next($forwarded);
         if ($response->getStatusCode() === 204) {
@@ -277,8 +279,12 @@ final readonly class LegacyDesktopV1CompatibilityController
 
         $errorCode = $request->input('error_code');
         if (is_string($errorCode) && $request->has('retryable')) {
+            $rawRetryable = $request->input('retryable');
+            $parsedRetryable = is_bool($rawRetryable)
+                ? $rawRetryable
+                : (filter_var($rawRetryable, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? false);
             $request->merge([
-                'retryable' => DesktopTaskError::shouldRequeue($errorCode, (bool) $request->input('retryable')),
+                'retryable' => DesktopTaskError::shouldRequeue($errorCode, $parsedRetryable),
             ]);
         }
 
@@ -310,6 +316,7 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function multipartStart(Request $request, string $task): JsonResponse
     {
+        $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
         return $this->taskController->multipartStart($request, $task);
@@ -317,6 +324,7 @@ final readonly class LegacyDesktopV1CompatibilityController
 
     public function multipartComplete(Request $request, string $task): JsonResponse
     {
+        $this->normalizeLeaseNumbers($request);
         $this->copyLegacyLeaseAttemptHeader($request);
 
         $response = $this->taskController->multipartComplete($request, $task);
@@ -347,6 +355,10 @@ final readonly class LegacyDesktopV1CompatibilityController
         $method = $request->input('method');
         if (is_string($method) && str_starts_with($method, 'browsehub:')) {
             $token = $this->centrifugoOptions->proxyToken->reveal();
+            if ($token === '') {
+                $legacyToken = config('services.desktop_centrifugo.proxy_token');
+                $token = is_string($legacyToken) ? $legacyToken : '';
+            }
             if ($token !== '' && ! $request->headers->has('X-BrowseHub-Control-Proxy')) {
                 $request->headers->set('X-BrowseHub-Control-Proxy', $token);
             }
@@ -374,11 +386,7 @@ final readonly class LegacyDesktopV1CompatibilityController
             return $this->rpcResult(422, ['error' => 'RPC data must be an object.']);
         }
 
-        $command = Request::create('/', 'POST', $data, server: [
-            'HTTP_ACCEPT' => 'application/json',
-            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
-            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
-        ]);
+        $command = Request::create('/', 'POST', $data, server: $this->forwardedServer($request));
 
         try {
             $response = match ($method) {
@@ -399,9 +407,17 @@ final readonly class LegacyDesktopV1CompatibilityController
     {
         foreach (['lease_attempt', 'lease_seconds', 'bytes_transferred'] as $field) {
             $value = $request->input($field);
-            if (is_string($value) && ctype_digit($value) && filter_var($value, FILTER_VALIDATE_INT) !== false) {
-                $request->merge([$field => (int) $value]);
+            if (! is_string($value) || ! ctype_digit($value)) {
+                continue;
             }
+            $parsed = filter_var($value, FILTER_VALIDATE_INT);
+            if ($parsed === false) {
+                continue;
+            }
+            if ($field === 'lease_attempt' && $parsed > 2_147_483_647) {
+                continue;
+            }
+            $request->merge([$field => $parsed]);
         }
     }
 
@@ -470,5 +486,23 @@ final readonly class LegacyDesktopV1CompatibilityController
         }
 
         return $trimmed;
+    }
+
+    /** @return array<string, mixed> */
+    private function forwardedServer(Request $request): array
+    {
+        $server = [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
+            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
+        ];
+        foreach (['REMOTE_ADDR', 'HTTP_USER_AGENT', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP'] as $key) {
+            $value = $request->server->get($key);
+            if (is_string($value) && $value !== '') {
+                $server[$key] = $value;
+            }
+        }
+
+        return $server;
     }
 }

@@ -6,6 +6,7 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Procurement\Parsing\Rules\CardDomRule;
 use App\Enums\Telemetry\LogChannel;
+use App\Support\Numbers\EstimateBcMath;
 use Symfony\Component\DomCrawler\Crawler;
 
 final readonly class CardDomHelper
@@ -114,8 +115,19 @@ final readonly class CardDomHelper
     public static function normalizeMoney(string $text): ?string
     {
         $amount = self::normalizeAmount(preg_replace('/\s*(?:₽|руб\.?|RUB)\s*$/ui', '', $text) ?? $text);
+        if ($amount === null) {
+            return null;
+        }
+        if (preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $amount) === 1) {
+            return $amount;
+        }
+        if (is_numeric($amount) && preg_match('/^\d{1,16}\.\d{3,}$/D', $amount) === 1) {
+            $rounded = EstimateBcMath::round($amount, 2);
 
-        return $amount !== null && preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $amount) === 1 ? $amount : null;
+            return preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $rounded) === 1 ? $rounded : null;
+        }
+
+        return null;
     }
 
     public static function extractInn(string $text): ?string
@@ -218,11 +230,7 @@ final readonly class CardDomHelper
         $itemRows = self::itemRows($itemTable);
         $expectedItems = self::expectedItemCount($itemTable);
         $financingTable = self::findSection($crawler, $financingTerm)?->filter('table.tableBlock')->first();
-        $headerNodes = $financingTable?->filter('tr.tableBlock__row th');
-        if ($headerNodes !== null && $headerNodes->count() === 0) {
-            $headerNodes = $financingTable->filter('tr th');
-        }
-        $financingHeaders = $headerNodes?->each(static fn (Crawler $th): string => trim($th->text())) ?? [];
+        $financingHeaders = self::financingHeaderTexts($financingTable);
         $dataRows = $financingTable?->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0 && $tr->filter('td')->count() > 0);
         $financingDataRows = $dataRows?->count() ?? 0;
 
@@ -274,26 +282,31 @@ final readonly class CardDomHelper
     }
 
     /**
+     * Извлекает заголовки последней строки шапки таблицы финансирования (устойчиво к многострочному thead).
+     *
+     * @return list<string>
+     */
+    public static function financingHeaderTexts(?Crawler $table): array
+    {
+        if ($table === null || $table->count() === 0) {
+            return [];
+        }
+        $headerRows = $table->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() > 0);
+        if ($headerRows->count() === 0) {
+            return [];
+        }
+
+        return $headerRows->last()->filter('th')->each(static fn (Crawler $th): string => trim($th->text()));
+    }
+
+    /**
      * @return array{ikz_year?: int, ikz_customer_code?: string, ikz_plan_number?: string, ikz_plangraph_number?: string, ikz_okpd_class?: string, ikz_okpd_subclass?: string, ikz_okpd_group?: string, ikz_kvr?: string}
      */
     public static function parseIkz(Crawler $crawler, string $term, int $expectedLength = 36): array
     {
         $ikz = self::readDefinitionValue($crawler, $term);
 
-        if ($ikz === null || strlen($ikz) !== $expectedLength) {
-            return [];
-        }
-
-        return [
-            'ikz_year' => (int) substr($ikz, 0, 2),
-            'ikz_customer_code' => substr($ikz, 2, 20),
-            'ikz_plan_number' => substr($ikz, 22, 4),
-            'ikz_plangraph_number' => substr($ikz, 26, 3),
-            'ikz_okpd_class' => substr($ikz, 29, 2),
-            'ikz_okpd_subclass' => substr($ikz, 31, 1),
-            'ikz_okpd_group' => substr($ikz, 32, 1),
-            'ikz_kvr' => substr($ikz, 33, 3),
-        ];
+        return EisIkzParser::parseStrict($ikz, $expectedLength) ?? [];
     }
 
     /**

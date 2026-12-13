@@ -84,7 +84,7 @@ final readonly class AnalysisSendPolicy
             throw new LeaseLost('Provider send ownership revoked: '.$denied->getMessage());
         }
         $reason = match ($denied->getMessage()) {
-            'provider_budget' => DeferralReason::ProviderBudget,
+            'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired' => DeferralReason::ProviderBudget,
             'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
             'rate_limit' => DeferralReason::RateLimit,
             'provider_failover_retry', 'account_cooldown', 'target_cooldown' => DeferralReason::TargetCooldown,
@@ -111,7 +111,8 @@ final readonly class AnalysisSendPolicy
             'agenthub_upload_input_rejected', 'inline_pdf_memory_limit' => BlockedReason::DocumentQuality,
             'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,
             'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
-            'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,
+            'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold',
+            'max_cost_per_document_exceeded', 'repair_budget_exceeded' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
         };
         ProcessLog::deliveryWarning('analysis_send_blocked', [

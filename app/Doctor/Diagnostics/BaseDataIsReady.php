@@ -7,6 +7,7 @@ namespace App\Doctor\Diagnostics;
 use App\Services\Health\ReleaseStateReadiness;
 use Laravel\Doctor\Diagnostic;
 use Laravel\Doctor\Results\DiagnosticResult;
+use Throwable;
 
 final class BaseDataIsReady extends Diagnostic
 {
@@ -21,7 +22,11 @@ final class BaseDataIsReady extends Diagnostic
 
     public function check(): DiagnosticResult
     {
-        return $this->readiness->baseDataIsReady() ? $this->pass('ready') : $this->fail('missing');
+        try {
+            return $this->readiness->baseDataIsReady() ? $this->pass('ready') : $this->fail('missing');
+        } catch (Throwable) {
+            return $this->fail('missing');
+        }
     }
 
     protected function messages(): array

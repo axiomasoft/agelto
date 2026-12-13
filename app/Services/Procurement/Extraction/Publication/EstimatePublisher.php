@@ -123,6 +123,13 @@ final readonly class EstimatePublisher
                 }
                 $staged = $this->stageNative($run);
             }
+            if ($procurement === null && $platform === null) {
+                foreach ($staged['docs'] as $estimate) {
+                    yield $estimate;
+                }
+
+                return;
+            }
             $track = $this->nativeTrack ?? new NativeEstimateTrack(new AnalysisRepresentation);
             foreach ($track->canonicalDocumentsFromPayload($run, $staged['attached'], $staged['source'], $procurement, $platform) as $estimate) {
                 yield $estimate;
@@ -140,6 +147,7 @@ final readonly class EstimatePublisher
         }
         $analysisTrack = $this->analysisTrack($run);
         $contextBuilder = $this->resolveContextBuilder();
+        $verificationContextCache = [];
         if ($this->documents->effectiveInputMode($run) !== AnalysisInputMode::AttachedDocumentDialogue) {
             [$reaskAttempts, $reaskReason] = $this->stitchedRepairMetadata($run);
             foreach ($this->estimates($input) as $estimate) {
@@ -149,7 +157,8 @@ final readonly class EstimatePublisher
                     ? (EstimateType::tryFrom($passport['estimate_type']) ?? VerifiableEstimate::estimateTypeFromSubtype($passport['estimate_type']))
                     : VerifiableEstimate::estimateTypeFromSubtype($subtype);
                 $periodStart = is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
-                $verificationContext = $contextBuilder->buildForDocumentVersion(
+                $ctxKey = ($estType !== null ? $estType->value : '').'|'.($periodStart ?? '');
+                $verificationContext = $verificationContextCache[$ctxKey] ??= $contextBuilder->buildForDocumentVersion(
                     documentVersionId: $run->documentVersionId,
                     arithmetic: $run->recipe->arithmetic,
                     currentEstimateType: $estType,
@@ -187,7 +196,8 @@ final readonly class EstimatePublisher
                 ? (EstimateType::tryFrom($rawType) ?? VerifiableEstimate::estimateTypeFromSubtype($rawType))
                 : null;
             $periodStart = is_array($passport) && is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
-            $verificationContext = $contextBuilder->buildForDocumentVersion(
+            $ctxKey = ($estType !== null ? $estType->value : '').'|'.($periodStart ?? '');
+            $verificationContext = $verificationContextCache[$ctxKey] ??= $contextBuilder->buildForDocumentVersion(
                 documentVersionId: $run->documentVersionId,
                 arithmetic: $run->recipe->arithmetic,
                 currentEstimateType: $estType,
@@ -270,7 +280,8 @@ final readonly class EstimatePublisher
      * @return array{
      *     digest: string,
      *     attached: AttachedResult,
-     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}
+     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string},
+     *     docs: non-empty-list<CanonicalEstimateDocument>
      * }
      */
     private function stageNative(AnalysisRunSnapshot $run): array
@@ -300,6 +311,7 @@ final readonly class EstimatePublisher
             'digest' => $digest,
             'attached' => $payload['attached'],
             'source' => $payload['source'],
+            'docs' => $docs,
         ];
     }
 
@@ -307,7 +319,8 @@ final readonly class EstimatePublisher
      * @return array{
      *     digest: string,
      *     attached: AttachedResult,
-     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}
+     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string},
+     *     docs: non-empty-list<CanonicalEstimateDocument>
      * }|null
      */
     private function readStagedNative(AnalysisRunSnapshot $run): ?array
@@ -351,6 +364,7 @@ final readonly class EstimatePublisher
             'digest' => $digest,
             'attached' => $attached,
             'source' => $source,
+            'docs' => $docs,
         ];
     }
 

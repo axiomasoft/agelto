@@ -147,9 +147,14 @@ final class EstimatePipelineControlPage extends Page
         $actor = $this->actor();
         abort_unless($actor->hasPermission(ProviderPermission::Update, panelId: 'admin'), 403);
 
-        $connections = array_keys(config()->array('llm.agenthub.connections', []));
-        if ($connections !== [] && ! in_array($connectionId, array_map('strval', $connections), true)) {
-            $connectionId = 'default';
+        $connections = array_map('strval', array_keys(config()->array('llm.agenthub.connections', [])));
+        if ($connections === [] || ! in_array($connectionId, $connections, true)) {
+            Notification::make()
+                ->title("Подключение AgentHub «{$connectionId}» не найдено в конфигурации")
+                ->warning()
+                ->send();
+
+            return;
         }
 
         SyncAgentHubCatalogJob::dispatch($connectionId);

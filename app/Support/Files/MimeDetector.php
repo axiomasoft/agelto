@@ -9,10 +9,19 @@ namespace App\Support\Files;
  */
 final class MimeDetector
 {
+    private static ?\finfo $finfo = null;
+
     public static function of(string $content): string
     {
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $finfo !== false ? finfo_buffer($finfo, $content) : false;
+        if (self::$finfo === null) {
+            $opened = finfo_open(FILEINFO_MIME_TYPE);
+            if ($opened === false) {
+                return 'application/octet-stream';
+            }
+            self::$finfo = $opened;
+        }
+
+        $mime = self::$finfo->buffer($content);
 
         return is_string($mime) ? $mime : 'application/octet-stream';
     }

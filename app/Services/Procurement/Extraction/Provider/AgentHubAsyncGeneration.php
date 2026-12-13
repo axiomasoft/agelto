@@ -111,7 +111,7 @@ final readonly class AgentHubAsyncGeneration
             || $call->recipeHash !== $run->recipe->hash->hex || $call->inputHash !== $inputHash->hex || $call->context != $llmContext) {
             throw new OperationDenied('provider_receipt_identity_drift');
         }
-        if (! $call->claimed || $call->outcome === 'not_sent') {
+        if (! $call->claimed || in_array($call->outcome, ['not_sent', 'known_retryable_nonbillable'], true)) {
             $this->pinKnownRetry($execution, $call);
 
             return null;
@@ -180,15 +180,22 @@ final readonly class AgentHubAsyncGeneration
         $body = $response->body();
         if ($response->status !== null && $body !== null && AgentHubReceiptPolicy::isSubmitRejection($response->status, $body)) {
             $call = $this->requests->get($operation->physicalCallId);
-            $receipt = $this->putReceipt($call, $response->status, $body);
-            $this->coordinator->acceptAgentHubReceipt($lease, $receipt, consumeLinkage: true);
+            $receipt = $this->putReceipt($call, $response->status, $body, $response->headers);
+            $isNonbillableRetry = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry;
+            $this->coordinator->acceptAgentHubReceipt($lease, $receipt, consumeLinkage: ! $isNonbillableRetry);
             $this->notifySmartResolverFailure(
                 context: $llmContext,
                 run: $run,
                 execution: $execution,
                 receipt: $receipt,
-                linkageAlreadyConsumed: true,
+                headers: $response->headers,
+                linkageAlreadyConsumed: ! $isNonbillableRetry,
             );
+            if ($isNonbillableRetry) {
+                $this->pinKnownRetry($execution, $call);
+
+                throw new OperationDenied('provider_unavailable', retryAfterSeconds: $receipt->assessment->retryAfterSeconds);
+            }
             throw new OperationDenied($this->knownFailureReason($receipt)->value);
         }
         $ack = null;
@@ -234,7 +241,8 @@ final readonly class AgentHubAsyncGeneration
                 ? $this->client->lookupByIdempotencyKey($exchange, $physical)
                 : $this->client->getJob($exchange, $job);
             if ($job === null && $response->status() === 404) {
-                // Hub can still be copying attachments before creating the idempotency record.
+                // Hub can still be copying attachments before creating the idempotency record;
+                // canRecoverInWork() above enforces the DB-clock recovery deadline.
                 $this->reschedule($operation, $hub, 404, 'registration_pending');
             }
             if ($response->status() !== 200) {
@@ -312,97 +320,108 @@ final readonly class AgentHubAsyncGeneration
             || $physical !== $operation->string('idempotency_key')) {
             return null;
         }
-        $hub = AgeltoAgentHubConnection::configured($connectionId);
-        $this->connections->for($call->context);
-        $job = $operation->nullableString('remote_job_id');
-        $raw = $operation->nullableString('terminal_receipt_body');
-        if ($operation->bool('recovery_expired')) {
-            if ($operation->nullableString('last_error_code') !== 'recovery_ttl_expired') {
-                LogChannel::Process->warning('process.agenthub_recovery_ttl_expired', [
-                    'physical_call_id' => $physical,
-                    'connection_id' => $connectionId,
-                    'remote_job_id' => $job,
-                    'poll_attempts' => $operation->int('poll_attempts'),
-                ]);
-            }
-            $this->operations->markRecoveryTtlExpired($physical);
-
-            return null;
-        }
-        if ($raw === null) {
-            $backoffDelay = $this->jitteredDelay(
-                min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
-                3600,
-            );
-            if (! $this->operations->scheduleFinancialPoll($physical, $backoffDelay)) {
-                return null;
-            }
-            $exchange = $this->network->forFinancialRecovery($hub, $physical, $job);
-            if ($job === null) {
-                $response = $this->client->lookupByIdempotencyKey($exchange, $physical);
-                if ($response->status() === 404) {
-                    $this->operations->recordRegistrationPending($physical);
+        try {
+            $hub = AgeltoAgentHubConnection::configured($connectionId);
+            $this->connections->for($call->context);
+            $job = $operation->nullableString('remote_job_id');
+            $raw = $operation->nullableString('terminal_receipt_body');
+            if ($operation->bool('recovery_expired')) {
+                if ($operation->nullableString('last_error_code') !== 'recovery_ttl_expired') {
+                    LogChannel::Process->warning('process.agenthub_recovery_ttl_expired', [
+                        'physical_call_id' => $physical,
+                        'connection_id' => $connectionId,
+                        'remote_job_id' => $job,
+                        'poll_attempts' => $operation->int('poll_attempts'),
+                    ]);
                 }
-                if ($response->status() === 200) {
-                    $metadata = CanonicalJson::decodeAssocObject($response->body());
-                    if (($metadata['request_sha256'] ?? null) === $operation->string('request_hash')) {
-                        $this->operations->observe($physical, AsyncOperationAck::fromMetadata($metadata), 200, $hub->pollInterval);
-                    }
-                }
+                $this->operations->markRecoveryTtlExpired($physical);
 
                 return null;
             }
-            $response = $this->client->getReceipt($exchange, $job);
-            if (! $this->isReceiptResponse($response)) {
-                return null;
-            }
-            $raw = $response->body();
-        }
-        $receipt = CanonicalJson::decodeAssocObject($raw);
-        $status = AsyncOperationStatus::fromHub($receipt['status'] ?? null);
-        $observedStatus = AsyncOperationStatus::from($operation->string('remote_status'));
-        if ($job === null || $status === null || ! $status->isTerminal()
-            || ($observedStatus->isTerminal() && $observedStatus !== $status)) {
-            return null;
-        }
-        $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
-        $receivedNow = $operation->nullableString('terminal_receipt_body') === null;
-        if ($receivedNow) {
-            $this->operations->observe($physical, new AsyncOperationAck($job, $status), 200, $hub->pollInterval);
-        }
-        $result = null;
-        if ($recoverResult && $status === AsyncOperationStatus::Completed) {
-            // Keep receipt evidence across scans so each recovery attempt performs one read.
-            if ($receivedNow) {
-                $this->operations->rememberTerminalReceipt($physical, $raw);
-
-                return null;
-            }
-            $resultBackoff = $this->jitteredDelay(
-                min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
-                3600,
-            );
-            if (! $this->operations->scheduleFinancialPoll($physical, $resultBackoff)) {
-                return null;
-            }
-            $exchange = $this->network->forFinancialRecovery($hub, $physical, $job, result: true);
-            $output = $this->client->getResult($exchange, $job);
-            if ($output->status() === 410) {
-                $result = null;
-            } elseif ($output->status() === 200) {
-                $expectedSha = is_string($receipt['result_sha256'] ?? null) ? $receipt['result_sha256'] : null;
-                $result = $expectedSha !== null
-                    ? $this->codec->verifiedResult($output->body(), $job, $expectedSha)
-                    : null;
-                if ($result === null) {
+            if ($raw === null) {
+                $backoffDelay = $this->jitteredDelay(
+                    min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
+                    3600,
+                );
+                if (! $this->operations->scheduleFinancialPoll($physical, $backoffDelay)) {
                     return null;
                 }
-            } else {
+                $exchange = $this->network->forFinancialRecovery($hub, $physical, $job);
+                if ($job === null) {
+                    $response = $this->client->lookupByIdempotencyKey($exchange, $physical);
+                    if ($response->status() === 404) {
+                        $this->operations->recordRegistrationPending($physical);
+                    }
+                    if ($response->status() === 200) {
+                        $metadata = CanonicalJson::decodeAssocObject($response->body());
+                        if (($metadata['request_sha256'] ?? null) === $operation->string('request_hash')) {
+                            $this->operations->observe($physical, AsyncOperationAck::fromMetadata($metadata), 200, $hub->pollInterval);
+                        }
+                    }
+
+                    return null;
+                }
+                $response = $this->client->getReceipt($exchange, $job);
+                if (! $this->isReceiptResponse($response)) {
+                    return null;
+                }
+                $raw = $response->body();
+            }
+            $receipt = CanonicalJson::decodeAssocObject($raw);
+            $status = AsyncOperationStatus::fromHub($receipt['status'] ?? null);
+            $observedStatus = AsyncOperationStatus::from($operation->string('remote_status'));
+            if ($job === null || $status === null || ! $status->isTerminal()
+                || ($observedStatus->isTerminal() && $observedStatus !== $status)) {
                 return null;
             }
-        }
+            $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
+            $receivedNow = $operation->nullableString('terminal_receipt_body') === null;
+            if ($receivedNow) {
+                $this->operations->observe($physical, new AsyncOperationAck($job, $status), 200, $hub->pollInterval);
+            }
+            $result = null;
+            if ($recoverResult && $status === AsyncOperationStatus::Completed) {
+                // Keep receipt evidence across scans so each recovery attempt performs one read.
+                if ($receivedNow) {
+                    $this->operations->rememberTerminalReceipt($physical, $raw);
 
-        return $this->putReceipt($call, 200, $this->terminalBody($call, $raw, $result));
+                    return null;
+                }
+                $resultBackoff = $this->jitteredDelay(
+                    min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
+                    3600,
+                );
+                if (! $this->operations->scheduleFinancialPoll($physical, $resultBackoff)) {
+                    return null;
+                }
+                $exchange = $this->network->forFinancialRecovery($hub, $physical, $job, result: true);
+                $output = $this->client->getResult($exchange, $job);
+                if ($output->status() === 410) {
+                    $result = null;
+                } elseif ($output->status() === 200) {
+                    $expectedSha = is_string($receipt['result_sha256'] ?? null) ? $receipt['result_sha256'] : null;
+                    $result = $expectedSha !== null
+                        ? $this->codec->verifiedResult($output->body(), $job, $expectedSha)
+                        : null;
+                    if ($result === null) {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+            }
+
+            return $this->putReceipt($call, 200, $this->terminalBody($call, $raw, $result));
+        } catch (\InvalidArgumentException|\JsonException|OperationDenied|OutboundUnavailable $failure) {
+            LogChannel::Process->warning('process.agenthub_financial_recovery_skipped', [
+                'physical_call_id' => $physical,
+                'connection_id' => $connectionId,
+                'exception' => $failure::class,
+                'reason' => $failure->getMessage(),
+            ]);
+
+            return null;
+        }
     }
 
     private function isReceiptResponse(Response $response): bool
@@ -430,10 +449,11 @@ final readonly class AgentHubAsyncGeneration
         }
     }
 
-    private function putReceipt(ProviderCall $call, int $status, string $body): VerifiedReceipt
+    /** @param array<string, string|list<string>> $headers */
+    private function putReceipt(ProviderCall $call, int $status, string $body, array $headers = []): VerifiedReceipt
     {
         try {
-            return $this->receipts->put($call, $status, $body);
+            return $this->receipts->put($call, $status, $body, $headers);
         } catch (OperationDenied $denied) {
             if ($denied->getMessage() !== 'immutable_receipt_conflict') {
                 throw $denied;
@@ -532,11 +552,13 @@ final readonly class AgentHubAsyncGeneration
         $container->make(SmartTargetResolver::class)->confirmLaunch($account->label, $context->model);
     }
 
+    /** @param array<string, string|list<string>> $headers */
     private function notifySmartResolverFailure(
         PinnedLlmContext $context,
         AnalysisRunSnapshot $run,
         ExecutionContext $execution,
         VerifiedReceipt $receipt,
+        array $headers = [],
         bool $linkageAlreadyConsumed = false,
     ): void {
         $container = Container::getInstance();
@@ -623,6 +645,7 @@ final readonly class AgentHubAsyncGeneration
             providerCode: $providerCode,
             httpStatus: $status,
             body: $body,
+            headers: $headers,
             failoverRequest: $failoverRequest,
         );
 

@@ -50,14 +50,14 @@ final readonly class ExecutionCorrelation
     {
         $log = $this->describe($lease);
         $before = [];
-        foreach (self::SCOPED_KEYS as $key) {
+        foreach ([...self::SCOPED_KEYS, 'parent_trace_id'] as $key) {
             if (Context::has($key)) {
                 $before[$key] = Context::get($key);
             }
         }
         // Родительский HTTP/command trace остаётся ссылкой, но не trace_id нового attempt.
         $parent = $before['trace_id'] ?? null;
-        foreach (self::SCOPED_KEYS as $key) {
+        foreach ([...self::SCOPED_KEYS, 'parent_trace_id'] as $key) {
             Context::forget($key);
         }
         Context::add($log->toContext());

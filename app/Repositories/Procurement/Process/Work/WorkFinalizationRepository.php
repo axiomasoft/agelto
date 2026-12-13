@@ -335,10 +335,22 @@ final readonly class WorkFinalizationRepository
             generation: $lease->generation,
             details: $details,
         ));
+        $currentParentLane = $this->policy->parentLane($lease->stage);
         if ($decision->immediateWake) {
-            $this->outbox->enqueueWorkFeederWake($ids['feed'], $this->policy->parentLane($lease->stage), $lease->workId);
+            $this->outbox->enqueueWorkFeederWake($ids['feed'], $currentParentLane, $lease->workId);
         } else {
-            $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($lease->stage));
+            $this->outbox->enqueueFeederWake($ids['feed'], $currentParentLane);
+        }
+        if ($decision->state === WorkState::Succeeded && $decision->successors !== []) {
+            $wokenLanes = [$currentParentLane => true];
+            foreach ($decision->successors as $successorInput) {
+                $successorParentLane = $this->policy->parentLane($successorInput->stage());
+                if (isset($wokenLanes[$successorParentLane])) {
+                    continue;
+                }
+                $wokenLanes[$successorParentLane] = true;
+                $this->outbox->enqueueFeederWake(ProcessUuid::random(), $successorParentLane);
+            }
         }
         $this->outbox->wakeAdmittedForLane($parentLaneId);
     }

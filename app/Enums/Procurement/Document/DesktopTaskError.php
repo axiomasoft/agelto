@@ -19,6 +19,7 @@ enum DesktopTaskError: string implements ClassifiedFailure
 {
     // Постоянные: повтор скачает те же байты или упрётся в ту же политику.
     case MaxBytesExceeded = 'max_bytes_exceeded';
+    case PayloadTooLarge = 'payload_too_large';
     case RedirectDisallowed = 'redirect_disallowed';
     case ProtectQuarantined = 'protect_quarantined';
     case Http404 = 'http_404';
@@ -53,7 +54,7 @@ enum DesktopTaskError: string implements ClassifiedFailure
     public function recovery(): FailureRecovery
     {
         return match ($this) {
-            self::MaxBytesExceeded, self::RedirectDisallowed, self::ProtectQuarantined, self::Http404, self::Http410,
+            self::MaxBytesExceeded, self::PayloadTooLarge, self::RedirectDisallowed, self::ProtectQuarantined, self::Http404, self::Http410,
             self::LeaseAttemptsExhausted, self::LeaseExpired, self::OwnerTerminal, self::SupersededReading => FailureRecovery::Permanent,
             self::AnubisBlocked, self::AnubisOrHtmlPayload, self::AntibotBlocked, self::AntibotOrHtmlPayload,
             self::ChallengeBlocked, self::ChallengeOrHtmlPayload,

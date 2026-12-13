@@ -194,10 +194,14 @@ final readonly class ProjectionRebuilder
         }
 
         // Старые totals чистятся отдельной bounded tx под state lock; сбой очистки не отменяет flip.
-        $this->transaction->run(function () use ($projectorKey): void {
-            $this->projections->stateForUpdate($projectorKey);
-            $this->projections->deleteInactiveTotals($projectorKey);
-        });
+        try {
+            $this->transaction->run(function () use ($projectorKey): void {
+                $this->projections->stateForUpdate($projectorKey);
+                $this->projections->deleteInactiveTotals($projectorKey);
+            });
+        } catch (\Throwable $cleanupFailure) {
+            ProcessLog::daemonError('project', 'rebuild_inactive_totals_cleanup_failed', $cleanupFailure, ['projector' => $projectorKey]);
+        }
 
         return $result;
     }

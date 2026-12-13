@@ -60,10 +60,14 @@ class EstimatesTable
                     ->label('Название сметы')
                     ->state(fn (Estimate $record): string => EstimateResource::displayName($record))
                     ->description(fn (Estimate $record): ?string => EstimateResource::displayName($record) === $record->title ? null : $record->title)
-                    ->searchable(query: static fn (Builder $query, string $search): Builder => $query
-                        ->whereLike('estimate_number', '%'.$search.'%')
-                        ->orWhereLike('source_sheet_name', '%'.$search.'%')
-                        ->orWhereHas('documentVersion.document', fn (Builder $query): Builder => $query->whereLike('title', '%'.$search.'%')))
+                    ->searchable(query: static function (Builder $query, string $search): Builder {
+                        $pattern = '%'.AdminPresentation::escapeLike($search).'%';
+
+                        return $query
+                            ->whereLike('estimate_number', $pattern)
+                            ->orWhereLike('source_sheet_name', $pattern)
+                            ->orWhereHas('documentVersion.document', fn (Builder $query): Builder => $query->whereLike('title', $pattern));
+                    })
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)

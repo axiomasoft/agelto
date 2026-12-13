@@ -106,7 +106,7 @@ final readonly class PartitionCoverage
             if ($end->gt($to)) {
                 $end = $to->copy();
             }
-            $suffix = $from->isStartOfDay() && $from->day === 1 && $end->day === 1
+            $suffix = $from->isStartOfDay() && $from->day === 1 && $end->equalTo($from->copy()->addMonthNoOverflow())
                 ? $from->format('Y_m') : 'r_'.substr(hash('sha256', $from->toIso8601String().$end->toIso8601String()), 0, 12);
             $partitionSql = $this->formatTableSql($table.'_'.$suffix);
             // Deliberately no IF NOT EXISTS: an unrelated same-name table is a configuration error.

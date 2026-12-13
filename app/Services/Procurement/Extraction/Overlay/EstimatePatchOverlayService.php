@@ -164,7 +164,7 @@ final readonly class EstimatePatchOverlayService
 
     private function resolveKey(mixed $container, string $token): int|string
     {
-        if (is_array($container) && array_is_list($container)) {
+        if (is_array($container) && $container !== [] && array_is_list($container)) {
             if (! preg_match('/^(0|[1-9][0-9]*)$/D', $token)) {
                 throw new InvalidArgumentException('Неверный индекс в списке.');
             }

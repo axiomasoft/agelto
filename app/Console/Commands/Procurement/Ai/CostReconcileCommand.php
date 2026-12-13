@@ -156,7 +156,8 @@ final class CostReconcileCommand extends Command
     private function formatUsd(int $micros): string
     {
         $sign = $micros < 0 ? '-' : '';
-        $rounded = bcdiv(bcadd((string) abs($micros), '50'), '100', 0);
+        $absMicros = $micros < 0 ? ltrim((string) $micros, '-') : (string) $micros;
+        $rounded = bcdiv(bcadd($absMicros, '50', 0), '100', 0);
 
         return $sign.'$'.bcdiv($rounded, '10000', 4);
     }

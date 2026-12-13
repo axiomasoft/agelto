@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Gge;
 
+use App\Support\Files\PipelineTemporaryFile;
 use DOMDocument;
 use Generator;
 use RuntimeException;
@@ -13,6 +14,8 @@ use XMLReader;
 final class GgeXmlParser
 {
     private const int XML_OPTIONS = LIBXML_NONET | LIBXML_NSCLEAN | LIBXML_COMPACT;
+
+    private const int MAX_XML_BYTES = 128 * 1024 * 1024;
 
     private const array CYRILLIC_TAG_HOMOGLYPHS = [
         'А' => 'A', 'В' => 'B', 'Е' => 'E', 'К' => 'K', 'М' => 'M',
@@ -351,6 +354,11 @@ final class GgeXmlParser
 
     private function preprocessXmlToTempFile(string $realPath): string
     {
+        $size = @filesize($realPath);
+        if (! is_int($size) || $size > self::MAX_XML_BYTES) {
+            throw new RuntimeException('GGE XML exceeds maximum allowed size.');
+        }
+
         $raw = file_get_contents($realPath);
         if ($raw === false) {
             throw new RuntimeException('Cannot read GGE XML.');
@@ -361,6 +369,10 @@ final class GgeXmlParser
         }
 
         $utf8 = $this->decodeToUtf8($raw);
+        if (stripos($utf8, '<!DOCTYPE') !== false || stripos($utf8, '<!ENTITY') !== false) {
+            throw new RuntimeException('DOCTYPE is forbidden in GGE XML.');
+        }
+
         // Normalize encoding declaration to UTF-8 after converting Windows-1251/UTF-16 to UTF-8.
         $utf8 = (string) preg_replace(
             '/^(\s*(?:<\?xml\b[^>]*?)\bencoding\s*=\s*)(["\'])[^"\']+\2/i',
@@ -370,11 +382,9 @@ final class GgeXmlParser
         );
         $utf8 = self::normalizeTagHomoglyphs($utf8);
 
-        $tmp = tempnam(sys_get_temp_dir(), 'gge_xml_');
-        if ($tmp === false || file_put_contents($tmp, $utf8) === false) {
-            if ($tmp !== false) {
-                @unlink($tmp);
-            }
+        $tmp = PipelineTemporaryFile::create(prefix: 'gge_xml_', extension: 'xml');
+        if (file_put_contents($tmp, $utf8) === false) {
+            @unlink($tmp);
             throw new RuntimeException('Cannot write preprocessed GGE XML.');
         }
 

@@ -163,6 +163,9 @@ final readonly class RecoveryRepository
             || ! $prefix->intentActive || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             $this->settle($resolver, $finding);
             $this->works->supersedeLocked($snapshot, $prefix, $ids['event'], $ids['projection'], ActorKind::Reconciler);
+            if ($pinned instanceof ProviderRecoveryPlan && $finding !== null && $finding->mode !== ProviderRecoveryMode::ResumeAsyncOperation) {
+                $this->clearTerminalProviderCheckpoint($snapshot->workId, WorkState::Superseded->value, $work->int('checkpoint_seq'));
+            }
             $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
             $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
 

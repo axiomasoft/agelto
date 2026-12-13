@@ -103,23 +103,36 @@ def check_raw_http_connect(raw_url: str, target: str = "zakupki.gov.ru:443") -> 
     }
 
 
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+
+
+def _escape_curl_config_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "")
+
+
 def curl_fetch(
     proxy_url: str,
     url: str,
     ca_path: Path | None = None,
     timeout: int = 12,
 ) -> dict[str, Any]:
-    with tempfile.NamedTemporaryFile(delete=False) as hf, tempfile.NamedTemporaryFile(delete=False) as bf:
-        hpath, bpath = hf.name, bf.name
+    hpath: str | None = None
+    bpath: str | None = None
     try:
+        with tempfile.NamedTemporaryFile(delete=False) as hf:
+            hpath = hf.name
+        with tempfile.NamedTemporaryFile(delete=False) as bf:
+            bpath = bf.name
         cmd = [
             "curl",
             "-4",
             "-sS",
             "-m",
             str(timeout),
-            "-x",
-            curl_proxy_arg(proxy_url),
+            "--max-filesize",
+            str(MAX_RESPONSE_BYTES),
+            "--config",
+            "-",
             "-A",
             BROWSER_UA,
             "-D",
@@ -132,7 +145,18 @@ def curl_fetch(
         ]
         if ca_path is not None:
             cmd.extend(["--cacert", str(ca_path)])
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        # Pass proxy URL (which may carry credentials) via stdin config so it never appears in ps/argv.
+        curl_cfg = f'proxy = "{_escape_curl_config_value(curl_proxy_arg(proxy_url))}"\n'
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=curl_cfg,
+                capture_output=True,
+                text=True,
+                timeout=timeout + 5,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "rc": 124, "error": f"curl subprocess timed out after {timeout + 5}s"}
         if proc.returncode != 0:
             return {
                 "ok": False,
@@ -154,7 +178,7 @@ def curl_fetch(
         }
     finally:
         for fpath in (hpath, bpath):
-            if os.path.exists(fpath):
+            if fpath and os.path.exists(fpath):
                 os.unlink(fpath)
 
 
@@ -192,7 +216,15 @@ def check_sticky_ip(proxy_url: str, attempts: int = 3) -> dict[str, Any]:
 
 
 def _curl_json(url: str, timeout: int = 6) -> dict[str, Any] | None:
-    proc = subprocess.run(["curl", "-sS", "-m", str(timeout), url], capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            ["curl", "-sS", "-m", str(timeout), "--max-filesize", str(MAX_RESPONSE_BYTES), url],
+            capture_output=True,
+            text=True,
+            timeout=timeout + 5,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if proc.returncode != 0 or not proc.stdout.strip().startswith("{"):
         return None
     try:
@@ -394,11 +426,11 @@ def run_preflight(label: str, proxy_url: str, ca_path: Path) -> dict[str, Any]:
     # 2. Sticky exit IPv4
     sticky = check_sticky_ip(proxy_url)
     report["sticky_ip"] = sticky
-    if not sticky.get("ok"):
-        report["warnings"].append(f"Sticky IPv4 check incomplete/failed: {sticky}")
-    elif not sticky.get("sticky"):
+    if len(sticky.get("ips", [])) > 1:
         report["verdict"] = "FAIL"
-        report["issues"].append(f"Rotating IP detected ({sticky['ips']}): breaks Anubis JWT")
+        report["issues"].append(f"Rotating IP detected ({sticky['ips']}): breaks session stickiness")
+    elif not sticky.get("ok"):
+        report["warnings"].append(f"Sticky IPv4 check incomplete/failed: {sticky}")
 
     # 3. RIPE RDAP, RIPEstat (ASN country, transfer-history, RPKI, rir-geo) & GeoIP reputation
     if sticky.get("ip"):
@@ -452,7 +484,7 @@ def run_preflight(label: str, proxy_url: str, ca_path: Path) -> dict[str, Any]:
         ca_path=ca_path,
         timeout=12,
     )
-    anubis = parse_anubis(home.get("body", "")) if home.get("ok") else None
+    anubis = parse_anubis(home.get("body", "")) if home.get("body") else None
     report["zakupki_home"] = {
         **{k: v for k, v in home.items() if k not in ("body", "headers")},
         "anubis": anubis,

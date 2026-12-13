@@ -24,6 +24,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\ServiceProvider;
+use Packman\Plugins\Laravel\ExtensionRegistrar;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
@@ -40,6 +41,7 @@ use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Policy\SettingRegistry;
 use Proxyma\Application\Recovery\CompletionCoordinator;
 use Proxyma\Application\Routing\RouteSelector;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
@@ -49,6 +51,7 @@ use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Contracts\Policy\PolicyResolver as PolicyResolverContract;
 use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
+use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
 use Proxyma\Filament\Contracts\BindingTargetResolver;
 use Proxyma\Filament\ProxymaFilamentServiceProvider;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
@@ -57,6 +60,7 @@ use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
 use Proxyma\Laravel\ProxymaServiceProvider as PackageProxymaServiceProvider;
+use Proxyma\Tls\GostMtlsProfileRegistry;
 use Psr\Log\LoggerInterface;
 
 final class ProxymaServiceProvider extends ServiceProvider
@@ -68,15 +72,7 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        $config = $this->app->make(ConfigRepository::class);
-        $packmanPlugins = $config->get('packman.plugins', []);
-        if (! is_array($packmanPlugins)) {
-            $packmanPlugins = [];
-        }
-        if (! in_array(AgeltoExtensionPlugin::class, $packmanPlugins, true)) {
-            $packmanPlugins[] = AgeltoExtensionPlugin::class;
-            $config->set('packman.plugins', $packmanPlugins);
-        }
+        ExtensionRegistrar::builtInFor($this->app, AgeltoExtensionPlugin::class);
 
         $this->app->register(PackageProxymaServiceProvider::class);
         $this->app->scoped(ProcessOwnerAuthority::class);
@@ -122,13 +118,15 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     private function bindAgeltoOverrides(): void
     {
-        $this->app->bind(DestinationPolicy::class, static function (Application $app): DestinationPolicy {
+        $this->app->scoped(DestinationPolicy::class, static function (Application $app): DestinationPolicy {
             $dns = $app->make(DnsResolver::class);
             $privateTargets = [];
             $allowedPorts = [80, 443];
+            $config = $app->make(ConfigRepository::class);
+            $agentHubEnabled = (bool) $config->get('llm.agenthub.enabled', $config->get('controllm.agenthub.enabled', false));
 
-            if ($app->environment(['local', 'development']) && (bool) $app->make(ConfigRepository::class)->get('controllm.agenthub.enabled', false)) {
-                $connections = $app->make(ConfigRepository::class)->get('controllm.agenthub.connections', $app->make(ConfigRepository::class)->get('llm.agenthub.connections', []));
+            if ($app->environment(['local', 'development']) && $agentHubEnabled) {
+                $connections = $config->get('llm.agenthub.connections', $config->get('controllm.agenthub.connections', []));
                 if (is_array($connections)) {
                     $db = $app->make(DatabaseManager::class)->connection();
                     foreach ($connections as $connection) {
@@ -145,16 +143,30 @@ final class ProxymaServiceProvider extends ServiceProvider
                             $allowedPorts[] = $canonical->port;
                         }
                         $addresses = [];
-                        try {
-                            $addresses = $dns->resolve($canonical->host, 2000);
-                        } catch (\Throwable) {
+                        if (filter_var($canonical->host, FILTER_VALIDATE_IP) !== false) {
+                            $addresses = [$canonical->host];
+                        } elseif ($db->transactionLevel() === 0) {
+                            try {
+                                $addresses = $dns->resolve($canonical->host, 2000);
+                            } catch (\Throwable) {
+                                continue;
+                            }
+                        } else {
                             continue;
                         }
-                        $privateAddresses = array_values(array_filter(
-                            $addresses,
-                            static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP) !== false
-                                && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false,
-                        ));
+                        $privateAddresses = [];
+                        foreach ($addresses as $ip) {
+                            if (filter_var($ip, FILTER_VALIDATE_IP) === false
+                                || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+                                continue;
+                            }
+                            $packed = @inet_pton($ip);
+                            $canonicalIp = $packed !== false ? inet_ntop($packed) : false;
+                            if (is_string($canonicalIp) && $canonicalIp !== '') {
+                                $privateAddresses[] = $canonicalIp;
+                            }
+                        }
+                        $privateAddresses = array_values(array_unique($privateAddresses));
                         if ($privateAddresses === []) {
                             continue;
                         }
@@ -201,6 +213,7 @@ final class ProxymaServiceProvider extends ServiceProvider
         });
         $this->app->bind(PhysicalTransport::class, static function (Application $app, array $parameters): PhysicalHttpTransport {
             $logger = $app->bound('log') ? $app->make('log')->channel('network') : null;
+            $options = $app->make(ProxymaOptions::class);
 
             return new PhysicalHttpTransport(
                 $app->make(ConnectionScope::class),
@@ -210,6 +223,11 @@ final class ProxymaServiceProvider extends ServiceProvider
                 directOnly: ($parameters['directOnly'] ?? false) === true,
                 tempDir: is_string($parameters['tempDir'] ?? null) ? $parameters['tempDir'] : $app->storagePath('app/private/proxyma-tmp'),
                 logger: $logger instanceof LoggerInterface ? $logger : null,
+                draftOnlyGuard: $app->make(DraftOnlyPayloadGuard::class),
+                draftOnlyProfiles: $options->egress->draftOnlyProfiles,
+                gostProfiles: $app->bound(GostMtlsProfileRegistry::class)
+                    ? $app->make(GostMtlsProfileRegistry::class)
+                    : null,
             );
         });
         $this->app->bind(OutboundExecutor::class, static fn (Application $app, array $parameters): OutboundExecutor => new OutboundExecutor(

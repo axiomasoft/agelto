@@ -9,10 +9,13 @@ use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use BrowseHub\Contracts\Storage\MultipartArtifactStorage;
 use BrowseHub\Database\SchemaTables;
 use BrowseHub\Infrastructure\Repositories\TaskRepository;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use LogicException;
+use Throwable;
 
 final readonly class BrowseHubTaskRepository
 {
@@ -97,7 +100,7 @@ final readonly class BrowseHubTaskRepository
     {
         $this->transactions->run(static function () use ($taskId, $errorCode, $detail): void {
             $tasksTable = SchemaTables::table('tasks');
-            DB::update(
+            $updated = DB::update(
                 "UPDATE {$tasksTable}
                  SET status = 'failed',
                      artifact_ref = NULL,
@@ -111,14 +114,16 @@ final readonly class BrowseHubTaskRepository
                  WHERE id = ? AND status IN ('uploaded', 'consumed')",
                 [$errorCode, $detail, $taskId],
             );
-            DB::update(
-                'UPDATE prc_browsehub_task_links
-                 SET is_active = false,
-                     uploaded_blob_id = NULL,
-                     updated_at = clock_timestamp()
-                 WHERE task_id = ?',
-                [$taskId],
-            );
+            if ($updated > 0) {
+                DB::update(
+                    'UPDATE prc_browsehub_task_links
+                     SET is_active = false,
+                         uploaded_blob_id = NULL,
+                         updated_at = clock_timestamp()
+                     WHERE task_id = ?',
+                    [$taskId],
+                );
+            }
         });
     }
 
@@ -300,10 +305,10 @@ final readonly class BrowseHubTaskRepository
         $bounded = max(1, min(200, $limit));
         $tasksTable = SchemaTables::table('tasks');
 
-        return $this->transactions->run(static function () use ($bounded, $tasksTable): int {
-            $count = DB::affectingStatement(
+        $result = $this->transactions->run(static function () use ($bounded, $tasksTable): array {
+            $rows = DB::select(
                 "WITH doomed AS (
-                    SELECT t.id, w.state AS work_state
+                    SELECT t.id, w.state AS work_state, t.multipart_upload::text AS multipart_upload
                     FROM {$tasksTable} t
                     JOIN prc_browsehub_task_links l ON l.task_id = t.id
                     JOIN prc_process_work w ON w.id = l.work_id
@@ -324,23 +329,68 @@ final readonly class BrowseHubTaskRepository
                         artifact_mime = NULL,
                         artifact_size_bytes = NULL,
                         artifact_sha256 = NULL,
+                        multipart_upload = NULL,
                         error_code = 'owner_terminal',
                         error_detail = 'Owning process work reached terminal state: ' || doomed.work_state,
                         updated_at = clock_timestamp()
                     FROM doomed
                     WHERE t.id = doomed.id
-                    RETURNING t.id
+                    RETURNING t.id, doomed.multipart_upload
+                ),
+                deactivated_links AS (
+                    UPDATE prc_browsehub_task_links l
+                    SET is_active = false,
+                        uploaded_blob_id = NULL,
+                        updated_at = clock_timestamp()
+                    FROM updated_tasks
+                    WHERE l.task_id = updated_tasks.id
+                    RETURNING l.task_id
                 )
-                UPDATE prc_browsehub_task_links l
-                SET is_active = false,
-                    uploaded_blob_id = NULL,
-                    updated_at = clock_timestamp()
-                FROM updated_tasks
-                WHERE l.task_id = updated_tasks.id",
+                SELECT ut.id, ut.multipart_upload
+                FROM updated_tasks ut
+                JOIN deactivated_links dl ON dl.task_id = ut.id",
                 [$bounded],
             );
 
-            return $count;
+            $aborts = [];
+            foreach ($rows as $row) {
+                $rawMultipart = is_object($row) && property_exists($row, 'multipart_upload') && is_string($row->multipart_upload)
+                    ? $row->multipart_upload
+                    : null;
+                if ($rawMultipart === null || $rawMultipart === '') {
+                    continue;
+                }
+                $decoded = json_decode($rawMultipart, true);
+                if (! is_array($decoded)) {
+                    continue;
+                }
+                $key = $decoded['key'] ?? null;
+                $uploadId = $decoded['upload_id'] ?? null;
+                if (is_string($key) && $key !== '' && is_string($uploadId) && $uploadId !== '') {
+                    $aborts[] = ['key' => $key, 'upload_id' => $uploadId];
+                }
+            }
+
+            return ['count' => count($rows), 'aborts' => $aborts];
         });
+
+        if ($result['aborts'] !== []) {
+            $container = Container::getInstance();
+            if ($container->bound(MultipartArtifactStorage::class)) {
+                $storage = $container->make(MultipartArtifactStorage::class);
+                if ($storage->isEnabled()) {
+                    foreach ($result['aborts'] as $target) {
+                        try {
+                            $storage->abort($target['key'], $target['upload_id']);
+                            $storage->deleteStaging($target['key']);
+                        } catch (Throwable) {
+                            // Best-effort cleanup outside transaction; S3 lifecycle rules backstop orphans.
+                        }
+                    }
+                }
+            }
+        }
+
+        return $result['count'];
     }
 }

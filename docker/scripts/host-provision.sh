@@ -55,7 +55,10 @@ check_docker_tcp() {
 }
 
 check_public_ports() {
-    ss -lntH | awk '$4 !~ /^(127\\.0\\.0\\.1|\\[::1\\]|::1):/ {print $4}' | awk -F: '{print $NF}' | grep -Ev '^(22|80|443)$' >/dev/null && fail 'unexpected public TCP listener'
+    local ssh_port=$((10#${PROFILE[SSH_PORT]}))
+    local http_port=$((10#${PROFILE[PUBLIC_HTTP_PORT]}))
+    local https_port=$((10#${PROFILE[PUBLIC_HTTPS_PORT]}))
+    ss -lntH | awk '$4 !~ /^(127\.0\.0\.1|\[::1\]|::1):/ {print $4}' | awk -F: '{print $NF}' | grep -Ev "^(${ssh_port}|${http_port}|${https_port})$" >/dev/null && fail 'unexpected public TCP listener'
     pass 'PORTS only SSH/HTTP/HTTPS may listen publicly'
 }
 

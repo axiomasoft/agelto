@@ -17,16 +17,24 @@ use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
 
 /** Page-preserving output PDF extraction, never sidecar-only text. Original bytes stay immutable. */
-final readonly class PageBatchOcr implements PdfPreparationTools
+final class PageBatchOcr implements PdfPreparationTools
 {
-    public function __construct(private BoundedToolProcess $process, private PreparePolicy $policy) {}
+    /** @var array<string, true> */
+    private static array $verifiedToolVersions = [];
+
+    public function __construct(private readonly BoundedToolProcess $process, private readonly PreparePolicy $policy) {}
 
     public function pageCount(string $source, string $directory, ExecutionContext $execution, float $deadline): int
     {
         $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
         $count = $reader->pageCount($source);
-        // Recipe carries tool major identities; patch security upgrades must not break sealed recipes.
-        $versions = [];
+        $this->assertToolVersions($directory, $execution, $deadline);
+
+        return $count;
+    }
+
+    private function assertToolVersions(string $directory, ExecutionContext $execution, float $deadline): void
+    {
         $versionCommands = [
             [$this->toolBin('qpdf_bin', 'qpdf'), '--version'],
             [$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--version'],
@@ -34,6 +42,14 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             [$this->toolBin('pdftotext_bin', 'pdftotext'), '-v'],
             [$this->toolBin('pdfinfo_bin', 'pdfinfo'), '-v'],
         ];
+
+        $cacheKey = $this->toolVersionCacheKey($versionCommands);
+        if ($cacheKey !== null && isset(self::$verifiedToolVersions[$cacheKey])) {
+            return;
+        }
+
+        // Recipe carries tool major identities; patch security upgrades must not break sealed recipes.
+        $versions = [];
         foreach ($versionCommands as $command) {
             $versions[] = explode("\n", trim($this->process->run($command, $directory, $execution, $deadline, $this->policy->tmpBytes, includeStderr: true)), 2)[0];
         }
@@ -53,7 +69,27 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             throw new PreparationRecipeMismatch('Installed tool versions differ from the sealed preparation recipe.');
         }
 
-        return $count;
+        if ($cacheKey !== null) {
+            self::$verifiedToolVersions[$cacheKey] = true;
+        }
+    }
+
+    /** @param list<non-empty-list<string>> $versionCommands */
+    private function toolVersionCacheKey(array $versionCommands): ?string
+    {
+        if (function_exists('app') && app()->runningUnitTests()) {
+            return null;
+        }
+
+        $parts = [$this->policy->toolsVersion];
+        foreach ($versionCommands as $command) {
+            $bin = $command[0];
+            $resolved = is_file($bin) ? (realpath($bin) ?: $bin) : $bin;
+            $mtime = is_file($resolved) ? (string) (@filemtime($resolved) ?: 0) : 'path';
+            $parts[] = $resolved.'@'.$mtime;
+        }
+
+        return implode('|', $parts);
     }
 
     public function batch(string $source, string $directory, PrepareRange $range, ExecutionContext $execution, float $deadline): PdfBatchText
@@ -62,93 +98,103 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         $prefix = $directory.'/batch-'.bin2hex(random_bytes(6));
         $pdf = $prefix.'.pdf';
         $ocr = $prefix.'-ocr.pdf';
-        $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
-        $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
-        $native = $reader->read($pdf, $range->length());
+        $sidecar = $prefix.'.sidecar';
+        $subset = $prefix.'-layout.pdf';
 
-        $selected = [];
-        $blanks = [];
-        $mixed = [];
-        $budget = min($range->ocrBudget, $this->policy->maxPages);
-        foreach ($native as $i => $nativePageText) {
-            $length = $this->nonWhitespaceLength($nativePageText);
-            if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
-                continue;
-            }
-            $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline, checkBody: $length >= 3);
-            if ($length >= 3) {
-                // Одной подписи достаточно только после проверки растра на пропущенную таблицу.
-                if ($raster !== null && ! $raster->hasBodyInk) {
+        try {
+            $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
+            $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
+            $native = $reader->read($pdf, $range->length());
+
+            $selected = [];
+            $blanks = [];
+            $mixed = [];
+            $budget = min($range->ocrBudget, $this->policy->maxPages);
+            foreach ($native as $i => $nativePageText) {
+                $length = $this->nonWhitespaceLength($nativePageText);
+                if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
                     continue;
                 }
-                $mixed[$i] = true;
-            }
-            $proof = $raster?->blankProof;
-            if ($proof !== null) {
-                $blanks[$i] = $proof;
-            } elseif (count($selected) < $budget) {
-                $selected[$i] = $i + 1;
-            }
-        }
-
-        $all = $native;
-        if ($selected !== []) {
-            $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--pages', implode(',', $selected),
-                '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
-                '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $prefix.'.sidecar', $pdf, $ocr], $directory, $execution, $deadline);
-            $all = $reader->read($ocr, $range->length());
-        }
-
-        if ($this->policy->paddleBundle !== null) {
-            $retry = [];
-            foreach ($selected as $i => $number) {
-                $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($native[$i]) + 3 : 3;
-                if ($this->nonWhitespaceLength($all[$i]) < $minimum) {
-                    $retry[] = $number;
+                $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline, checkBody: $length >= 3);
+                if ($length >= 3) {
+                    // Одной подписи достаточно только после проверки растра на пропущенную таблицу.
+                    if ($raster !== null && ! $raster->hasBodyInk) {
+                        continue;
+                    }
+                    $mixed[$i] = true;
+                }
+                $proof = $raster?->blankProof;
+                if ($proof !== null) {
+                    $blanks[$i] = $proof;
+                } elseif (count($selected) < $budget) {
+                    $selected[$i] = $i + 1;
                 }
             }
-            if ($retry !== []) {
-                $subset = $prefix.'-layout.pdf';
-                $this->run([$this->toolBin('qpdf_bin', 'qpdf'), '--empty', '--pages', $pdf, implode(',', $retry), '--', $subset], $directory, $execution, $deadline);
-                $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
-                foreach ($layout as $number => $body) {
-                    $i = $number - 1;
-                    if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($all[$i])) {
-                        $all[$i] = $body;
+
+            $all = $native;
+            if ($selected !== []) {
+                $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--pages', implode(',', $selected),
+                    '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
+                    '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $sidecar, $pdf, $ocr], $directory, $execution, $deadline);
+                $all = $reader->read($ocr, $range->length());
+            }
+
+            if ($this->policy->paddleBundle !== null) {
+                $retry = [];
+                foreach ($selected as $i => $number) {
+                    $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($native[$i]) + 3 : 3;
+                    if ($this->nonWhitespaceLength($all[$i]) < $minimum) {
+                        $retry[] = $number;
+                    }
+                }
+                if ($retry !== []) {
+                    $this->run([$this->toolBin('qpdf_bin', 'qpdf'), '--empty', '--pages', $pdf, implode(',', $retry), '--', $subset], $directory, $execution, $deadline);
+                    $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
+                    foreach ($layout as $number => $body) {
+                        $i = $number - 1;
+                        if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($all[$i])) {
+                            $all[$i] = $body;
+                        }
                     }
                 }
             }
-        }
 
-        $pages = [];
-        $text = '';
-        foreach ($all as $i => $pageText) {
-            $page = $range->start + $i + 1;
-            $nativeNonWs = $this->nonWhitespaceLength($native[$i]);
-            $ocrNonWs = $this->nonWhitespaceLength($pageText);
-            $evidence = null;
+            $pages = [];
+            $text = '';
+            foreach ($all as $i => $pageText) {
+                $page = $range->start + $i + 1;
+                $nativeNonWs = $this->nonWhitespaceLength($native[$i]);
+                $ocrNonWs = $this->nonWhitespaceLength($pageText);
+                $evidence = null;
 
-            if ($nativeNonWs >= 3 && ! isset($mixed[$i])) {
-                $status = PageTextStatus::NativeText;
-                $chosenText = $native[$i];
-            } elseif (isset($blanks[$i])) {
-                $status = PageTextStatus::ProvedBlank;
-                $evidence = $blanks[$i];
-                $chosenText = '';
-            } elseif (! isset($selected[$i])) {
-                $status = PageTextStatus::NotAttempted;
-                $chosenText = $native[$i];
-            } else {
-                $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
-                $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
-                $chosenText = $pageText;
+                if ($nativeNonWs >= 3 && ! isset($mixed[$i])) {
+                    $status = PageTextStatus::NativeText;
+                    $chosenText = $native[$i];
+                } elseif (isset($blanks[$i])) {
+                    $status = PageTextStatus::ProvedBlank;
+                    $evidence = $blanks[$i];
+                    $chosenText = '';
+                } elseif (! isset($selected[$i])) {
+                    $status = PageTextStatus::NotAttempted;
+                    $chosenText = $native[$i];
+                } else {
+                    $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
+                    $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
+                    $chosenText = $pageText;
+                }
+
+                $pages[] = new PreparePage($page, $status, $evidence);
+                $text .= '[page:'.$page."]\n".$chosenText."\n";
             }
 
-            $pages[] = new PreparePage($page, $status, $evidence);
-            $text .= '[page:'.$page."]\n".$chosenText."\n";
+            return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9));
+        } finally {
+            foreach ([$pdf, $ocr, $sidecar, $subset] as $tempFile) {
+                if (is_file($tempFile) || is_link($tempFile)) {
+                    @unlink($tempFile);
+                }
+            }
         }
-
-        return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9));
     }
 
     private function toolBin(string $key, string $default): string

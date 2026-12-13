@@ -184,7 +184,7 @@ final readonly class EisRssListingParser
         if (preg_match('/\b(\d{19})\b/', $title, $m) === 1) {
             return $m[1];
         }
-        if (preg_match('/\b(\d{19})\b/', $description, $m) === 1) {
+        if (preg_match('/(?:№|N|№\s*извещения|закупк[а-яё\s]*№)\s*(\d{19})\b/ui', $description, $m) === 1) {
             return $m[1];
         }
 
@@ -218,16 +218,16 @@ final readonly class EisRssListingParser
         if ($trimmed === '') {
             return null;
         }
-        foreach ([\DateTimeInterface::RSS, \DateTimeInterface::RFC2822, '!d.m.Y H:i:s', '!d.m.Y H:i', '!d.m.Y'] as $fmt) {
-            $dt = \DateTimeImmutable::createFromFormat($fmt, $trimmed, new \DateTimeZone('Europe/Moscow'));
-            if ($dt instanceof \DateTimeImmutable) {
+        $tz = new \DateTimeZone('Europe/Moscow');
+        foreach ([\DateTimeInterface::RSS, \DateTimeInterface::RFC2822, \DateTimeInterface::ATOM, '!d.m.Y H:i:s', '!d.m.Y H:i', '!d.m.Y', '!Y-m-d\TH:i:sP', '!Y-m-d H:i:s'] as $fmt) {
+            $dt = \DateTimeImmutable::createFromFormat($fmt, $trimmed, $tz);
+            $errors = \DateTimeImmutable::getLastErrors();
+            $hasErrors = is_array($errors) && ($errors['warning_count'] > 0 || $errors['error_count'] > 0);
+            if ($dt instanceof \DateTimeImmutable && ! $hasErrors) {
                 return $dt->setTimezone(new \DateTimeZone('UTC'));
             }
         }
-        try {
-            return (new \DateTimeImmutable($trimmed, new \DateTimeZone('Europe/Moscow')))->setTimezone(new \DateTimeZone('UTC'));
-        } catch (\Throwable) {
-            return null;
-        }
+
+        return null;
     }
 }

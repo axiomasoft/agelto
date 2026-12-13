@@ -28,7 +28,9 @@ pub fn bind_datagram_socket(socket_path: &Path) -> anyhow::Result<UnixDatagram> 
     {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create socket parent {}", parent.display()))?;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        if !matches!(parent.to_str(), Some("/tmp" | "/run" | "/var/run" | "/")) {
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
     }
     if socket_path.exists() {
         fs::remove_file(socket_path)
@@ -48,16 +50,15 @@ pub fn bind_datagram_socket(socket_path: &Path) -> anyhow::Result<UnixDatagram> 
 
 pub async fn run_dgram_listener(
     sock: UnixDatagram,
-    routes: HashMap<String, mpsc::UnboundedSender<DaemonEvent>>,
+    routes: HashMap<String, mpsc::Sender<DaemonEvent>>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0u8; 4096];
+    let mut dropped_full: u64 = 0;
     loop {
         tokio::select! {
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
-                    break;
-                }
+            _ = crate::wait_shutdown(&mut shutdown) => {
+                break;
             }
             res = sock.recv(&mut buf) => {
                 match res {
@@ -65,7 +66,12 @@ pub async fn run_dgram_listener(
                         match serde_json::from_slice::<DaemonEvent>(&buf[..n]) {
                             Ok(evt) => {
                                 if let Some(tx) = routes.get(&evt.daemon) {
-                                    let _ = tx.send(evt);
+                                    if let Err(mpsc::error::TrySendError::Full(dropped)) = tx.try_send(evt) {
+                                        dropped_full = dropped_full.saturating_add(1);
+                                        if dropped_full == 1 || dropped_full.is_multiple_of(100) {
+                                            warn!(daemon = %dropped.daemon, dropped_full, "supervisor datagram queue full; dropping event");
+                                        }
+                                    }
                                 } else {
                                     debug!(daemon = %evt.daemon, pid = evt.pid, "ignored datagram for unknown service");
                                 }

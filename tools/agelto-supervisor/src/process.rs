@@ -25,6 +25,28 @@ pub fn enable_subreaper() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Async wrapper for reading `/proc/<pid>/status` off the Tokio worker threads.
+pub async fn read_proc_rss_bytes_async(pid: u32) -> Option<u64> {
+    tokio::task::spawn_blocking(move || read_proc_rss_bytes(pid))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Async wrapper for `statvfs` off the Tokio worker threads.
+pub async fn read_disk_free_percent_async(
+    path: std::path::PathBuf,
+) -> anyhow::Result<(f64, u64, u64)> {
+    tokio::task::spawn_blocking(move || read_disk_free_percent(&path))
+        .await
+        .context("disk check task panicked")?
+}
+
+/// Async wrapper for reaping orphan zombies off the Tokio worker threads.
+pub async fn reap_orphan_zombies_async() {
+    let _ = tokio::task::spawn_blocking(reap_orphan_zombies).await;
+}
+
 /// Reads `VmRSS` in bytes from `/proc/<pid>/status`.
 pub fn read_proc_rss_bytes(pid: u32) -> Option<u64> {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
@@ -83,10 +105,6 @@ pub fn reap_orphan_zombies() {
     let Ok(entries) = fs::read_dir("/proc") else {
         return;
     };
-    let direct: HashSet<u32> = DIRECT_CHILD_PIDS
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
 
     for entry in entries.flatten() {
         let Ok(name) = entry.file_name().into_string() else {
@@ -95,7 +113,10 @@ pub fn reap_orphan_zombies() {
         let Ok(pid) = name.parse::<u32>() else {
             continue;
         };
-        if direct.contains(&pid) {
+        if DIRECT_CHILD_PIDS
+            .lock()
+            .is_ok_and(|guard| guard.contains(&pid))
+        {
             continue;
         }
         let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
@@ -110,9 +131,15 @@ pub fn reap_orphan_zombies() {
         let state = parts.next();
         let ppid = parts.next().and_then(|s| s.parse::<u32>().ok());
         if state == Some("Z") && ppid == Some(my_pid) {
-            let mut status = 0;
-            unsafe {
-                libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG);
+            // Re-check under the same lock that serializes spawn + PID registration
+            // so we never steal the exit status of a freshly spawned direct Child.
+            if let Ok(guard) = DIRECT_CHILD_PIDS.lock()
+                && !guard.contains(&pid)
+            {
+                let mut status = 0;
+                unsafe {
+                    libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG);
+                }
             }
         }
     }
@@ -172,17 +199,22 @@ pub fn spawn_isolated(
         });
     }
 
-    let child_res = cmd.spawn();
-    // Parent closes read_fd regardless of spawn outcome.
-    unsafe {
-        libc::close(read_fd);
-    }
-
-    let child = child_res.with_context(|| format!("failed to spawn '{}'", command[0]))?;
-    let pid = child.id().context("spawned child exited before PID read")?;
-    if let Ok(mut guard) = DIRECT_CHILD_PIDS.lock() {
+    // Hold DIRECT_CHILD_PIDS across spawn + insert so reap_orphan_zombies cannot race
+    // and reap a short-lived direct child before its PID is registered.
+    let (child, pid) = {
+        let mut guard = DIRECT_CHILD_PIDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let child_res = cmd.spawn();
+        // Parent closes read_fd regardless of spawn outcome.
+        unsafe {
+            libc::close(read_fd);
+        }
+        let child = child_res.with_context(|| format!("failed to spawn '{}'", command[0]))?;
+        let pid = child.id().context("spawned child exited before PID read")?;
         guard.insert(pid);
-    }
+        (child, pid)
+    };
 
     Ok(ManagedChild {
         child,
@@ -193,19 +225,25 @@ pub fn spawn_isolated(
 }
 
 /// Sends `SIGTERM` to the entire process group `-pid`, waits up to `grace` for `child`
-/// to exit, and escalates to `SIGKILL` on `-pid` if it is still running.
+/// to exit, and escalates to `SIGKILL` on `-pid` if the child or any member of its
+/// process group is still running.
 pub async fn terminate_process_group(managed: &mut ManagedChild, grace: Duration) {
     let pgid = -(managed.pid as libc::pid_t);
     let _ = unsafe { libc::kill(pgid, libc::SIGTERM) };
 
     match tokio::time::timeout(grace, managed.child.wait()).await {
-        Ok(_) => {}
+        Ok(_) => {
+            // Ensure no surviving grandchildren remain in the process group after leader exit.
+            if unsafe { libc::kill(pgid, 0) } == 0 {
+                let _ = unsafe { libc::kill(pgid, libc::SIGKILL) };
+            }
+        }
         Err(_) => {
             let _ = unsafe { libc::kill(pgid, libc::SIGKILL) };
             let _ = tokio::time::timeout(Duration::from_secs(2), managed.child.wait()).await;
         }
     }
-    reap_orphan_zombies();
+    reap_orphan_zombies_async().await;
 }
 
 /// Sends SIGKILL immediately to a process group (used on check timeouts / hard stalls).

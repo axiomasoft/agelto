@@ -160,7 +160,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 if ($fileId === null || ($repair !== null && ! $progress instanceof AttachedDocumentUpload)) {
                     if ($input->sliceIndex === null) {
                         $fileId = $this->upload($blob, $hub, $execution, $run, $filename);
-                        $progress = new AttachedDocumentUpload(new ProcessUuid($fileId), $sourceHash);
+                        $progress = new AttachedDocumentUpload(
+                            fileId: new ProcessUuid($fileId),
+                            sourceHash: $sourceHash,
+                            reaskCount: $repair === null ? 0 : 1,
+                            pendingRepairPayload: $repair,
+                        );
                     } else {
                         [$fileId, $uploadBytes, $uploadHashHex] = $this->uploadSlice($input, $blob, $hub, $execution, $run, $filename);
                         $progress = new AttachedDocumentUpload(
@@ -340,6 +345,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $contextBuilder = $this->resolveContextBuilder();
         $terminalReason = null;
         $repairDecision = null;
+        $verificationContextCache = [];
         if ($input->sliceIndex === null) {
             foreach ($canonical['estimates'] as $estimate) {
                 $passport = $estimate['passport'] ?? null;
@@ -348,7 +354,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     ? (VerifiableEstimate::estimateTypeFromSubtype($rawType) ?? EstimateType::tryFrom($rawType))
                     : null;
                 $periodStart = is_array($passport) && is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
-                $verificationCtx = $contextBuilder->buildForDocumentVersion(
+                $ctxKey = ($estType !== null ? $estType->value : '').'|'.($periodStart ?? '');
+                $verificationCtx = $verificationContextCache[$ctxKey] ??= $contextBuilder->buildForDocumentVersion(
                     documentVersionId: $run->documentVersionId,
                     arithmetic: $run->recipe->arithmetic,
                     currentEstimateType: $estType,
@@ -538,7 +545,10 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $createdSlicePaths[] = $entry['path'];
                 }
             }
-            $slicePath = $slices[0]['path'] ?? $tmpSource;
+            if (count($slices) !== 1) {
+                throw new OperationDenied('agenthub_upload_input_rejected');
+            }
+            $slicePath = $slices[0]['path'];
             clearstatcache(true, $slicePath);
             $sliceBytes = filesize($slicePath);
             $sliceHashHex = hash_file('sha256', $slicePath);
@@ -701,7 +711,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 inputHash: $lease->inputHash->hex,
                 purpose: OperationPurpose::Generate,
                 semanticReaskOrdinal: $reaskOrdinal,
-                replayIntentId: $run->id->value,
+                replayIntentId: ($this->requests ?? app(AnalysisRequestRepository::class))->effectiveReplayIntentId($run->id, $lease->workId),
                 taskPurpose: $taskPurpose,
                 targetIdentity: $targetIdentity,
             ),

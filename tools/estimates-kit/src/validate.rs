@@ -44,18 +44,31 @@ pub struct ValidationDiagnostic {
     pub message: String,
 }
 
+const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+
 pub fn validate_file(path: &Path) -> Result<ValidationReport> {
-    let raw = fs::read_to_string(path)
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to read JSON {}", path.display()))?;
+    let raw = read_bounded_utf8(file, MAX_INPUT_BYTES)
         .with_context(|| format!("failed to read JSON {}", path.display()))?;
     validate_str(&raw).with_context(|| format!("invalid JSON in {}", path.display()))
 }
 
 pub fn validate_stdin() -> Result<ValidationReport> {
-    let mut raw = String::new();
-    std::io::stdin()
-        .read_to_string(&mut raw)
+    let raw = read_bounded_utf8(std::io::stdin(), MAX_INPUT_BYTES)
         .context("failed to read JSON from stdin")?;
     validate_str(&raw).context("invalid JSON on stdin")
+}
+
+fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<String> {
+    let mut buf = Vec::new();
+    reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        anyhow::bail!("JSON input exceeds maximum size of {max_bytes} bytes");
+    }
+    String::from_utf8(buf).context("input is not valid UTF-8")
 }
 
 pub fn validate_str(raw: &str) -> Result<ValidationReport> {
@@ -90,27 +103,48 @@ pub fn validate_value(root: &Value) -> ValidationReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
-    // Support both canonical v2/v3 (`estimates[]`) and compact wire (`e[]` or `r[]`).
-    let (detected_format, estimates_opt) =
+    // Support canonical v2/v3 (`estimates[]`), compact wire (`e[]`), and `payload.{estimates,e}[]`.
+    let (detected_format, est_prefix, is_compact, estimates_opt) =
         if let Some(arr) = root.get("estimates").and_then(Value::as_array) {
-            ("canonical_v2_v3".to_string(), Some(arr.as_slice()))
+            (
+                "canonical_v2_v3".to_string(),
+                "/estimates",
+                false,
+                Some(arr.as_slice()),
+            )
         } else if let Some(arr) = root.get("e").and_then(Value::as_array) {
-            ("compact_v3".to_string(), Some(arr.as_slice()))
+            ("compact_v3".to_string(), "/e", true, Some(arr.as_slice()))
         } else if let Some(payload) = root
             .get("payload")
             .and_then(|p| p.get("estimates"))
             .and_then(Value::as_array)
         {
-            ("envelope_v3".to_string(), Some(payload.as_slice()))
+            (
+                "envelope_v3".to_string(),
+                "/payload/estimates",
+                false,
+                Some(payload.as_slice()),
+            )
+        } else if let Some(payload) = root
+            .get("payload")
+            .and_then(|p| p.get("e"))
+            .and_then(Value::as_array)
+        {
+            (
+                "envelope_compact_v3".to_string(),
+                "/payload/e",
+                true,
+                Some(payload.as_slice()),
+            )
         } else {
-            ("unknown".to_string(), None)
+            ("unknown".to_string(), "/estimates", false, None)
         };
 
     let Some(estimates) = estimates_opt else {
         errors.push(ValidationIssue {
             code: "missing_estimates_array".into(),
             path: "/".into(),
-            message: "Expected top-level 'estimates' (canonical), 'e' (compact), or 'payload.estimates' array".into(),
+            message: "Expected top-level 'estimates' (canonical), 'e' (compact), or 'payload.{estimates,e}' array".into(),
             source_ref: None,
             expected: None,
             actual: None,
@@ -125,13 +159,14 @@ pub fn validate_value(root: &Value) -> ValidationReport {
         };
     };
 
-    let is_compact = detected_format == "compact_v3";
     let abs_tolerance = Decimal::new(5, 2); // 0.05
     let rel_tolerance = Decimal::new(5, 3); // 0.005
     let mut total_rows = 0usize;
 
     for (est_idx, est) in estimates.iter().enumerate() {
-        let est_path = format!("/estimates/{est_idx}");
+        let est_path = format!("{est_prefix}/{est_idx}");
+        let default_sheet = est.get("sh").and_then(Value::as_str);
+        let default_page = est.get("pg").and_then(Value::as_i64);
         let rows_key = if is_compact { "r" } else { "rows" };
         let Some(rows) = est.get(rows_key).and_then(Value::as_array) else {
             errors.push(ValidationIssue {
@@ -151,10 +186,7 @@ pub fn validate_value(root: &Value) -> ValidationReport {
         for (r_i, row) in rows.iter().enumerate() {
             total_rows += 1;
             let row_path = format!("{est_path}/{rows_key}/{r_i}");
-            let source_ref = row
-                .get(if is_compact { "sr" } else { "source_ref" })
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let source_ref = extract_source_ref(row, is_compact, default_sheet, default_page);
 
             let idx_val = row
                 .get(if is_compact { "i" } else { "row_index" })
@@ -239,24 +271,41 @@ pub fn validate_value(root: &Value) -> ValidationReport {
 
             if let (Some(q), Some(u), Some(t)) = (qty, unit_price, total_price)
                 && !has_modifiers
-                && let Some(computed) = q.checked_mul(u)
             {
-                let delta = (computed - t).abs();
-                let rel_limit = t.abs().checked_mul(rel_tolerance).unwrap_or(Decimal::MAX);
-                if delta > abs_tolerance && delta > rel_limit {
-                    let computed_rounded = computed.round_dp(2);
-                    let t_rounded = t.round_dp(2);
-                    let delta_rounded = delta.round_dp(2);
-                    warnings.push(ValidationIssue {
-                        code: "row_arithmetic_mismatch".into(),
-                        path: format!("{row_path}/{ct_key}"),
-                        message: format!(
-                            "qty({q}) * unit_price({u}) = {computed_rounded}, printed total = {t_rounded} (delta {delta_rounded})"
-                        ),
-                        source_ref,
-                        expected: Some(computed_rounded.to_string()),
-                        actual: Some(t_rounded.to_string()),
-                    });
+                match q
+                    .checked_mul(u)
+                    .and_then(|computed| computed.checked_sub(t).map(|diff| (computed, diff.abs())))
+                {
+                    Some((computed, delta)) => {
+                        let rel_limit = t.abs().checked_mul(rel_tolerance).unwrap_or(Decimal::MAX);
+                        if delta > abs_tolerance && delta > rel_limit {
+                            let computed_rounded = computed.round_dp(2);
+                            let t_rounded = t.round_dp(2);
+                            let delta_rounded = delta.round_dp(2);
+                            warnings.push(ValidationIssue {
+                                code: "row_arithmetic_mismatch".into(),
+                                path: format!("{row_path}/{ct_key}"),
+                                message: format!(
+                                    "qty({q}) * unit_price({u}) = {computed_rounded}, printed total = {t_rounded} (delta {delta_rounded})"
+                                ),
+                                source_ref,
+                                expected: Some(computed_rounded.to_string()),
+                                actual: Some(t_rounded.to_string()),
+                            });
+                        }
+                    }
+                    None => {
+                        errors.push(ValidationIssue {
+                            code: "decimal_overflow".into(),
+                            path: format!("{row_path}/{ct_key}"),
+                            message: format!(
+                                "Decimal overflow while checking qty({q}) * unit_price({u}) vs total({t})"
+                            ),
+                            source_ref,
+                            expected: None,
+                            actual: Some(t.to_string()),
+                        });
+                    }
                 }
             }
         }
@@ -269,30 +318,48 @@ pub fn validate_value(root: &Value) -> ValidationReport {
             &format!("{est_path}/{total_amount_key}"),
             &mut errors,
         );
-        if let (Some(decl), Some(totals)) = (
-            declared_total,
-            est.get(totals_key).and_then(Value::as_array),
-        ) {
-            for t_node in totals {
+        if let Some(totals) = est.get(totals_key).and_then(Value::as_array) {
+            let val_key = if is_compact { "v" } else { "value" };
+            for (t_idx, t_node) in totals.iter().enumerate() {
+                let total_val = check_decimal(
+                    t_node.get(val_key),
+                    &format!("{est_path}/{totals_key}/{t_idx}/{val_key}"),
+                    &mut errors,
+                );
                 let kind = t_node
                     .get(if is_compact { "k" } else { "kind" })
                     .and_then(Value::as_str);
-                if kind == Some("grand_total") || kind == Some("gt") {
-                    let val_key = if is_compact { "v" } else { "value" };
-                    if let Some(gt_val) = parse_decimal_opt(t_node.get(val_key)) {
-                        let delta = (decl - gt_val).abs();
-                        if delta > abs_tolerance {
-                            let decl_r = decl.round_dp(2);
-                            let gt_r = gt_val.round_dp(2);
-                            warnings.push(ValidationIssue {
-                                code: "grand_total_mismatch".into(),
+                if (kind == Some("grand_total") || kind == Some("gt"))
+                    && let (Some(decl), Some(gt_val)) = (declared_total, total_val)
+                {
+                    match decl.checked_sub(gt_val) {
+                        Some(diff) => {
+                            let delta = diff.abs();
+                            if delta > abs_tolerance {
+                                let decl_r = decl.round_dp(2);
+                                let gt_r = gt_val.round_dp(2);
+                                warnings.push(ValidationIssue {
+                                    code: "grand_total_mismatch".into(),
+                                    path: format!("{est_path}/{total_amount_key}"),
+                                    message: format!(
+                                        "estimate total_amount ({decl_r}) != totals[grand_total] ({gt_r})"
+                                    ),
+                                    source_ref: None,
+                                    expected: Some(gt_r.to_string()),
+                                    actual: Some(decl_r.to_string()),
+                                });
+                            }
+                        }
+                        None => {
+                            errors.push(ValidationIssue {
+                                code: "decimal_overflow".into(),
                                 path: format!("{est_path}/{total_amount_key}"),
                                 message: format!(
-                                    "estimate total_amount ({decl_r}) != totals[grand_total] ({gt_r})"
+                                    "Decimal overflow comparing total_amount ({decl}) and grand_total ({gt_val})"
                                 ),
                                 source_ref: None,
-                                expected: Some(gt_r.to_string()),
-                                actual: Some(decl_r.to_string()),
+                                expected: Some(gt_val.to_string()),
+                                actual: Some(decl.to_string()),
                             });
                         }
                     }
@@ -309,6 +376,48 @@ pub fn validate_value(root: &Value) -> ValidationReport {
         errors,
         warnings,
     }
+}
+
+fn extract_source_ref(
+    row: &Value,
+    is_compact: bool,
+    default_sheet: Option<&str>,
+    default_page: Option<i64>,
+) -> Option<String> {
+    if is_compact {
+        if let Some(loc) = row
+            .get("loc")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Some(loc.to_string());
+        }
+        let line = row.get("ln").and_then(Value::as_i64);
+        if let Some(sheet) = row
+            .get("sh")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or(default_sheet)
+        {
+            return Some(match line {
+                Some(ln) => format!("sheet:{sheet}:row:{ln}"),
+                None => format!("sheet:{sheet}"),
+            });
+        }
+        if let Some(page) = row.get("pg").and_then(Value::as_i64).or(default_page) {
+            return Some(match line {
+                Some(ln) => format!("page:{page}:line:{ln}"),
+                None => format!("page:{page}"),
+            });
+        }
+        return line.map(|ln| format!("line:{ln}"));
+    }
+
+    row.get("source_location")
+        .or_else(|| row.get("source_ref"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
 }
 
 fn check_decimal(
@@ -360,10 +469,6 @@ fn check_decimal(
     }
 }
 
-fn parse_decimal_opt(val: Option<&Value>) -> Option<Decimal> {
-    val?.as_str()?.parse::<Decimal>().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,8 +481,8 @@ mod tests {
                 "ordinal": 1,
                 "total_amount": "200.00",
                 "rows": [
-                    {"row_index": 1, "row_type": "item", "name": "Работа 1", "quantity": "2", "unit_price_curr": "100.00", "total_price_curr": "200.00"},
-                    {"row_index": 2, "row_type": "item", "name": "Работа 2", "quantity": "3", "unit_price_curr": "100.00", "total_price_curr": "250.00"}
+                    {"row_index": 1, "row_type": "item", "name": "Работа 1", "source_location": "sheet:S1:row:2", "quantity": "2", "unit_price_curr": "100.00", "total_price_curr": "200.00"},
+                    {"row_index": 2, "row_type": "item", "name": "Работа 2", "source_location": "sheet:S1:row:3", "quantity": "3", "unit_price_curr": "100.00", "total_price_curr": "250.00"}
                 ],
                 "totals": [
                     {"node_id": "t1", "kind": "grand_total", "value": "200.00"}
@@ -393,18 +498,28 @@ mod tests {
         let diags = to_diagnostics(&report, true);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule, "row_arithmetic_mismatch");
+        assert_eq!(
+            diags[0].json_pointer,
+            "/estimates/0/rows/1/total_price_curr"
+        );
+        assert_eq!(diags[0].source_ref.as_deref(), Some("sheet:S1:row:3"));
         assert_eq!(diags[0].expected.as_deref(), Some("300.00"));
         assert_eq!(diags[0].actual.as_deref(), Some("250.00"));
     }
 
     #[test]
-    fn validates_compact_wire_format_and_rejects_bad_decimals() {
+    fn validates_compact_wire_format_pointers_locations_and_overflow() {
         let doc = json!({
             "e": [{
                 "o": 1,
+                "sh": "ЛСР",
                 "ta": "100.00",
                 "r": [
-                    {"i": 1, "t": "P", "n": "Позиция", "q": "1,5", "cu": "100.00", "ct": "150.00"}
+                    {"i": 1, "t": "P", "n": "Позиция", "sr": "50", "ln": 14, "q": "1,5", "cu": "100.00", "ct": "150.00"},
+                    {"i": 2, "t": "P", "n": "Огромная", "loc": "page:2:line:9", "q": "79228162514264337593543950335", "cu": "2", "ct": "-1"}
+                ],
+                "tt": [
+                    {"id": "t1", "k": "gt", "v": "100,00"}
                 ]
             }]
         });
@@ -415,7 +530,50 @@ mod tests {
             report
                 .errors
                 .iter()
-                .any(|e| e.code == "invalid_decimal_format")
+                .any(|e| e.code == "invalid_decimal_format" && e.path == "/e/0/r/0/q")
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.code == "invalid_decimal_format" && e.path == "/e/0/tt/0/v")
+        );
+        let overflow = report
+            .errors
+            .iter()
+            .find(|e| e.code == "decimal_overflow")
+            .expect("decimal_overflow expected");
+        assert_eq!(overflow.path, "/e/0/r/1/ct");
+        assert_eq!(overflow.source_ref.as_deref(), Some("page:2:line:9"));
+        assert!(
+            report
+                .errors
+                .iter()
+                .all(|e| e.source_ref.as_deref() != Some("50"))
+        );
+    }
+
+    #[test]
+    fn supports_envelope_compact_payload_e() {
+        let doc = json!({
+            "payload": {
+                "e": [{
+                    "o": 1,
+                    "pg": 3,
+                    "r": [
+                        {"i": 1, "t": "P", "n": "Позиция", "ln": 7, "q": "2", "cu": "10.00", "ct": "99.00"}
+                    ]
+                }]
+            }
+        });
+        let report = validate_value(&doc);
+        assert!(report.ok);
+        assert_eq!(report.detected_format, "envelope_compact_v3");
+        assert_eq!(report.warnings.len(), 1);
+        assert_eq!(report.warnings[0].path, "/payload/e/0/r/0/ct");
+        assert_eq!(
+            report.warnings[0].source_ref.as_deref(),
+            Some("page:3:line:7")
         );
     }
 }

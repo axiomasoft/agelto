@@ -3,17 +3,26 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 use tracing::{error, info, warn};
 
 use crate::config::AlertsConfig;
 use crate::state::now_epoch_ms;
 
+const ALERT_QUEUE_CAPACITY: usize = 64;
+const TELEGRAM_MAX_CHARS: usize = 4096;
+
 #[derive(Clone)]
 pub struct AlertManager {
     cfg: AlertsConfig,
-    client: reqwest::Client,
     inner: Arc<Mutex<AlertState>>,
+    tx: mpsc::Sender<QueuedAlert>,
+}
+
+struct QueuedAlert {
+    status: &'static str,
+    key: String,
+    summary: String,
 }
 
 #[derive(Default)]
@@ -30,16 +39,39 @@ struct WebhookPayload<'a> {
     ts_ms: u64,
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push_str("...");
+    out
+}
+
 impl AlertManager {
     pub fn new(cfg: AlertsConfig) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(cfg.timeout_ms.max(100)))
             .build()?;
-        Ok(Self {
-            cfg,
-            client,
-            inner: Arc::new(Mutex::new(AlertState::default())),
-        })
+        let inner = Arc::new(Mutex::new(AlertState::default()));
+        let (tx, mut rx) = mpsc::channel::<QueuedAlert>(ALERT_QUEUE_CAPACITY);
+        let worker_cfg = cfg.clone();
+        let worker_inner = inner.clone();
+
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                let delivered =
+                    deliver(&client, &worker_cfg, msg.status, &msg.key, &msg.summary).await;
+                if msg.status == "firing" && !delivered {
+                    // Allow retry after failure instead of suppressing for the entire cooldown.
+                    let mut guard = worker_inner.lock().await;
+                    guard.last_sent.remove(&msg.key);
+                }
+            }
+        });
+
+        Ok(Self { cfg, inner, tx })
     }
 
     pub async fn notify_fault(&self, key: &str, summary: &str) {
@@ -58,7 +90,7 @@ impl AlertManager {
 
         if should_send {
             warn!(alert_key = %key, %summary, "firing supervisor fault alert");
-            self.dispatch("firing", key, summary).await;
+            self.enqueue("firing", key, summary);
         }
     }
 
@@ -74,44 +106,99 @@ impl AlertManager {
 
         if was_active {
             info!(alert_key = %key, %summary, "firing supervisor resolved alert");
-            self.dispatch("resolved", key, summary).await;
+            self.enqueue("resolved", key, summary);
         }
     }
 
-    async fn dispatch(&self, status: &str, key: &str, summary: &str) {
-        if let Some(url) = &self.cfg.webhook_url {
-            let payload = WebhookPayload {
-                status,
-                key,
-                summary,
-                ts_ms: now_epoch_ms(),
-            };
-            if let Err(err) = self.client.post(url).json(&payload).send().await {
-                error!(alert_key = %key, error = %err, "failed to deliver alert webhook");
+    fn enqueue(&self, status: &'static str, key: &str, summary: &str) {
+        let msg = QueuedAlert {
+            status,
+            key: key.to_string(),
+            summary: summary.to_string(),
+        };
+        if self.tx.try_send(msg).is_err() {
+            warn!(alert_key = %key, %status, "alert dispatch queue full; dropping alert");
+        }
+    }
+}
+
+async fn deliver(
+    client: &reqwest::Client,
+    cfg: &AlertsConfig,
+    status: &str,
+    key: &str,
+    summary: &str,
+) -> bool {
+    let mut any_target = false;
+    let mut all_ok = true;
+
+    if let Some(url) = &cfg.webhook_url {
+        any_target = true;
+        let payload = WebhookPayload {
+            status,
+            key,
+            summary,
+            ts_ms: now_epoch_ms(),
+        };
+        match client.post(url).json(&payload).send().await {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                all_ok = false;
+                error!(
+                    alert_key = %key,
+                    http_status = resp.status().as_u16(),
+                    "alert webhook returned non-success status"
+                );
+            }
+            Err(err) => {
+                all_ok = false;
+                error!(
+                    alert_key = %key,
+                    error = %err.without_url(),
+                    "failed to deliver alert webhook"
+                );
             }
         }
+    }
 
-        if let (Some(token_env), Some(chat_id)) =
-            (&self.cfg.telegram_bot_token_env, &self.cfg.telegram_chat_id)
-            && let Ok(token) = std::env::var(token_env)
-        {
-            let token = token.trim();
-            if !token.is_empty() {
-                let prefix = if status == "resolved" {
-                    "[RESOLVED]"
-                } else {
-                    "[ALERT]"
-                };
-                let text = format!("{prefix} {key}: {summary}");
-                let url = format!("https://api.telegram.org/bot{token}/sendMessage");
-                let body = serde_json::json!({
-                    "chat_id": chat_id,
-                    "text": text,
-                });
-                if let Err(err) = self.client.post(&url).json(&body).send().await {
-                    error!(alert_key = %key, error = %err, "failed to deliver Telegram alert");
+    if let (Some(token_env), Some(chat_id)) = (&cfg.telegram_bot_token_env, &cfg.telegram_chat_id)
+        && let Ok(token) = std::env::var(token_env)
+    {
+        let token = token.trim();
+        if !token.is_empty() {
+            any_target = true;
+            let prefix = if status == "resolved" {
+                "[RESOLVED]"
+            } else {
+                "[ALERT]"
+            };
+            let text = truncate_chars(&format!("{prefix} {key}: {summary}"), TELEGRAM_MAX_CHARS);
+            let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+            let body = serde_json::json!({
+                "chat_id": chat_id,
+                "text": text,
+            });
+            match client.post(&url).json(&body).send().await {
+                Ok(resp) if resp.status().is_success() => {}
+                Ok(resp) => {
+                    all_ok = false;
+                    error!(
+                        alert_key = %key,
+                        http_status = resp.status().as_u16(),
+                        "Telegram alert API returned non-success status"
+                    );
+                }
+                Err(err) => {
+                    all_ok = false;
+                    error!(
+                        alert_key = %key,
+                        error = %err.without_url(),
+                        "failed to deliver Telegram alert"
+                    );
                 }
             }
         }
     }
+
+    !any_target || all_ok
 }

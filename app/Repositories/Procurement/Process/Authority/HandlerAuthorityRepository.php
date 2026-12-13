@@ -31,6 +31,36 @@ final readonly class HandlerAuthorityRepository
         return $row === null ? null : HandlerEligibility::from($row->string('state'));
     }
 
+    /**
+     * Пакетное чтение eligibility для набора (stage => handlerVersion) одним запросом.
+     *
+     * @param  array<string, string>  $stageVersions  stage.value => handler_version
+     * @return array<string, HandlerEligibility> stage.value => state
+     */
+    public function eligibilities(array $stageVersions): array
+    {
+        if ($stageVersions === []) {
+            return [];
+        }
+        $placeholders = [];
+        $bindings = [];
+        foreach ($stageVersions as $stage => $version) {
+            $placeholders[] = '(?, ?)';
+            $bindings[] = $stage;
+            $bindings[] = $version;
+        }
+        $rows = LedgerRow::all(
+            'SELECT stage, state FROM prc_process_handler_holds WHERE (stage, handler_version) IN ('.implode(', ', $placeholders).')',
+            $bindings,
+        );
+        $states = [];
+        foreach ($rows as $row) {
+            $states[$row->string('stage')] = HandlerEligibility::from($row->string('state'));
+        }
+
+        return $states;
+    }
+
     public function register(StageCode $stage, string $handlerVersion): HandlerAuthoritySnapshot
     {
         CallerTransaction::require('Handler authority registration');

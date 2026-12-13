@@ -56,7 +56,12 @@ final readonly class DocKitRunner
     /** @return array<string, mixed>|DocKitFailure */
     public function inspect(string $filePath): array|DocKitFailure
     {
-        $process = $this->run(['inspect', $filePath], $filePath);
+        $resolved = $this->resolveInput($filePath);
+        if ($resolved instanceof DocKitFailure) {
+            return $resolved;
+        }
+
+        $process = $this->run(['inspect', $resolved]);
         if ($process instanceof DocKitFailure) {
             return $process;
         }
@@ -72,13 +77,26 @@ final readonly class DocKitRunner
         ?string $pages = null,
         int $maxBytes = self::DEFAULT_REFERENCE_BYTES,
     ): string|DocKitFailure {
-        $args = ['prepare-reference', $filePath, '--max-bytes', (string) $maxBytes];
-        if ($pages !== null && trim($pages) !== '') {
-            $args[] = '--pages';
-            $args[] = trim($pages);
+        if ($maxBytes < 1) {
+            return DocKitFailure::MalformedOutput;
         }
 
-        $process = $this->run($args, $filePath);
+        $resolved = $this->resolveInput($filePath);
+        if ($resolved instanceof DocKitFailure) {
+            return $resolved;
+        }
+
+        $args = ['prepare-reference', $resolved, '--max-bytes', (string) $maxBytes];
+        if ($pages !== null && trim($pages) !== '') {
+            $cleanPages = trim($pages);
+            if (str_starts_with($cleanPages, '-')) {
+                return DocKitFailure::MalformedOutput;
+            }
+            $args[] = '--pages';
+            $args[] = $cleanPages;
+        }
+
+        $process = $this->run($args);
         if ($process instanceof DocKitFailure) {
             return $process;
         }
@@ -94,7 +112,12 @@ final readonly class DocKitRunner
     /** @return array<string, mixed>|DocKitFailure */
     public function validateEstimateJson(string $jsonFilePath): array|DocKitFailure
     {
-        $process = $this->run(['validate-estimate', $jsonFilePath], $jsonFilePath);
+        $resolved = $this->resolveInput($jsonFilePath);
+        if ($resolved instanceof DocKitFailure) {
+            return $resolved;
+        }
+
+        $process = $this->run(['validate-estimate', $resolved]);
         if ($process instanceof DocKitFailure) {
             return $process;
         }
@@ -105,15 +128,22 @@ final readonly class DocKitRunner
         return self::decodeObject($process->getOutput());
     }
 
+    private function resolveInput(string $input): string|DocKitFailure
+    {
+        $resolved = realpath($input);
+        if ($resolved === false || ! is_file($resolved) || str_starts_with($resolved, '-')) {
+            return DocKitFailure::MissingInput;
+        }
+
+        return $resolved;
+    }
+
     /** @param list<string> $args */
-    private function run(array $args, string $input): Process|DocKitFailure
+    private function run(array $args): Process|DocKitFailure
     {
         $binary = $this->binary();
         if ($binary === null) {
             return DocKitFailure::Unavailable;
-        }
-        if (! is_file($input)) {
-            return DocKitFailure::MissingInput;
         }
 
         $process = new Process([$binary, ...$args]);

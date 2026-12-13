@@ -132,35 +132,35 @@ final readonly class DocumentFormatInspector
         $stagedTempPath = null;
         $tooLargeDuringStage = false;
         try {
-            $content = $this->readPrefix($stream, $signatureBytes);
-            $extendedContent = $content;
-            // Extend prefix up to 64 KiB for OLE2/ZIP containers so OOXML/Workbook markers past 8 KiB are seen.
-            if ($this->needsContainerLookahead($content) && ! feof($stream)) {
-                $extra = $this->readPrefix($stream, 65536 - strlen($content));
-                if ($extra !== '') {
-                    $extendedContent .= $extra;
-                }
-            }
-            if ($this->needsContainerLookahead($content)) {
-                if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
-                    $candidate = $disk->path($location->path);
-                    if (is_file($candidate)) {
-                        $localPath = $candidate;
+            try {
+                $content = $this->readPrefix($stream, $signatureBytes);
+                $extendedContent = $content;
+                // Extend prefix up to 64 KiB for OLE2/ZIP containers so OOXML/Workbook markers past 8 KiB are seen.
+                if ($this->needsContainerLookahead($content) && ! feof($stream)) {
+                    $extra = $this->readPrefix($stream, 65536 - strlen($content));
+                    if ($extra !== '') {
+                        $extendedContent .= $extra;
                     }
                 }
-                if ($localPath === null) {
-                    $stagedTempPath = PipelineTemporaryFile::create(prefix: 'inspect_', extension: 'bin');
-                    $tooLargeDuringStage = ! $this->stageContainerForInspection($extendedContent, $stream, $stagedTempPath, $maxBytes);
-                    if (! $tooLargeDuringStage) {
-                        $localPath = $stagedTempPath;
+                if ($this->needsContainerLookahead($content)) {
+                    if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
+                        $candidate = $disk->path($location->path);
+                        if (is_file($candidate)) {
+                            $localPath = $candidate;
+                        }
+                    }
+                    if ($localPath === null) {
+                        $stagedTempPath = PipelineTemporaryFile::create(prefix: 'inspect_', extension: 'bin');
+                        $tooLargeDuringStage = ! $this->stageContainerForInspection($extendedContent, $stream, $stagedTempPath, $maxBytes);
+                        if (! $tooLargeDuringStage) {
+                            $localPath = $stagedTempPath;
+                        }
                     }
                 }
+            } finally {
+                fclose($stream);
             }
-        } finally {
-            fclose($stream);
-        }
 
-        try {
             if ($tooLargeDuringStage) {
                 return new DocumentFormatEvidence($filenameEntry['format'] ?? null, $filenameExtension, $version->mime, null, UnprocessableReason::TooLarge, "размер версии превышает {$maxBytes} байт");
             }

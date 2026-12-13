@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Integrations\Sprintbox\Dto;
 
+use App\Integrations\Sprintbox\Enums\SprintboxErrorReason;
+use App\Integrations\Sprintbox\Exceptions\SprintboxException;
+
 readonly class AsyncTaskDto
 {
     /**
@@ -19,8 +22,16 @@ readonly class AsyncTaskDto
      */
     public static function fromArray(array $data): self
     {
+        $id = trim(DtoCast::str($data['id'] ?? null));
+        if ($id === '') {
+            throw new SprintboxException(
+                'Sprintbox response is missing task id.',
+                reason: SprintboxErrorReason::InvalidResponse,
+            );
+        }
+
         return new self(
-            id: DtoCast::str($data['id'] ?? null),
+            id: $id,
             raw: $data,
         );
     }

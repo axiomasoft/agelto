@@ -164,11 +164,7 @@ final readonly class CommonInfoParser
                 return [];
             }
 
-            $headerNodes = $table->filter('tr.tableBlock__row th');
-            if ($headerNodes->count() === 0) {
-                $headerNodes = $table->filter('tr th');
-            }
-            $headers = $headerNodes->each(static fn (Crawler $th): string => trim($th->text()));
+            $headers = CardDomHelper::financingHeaderTexts($table);
             $dataRows = $table->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0 && $tr->filter('td')->count() > 0);
 
             if ($dataRows->count() === 0) {
@@ -183,7 +179,8 @@ final readonly class CommonInfoParser
                     if ($year === null) {
                         continue;
                     }
-                    $amount = CardDomHelper::normalizeAmount($values[$index] ?? '');
+                    $rawCell = $values[$index] ?? '';
+                    $amount = CardDomHelper::normalizeMoney($rawCell) ?? CardDomHelper::normalizeAmount($rawCell);
                     if ($amount === null) {
                         continue;
                     }

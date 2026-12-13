@@ -2,6 +2,9 @@
 .env*
 local/secrets/
 resources/llm/list.json
+resources/proxies/list.json
+public/desktop-extension/*.crx
+tools/*/target/
 plan
 plans
 tasks
@@ -57,5 +60,8 @@ docker/tests/process-core/runtime-inputs/
 **/credentials*
 **/secrets
 **/*.key
+**/*.crx
+**/*.pem
+!docker/php/certs/russian-trusted-ca.pem
 **/id_rsa*
 **/id_ed25519*

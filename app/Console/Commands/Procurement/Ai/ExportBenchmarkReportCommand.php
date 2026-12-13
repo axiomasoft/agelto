@@ -137,6 +137,7 @@ final class ExportBenchmarkReportCommand extends Command
             }, $decoded['items']),
         ];
 
+        File::ensureDirectoryExists(dirname($outPath));
         File::put($outPath, json_encode($report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
         $this->info(sprintf('Benchmark report exported -> %s (%d documents, %d models)', $outPath, count($versionIds), count($modelAggregates)));
 

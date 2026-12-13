@@ -6,19 +6,18 @@ namespace App\Filament\Resources\Procurement\Process\Incidents\Tables;
 
 use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Filament\Resources\Procurement\Process\Incidents\IncidentResource;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\Incident;
-use App\Models\User;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
-use Filament\Notifications\Notification;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Auth;
 
 final class IncidentsTable
 {
@@ -59,44 +58,26 @@ final class IncidentsTable
             ->recordActions([
                 Action::make('acknowledge')
                     ->label('Принять')
-                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::AcknowledgeIncident))
+                    ->authorize(static fn (): bool => OperatorActionReporter::canPerform(ProcessControlPermission::AcknowledgeIncident))
                     ->visible(static fn (Incident $record): bool => $record->state === 'open')
                     ->schema([
                         OperatorActionInput::versionField('acknowledge'),
                         Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT),
                     ])
                     ->action(function (Action $action, Incident $record, array $data): void {
-                        $actor = self::authorizeActor(ProcessControlPermission::AcknowledgeIncident);
+                        $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::AcknowledgeIncident);
                         $id = $record->getKey();
                         $recordId = is_string($id) ? $id : '';
                         $version = OperatorActionInput::confirmedVersion($action, 'acknowledge', $recordId, $data);
                         $result = OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->acknowledgeIncident(
                             $actor, new ProcessUuid($recordId), $version, OperatorActionInput::reason($data),
                         ));
-                        $notification = Notification::make();
                         if ($result->status->isSettled()) {
-                            $notification->title('Инцидент принят')->success();
-                        } else {
-                            $notification->title('Команда не применена: '.$result->status->value)->warning();
+                            IncidentResource::forgetNavigationBadgeCache($actor->id);
                         }
-                        $notification->send();
+                        OperatorActionReporter::report($result, 'Инцидент принят');
                     }),
             ])
             ->defaultSort('last_seen_at', 'desc');
-    }
-
-    private static function canPerform(ProcessControlPermission $permission): bool
-    {
-        $user = Auth::user();
-
-        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
-    }
-
-    private static function authorizeActor(ProcessControlPermission $permission): User
-    {
-        $user = Auth::user();
-        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
-
-        return $user;
     }
 }

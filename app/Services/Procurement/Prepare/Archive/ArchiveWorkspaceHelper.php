@@ -44,6 +44,7 @@ final readonly class ArchiveWorkspaceHelper
             throw new RuntimeException("Не удалось открыть временный файл архива: {$localPath}");
         }
 
+        $completed = false;
         try {
             $written = 0;
 
@@ -67,9 +68,14 @@ final readonly class ArchiveWorkspaceHelper
                     throw new RuntimeException("Не удалось записать временный файл архива: {$localPath}");
                 }
             }
+
+            $completed = true;
         } finally {
             fclose($target);
             fclose($stream);
+            if (! $completed && (is_file($localPath) || is_link($localPath))) {
+                @unlink($localPath);
+            }
         }
     }
 

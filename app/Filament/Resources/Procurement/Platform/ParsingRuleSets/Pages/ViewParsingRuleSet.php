@@ -21,6 +21,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use JsonException;
 
 class ViewParsingRuleSet extends ViewRecord
@@ -220,28 +221,38 @@ class ViewParsingRuleSet extends ViewRecord
                 $actorId = is_int($userId) ? $userId : null;
                 $reason = is_string($data['reason'] ?? null) ? $data['reason'] : 'Изменение параметров через админ-панель';
                 $modeRaw = is_string($data['auto_heal_mode'] ?? null) ? $data['auto_heal_mode'] : $record->auto_heal_mode->value;
-                $newMode = AutoHealMode::from($modeRaw);
+                $newMode = AutoHealMode::tryFrom($modeRaw);
+                if ($newMode === null) {
+                    Notification::make()
+                        ->title('Некорректный режим самокоррекции')
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
                 $newEnabled = (bool) ($data['is_enabled'] ?? true);
 
-                if ($newMode !== $record->auto_heal_mode) {
-                    $store->setAutoHealMode(
-                        ruleSetId: $record->id,
-                        mode: $newMode,
-                        actorType: ParsingRuleActorType::User,
-                        actorId: $actorId,
-                        reason: $reason,
-                    );
-                }
+                DB::transaction(static function () use ($store, $record, $newMode, $newEnabled, $actorId, $reason): void {
+                    if ($newMode !== $record->auto_heal_mode) {
+                        $store->setAutoHealMode(
+                            ruleSetId: $record->id,
+                            mode: $newMode,
+                            actorType: ParsingRuleActorType::User,
+                            actorId: $actorId,
+                            reason: $reason,
+                        );
+                    }
 
-                if ($newEnabled !== $record->is_enabled) {
-                    $store->setEnabled(
-                        ruleSetId: $record->id,
-                        enabled: $newEnabled,
-                        actorType: ParsingRuleActorType::User,
-                        actorId: $actorId,
-                        reason: $reason,
-                    );
-                }
+                    if ($newEnabled !== $record->is_enabled) {
+                        $store->setEnabled(
+                            ruleSetId: $record->id,
+                            enabled: $newEnabled,
+                            actorType: ParsingRuleActorType::User,
+                            actorId: $actorId,
+                            reason: $reason,
+                        );
+                    }
+                });
 
                 Notification::make()
                     ->title('Настройки набора правил обновлены')

@@ -26,7 +26,9 @@ done
 [[ "$phase" == identity || "$phase" == readiness ]] || { usage; exit 64; }
 
 root_dir=$(cd "$root_dir" && pwd -P)
-env_file="$root_dir/$env_file"
+if [[ "$env_file" != /* ]]; then
+    env_file="$root_dir/$env_file"
+fi
 [[ -f "$env_file" ]] || { echo "Missing environment file: $env_file" >&2; exit 64; }
 
 test_database=$(sed -n 's/.*<env name="DB_DATABASE" value="\([^"]*\)".*/\1/p' "$root_dir/phpunit.xml" | head -n 1)

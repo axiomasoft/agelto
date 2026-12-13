@@ -169,7 +169,7 @@ final class WireToCanonicalHydrator
             'contract_date' => self::nullableString($pp['cd'] ?? $pp['contract_date'] ?? null),
             'labor_hours_workers' => self::nullableString($pp['lhw'] ?? $pp['labor_hours_workers'] ?? null),
             'labor_hours_machinists' => self::nullableString($pp['lhm'] ?? $pp['labor_hours_machinists'] ?? null),
-            'unit_scale_rub' => ($pp['us'] ?? $pp['unit_scale_rub'] ?? 1) === 1000 ? 1000 : 1,
+            'unit_scale_rub' => in_array($pp['us'] ?? $pp['unit_scale_rub'] ?? 1, [1000, '1000'], true) ? 1000 : 1,
             'rows_expected' => is_int($pp['re'] ?? $pp['rows_expected'] ?? null) ? ($pp['re'] ?? $pp['rows_expected']) : null,
         ];
     }
@@ -553,8 +553,16 @@ final class WireToCanonicalHydrator
         if (is_string($value)) {
             return $value;
         }
-        if (is_int($value) || is_float($value)) {
+        if (is_int($value)) {
             return (string) $value;
+        }
+        if (is_float($value)) {
+            if (! is_finite($value)) {
+                return null;
+            }
+            $formatted = rtrim(rtrim(sprintf('%.10F', $value), '0'), '.');
+
+            return $formatted === '-0' ? '0' : $formatted;
         }
 
         return null;

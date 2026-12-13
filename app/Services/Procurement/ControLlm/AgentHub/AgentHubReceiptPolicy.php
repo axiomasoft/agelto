@@ -29,6 +29,20 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 {
     public const int MAX_TERMINAL_BODY_BYTES = 37_748_736;
 
+    private const int MAX_RETRY_AFTER_SECONDS = 86_400;
+
+    /** @var list<string> */
+    private const array TRANSIENT_SUBMIT_REJECTION_CODES = [
+        'concurrent_job_limit',
+        'rate_limit',
+        'too_many_requests',
+        'quota_exhausted',
+        'pool_busy',
+        'route_unavailable',
+        'no_eligible_route',
+        'node_unavailable',
+    ];
+
     /** @param (Closure(string): ?bool)|null $thinkingIncludedLookup */
     public function __construct(
         private ?Closure $thinkingIncludedLookup = null,
@@ -54,6 +68,14 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
         $unknown = new ReceiptAssessment(ReceiptOutcome::Unknown, null, 'agenthub/1:charge_unproven');
         if ($purpose !== OperationPurpose::Generate) {
             return $unknown;
+        }
+        if (self::isTransientSubmitRejection($httpStatus, $body)) {
+            return new ReceiptAssessment(
+                ReceiptOutcome::NonbillableRetry,
+                '0',
+                'agenthub/1:submit_rejected_transient',
+                retryAfterSeconds: self::resolvedRetryAfterSeconds($headers),
+            );
         }
         if (self::isSubmitRejection($httpStatus, $body)) {
             return new ReceiptAssessment(ReceiptOutcome::BilledError, '0', 'agenthub/1:submit_rejected');
@@ -123,14 +145,36 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
     public static function isSubmitRejection(int $httpStatus, string $body): bool
     {
-        if ($httpStatus < 400 || $httpStatus >= 500 || in_array($httpStatus, [408, 409, 425, 429], true)) {
+        if (self::isTransientSubmitRejection($httpStatus, $body)) {
+            return true;
+        }
+        if ($httpStatus === 409) {
+            return self::extractStructuredErrorCode($body) === 'idempotency_conflict';
+        }
+        if ($httpStatus < 400 || $httpStatus >= 500 || in_array($httpStatus, [408, 425, 429], true)) {
             return false;
         }
+
+        return self::extractStructuredErrorCode($body) !== null;
+    }
+
+    public static function isTransientSubmitRejection(int $httpStatus, string $body): bool
+    {
+        if (! in_array($httpStatus, [429, 503], true)) {
+            return false;
+        }
+        $code = self::extractStructuredErrorCode($body);
+
+        return $code !== null && in_array(strtolower($code), self::TRANSIENT_SUBMIT_REJECTION_CODES, true);
+    }
+
+    private static function extractStructuredErrorCode(string $body): ?string
+    {
         $payload = json_decode($body, true);
         $error = is_array($payload) ? ($payload['error'] ?? null) : null;
         $code = is_array($error) ? ($error['code'] ?? null) : null;
 
-        return is_string($code) && $code !== '';
+        return is_string($code) && trim($code) !== '' ? trim($code) : null;
     }
 
     /** @param array<string, string|list<string>> $headers */
@@ -144,7 +188,7 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
     #[Override]
     public function classifyHttpError(int $httpStatus, string $body, array $headers = [], ?int $nowUnix = null): ProviderErrorClassification
     {
-        $retryAfter = ProviderErrorClassification::parseRetryAfterSeconds($headers, $nowUnix) ?? self::parseRetryAfterSeconds($headers);
+        $retryAfter = self::resolvedRetryAfterSeconds($headers, $nowUnix);
         $signal = self::extractErrorSignal($body);
         $resolved = $signal !== null ? ProviderErrorCode::tryFromSignal($signal) : null;
 
@@ -289,6 +333,15 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
     }
 
     /** @param array<string, string|list<string>> $headers */
+    private static function resolvedRetryAfterSeconds(array $headers, ?int $nowUnix = null): ?int
+    {
+        $parsed = ProviderErrorClassification::parseRetryAfterSeconds($headers, $nowUnix)
+            ?? self::parseRetryAfterSeconds($headers);
+
+        return $parsed === null ? null : min(self::MAX_RETRY_AFTER_SECONDS, max(1, $parsed));
+    }
+
+    /** @param array<string, string|list<string>> $headers */
     private static function parseRetryAfterSeconds(array $headers): ?int
     {
         foreach ($headers as $name => $value) {
@@ -299,8 +352,13 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
             if (! is_string($raw) || trim($raw) === '') {
                 continue;
             }
-            if (preg_match('/^\d+$/', trim($raw)) === 1) {
-                return max(1, (int) trim($raw));
+            $trimmed = trim($raw);
+            if (preg_match('/^\d+$/', $trimmed) === 1) {
+                if (strlen($trimmed) > 6) {
+                    return self::MAX_RETRY_AFTER_SECONDS;
+                }
+
+                return min(self::MAX_RETRY_AFTER_SECONDS, max(1, (int) $trimmed));
             }
         }
 

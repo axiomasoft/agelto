@@ -232,6 +232,14 @@ final class PipelineSettingsPage extends Page
                             ->minValue(1)
                             ->maxValue(50)
                             ->required(),
+                        TextInput::make('pipeline_concurrency.extraction_max_parallel_documents')
+                            ->label('Параллельная экстракция документов (extraction)')
+                            ->helperText('Ограничивает пул extraction отдельно от screening (эффективный лимит = min с analysis*).')
+                            ->numeric()
+                            ->integer()
+                            ->minValue(1)
+                            ->maxValue(32)
+                            ->required(),
                         TextInput::make('pipeline_concurrency.publication_max_parallel')
                             ->label('Параллельная публикация (publication)')
                             ->helperText($this->horizonCeilingHelper('supervisor-process-publication'))

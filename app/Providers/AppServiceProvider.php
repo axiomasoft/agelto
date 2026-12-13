@@ -306,6 +306,7 @@ class AppServiceProvider extends ServiceProvider
                 if (DB::connection()->transactionLevel() > 0) {
                     Log::warning('Purging leaked database transaction at queue boundary');
                     DB::purge();
+                    $this->app->forgetScopedInstances();
                 }
             } catch (\Throwable) {
             }

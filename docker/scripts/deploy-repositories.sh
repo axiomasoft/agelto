@@ -6,7 +6,7 @@ readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly root_dir="${script_dir%/scripts}"
 readonly vendor_manifest="$root_dir/private-vendors.lock.json"
 # Each repository gets its own read-only deploy key; vendors must match private-vendors.lock.json.
-readonly vendor_identities=(azguard proxyma packman)
+readonly vendor_identities=(azguard proxyma packman controllm browsehub)
 readonly identities=(agelto "${vendor_identities[@]}")
 
 mode=''

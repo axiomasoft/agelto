@@ -13,22 +13,20 @@ use App\Enums\Procurement\Process\Core\ProcessRunState;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\ProcessRun;
-use App\Models\User;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Projection\RunStateReducer;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
-use Filament\Notifications\Notification;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
 
 final class ProcessRunsTable
 {
@@ -74,16 +72,16 @@ final class ProcessRunsTable
                 Action::make('cancel_run')
                     ->label('Отменить запуск')
                     ->color('danger')
-                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::CancelRun))
+                    ->authorize(static fn (): bool => OperatorActionReporter::canPerform(ProcessControlPermission::CancelRun))
                     ->visible(static fn (ProcessRun $record): bool => $record->cancel_requested_at === null
                         && ! self::runState($record)->terminal())
                     ->schema([OperatorActionInput::versionField('cancel_run'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
                     ->modalDescription('Отменяется намерение запуска. Общая работа, нужная другим запускам, не отменяется.')
                     ->action(function (Action $action, ProcessRun $record, array $data): void {
-                        $actor = self::authorizeActor(ProcessControlPermission::CancelRun);
+                        $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::CancelRun);
                         $version = OperatorActionInput::confirmedVersion($action, 'cancel_run', $record->id, $data);
-                        self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->cancelRun(
+                        OperatorActionReporter::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->cancelRun(
                             $actor, new ProcessUuid($record->id), $version, OperatorActionInput::reason($data),
                         )), 'Запуск отменён');
                     }),
@@ -125,31 +123,5 @@ final class ProcessRunsTable
             activated: $record->started_at !== null || self::count(record: $record, attribute: 'linked_total') > 0,
             required: self::requiredCounts($record),
         ));
-    }
-
-    private static function report(OperatorCommandResult $result, string $success): void
-    {
-        $notification = Notification::make();
-        if ($result->status->isSettled()) {
-            $notification->title($success)->success();
-        } else {
-            $notification->title('Команда не применена: '.$result->status->value)->warning();
-        }
-        $notification->send();
-    }
-
-    private static function canPerform(ProcessControlPermission $permission): bool
-    {
-        $user = Auth::user();
-
-        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
-    }
-
-    private static function authorizeActor(ProcessControlPermission $permission): User
-    {
-        $user = Auth::user();
-        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
-
-        return $user;
     }
 }

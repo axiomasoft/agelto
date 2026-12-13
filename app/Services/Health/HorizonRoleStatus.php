@@ -8,7 +8,7 @@ use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 
 final readonly class HorizonRoleStatus
 {
-    public const array CORE_ENVIRONMENTS = ['production-core', 'local-core', 'production', 'local'];
+    public const array CORE_ENVIRONMENTS = ['production-core', 'staging-core', 'local-core', 'production', 'staging', 'local'];
 
     public const array PREPARE_ENVIRONMENTS = ['prepare'];
 
@@ -49,18 +49,18 @@ final readonly class HorizonRoleStatus
         }
 
         foreach ($matching as $master) {
-            if (($master->status ?? null) === 'paused') {
-                return self::STATUS_PAUSED;
-            }
-        }
-
-        foreach ($matching as $master) {
             if (($master->status ?? null) !== 'running') {
                 continue;
             }
 
             if (self::hasValidSupervisorsForRole($master->supervisors ?? null, $role)) {
                 return self::STATUS_RUNNING;
+            }
+        }
+
+        foreach ($matching as $master) {
+            if (($master->status ?? null) === 'paused') {
+                return self::STATUS_PAUSED;
             }
         }
 
@@ -109,7 +109,7 @@ final readonly class HorizonRoleStatus
         }
 
         $configuredEnv = config('horizon.env');
-        if (is_string($configuredEnv) && in_array($configuredEnv, ['production', 'local'], true)) {
+        if (is_string($configuredEnv) && in_array($configuredEnv, ['production', 'staging', 'local'], true)) {
             return self::monolithicMasterIsReady($masters, $configuredEnv);
         }
 
@@ -130,12 +130,6 @@ final readonly class HorizonRoleStatus
 
         if ($matching === []) {
             return false;
-        }
-
-        foreach ($matching as $master) {
-            if (($master->status ?? null) === 'paused') {
-                return false;
-            }
         }
 
         foreach ($matching as $master) {

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Integrations\Sprintbox\Dto;
 
+use App\Integrations\Sprintbox\Enums\SprintboxErrorReason;
+use App\Integrations\Sprintbox\Exceptions\SprintboxException;
+
 readonly class TaskStatusDto
 {
     /**
@@ -36,9 +39,18 @@ readonly class TaskStatusDto
      */
     public static function fromArray(array $data, ?string $error = null): self
     {
+        $id = trim(DtoCast::str($data['id'] ?? null));
+        $status = trim(DtoCast::str($data['status'] ?? null));
+        if ($id === '' || $status === '') {
+            throw new SprintboxException(
+                'Sprintbox task status response is missing id or status.',
+                reason: SprintboxErrorReason::InvalidResponse,
+            );
+        }
+
         return new self(
-            id: DtoCast::str($data['id'] ?? null),
-            status: DtoCast::str($data['status'] ?? null),
+            id: $id,
+            status: $status,
             error: $error,
             raw: $data,
         );

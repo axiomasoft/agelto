@@ -52,9 +52,17 @@ final class ValidateParsingRulesCommand extends Command
                 return self::FAILURE;
             }
 
-            $version = is_string($versionOption) && trim($versionOption) !== ''
-                ? $readRepository->findVersionByNumber($ruleSet->id, (int) $versionOption)
-                : ($ruleSet->active_version_id !== null ? $readRepository->findVersionPayloadById($ruleSet->active_version_id) : null);
+            if (is_string($versionOption) && trim($versionOption) !== '') {
+                $trimmedVersion = trim($versionOption);
+                if (! ctype_digit($trimmedVersion) || (int) $trimmedVersion <= 0) {
+                    $this->error('Опция --rule-version должна быть положительным целым числом.');
+
+                    return self::INVALID;
+                }
+                $version = $readRepository->findVersionByNumber($ruleSet->id, (int) $trimmedVersion);
+            } else {
+                $version = $ruleSet->active_version_id !== null ? $readRepository->findVersionPayloadById($ruleSet->active_version_id) : null;
+            }
 
             if ($version === null) {
                 $this->error('Целевая версия правил не найдена.');

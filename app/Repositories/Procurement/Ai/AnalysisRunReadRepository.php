@@ -45,16 +45,31 @@ final readonly class AnalysisRunReadRepository
                 bool_or(w.state='superseded') AS superseded,bool_or(w.state='blocked') AS blocked,
                 bool_or(w.state='deferred') AS deferred,bool_or(w.state='running') AS running,
                 string_agg(DISTINCT w.reason_code,', ' ORDER BY w.reason_code) AS reasons");
-        $usage = DB::table('prc_analysis_llm_requests as m')->join('llm_provider_calls as c', 'c.physical_call_id', '=', 'm.physical_call_id')
+        $billingModeExpr = "COALESCE(q.context_json->>'billing_mode', q.context_json->'options'->>'billing_mode', a.billing_mode)";
+        $meteredFilter = "COALESCE({$billingModeExpr}, '') <> 'subscription_quota'";
+        $usage = DB::table('prc_analysis_llm_requests as m')
+            ->join('llm_provider_calls as c', 'c.physical_call_id', '=', 'm.physical_call_id')
+            ->join('llm_provider_requests as q', 'q.logical_request_id', '=', 'c.logical_request_id')
             ->join('llm_budget_reservations as b', 'b.id', '=', 'c.reservation_id')
             ->join('llm_budget_periods as p', 'p.id', '=', 'b.period_id')
+            ->leftJoin(
+                'llm_accounts as a',
+                'a.id',
+                '=',
+                DB::raw("CASE WHEN (q.context_json->>'catalog_account_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN (q.context_json->>'catalog_account_id')::uuid END"),
+            )
             ->whereColumn('m.analysis_run_id', 'prc_analysis_runs.id')
-            ->selectRaw("count(*) AS calls,count(*) FILTER (WHERE c.cost_actual IS NULL OR c.usage_status='unknown') AS unknown_calls,
-                CASE WHEN count(*)=0 OR bool_or(c.cost_actual IS NULL) OR count(DISTINCT p.currency)<>1 THEN NULL
-                    ELSE round(sum(c.cost_actual)*1000000)::bigint END AS cost_micros,
-                CASE WHEN count(DISTINCT p.currency)=1 THEN min(p.currency) END AS cost_currency,
-                CASE WHEN count(DISTINCT p.currency)>1 THEN NULL ELSE
-                    ceil(coalesce(sum(b.upper_bound) FILTER (WHERE b.state='reserved'),0)*1000000)::bigint END AS reserved_micros,
+            ->selectRaw("count(*) AS calls,
+                count(*) FILTER (WHERE c.cost_actual IS NULL OR c.usage_status='unknown') AS unknown_calls,
+                (count(*) FILTER (WHERE {$meteredFilter}) = 0) AS all_calls_subscription,
+                CASE WHEN count(*) FILTER (WHERE {$meteredFilter})=0
+                        OR bool_or(c.cost_actual IS NULL) FILTER (WHERE {$meteredFilter})
+                        OR count(DISTINCT p.currency) FILTER (WHERE {$meteredFilter})<>1 THEN NULL
+                    ELSE round(sum(c.cost_actual) FILTER (WHERE {$meteredFilter})*1000000)::bigint END AS cost_micros,
+                CASE WHEN count(DISTINCT p.currency) FILTER (WHERE {$meteredFilter})=1
+                    THEN min(p.currency) FILTER (WHERE {$meteredFilter}) END AS cost_currency,
+                CASE WHEN count(DISTINCT p.currency) FILTER (WHERE {$meteredFilter})>1 THEN NULL ELSE
+                    ceil(coalesce(sum(b.upper_bound) FILTER (WHERE b.state='reserved' AND {$meteredFilter}),0)*1000000)::bigint END AS reserved_micros,
                 CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
                     ELSE sum((c.usage->>'uncached_input')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS prompt_tokens,
                 CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
@@ -70,7 +85,10 @@ final readonly class AnalysisRunReadRepository
         return $query->leftJoinLateral($work, 'execution')->leftJoinLateral($usage, 'usage')
             ->select('prc_analysis_runs.*', 'execution.started_at', 'execution.reasons', 'usage.calls', 'usage.unknown_calls',
                 'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.thinking_tokens', 'usage.total_tokens')
-            ->selectRaw("(recipe_json#>>'{llm,options,billing_mode}' = 'subscription_quota' OR (recipe_json#>>'{llm,provider}' = 'agenthub' AND coalesce(recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota')) AS is_subscription")
+            ->selectRaw("CASE WHEN coalesce(usage.calls, 0) > 0 THEN coalesce(usage.all_calls_subscription, false)
+                ELSE (coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}') = 'subscription_quota'
+                    OR (recipe_json#>>'{llm,provider}' = 'agenthub' AND coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
+                END AS is_subscription")
             ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
                     WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN 'superseded'

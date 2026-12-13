@@ -35,7 +35,7 @@ final readonly class ReleaseStateRepository
                 'ЕИС 44-ФЗ — архив 2026 (завершённые)',
                 'ЕИС 44-ФЗ — свежий поток',
             ])->count() === 3
-            && StatusMapping::query()->where('registry_id', $registry->id)->count() === 5
+            && StatusMapping::query()->where('registry_id', $registry->id)->count() >= 5
             && $gemini instanceof Provider
             && $openai instanceof Provider
             && LlmModel::query()->count() >= 7

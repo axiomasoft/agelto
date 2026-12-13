@@ -43,9 +43,10 @@ final readonly class ProcessHealthReadRepository
 
     public function leases(): ?LedgerRow
     {
-        return LedgerRow::one("SELECT COUNT(*) FILTER (WHERE state = 'running') AS running_total,
-                   COUNT(*) FILTER (WHERE state = 'running' AND lease_until < clock_timestamp()) AS stale_running
-            FROM prc_process_work");
+        return LedgerRow::one("SELECT COUNT(*) AS running_total,
+                   COUNT(*) FILTER (WHERE lease_until < clock_timestamp()) AS stale_running
+            FROM prc_process_work
+            WHERE state = 'running'");
     }
 
     /** @return list<LedgerRow> */

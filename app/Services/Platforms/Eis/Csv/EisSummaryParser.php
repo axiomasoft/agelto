@@ -85,6 +85,9 @@ final readonly class EisSummaryParser
 
         $extensionValues = $ikz === '' ? [] : ['ikz' => $ikz];
 
+        $rawCurrency = $mappedItem['currency'] ?? $row['Валюта'] ?? null;
+        $currency = is_string($rawCurrency) ? trim($rawCurrency) : null;
+
         return new ProcurementSummary(
             new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue($number)),
             trim((string) ($mappedItem['title'] ?? $row['Наименование закупки'] ?? '')),
@@ -93,7 +96,7 @@ final readonly class EisSummaryParser
             $updated,
             ContentHash::of(json_encode($row, JSON_THROW_ON_ERROR)),
             initialPrice: $price === '' ? null : $price,
-            currency: $mappedItem['currency'] ?? $row['Валюта'] ?? null,
+            currency: $currency === '' ? null : $currency,
             detailLocator: $procedure === '' ? null : new CursorEnvelope('eis.procedure', 1, $procedure),
             updatedAtDayPrecision: $dayPrecision,
             facts: new ListingFacts(

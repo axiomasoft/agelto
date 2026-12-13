@@ -24,6 +24,7 @@ set -euo pipefail
 # (надёжнее, чем 2ip.io при включённом split-VPN). Поддерживается также список IP через запятую.
 
 export DEBIAN_FRONTEND=noninteractive
+umask 077
 
 PREFIX="vds-ru"
 ALLOW_FROM=""
@@ -33,6 +34,8 @@ MAXCONN="256"
 EXPLICIT_IPS=""
 PROXY_USER="agelto"
 PROXY_PASS=""
+PROXY_PASS_FILE=""
+PROXY_PASS_STDIN=0
 INSTALL_DIR="/opt/agelto-proxy"
 MODE="auto"
 
@@ -46,12 +49,21 @@ while [[ $# -gt 0 ]]; do
         --ips) EXPLICIT_IPS="$2"; shift 2 ;;
         --user) PROXY_USER="$2"; shift 2 ;;
         --password) PROXY_PASS="$2"; shift 2 ;;
+        --password-file) PROXY_PASS_FILE="$2"; shift 2 ;;
+        --password-stdin) PROXY_PASS_STDIN=1; shift ;;
         --mode) MODE="$2"; shift 2 ;;
         --native) MODE="native"; shift ;;
         --docker) MODE="docker"; shift ;;
         *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
     esac
 done
+
+if [[ -n "$PROXY_PASS_FILE" ]]; then
+    [[ -f "$PROXY_PASS_FILE" && ! -L "$PROXY_PASS_FILE" && -r "$PROXY_PASS_FILE" ]] || { echo "Недопустимое значение --password-file: файл недоступен" >&2; exit 2; }
+    IFS= read -r PROXY_PASS < "$PROXY_PASS_FILE" || true
+elif [[ "$PROXY_PASS_STDIN" -eq 1 ]]; then
+    IFS= read -r PROXY_PASS || true
+fi
 
 # Значения попадают построчно в 3proxy.cfg, systemd-unit и ufw: перевод строки или пробел в --user/--password
 # дописал бы в конфиг произвольную директиву (например, "allow *"), поэтому всё проверяется до установки.
@@ -104,7 +116,7 @@ fi
 if [[ -n "$EXPLICIT_IPS" ]]; then
     IFS=',' read -r -a IPS <<< "$EXPLICIT_IPS"
 else
-    mapfile -t IPS < <(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|127\.)')
+    mapfile -t IPS < <(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(10\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|127\.)')
 fi
 
 if [[ "${#IPS[@]}" -eq 0 ]]; then
@@ -146,20 +158,46 @@ chmod 600 "$CFG"
 
 if [[ "$MODE" == "docker" ]]; then
     if ! command -v docker >/dev/null 2>&1; then
-        echo "Устанавливаю Docker..."
+        echo "Устанавливаю Docker из официального apt-репозитория..."
         apt-get update -qq
-        apt-get install -y -qq ca-certificates curl
-        curl -fsSL https://get.docker.com | sh
+        apt-get install -y -qq ca-certificates curl gnupg
+        install -m 0755 -d /etc/apt/keyrings
+        # shellcheck disable=SC1091
+        . /etc/os-release
+        DOCKER_DISTRO="${ID:-ubuntu}"
+        DOCKER_CODENAME="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
+        [[ "$DOCKER_DISTRO" == "ubuntu" || "$DOCKER_DISTRO" == "debian" ]] || { echo "Неподдерживаемый дистрибутив для Docker apt: $DOCKER_DISTRO" >&2; exit 1; }
+        [[ -n "$DOCKER_CODENAME" ]] || { echo "Не удалось определить кодовое имя дистрибутива" >&2; exit 1; }
+        curl -fsSL "https://download.docker.com/linux/${DOCKER_DISTRO}/gpg" -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        cat > /etc/apt/sources.list.d/docker.sources <<DOCKER_SRC
+Types: deb
+URIs: https://download.docker.com/linux/${DOCKER_DISTRO}
+Suites: ${DOCKER_CODENAME}
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+DOCKER_SRC
+        chmod 0644 /etc/apt/sources.list.d/docker.sources
+        apt-get update -qq
+        apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin
+        systemctl enable --now docker
     fi
 
     cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
 services:
   proxy:
-    image: 3proxy/3proxy:latest
+    image: 3proxy/3proxy:0.9.5
     container_name: agelto-3proxy
     restart: unless-stopped
     network_mode: host
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 256
     volumes:
       - ./3proxy.cfg:/etc/3proxy/3proxy.cfg:ro
       - ./logs:/var/log/3proxy
@@ -190,6 +228,18 @@ else
         fi
     fi
 
+    id agelto-proxy >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin agelto-proxy
+    chown -R agelto-proxy:agelto-proxy "$INSTALL_DIR"
+    chmod 700 "$INSTALL_DIR" "$INSTALL_DIR/logs"
+    chmod 600 "$CFG"
+
+    EXTRA_CAPS=""
+    if { [[ "$SOCKS_PORT" != "0" ]] && (( 10#$SOCKS_PORT < 1024 )); } || { [[ "$HTTP_PORT" != "0" ]] && (( 10#$HTTP_PORT < 1024 )); }; then
+        EXTRA_CAPS=$'AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE'
+    else
+        EXTRA_CAPS='CapabilityBoundingSet='
+    fi
+
     systemctl disable --now 3proxy 2>/dev/null || true
     cat > /etc/systemd/system/agelto-3proxy.service <<EOF
 [Unit]
@@ -199,6 +249,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=agelto-proxy
+Group=agelto-proxy
+${EXTRA_CAPS}
 ExecStart=${THREEPROXY_BIN} ${CFG}
 Restart=on-failure
 RestartSec=2s
@@ -211,6 +264,7 @@ ReadWritePaths=${INSTALL_DIR}/logs
 [Install]
 WantedBy=multi-user.target
 EOF
+    chmod 0644 /etc/systemd/system/agelto-3proxy.service
     systemctl daemon-reload
     systemctl enable --now agelto-3proxy.service
     systemctl restart agelto-3proxy.service
@@ -218,19 +272,26 @@ fi
 
 # Защита от Active Probing: молчаливый DROP для всех внешних адресов, кроме --allow-from.
 if [[ "$ALLOW_FROM" == "auto" ]]; then
-    ALLOW_FROM="$(echo "${SSH_CLIENT:-}" | awk '{print $1}')"
-    if [[ -n "$ALLOW_FROM" ]]; then
+    CANDIDATE_IP="$(printf '%s' "${SSH_CLIENT:-}" | awk '{print $1}')"
+    if [[ "$CANDIDATE_IP" =~ $IPV4_RE ]]; then
+        ALLOW_FROM="$CANDIDATE_IP"
         echo "Автоопределён реальный IP рабочей станции из SSH_CLIENT: ${ALLOW_FROM}"
     else
-        echo "[WARN] --allow-from auto запрошен, но переменная SSH_CLIENT пуста!"
+        ALLOW_FROM=""
+        echo "[WARN] --allow-from auto запрошен, но SSH_CLIENT не содержит валидный IPv4!"
     fi
+fi
+
+SSH_ALLOW_PORT="$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $4}')"
+if ! valid_port "$SSH_ALLOW_PORT" || [[ "$SSH_ALLOW_PORT" == "0" ]]; then
+    SSH_ALLOW_PORT="22"
 fi
 
 if command -v ufw >/dev/null 2>&1; then
     if [[ -n "$ALLOW_FROM" ]]; then
         ufw default deny incoming >/dev/null
         ufw default allow outgoing >/dev/null
-        ufw allow 22/tcp >/dev/null
+        ufw allow "${SSH_ALLOW_PORT}/tcp" >/dev/null
         IFS=',' read -r -a ALLOW_IPS <<< "$ALLOW_FROM"
         for src_ip in "${ALLOW_IPS[@]}"; do
             src_ip="$(echo "$src_ip" | tr -d '[:space:]')"

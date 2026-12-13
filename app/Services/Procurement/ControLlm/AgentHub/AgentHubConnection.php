@@ -137,11 +137,9 @@ final readonly class AgentHubConnection
     {
         return [
             'connection_id' => $this->connectionId,
-            'base_url' => $this->baseUrl,
-            'token' => $this->redactor !== null ? $this->redactor->redactText($this->token) : '[redacted]',
-            'webhook_secret' => $this->webhookSecret === ''
-                ? ''
-                : ($this->redactor !== null ? $this->redactor->redactText($this->webhookSecret) : '[redacted]'),
+            'base_url' => $this->redactor !== null ? $this->redactor->redactText($this->baseUrl) : $this->baseUrl,
+            'token' => '[redacted]',
+            'webhook_secret' => $this->webhookSecret === '' ? '' : '[redacted]',
             'webhooks_enabled' => $this->webhooksEnabled,
             'poll_interval_seconds' => $this->pollIntervalSeconds,
             'max_wait_seconds' => $this->maxWaitSeconds,

@@ -18,12 +18,19 @@ SQL);
 
     public function down(): void
     {
-        DB::unprepared(<<<'SQL'
-DELETE FROM prc_desktop_download_tasks WHERE task_kind = 'detail_part';
+        DB::transaction(static function (): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement('LOCK TABLE prc_desktop_download_tasks IN ACCESS EXCLUSIVE MODE');
 
+            if (DB::table('prc_desktop_download_tasks')->where('task_kind', 'detail_part')->exists()) {
+                throw new LogicException('Нельзя откатить миграцию: в prc_desktop_download_tasks есть detail_part задачи.');
+            }
+
+            DB::unprepared(<<<'SQL'
 ALTER TABLE prc_desktop_download_tasks
     DROP CONSTRAINT IF EXISTS prc_desktop_dl_tasks_kind_check,
     ADD CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK (task_kind IN ('document', 'listing_csv'));
 SQL);
+        });
     }
 };

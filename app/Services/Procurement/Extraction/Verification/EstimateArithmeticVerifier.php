@@ -240,11 +240,15 @@ final readonly class EstimateArithmeticVerifier
                     : $parentId;
                 $label = is_string($item['label'] ?? null) ? $item['label'] : '';
                 $rawValue = $item['value'] ?? null;
-                $value = is_string($rawValue) || is_int($rawValue) || is_float($rawValue) ? (string) $rawValue : null;
+                $value = is_float($rawValue)
+                    ? EstimateBcMath::fromScalar($rawValue)
+                    : (is_string($rawValue) || is_int($rawValue) ? (string) $rawValue : null);
                 $rawKind = $item['kind'] ?? null;
                 $kind = $rawKind instanceof TotalKind ? $rawKind : (is_string($rawKind) ? TotalKind::tryFrom($rawKind) : null);
                 $rawRate = $item['rate'] ?? null;
-                $rate = is_string($rawRate) || is_int($rawRate) || is_float($rawRate) ? (string) $rawRate : null;
+                $rate = is_float($rawRate)
+                    ? EstimateBcMath::fromScalar($rawRate)
+                    : (is_string($rawRate) || is_int($rawRate) ? (string) $rawRate : null);
                 $chapter = is_int($item['chapter_number'] ?? null) ? $item['chapter_number'] : null;
 
                 $nodes[] = new VerifiableTotal(

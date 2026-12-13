@@ -26,7 +26,7 @@ return [
         'resource_prefix' => true,
 
         'cache' => [
-            'store' => env('AZ_GUARD_CACHE_STORE'),
+            'store' => env('AZGUARD_CACHE_STORE', env('AZ_GUARD_CACHE_STORE')),
             'ttl' => 300,
             'generation' => 1,
         ],

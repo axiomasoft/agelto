@@ -187,7 +187,12 @@ final readonly class LaunchCandidateAnalysisAction
     private function attachedSegmentRanges(AttachedDocumentWorkPlanner $planner, AnalysisRunSnapshot $basis): ?array
     {
         $cursor = $basis;
+        $visited = [$cursor->id->value => true];
         while ($cursor->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $cursor->basisRunId !== null) {
+            if (isset($visited[$cursor->basisRunId->value])) {
+                break;
+            }
+            $visited[$cursor->basisRunId->value] = true;
             $cursor = $this->analyses->getRun($cursor->basisRunId);
         }
 

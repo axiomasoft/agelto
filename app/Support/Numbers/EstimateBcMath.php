@@ -105,25 +105,39 @@ final readonly class EstimateBcMath
         }
 
         $normalized = self::requireNumeric($value);
+        $scale = self::significantScale($normalized, $significantDigits);
+        if ($scale === null) {
+            return '0';
+        }
+
+        $rounded = bcround($normalized, $scale, RoundingMode::HalfAwayFromZero);
+        $afterScale = self::significantScale($rounded, $significantDigits);
+        if ($afterScale !== null && $afterScale < $scale) {
+            return bcround($rounded, $afterScale, RoundingMode::HalfAwayFromZero);
+        }
+
+        return $rounded;
+    }
+
+    /** @param numeric-string $normalized */
+    private static function significantScale(string $normalized, int $significantDigits): ?int
+    {
         $abs = str_starts_with($normalized, '-') ? substr($normalized, 1) : $normalized;
         [$intPart, $fracPart] = str_contains($abs, '.') ? explode('.', $abs, 2) : [$abs, ''];
         $intClean = ltrim($intPart, '0');
 
         if ($intClean !== '') {
-            $scale = $significantDigits - strlen($intClean);
-
-            return bcround($normalized, $scale, RoundingMode::HalfAwayFromZero);
+            return $significantDigits - strlen($intClean);
         }
 
         $fracClean = ltrim($fracPart, '0');
         if ($fracClean === '') {
-            return '0';
+            return null;
         }
 
         $leadingZeros = strlen($fracPart) - strlen($fracClean);
-        $scale = $leadingZeros + $significantDigits;
 
-        return bcround($normalized, $scale, RoundingMode::HalfAwayFromZero);
+        return $leadingZeros + $significantDigits;
     }
 
     /**

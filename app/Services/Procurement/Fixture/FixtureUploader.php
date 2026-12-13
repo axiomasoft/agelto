@@ -347,8 +347,7 @@ final readonly class FixtureUploader
                         'source_path' => $storagePath,
                     ]);
 
-                    DB::afterRollBack(function () use ($storage, $stagingPath, $storagePath): void {
-                        $this->deleteQuietly($storage, $stagingPath);
+                    DB::afterRollBack(function () use ($storage, $storagePath): void {
                         $this->deleteQuietly($storage, $storagePath);
                     });
 

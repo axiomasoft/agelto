@@ -18,7 +18,6 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\ProtocolType;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Platforms\Eis\EisSourceClock;
-use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
 use Illuminate\Support\Carbon;
 use Symfony\Component\DomCrawler\Crawler;
@@ -35,11 +34,9 @@ use Symfony\Component\DomCrawler\Crawler;
  */
 final readonly class SupplierResultsParser
 {
-    /** @phpstan-ignore constructor.unusedParameter */
     public function __construct(
         private EisSourceClock $clock = new EisSourceClock,
         private ?DetailRuleSetDto $rules = null,
-        ?DomExtractor $dom = null,
         private ?DriftCollector $drift = null,
     ) {}
 

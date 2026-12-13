@@ -1,4 +1,4 @@
-<x-pulse::card :cols="$cols" :rows="$rows" :class="$class">
+<x-pulse::card :cols="$cols" :rows="$cardRows" :class="$class">
     <x-pulse::card-header name="LLM-расход" details="llm_calls, последние 24ч">
         <x-slot:icon>
             <x-pulse::icons.scale />
@@ -6,7 +6,7 @@
     </x-pulse::card-header>
 
     <x-pulse::scroll :expand="$expand" wire:poll.30s="">
-        @if ($rows->isEmpty())
+        @if ($usageRows->isEmpty())
             <x-pulse::no-results />
         @else
             <x-pulse::table>
@@ -21,23 +21,27 @@
                     </tr>
                 </x-pulse::thead>
                 <tbody>
-                    @foreach ($rows as $row)
-                        <tr wire:key="{{ $row->purpose }}-spacer" class="h-2 first:h-0"></tr>
-                        <tr wire:key="{{ $row->purpose }}-row">
+                    @foreach ($usageRows as $index => $row)
+                        <tr wire:key="{{ $row->purpose }}-{{ $row->currency }}-{{ $row->billingMode ?? 'unknown' }}-{{ $index }}-spacer" class="h-2 first:h-0"></tr>
+                        <tr wire:key="{{ $row->purpose }}-{{ $row->currency }}-{{ $row->billingMode ?? 'unknown' }}-{{ $index }}-row">
                             <x-pulse::td>{{ $row->purpose }}</x-pulse::td>
                             <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">{{ number_format($row->calls) }}</x-pulse::td>
                             <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">{{ number_format($row->promptTokens) }}</x-pulse::td>
                             <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">{{ number_format($row->cachedTokens) }}</x-pulse::td>
                             <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">{{ number_format($row->completionTokens) }}</x-pulse::td>
-                            <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">${{ number_format($row->costMicros / 1_000_000, 4) }}</x-pulse::td>
+                            <x-pulse::td numeric class="text-gray-700 dark:text-gray-300 font-bold">{{ $formattedRowCosts[$index] ?? '—' }}</x-pulse::td>
                         </tr>
                     @endforeach
                 </tbody>
             </x-pulse::table>
 
             <div class="mt-2 text-xs text-gray-400 text-center">
-                Итого: ${{ number_format($totalCostMicros / 1_000_000, 4) }}
-                ({{ number_format(($totalCostMicros / 1_000_000) * $rubPerUsd, 2) }} ₽ по курсу {{ $rubPerUsd }})
+                @if ($hasMeteredRows)
+                    Итого: {{ $formattedTotalUsd }}
+                    ({{ $formattedTotalRub }} ₽ по курсу {{ $rubPerUsd }})
+                @else
+                    Итого: — (подписка)
+                @endif
             </div>
         @endif
 

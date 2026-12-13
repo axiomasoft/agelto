@@ -78,6 +78,8 @@ final class AttachedEstimateContract
 
     private static ?CanonicalSchemaValidator $sharedValidator = null;
 
+    private static ?CanonicalSchema $cachedSchema = null;
+
     public function __construct(private readonly ?CanonicalSchemaValidator $validator = null) {}
 
     private static function sharedValidator(): CanonicalSchemaValidator
@@ -109,12 +111,16 @@ final class AttachedEstimateContract
 
     public static function schema(): CanonicalSchema
     {
+        if (self::$cachedSchema !== null) {
+            return self::$cachedSchema;
+        }
+
         $definition = CanonicalJson::decodeObject(File::get(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json')));
         unset($definition->{'$id'});
         $schema = new CanonicalSchema($definition);
         self::sharedValidator()->assertSchema($schema);
 
-        return $schema;
+        return self::$cachedSchema = $schema;
     }
 
     /** @return array{attached_schema:string,attached_system:string,attached_user:string,rules_hash:string} */
@@ -316,10 +322,11 @@ final class AttachedEstimateContract
                 foreach (['unit_price_base', 'unit_price_curr'] as $field) {
                     $this->decimal($row[$field] ?? null, 6);
                 }
-                foreach (['total_price_base', 'total_price_curr',
-                    'fot_curr', 'nr_rate_base', 'nr_rate_applied', 'nr_amount',
-                    'sp_rate_base', 'sp_rate_applied', 'sp_amount'] as $field) {
+                foreach (['total_price_base', 'total_price_curr', 'fot_curr', 'nr_amount', 'sp_amount'] as $field) {
                     $this->decimal($row[$field] ?? null, 2);
+                }
+                foreach (['nr_rate_base', 'nr_rate_applied', 'sp_rate_base', 'sp_rate_applied'] as $rateField) {
+                    $this->decimal($row[$rateField] ?? null, 2, maxIntegerDigits: 12);
                 }
                 foreach (['nr_coeff', 'sp_coeff'] as $coeffField) {
                     $this->decimal($row[$coeffField] ?? null, 7);
@@ -551,7 +558,7 @@ final class AttachedEstimateContract
             }
             $parents[$id] = $node['parent_id'];
             $this->decimal($node['value'], 2);
-            $this->decimal($node['rate'] ?? null, 6);
+            $this->decimal($node['rate'] ?? null, 6, maxIntegerDigits: 12);
             $chapter = $node['chapter_number'] ?? null;
             if ($chapter !== null && (! is_int($chapter) || $chapter < 1 || $chapter > 32_767)) {
                 throw new \InvalidArgumentException('Некорректный номер главы в итогах.');
@@ -572,12 +579,12 @@ final class AttachedEstimateContract
     }
 
     /** @param 2|4|6|7 $scale */
-    private function decimal(?string $value, int $scale): void
+    private function decimal(?string $value, int $scale, ?int $maxIntegerDigits = null): void
     {
         if ($value === null) {
             return;
         }
-        $maxIntegerDigits = $scale === 4 ? 14 : 16;
+        $maxIntegerDigits ??= $scale === 4 ? 14 : 16;
         // Целая часть строго ограничена под numeric(p, s) в БД; избыточные дробные знаки
         // (например 51.255% для sp_rate_applied или Excel float) округляются при записи в БД.
         $pattern = "/^-?[0-9]{1,{$maxIntegerDigits}}(?:\.[0-9]{1,20})?$/D";

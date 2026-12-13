@@ -54,7 +54,7 @@ impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
             listen_addr: "127.0.0.1:9191".to_string(),
-            socket_path: PathBuf::from("/tmp/agelto-supervisor.sock"),
+            socket_path: PathBuf::from("/tmp/agelto-supervisor/supervisor.sock"),
             max_concurrent_rotations: 1,
             rss_poll_ms: 2000,
         }
@@ -218,14 +218,38 @@ impl Config {
         if self.supervisor.listen_addr.trim().is_empty() {
             bail!("supervisor.listen_addr must not be empty");
         }
+        self.supervisor
+            .listen_addr
+            .parse::<std::net::SocketAddr>()
+            .with_context(|| {
+                format!(
+                    "supervisor.listen_addr '{}' must be a valid host:port SocketAddr",
+                    self.supervisor.listen_addr
+                )
+            })?;
         if self.supervisor.socket_path.as_os_str().is_empty() {
             bail!("supervisor.socket_path must not be empty");
+        }
+        if let Some(parent) = self.supervisor.socket_path.parent()
+            && matches!(parent.to_str(), Some("/tmp" | "/run" | "/var/run" | "/"))
+        {
+            bail!(
+                "supervisor.socket_path '{}' must reside in a dedicated subdirectory, not '{}'",
+                self.supervisor.socket_path.display(),
+                parent.display()
+            );
         }
         if self.supervisor.max_concurrent_rotations < 1 {
             bail!("supervisor.max_concurrent_rotations must be >= 1");
         }
         if self.supervisor.rss_poll_ms < 50 {
             bail!("supervisor.rss_poll_ms must be >= 50");
+        }
+        if let Some(url) = &self.alerts.webhook_url
+            && !url.starts_with("http://")
+            && !url.starts_with("https://")
+        {
+            bail!("alerts.webhook_url must start with http:// or https://");
         }
 
         let mut service_names = HashSet::new();
@@ -241,6 +265,12 @@ impl Config {
             }
             if svc.ready_timeout_ms == 0 {
                 bail!("service '{}' ready_timeout_ms must be > 0", svc.name);
+            }
+            if svc.ready_min_uptime_ms == 0 {
+                bail!("service '{}' ready_min_uptime_ms must be > 0", svc.name);
+            }
+            if svc.stop_grace_ms == 0 {
+                bail!("service '{}' stop_grace_ms must be > 0", svc.name);
             }
             if svc.runtime_jitter_pct > 50 {
                 bail!("service '{}' runtime_jitter_pct must be <= 50", svc.name);

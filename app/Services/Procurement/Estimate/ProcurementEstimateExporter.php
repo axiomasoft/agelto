@@ -146,10 +146,19 @@ final readonly class ProcurementEstimateExporter
         }
 
         $writer = new Xlsx($spreadsheet);
-        ob_start();
-        $writer->save('php://output');
-        $binary = (string) ob_get_clean();
-        $spreadsheet->disconnectWorksheets();
+        try {
+            ob_start();
+            try {
+                $writer->save('php://output');
+                $binary = (string) ob_get_clean();
+            } catch (\Throwable $failure) {
+                ob_end_clean();
+
+                throw $failure;
+            }
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
 
         return $binary;
     }

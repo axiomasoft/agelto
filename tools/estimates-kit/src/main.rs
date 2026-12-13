@@ -129,12 +129,22 @@ fn main() -> Result<()> {
             };
 
             if diagnostic_json {
-                let strict = config
-                    .as_deref()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    .and_then(|v| v.get("mode").and_then(|m| m.as_str()).map(str::to_string))
-                    .is_some_and(|m| m == "strict");
+                let strict = match config.as_deref() {
+                    Some(path) => {
+                        let raw = std::fs::read_to_string(path).with_context(|| {
+                            format!("failed to read validator config {}", path.display())
+                        })?;
+                        let value: serde_json::Value =
+                            serde_json::from_str(&raw).with_context(|| {
+                                format!("invalid validator config JSON {}", path.display())
+                            })?;
+                        value
+                            .get("mode")
+                            .and_then(|m| m.as_str())
+                            .is_some_and(|m| m == "strict")
+                    }
+                    None => false,
+                };
                 let diags = validate::to_diagnostics(&report, strict);
                 let has_diags = !diags.is_empty();
                 println!(

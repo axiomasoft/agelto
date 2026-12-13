@@ -134,13 +134,14 @@ final readonly class ComplexityGuard
 
         // Signal 6 (Spreadsheet & Track selection):
         $isSpreadsheet = in_array($metrics->extension, ['xlsx', 'xls', 'ods', 'xlsb'], true);
+        $isTextGrid = $metrics->representationKind === RepresentationKind::TextGrid->value;
         if ($screening->document_type !== AiDocumentType::Estimate) {
             $track = self::TRACK_NON_ESTIMATE;
-        } elseif ($isSpreadsheet && $metrics->excelVisibleSheets === 0 && $metrics->hasSmetaRuSourceSheets) {
+        } elseif ($isSpreadsheet && $isTextGrid && $metrics->excelVisibleSheets === 0 && $metrics->hasSmetaRuSourceSheets) {
             $tier = ComplexityTier::Low;
             $track = self::TRACK_2A_SMETA_RU_STRUCTURED;
             $triggered[] = 'smeta_ru_hidden_structured';
-        } elseif ($isSpreadsheet && $tier === ComplexityTier::Low && $hybridExcelEnabled && $metrics->extension !== 'xlsb') {
+        } elseif ($isSpreadsheet && $isTextGrid && $tier === ComplexityTier::Low && $hybridExcelEnabled && $metrics->extension !== 'xlsb') {
             $track = self::TRACK_2A_HYBRID_EXCEL;
             $triggered[] = 'hybrid_excel_eligible';
         } elseif ($isSpreadsheet) {
@@ -164,8 +165,10 @@ final readonly class ComplexityGuard
         PrepareRoutingMetrics $metrics,
         int $documentVersionId,
         int $expectedPrefixReuses = 1,
+        ?string $effectiveTrack = null,
     ): TargetSelectionRequest {
-        $purpose = in_array($guard->analysisTrack, [self::TRACK_2A_HYBRID_EXCEL, self::TRACK_2A_SMETA_RU_STRUCTURED], true)
+        $resolvedTrack = $effectiveTrack ?? $guard->analysisTrack;
+        $purpose = in_array($resolvedTrack, [self::TRACK_2A_HYBRID_EXCEL, self::TRACK_2A_SMETA_RU_STRUCTURED], true)
             ? TaskPurpose::ColumnMapper
             : TaskPurpose::Rows;
 

@@ -9,6 +9,7 @@ use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Contracts\Async\AsyncOperationWake;
 use ControLlm\Contracts\Security\CredentialResolver;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Errors\WebhookBufferUnavailableException;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -72,43 +73,71 @@ final readonly class AgentHubWebhookController
             return $this->json(['ignored' => true], 200);
         }
 
-        $response = DB::connection($this->options->connection)->transaction(function () use ($connectionId, $jobId, $eventId, $status): array {
-            $result = $this->operations->recordWebhook($connectionId, $jobId, $eventId, $status);
+        try {
+            $response = DB::connection($this->options->connection)->transaction(function () use ($connectionId, $jobId, $eventId, $status): array {
+                $result = $this->operations->recordWebhook($connectionId, $jobId, $eventId, $status);
 
-            if ($result['outcome'] === 'ignored') {
-                return ['body' => ['ignored' => true], 'status' => 200];
-            }
+                if ($result['outcome'] === 'ignored') {
+                    return ['body' => ['ignored' => true], 'status' => 200, 'headers' => []];
+                }
 
-            if ($result['outcome'] === 'duplicate') {
-                return ['body' => ['duplicate' => true], 'status' => 200];
-            }
+                if ($result['outcome'] === 'duplicate') {
+                    return ['body' => ['duplicate' => true], 'status' => 200, 'headers' => []];
+                }
 
-            if ($result['outcome'] === 'buffered') {
-                return ['body' => ['ok' => true, 'buffered' => true, 'work_woken' => false], 'status' => 202];
-            }
+                if ($result['outcome'] === 'buffered') {
+                    return ['body' => ['ok' => true, 'buffered' => true, 'work_woken' => false], 'status' => 202, 'headers' => []];
+                }
 
-            $physicalCallId = $result['physical_call_id'];
-            $woken = $physicalCallId !== null && $this->wake->wakeForPhysicalCall($physicalCallId);
+                $physicalCallId = $result['physical_call_id'];
+                $woken = $physicalCallId !== null && $this->wake->wakeForPhysicalCall($physicalCallId);
 
-            return ['body' => ['ok' => true, 'work_woken' => $woken], 'status' => 200];
-        });
+                return ['body' => ['ok' => true, 'work_woken' => $woken], 'status' => 200, 'headers' => []];
+            });
+        } catch (WebhookBufferUnavailableException) {
+            return $this->json(
+                ['error' => 'Webhook buffer temporarily unavailable.'],
+                503,
+                ['Retry-After' => '5'],
+            );
+        }
 
-        return $this->json($response['body'], $response['status']);
+        return $this->json($response['body'], $response['status'], $response['headers']);
+    }
+
+    public static function configuredSecretKey(string $connectionId): ?string
+    {
+        $connections = config('llm.agenthub.connections');
+        if (! is_array($connections)
+            || ! array_key_exists($connectionId, $connections)
+            || ! is_array($connections[$connectionId])) {
+            return null;
+        }
+
+        $configuredKey = $connections[$connectionId]['webhook_secret_key'] ?? null;
+        if (is_string($configuredKey) && trim($configuredKey) !== '') {
+            return trim($configuredKey);
+        }
+
+        return $connectionId === 'default' ? 'agenthub_webhook_secret' : null;
     }
 
     private function resolveWebhookSecret(string $connectionId): ?string
     {
-        $configuredKey = config("llm.agenthub.connections.{$connectionId}.webhook_secret_key");
-        $secretKey = is_string($configuredKey) && trim($configuredKey) !== ''
-            ? trim($configuredKey)
-            : 'agenthub_webhook_secret';
+        $secretKey = self::configuredSecretKey($connectionId);
+        if ($secretKey === null) {
+            return null;
+        }
 
-        $fromLlmConfig = config('llm.credentials.'.$secretKey);
+        $credentials = config('llm.credentials');
+        $fromLlmConfig = is_array($credentials) && array_key_exists($secretKey, $credentials)
+            ? $credentials[$secretKey]
+            : null;
         if (is_string($fromLlmConfig) && $fromLlmConfig !== '') {
             return $fromLlmConfig;
         }
 
-        if ($this->agentHubOptions !== null && $this->agentHubOptions->webhookSecret->isPresent()) {
+        if ($connectionId === 'default' && $this->agentHubOptions !== null && $this->agentHubOptions->webhookSecret->isPresent()) {
             $secret = $this->agentHubOptions->webhookSecret->reveal();
 
             return $secret !== '' ? $secret : null;
@@ -188,9 +217,12 @@ final readonly class AgentHubWebhookController
         return [strtolower($eventId), strtolower($jobId), $status];
     }
 
-    /** @param array<string, mixed> $body */
-    private function json(array $body, int $status): JsonResponse
+    /**
+     * @param  array<string, mixed>  $body
+     * @param  array<string, string>  $headers
+     */
+    private function json(array $body, int $status, array $headers = []): JsonResponse
     {
-        return response()->json($body, $status, ['Cache-Control' => 'no-store']);
+        return response()->json($body, $status, ['Cache-Control' => 'no-store', ...$headers]);
     }
 }

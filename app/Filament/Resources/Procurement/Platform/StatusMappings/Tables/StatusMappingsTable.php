@@ -51,11 +51,13 @@ final class StatusMappingsTable
                     ->getSearchResultsUsing(static fn (string $search): array => AdminPresentation::platformSelectOptions($search))
                     ->getOptionLabelUsing(static fn (mixed $value): ?string => AdminPresentation::platformSelectLabel($value))
                     ->query(function (Builder $query, array $data): Builder {
-                        $platformId = $data['value'] ?? null;
+                        $rawPlatformId = $data['value'] ?? null;
 
-                        if ($platformId === null) {
+                        if (! is_int($rawPlatformId) && ! (is_string($rawPlatformId) && ctype_digit($rawPlatformId))) {
                             return $query;
                         }
+
+                        $platformId = (int) $rawPlatformId;
 
                         return $query->where(function (Builder $query) use ($platformId): void {
                             $query->where('platform_id', $platformId)

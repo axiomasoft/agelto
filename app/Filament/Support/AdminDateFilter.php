@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
+use Carbon\CarbonImmutable;
 use Filament\Forms\Components\DatePicker;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\Indicator;
@@ -24,10 +25,12 @@ final class AdminDateFilter
             ->query(function (Builder $query, array $data) use ($column): Builder {
                 $from = self::date($data['from'] ?? null);
                 $until = self::date($data['until'] ?? null);
+                $fromStart = $from !== null ? CarbonImmutable::createFromFormat('!Y-m-d', $from) : null;
+                $untilExclusive = $until !== null ? CarbonImmutable::createFromFormat('!Y-m-d', $until)?->addDay() : null;
 
                 return $query
-                    ->when($from, fn (Builder $query, string $date): Builder => $query->whereDate($column, '>=', $date))
-                    ->when($until, fn (Builder $query, string $date): Builder => $query->whereDate($column, '<=', $date));
+                    ->when($fromStart !== null, fn (Builder $query): Builder => $query->where($column, '>=', $fromStart))
+                    ->when($untilExclusive !== null, fn (Builder $query): Builder => $query->where($column, '<', $untilExclusive));
             })
             ->indicateUsing(function (array $data) use ($label): array {
                 $from = self::date($data['from'] ?? null);

@@ -90,7 +90,7 @@ final readonly class ProcurementReadRepository
             ->limit(1);
 
         // Eloquent builder calls mutate and return the same instance, so the scoped query is $query itself.
-        $baseQuery->publicPlatform()->with('registry.platform')
+        $baseQuery->publicPlatform()->with(['registry.platform', 'customer'])
             ->withCount([
                 'documents' => fn (Builder $query): Builder => $query->whereNull('removed_at'),
                 'estimates',

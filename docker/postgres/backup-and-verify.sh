@@ -8,32 +8,42 @@
 set -euo pipefail
 
 ENV="${1:-dev}"
+COMPOSE=(docker compose)
+[ -n "${COMPOSE_PROJECT_NAME:-}" ] && COMPOSE+=(--project-name "$COMPOSE_PROJECT_NAME")
 if [ "$ENV" = "prod" ]; then
-  COMPOSE=(docker compose -f docker-compose.prod.yml --env-file .env --env-file .env.docker.production)
+  COMPOSE+=(-f docker-compose.prod.yml --env-file .env --env-file .env.docker.production)
 else
-  COMPOSE=(docker compose -f docker-compose.yml --env-file .env)
+  COMPOSE+=(-f docker-compose.yml --env-file .env)
   [ -f .env.docker ] && COMPOSE+=(--env-file .env.docker)
 fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
 DUMP_FILE="/backups/agelto_${STAMP}.dump"
+DUMP_TMP="${DUMP_FILE}.tmp"
 SCRATCH_DB="agelto_restore_check_${STAMP}"
 
-"${COMPOSE[@]}" exec -T postgres sh -lc '
+"${COMPOSE[@]}" exec -T postgres bash -lc '
   set -euo pipefail
+  umask 077
   DUMP_FILE="'"${DUMP_FILE}"'"
+  DUMP_TMP="'"${DUMP_TMP}"'"
   SCRATCH_DB="'"${SCRATCH_DB}"'"
-  trap '\''psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\" WITH (FORCE);" >/dev/null 2>&1 || true'\'' EXIT
+  cleanup() {
+    rm -f "$DUMP_TMP" || true
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\" WITH (FORCE);" >/dev/null 2>&1 || true
+  }
+  trap cleanup EXIT
 
   echo "db:backup — pg_dump $POSTGRES_DB → $DUMP_FILE"
-  pg_dump -Fc --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "$DUMP_FILE"
+  pg_dump -Fc --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "$DUMP_TMP"
+  chmod 600 "$DUMP_TMP"
 
   echo "db:backup — restore-check: создаём $SCRATCH_DB"
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
     -c "CREATE DATABASE \"$SCRATCH_DB\" OWNER \"$POSTGRES_USER\";"
 
   echo "db:backup — restore-check: pg_restore в $SCRATCH_DB"
-  pg_restore --username "$POSTGRES_USER" --dbname "$SCRATCH_DB" --no-owner --no-acl "$DUMP_FILE"
+  pg_restore --exit-on-error --username "$POSTGRES_USER" --dbname "$SCRATCH_DB" --no-owner --no-acl "$DUMP_TMP"
 
   TABLE_COUNT=$(psql -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '"'"'public'"'"'" \
     --username "$POSTGRES_USER" --dbname "$SCRATCH_DB")
@@ -41,9 +51,10 @@ SCRATCH_DB="agelto_restore_check_${STAMP}"
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "DROP DATABASE \"$SCRATCH_DB\";"
 
   if [ "$TABLE_COUNT" -lt 1 ]; then
-    echo "db:backup — restore-check FAILED: 0 таблиц восстановлено из $DUMP_FILE" >&2
+    echo "db:backup — restore-check FAILED: 0 таблиц восстановлено из $DUMP_TMP" >&2
     exit 1
   fi
 
+  mv -f "$DUMP_TMP" "$DUMP_FILE"
   echo "db:backup — restore-check OK: $TABLE_COUNT таблиц восстановлено, scratch-БД удалена, дамп сохранён: $DUMP_FILE"
 '

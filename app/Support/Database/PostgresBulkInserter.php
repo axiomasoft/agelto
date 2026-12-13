@@ -178,12 +178,22 @@ final readonly class PostgresBulkInserter
             return str_replace("\0", '', $value);
         }
         if (is_array($value)) {
-            return array_map(self::removeNullBytes(...), $value);
+            $cleaned = [];
+            foreach ($value as $key => $item) {
+                $cleanKey = is_string($key) ? str_replace("\0", '', $key) : $key;
+                $cleaned[$cleanKey] = self::removeNullBytes($item);
+            }
+
+            return $cleaned;
         }
         if ($value instanceof stdClass) {
+            $cleaned = new stdClass;
             foreach (get_object_vars($value) as $key => $item) {
-                $value->{$key} = self::removeNullBytes($item);
+                $cleanKey = str_replace("\0", '', (string) $key);
+                $cleaned->{$cleanKey} = self::removeNullBytes($item);
             }
+
+            return $cleaned;
         }
 
         return $value;

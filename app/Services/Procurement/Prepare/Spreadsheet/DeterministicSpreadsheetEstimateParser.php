@@ -169,6 +169,9 @@ final class DeterministicSpreadsheetEstimateParser
     /** @var array<string, list<string>>|null */
     private ?array $rowPatternsCache = null;
 
+    /** @var array<string, list<non-empty-string>>|null */
+    private ?array $compiledRowPatternsCache = null;
+
     /** @var list<array{canonical_key: string, sort_order: int, aliases: list<string>}>|null */
     private ?array $totalLabelsCache = null;
 
@@ -2479,14 +2482,42 @@ final class DeterministicSpreadsheetEstimateParser
             return false;
         }
 
-        $patterns = $this->rowPatterns()[$group] ?? [];
-        foreach ($patterns as $pattern) {
-            if ($pattern !== '' && @preg_match('/'.$pattern.'/iu', $text) === 1) {
+        $patterns = $this->compiledRowPatterns()[$group] ?? [];
+        foreach ($patterns as $regex) {
+            if (@preg_match($regex, $text) === 1) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @return array<string, list<non-empty-string>>
+     */
+    private function compiledRowPatterns(): array
+    {
+        if ($this->compiledRowPatternsCache !== null) {
+            return $this->compiledRowPatternsCache;
+        }
+
+        $compiled = [];
+        foreach ($this->rowPatterns() as $group => $patterns) {
+            $groupCompiled = [];
+            foreach ($patterns as $pattern) {
+                if ($pattern === '') {
+                    continue;
+                }
+                $escaped = preg_replace('/(?<!\\\\)\//', '\\/', $pattern);
+                $regex = '/'.(is_string($escaped) ? $escaped : $pattern).'/iu';
+                if (@preg_match($regex, '') !== false) {
+                    $groupCompiled[] = $regex;
+                }
+            }
+            $compiled[$group] = $groupCompiled;
+        }
+
+        return $this->compiledRowPatternsCache = $compiled;
     }
 
     /**

@@ -205,13 +205,13 @@ final readonly class DownloadHandler implements StageHandler
                 $platform = $this->resolvePlanPlatform($input, $plan);
 
                 if ($this->challengeResolver()->isChallengeResponse('', $setCookies !== '' ? $setCookies : null, $platform)) {
-                    return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+                    return $this->handleAntibotChallenge($input, $plan, $progress, $execution, $settings);
                 }
 
                 if ($response->status === 403 && $binary->bytes > 0) {
                     $peek = $this->peekHead($binary, 16384);
                     if ($this->challengeResolver()->isChallengeResponse($peek, $setCookies !== '' ? $setCookies : null, $platform)) {
-                        return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+                        return $this->handleAntibotChallenge($input, $plan, $progress, $execution, $settings);
                     }
                 }
 
@@ -462,7 +462,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      */
     private function handleVarnishEmpty(
         DownloadInput $input,
@@ -517,9 +517,9 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      */
-    private function handleAnubis(
+    private function handleAntibotChallenge(
         DownloadInput $input,
         DocumentFetchPlan $plan,
         DownloadProgress $progress,
@@ -528,10 +528,10 @@ final readonly class DownloadHandler implements StageHandler
     ): StageDeferred {
         ProcessLog::deliveryWarning('download_deferred', [
             'stage' => 'download',
-            'reason' => 'anubis_pow_detected',
+            'reason' => 'antibot_challenge_detected',
         ]);
 
-        if ($settings['anubisImmediate'] && $settings['transportMode'] === 'http_then_browser_fallback') {
+        if ($settings['challengeImmediate'] && $settings['transportMode'] === 'http_then_browser_fallback') {
             return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
         }
 
@@ -542,7 +542,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      */
     private function handleWafStatus(
         DownloadInput $input,
@@ -626,7 +626,7 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
-    /** @param array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} $settings */
+    /** @param array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} $settings */
     private function handleDesktopTaskIfPresent(
         DownloadInput $input,
         DocumentHead $head,
@@ -713,7 +713,7 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
-    /** @param array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} $settings */
+    /** @param array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} $settings */
     private function consumeDesktopUploadedTask(
         DownloadInput $input,
         DocumentHead $head,
@@ -809,8 +809,8 @@ final readonly class DownloadHandler implements StageHandler
                 $execution,
                 $taskId,
                 $routeProfileKey,
-                'anubis_or_html_payload',
-                'Uploaded blob failed HTML/Anubis content inspection.',
+                'antibot_or_html_payload',
+                'Uploaded blob failed HTML/antibot challenge content inspection.',
             );
         }
 
@@ -913,7 +913,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      * @param  resource|null  $stagingStream
      * @param  array<string, string>  $sessionCookies
      *
@@ -954,7 +954,7 @@ final readonly class DownloadHandler implements StageHandler
             if ($this->challengeResolver()->isChallengeResponse('', $setCookies !== '' ? $setCookies : null, $platform)
                 || ($partial->status === 403 && $partialBinary->bytes > 0
                     && $this->challengeResolver()->isChallengeResponse($this->peekHead($partialBinary, 16384), $setCookies !== '' ? $setCookies : null, $platform))) {
-                return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+                return $this->handleAntibotChallenge($input, $plan, $progress, $execution, $settings);
             }
 
             if ($partialBinary->bytes > 0 && $partialBinary->bytes < $this->policy->maxBytes && $rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS) {
@@ -1045,7 +1045,7 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         if ($outcome->finalResponse !== null && $this->challengeResolver()->isChallengeHtml($outcome->finalResponse->body->utf8, $platform)) {
-            return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+            return $this->handleAntibotChallenge($input, $plan, $progress, $execution, $settings);
         }
 
         $deferredStatus = $outcome->finalResponse !== null ? $outcome->finalResponse->status : $partialStatus;
@@ -1060,7 +1060,7 @@ final readonly class DownloadHandler implements StageHandler
 
     /**
      * @param  resource  $stagingStream
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      */
     private function finalizeStagedStream(
         DocumentHead $head,
@@ -1461,7 +1461,7 @@ final readonly class DownloadHandler implements StageHandler
 
     /**
      * @param  resource  $stream
-     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
      * @return array{0: string|StageOutcome, 1: string}
      */
     private function detectSafeMime(
@@ -1484,7 +1484,7 @@ final readonly class DownloadHandler implements StageHandler
         $platform = $this->resolvePlanPlatform($input, $plan);
         if (in_array($mime, ['text/html', 'application/xhtml+xml'], true) || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix)) {
             if ($this->challengeResolver()->isChallengeResponse($prefix, $setCookies, $platform)) {
-                return [$this->handleAnubis($input, $plan, $progress, $execution, $settings), $prefix];
+                return [$this->handleAntibotChallenge($input, $plan, $progress, $execution, $settings), $prefix];
             }
             if ($this->challengeResolver()->isTransientErrorHtml($prefix, $platform)) {
                 ProcessLog::deliveryWarning('download_deferred', [
@@ -1621,7 +1621,7 @@ final readonly class DownloadHandler implements StageHandler
         return $code !== null && $code !== '' ? new PlatformCode($code) : null;
     }
 
-    /** @return array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} */
+    /** @return array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} */
     private function acquisitionSettings(): array
     {
         try {
@@ -1630,7 +1630,7 @@ final readonly class DownloadHandler implements StageHandler
             return [
                 'transportMode' => $settings->eis_download_transport_mode,
                 'maxHttpFailures' => $settings->eis_http_failures_before_browser_fallback,
-                'anubisImmediate' => $settings->eis_anubis_immediate_browser_fallback,
+                'challengeImmediate' => $settings->eis_anubis_immediate_browser_fallback,
                 'routeProfileKey' => $settings->eis_download_route_profile,
             ];
         } catch (MissingSettings|QueryException) {
@@ -1640,7 +1640,7 @@ final readonly class DownloadHandler implements StageHandler
         return [
             'transportMode' => 'http_then_browser_fallback',
             'maxHttpFailures' => 3,
-            'anubisImmediate' => true,
+            'challengeImmediate' => true,
             'routeProfileKey' => config()->string('outbound.routing.default_profile', 'default'),
         ];
     }

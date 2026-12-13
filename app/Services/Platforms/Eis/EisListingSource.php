@@ -32,6 +32,8 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -100,12 +102,21 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             ...array_diff_key(EisDefaultParsingRules::LISTING_QUERY_FLAGS, ['fz44' => true, 'sortDirection' => true]),
         ];
         $endpoint = $this->policy->endpoints->get('listing');
-        $targetUrl = $this->policy->listingSourceMode === 'rss'
+        $isRss = $this->policy->listingSourceMode === 'rss';
+        $targetUrl = $isRss
             ? 'https://zakupki.gov.ru/epz/order/extendedsearch/rss'
             : $endpoint->url;
+        if ($isRss) {
+            $query = array_filter(
+                $query,
+                static fn (string $key): bool => ! str_ends_with($key, 'Csv'),
+                ARRAY_FILTER_USE_KEY,
+            );
+        }
+        $profile = $isRss ? $endpoint->profile->withCharsetDefault('UTF-8') : $endpoint->profile;
 
         return new OutboundRequestPlan(new ProcessUuid((string) Str::uuid()), $this->targetId, $rules->transport->method,
-            new SafeUrl($targetUrl.'?'.http_build_query($query)), $endpoint->profile,
+            new SafeUrl($targetUrl.'?'.http_build_query($query)), $profile,
             $request->kind === AcquisitionKind::Archive ? TrafficClass::ArchiveListing : TrafficClass::FreshListing, IdempotencyClass::ReadOnly);
     }
 
@@ -176,7 +187,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             if ($useDesktop && $outcome->physicalRequestId !== null) {
                 $this->desktopTransport->reject(
                     $outcome->physicalRequestId,
-                    'varnish_empty_body',
+                    DesktopTaskError::VarnishEmpty->value,
                     'EIS listing response returned 0-byte body (Varnish cold cache).',
                 );
             }
@@ -197,7 +208,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             if ($useDesktop && $outcome->physicalRequestId !== null) {
                 $this->desktopTransport->reject(
                     $outcome->physicalRequestId,
-                    $isWaf ? 'anubis_or_html_payload' : 'transient_error_html',
+                    $isWaf ? DesktopTaskError::AntibotOrHtmlPayload->value : DesktopTaskError::UpstreamErrorPage->value,
                     'EIS listing response rejected as WAF or transient HTML.',
                 );
             }
@@ -248,7 +259,11 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             }
             $rssResult = (new EisRssListingParser)->parseDetailed($body);
             if ($rssResult instanceof EisXmlParseFailure) {
-                return $invalid($rssResult->assessmentReason());
+                return $invalid(
+                    $rssResult->assessmentReason(),
+                    0,
+                    $rssResult->recovery() === FailureRecovery::Escalate ? FailureScope::Adapter : FailureScope::Origin,
+                );
             }
             if ($rssResult->hasDefects()) {
                 return $invalid(

@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Ai\Fixtures\Schemas;
 
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
+use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\KeyValueEntry;
@@ -28,13 +29,17 @@ class FixtureInfolist
                         TextEntry::make('gold_navigation')
                             ->label('Проверенные ответы')
                             ->state('Открыть проверенный ответ')
-                            ->url(fn (Fixture $record): string => FixtureResource::getUrl('gold', ['record' => $record])),
+                            ->url(fn (Fixture $record): ?string => FixtureResource::canView($record)
+                                ? FixtureResource::getUrl('gold', ['record' => $record])
+                                : null),
                         RepeatableEntry::make('datasetExamples')
                             ->label('Проверенные ответы по задачам')
                             ->schema([
                                 TextEntry::make('id')
                                     ->label('Ответ')
-                                    ->url(fn ($record): string => DatasetExampleResource::getUrl('view', ['record' => $record])),
+                                    ->url(fn (mixed $record): ?string => $record instanceof DatasetExample && DatasetExampleResource::canView($record)
+                                        ? DatasetExampleResource::getUrl('view', ['record' => $record])
+                                        : null),
                                 TextEntry::make('task')->label('Задача'),
                             ])
                             ->columns(2)

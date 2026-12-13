@@ -9,7 +9,7 @@ namespace App\Exceptions\Procurement\Process;
  * cancel, input сменился. Handler прекращается без попытки публиковать результат и без новых
  * effects; истёкший lease не оживляется.
  */
-final class LeaseLost extends ExecutionInterrupted
+class LeaseLost extends ExecutionInterrupted
 {
     public static function forWork(string $workId): self
     {

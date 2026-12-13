@@ -122,7 +122,8 @@ final class PlatformBootValidator
         foreach ($imports[1] as $import) {
             $parts = preg_split('/\s+as\s+/i', $import) ?: [];
             $name = $parts[0] ?? '';
-            $alias = $parts[1] ?? substr($name, (int) strrpos($name, '\\') + 1);
+            $lastSlash = strrpos($name, '\\');
+            $alias = $parts[1] ?? ($lastSlash === false ? $name : substr($name, $lastSlash + 1));
             if ($type === $alias) {
                 return $name;
             }

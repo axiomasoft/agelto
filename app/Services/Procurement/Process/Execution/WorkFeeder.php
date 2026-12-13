@@ -129,7 +129,7 @@ final class WorkFeeder
                 }
                 $eligible = $this->eligibleCohorts($stages, $loads);
                 if ($eligible === []) {
-                    break;
+                    return $granted;
                 }
                 $result = $this->admissions->admit($workId, $current->cursor, count($eligible));
                 if ($result->status === AdmissionStatus::Admitted) {
@@ -281,13 +281,24 @@ final class WorkFeeder
             $modes = $this->controls->modes(array_keys($definitions));
         }
 
+        $stageVersions = [];
+        foreach ($pairs as $pair) {
+            $stageValue = $pair['stage']->value;
+            if (! isset($stageVersions[$stageValue])) {
+                $version = $this->registry->handlerVersion($pair['stage']);
+                if ($version !== null) {
+                    $stageVersions[$stageValue] = $version;
+                }
+            }
+        }
+        $eligibilities = $this->handlers->eligibilities($stageVersions);
+
         $eligible = [];
         foreach ($pairs as $pair) {
             $code = $pair['stage'];
             $scopes = array_map(static fn (ScopeDefinition $scope): string => $scope->key, $this->policy->workScopes($code, $pair['cohort']));
             $enabled = array_filter($scopes, static fn (string $key): bool => ($modes[$key] ?? ControlMode::Paused) === ControlMode::Enabled);
-            $version = $this->registry->handlerVersion($code);
-            $healthy = $version !== null && $this->handlers->eligibility($code, $version) === HandlerEligibility::Healthy;
+            $healthy = ($eligibilities[$code->value] ?? null) === HandlerEligibility::Healthy;
             $room = array_filter(
                 $this->policy->requiredLanes($code),
                 static fn (string $key): bool => isset($loads[$key]) && $loads[$key]->outstanding < $loads[$key]->maxOutstanding,

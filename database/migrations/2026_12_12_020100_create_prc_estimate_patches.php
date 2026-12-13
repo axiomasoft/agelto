@@ -25,6 +25,15 @@ return new class extends Migration
 
     public function down(): void
     {
-        DB::statement('DROP TABLE prc_estimate_patches');
+        DB::transaction(static function (): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement('LOCK TABLE prc_estimate_patches IN ACCESS EXCLUSIVE MODE');
+
+            if (DB::table('prc_estimate_patches')->exists()) {
+                throw new LogicException('Нельзя удалить prc_estimate_patches при наличии сохранённых исправлений смет.');
+            }
+
+            DB::statement('DROP TABLE prc_estimate_patches');
+        });
     }
 };

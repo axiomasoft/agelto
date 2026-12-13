@@ -76,7 +76,7 @@ class FixtureResource extends Resource
      */
     protected static function modifyEloquentQuery(Builder $query): Builder
     {
-        return $query->with(['document', 'datasetExamples']);
+        return $query->with(['document.platform', 'datasetExamples']);
     }
 
     public static function getRelations(): array

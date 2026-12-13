@@ -64,13 +64,26 @@ final class DatasetExportCommand extends Command
 
         [$stats, $stream] = $exporter->export($format, $task, $split, $sources, $dpoSchema);
 
-        Storage::disk($disk)->put($path, $stream);
-        fclose($stream);
+        $storage = Storage::disk($disk);
+        try {
+            $hashContext = hash_init('sha256');
+            if (rewind($stream)) {
+                hash_update_stream($hashContext, $stream);
+                rewind($stream);
+            }
+            $storage->put($path, $stream);
+            $sha256 = hash_final($hashContext);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
 
-        $manifestPath = (string) preg_replace('/\.jsonl$/', '.manifest.json', $path);
-        $written = (string) Storage::disk($disk)->get($path);
+        $manifestPath = str_ends_with($path, '.jsonl')
+            ? substr($path, 0, -6).'.manifest.json'
+            : $path.'.manifest.json';
 
-        Storage::disk($disk)->put($manifestPath, json_encode([
+        $storage->put($manifestPath, json_encode([
             'schema' => $format === 'sft' ? 'sft-messages' : "dpo-{$dpoSchema}",
             'exporter_version' => DatasetExporter::exporterVersion(),
             'format' => $format,
@@ -85,7 +98,7 @@ final class DatasetExportCommand extends Command
             'prompt_version_set' => $stats['prompt_version_set'],
             'rules_hash' => $stats['rules_hash'],
             'generated_at' => now()->toIso8601String(),
-            'sha256' => hash('sha256', $written),
+            'sha256' => $sha256,
         ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 
         foreach ($stats['warnings'] as $warning) {

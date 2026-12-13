@@ -61,6 +61,7 @@ RUN install -d -m 0755 -o root -g root /var/www/html \
         storage/framework/views \
         storage/framework/cache \
         bootstrap/cache \
+    && install -d -m 0700 -o www-data -g www-data /var/run/agelto-supervisor \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 
 USER root
@@ -185,6 +186,7 @@ RUN rm -f .env \
     && printf '%s\n' "$VENDOR_LOCK_SHA" > /usr/share/agelto/vendor-lock.sha \
     && chown -R root:root app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan \
     && chmod -R a-w app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan /var/private-documentation \
+    && install -d -m 0700 -o www-data -g www-data /var/run/agelto-supervisor \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 LABEL org.opencontainers.image.revision="${SOURCE_SHA}" \
       io.agelto.vendor-lock-sha="${VENDOR_LOCK_SHA}"
@@ -226,6 +228,7 @@ RUN install -d -m 0755 /usr/share/agelto \
     && install -d -m 0775 -o www-data -g www-data /var/www/html/storage /var/www/html/bootstrap/cache \
     && chown -R root:root app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan \
     && chmod -R a-w app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan \
+    && install -d -m 0700 -o www-data -g www-data /var/run/agelto-supervisor \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 LABEL org.opencontainers.image.title="agelto-doctor" \
       org.opencontainers.image.revision="${SOURCE_SHA}" \

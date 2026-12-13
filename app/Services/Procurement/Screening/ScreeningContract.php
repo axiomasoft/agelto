@@ -23,6 +23,11 @@ use ControLlm\Domain\Enums\StructuredDisposition;
  */
 final class ScreeningContract
 {
+    /** @var array<class-string<AnyScreeningOutput>, CanonicalSchema> */
+    private static array $schemaCache = [];
+
+    private static ?StructuredTaskValidator $sharedValidator = null;
+
     /** @return StructuredTask<AnyScreeningOutput> */
     public function task(PromptSnapshot $prompt): StructuredTask
     {
@@ -73,7 +78,7 @@ final class ScreeningContract
         }
 
         foreach ($candidates as $candidate) {
-            $result = (new StructuredTaskValidator(new CanonicalSchemaValidator))->validate($candidate, $json, 'STOP');
+            $result = self::sharedValidator()->validate($candidate, $json, 'STOP');
             if ($result->disposition === StructuredDisposition::Accepted
                 && ($result->data instanceof ScreeningOutputV2
                     || $result->data instanceof ScreeningResult
@@ -105,12 +110,16 @@ final class ScreeningContract
      */
     private function buildCandidateTask(string $responseType, PromptSnapshot $prompt): StructuredTask
     {
+        $schema = self::$schemaCache[$responseType] ??= new CanonicalSchema(
+            (new JsonSchemaGenerator)->generate($responseType, canonical: true),
+        );
+
         return new StructuredTask(
             $responseType,
             $prompt,
             TaskPurpose::Screening,
             new ScreeningSemanticValidator,
-            new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true)),
+            $schema,
         );
     }
 
@@ -119,7 +128,7 @@ final class ScreeningContract
      */
     private function validateRestored(StructuredTask $task, string $json): ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
     {
-        $result = (new StructuredTaskValidator(new CanonicalSchemaValidator))->validate($task, $json, 'STOP');
+        $result = self::sharedValidator()->validate($task, $json, 'STOP');
         if ($result->disposition !== StructuredDisposition::Accepted
             || ! ($result->data instanceof ScreeningOutputV2
                 || $result->data instanceof ScreeningResult
@@ -129,5 +138,10 @@ final class ScreeningContract
         }
 
         return $result->data;
+    }
+
+    private static function sharedValidator(): StructuredTaskValidator
+    {
+        return self::$sharedValidator ??= new StructuredTaskValidator(new CanonicalSchemaValidator);
     }
 }

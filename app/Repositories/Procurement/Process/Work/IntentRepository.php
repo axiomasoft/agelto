@@ -7,7 +7,6 @@ namespace App\Repositories\Procurement\Process\Work;
 use App\Dto\Procurement\Acquisition\Control\RefreshPolicy;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Inputs\HeadPinnedInput;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
@@ -163,7 +162,7 @@ final readonly class IntentRepository
             $repinned = $input->repinnedTo($headGeneration);
             $encodedInput = $codec->encodeInput($repinned);
             $inputJson = $encodedInput->json ?? throw new \LogicException('Detail input payload required.');
-            $inputHash = ContentHash::of($inputJson);
+            $inputHash = WorkStoreRepository::inputHash($inputJson);
 
             $rawIdentity = json_decode($work->string('work_identity'), true, 32, JSON_THROW_ON_ERROR);
             $manualRetry = is_array($rawIdentity) && is_array($rawIdentity['manual_retry'] ?? null) ? $rawIdentity['manual_retry'] : null;

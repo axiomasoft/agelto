@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Config\TypedConfig;
 use Closure;
@@ -171,16 +172,30 @@ final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
         $path = ArchiveAdapterSupport::decodeEntryName($rawPath);
 
         $attributes = $values['Attributes'] ?? '';
-        $isDirectory = str_contains($attributes, 'D') || (($values['Folder'] ?? '') === '+') || str_ends_with($path, '/') || str_ends_with($path, '\\');
-        $isSymlink = str_contains($attributes, 'L') || (($values['Symbolic Link'] ?? '') !== '');
+        $modeSubject = trim($attributes.' '.($values['Mode'] ?? ''));
+        $isDirectory = str_contains($attributes, 'D')
+            || (($values['Folder'] ?? '') === '+')
+            || preg_match('/(?:^|\s)d[rwxstST-]{9}(?:\s|$)/', $modeSubject) === 1
+            || str_ends_with($path, '/')
+            || str_ends_with($path, '\\');
+        $isSymlink = str_contains($attributes, 'L')
+            || (($values['Symbolic Link'] ?? '') !== '')
+            || preg_match('/(?:^|\s)l[rwxstST-]{9}(?:\s|$)/', $modeSubject) === 1;
+        $isSpecial = preg_match('/(?:^|\s)[pcbs][rwxstST-]{9}(?:\s|$)/', $modeSubject) === 1;
         $isHardLink = isset($values['Hard Link']);
-        $type = $isSymlink ? 'symlink' : ($isHardLink ? 'hardlink' : ($isDirectory ? 'directory' : 'file'));
+        $type = match (true) {
+            $isSymlink => 'symlink',
+            $isSpecial => 'special',
+            $isHardLink => 'hardlink',
+            $isDirectory => 'directory',
+            default => 'file',
+        };
 
         $size = $this->parseNumber($values['Size'] ?? '', 'Size') ?? 0;
         $packedSize = $this->parseNumber($values['Packed Size'] ?? '', 'Packed Size');
         $block = $this->parseNumber($values['Block'] ?? '', 'Block');
         if ($type === 'file' && $size > 0 && $packedSize === null && $block === null) {
-            throw new ArchiveValidationException('неизвестен solid-блок записи 7z без Packed Size');
+            throw new ArchiveValidationException('неизвестен solid-блок записи 7z без Packed Size', ArchiveViolation::CorruptMetadata);
         }
 
         return new ArchiveEntry(
@@ -203,7 +218,7 @@ final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
 
         $number = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
         if (! ctype_digit($value) || ! is_int($number)) {
-            throw new ArchiveValidationException("невалидный размер или номер блока 7z ({$field})");
+            throw new ArchiveValidationException("невалидный размер или номер блока 7z ({$field})", ArchiveViolation::CorruptMetadata);
         }
 
         return $number;

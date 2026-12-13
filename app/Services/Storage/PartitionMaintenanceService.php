@@ -110,6 +110,11 @@ final readonly class PartitionMaintenanceService
      */
     private function dropExpiredFallback(string $table): void
     {
+        $eternal = config('partitioning.eternal');
+        if (is_array($eternal) && in_array($table, $eternal, true)) {
+            return;
+        }
+
         $retentionMap = config('partitioning.retention');
         $rule = is_array($retentionMap) ? ($retentionMap[$table] ?? null) : null;
 

@@ -23,6 +23,7 @@ final readonly class ExecutionTargetSnapshot
         public ?string $meteredPricing = null,
         public ?string $billingTier = null,
         public array $documentOptions = [],
+        public ?string $catalogAccountId = null,
     ) {}
 
     public static function select(ExecutionTarget $target, ?string $effort, bool $attached): self
@@ -75,6 +76,7 @@ final readonly class ExecutionTargetSnapshot
             $pricing,
             $account->billing_tier,
             $attached ? AgentHubDocumentOptions::pin($target, $connectionId, AgentHubOptions::fromConfig()->defaultPreset) : [],
+            $account->id !== '' ? $account->id : null,
         );
     }
 
@@ -103,6 +105,7 @@ final readonly class ExecutionTargetSnapshot
             'agenthub/catalog:'.$this->revision,
             $options,
             ['effort' => $this->effort],
+            catalogAccountId: $this->catalogAccountId,
             billingMode: $this->billingMode,
             billingTier: $this->billingTier,
         );

@@ -27,11 +27,11 @@ final readonly class MinioLifecycleManager
         $disk = $this->s3Disk();
         $target = self::ALIAS.'/'.$disk['bucket'];
 
-        $existingPrefixes = $this->existingRulePrefixes($target);
+        $existingRules = $this->existingRules($target);
         $report = [];
 
         foreach ($this->lifecycleRules() as $ruleKey => $rule) {
-            if (in_array($rule['prefix'], $existingPrefixes, true)) {
+            if ($this->hasMatchingRule($existingRules, $rule['prefix'], $rule['expire_days'])) {
                 $report[] = ['key' => (string) $ruleKey, 'prefix' => $rule['prefix'], 'expire_days' => $rule['expire_days'], 'applied' => false];
 
                 continue;
@@ -50,9 +50,9 @@ final readonly class MinioLifecycleManager
     }
 
     /**
-     * @return list<string>
+     * @return list<array{prefix: string, expire_days: ?int}>
      */
-    private function existingRulePrefixes(string $target): array
+    private function existingRules(string $target): array
     {
         $result = Process::env([
             'MC_HOST_'.self::ALIAS => $this->aliasUrl(),
@@ -60,6 +60,10 @@ final readonly class MinioLifecycleManager
         $payload = json_decode($result->output(), true);
 
         if (! is_array($payload)) {
+            if ($result->failed()) {
+                throw new RuntimeException('mc ilm rule ls failed: '.trim($result->errorOutput() ?: $result->output()));
+            }
+
             throw new RuntimeException('mc ilm rule ls returned invalid JSON.');
         }
 
@@ -71,21 +75,33 @@ final readonly class MinioLifecycleManager
                 throw new RuntimeException('mc ilm rule ls returned an invalid Rules list.');
             }
 
-            $prefixes = [];
+            $existing = [];
 
             foreach ($rules as $rule) {
                 if (! is_array($rule) || ! is_array($rule['Filter'] ?? null)) {
                     continue;
                 }
 
-                $prefix = $rule['Filter']['Prefix'] ?? null;
-
-                if (is_string($prefix)) {
-                    $prefixes[] = $prefix;
+                $status = $rule['Status'] ?? null;
+                if (is_string($status) && strcasecmp($status, 'Enabled') !== 0) {
+                    continue;
                 }
+
+                $prefix = $rule['Filter']['Prefix'] ?? null;
+                if (! is_string($prefix)) {
+                    continue;
+                }
+
+                $expiration = is_array($rule['Expiration'] ?? null) ? $rule['Expiration'] : null;
+                $daysRaw = $expiration['Days'] ?? null;
+                $days = is_int($daysRaw)
+                    ? $daysRaw
+                    : (is_string($daysRaw) && ctype_digit($daysRaw) ? (int) $daysRaw : null);
+
+                $existing[] = ['prefix' => $prefix, 'expire_days' => $days];
             }
 
-            return $prefixes;
+            return $existing;
         }
 
         // Бакет без ЛЮБОЙ lifecycle-конфигурации (первый запуск на свежем бакете) —
@@ -175,9 +191,14 @@ final readonly class MinioLifecycleManager
                 throw new RuntimeException('MinIO lifecycle rule must have a string key and object value.');
             }
 
+            $expireDays = $this->intValue($rule['expire_days'] ?? null, "MinIO lifecycle rule {$key}.expire_days");
+            if ($expireDays <= 0) {
+                throw new RuntimeException("MinIO lifecycle rule {$key}.expire_days must be positive.");
+            }
+
             $result[$key] = [
                 'prefix' => $this->stringValue($rule['prefix'] ?? null, "MinIO lifecycle rule {$key}.prefix"),
-                'expire_days' => $this->intValue($rule['expire_days'] ?? null, "MinIO lifecycle rule {$key}.expire_days"),
+                'expire_days' => $expireDays,
             ];
         }
 
@@ -204,5 +225,23 @@ final readonly class MinioLifecycleManager
         }
 
         throw new RuntimeException("{$context} must be an integer.");
+    }
+
+    /**
+     * @param  list<array{prefix: string, expire_days: ?int}>  $existingRules
+     */
+    private function hasMatchingRule(array $existingRules, string $prefix, int $expireDays): bool
+    {
+        foreach ($existingRules as $existing) {
+            if ($existing['prefix'] !== $prefix) {
+                continue;
+            }
+
+            if ($existing['expire_days'] === null || $existing['expire_days'] === $expireDays) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

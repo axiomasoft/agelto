@@ -67,7 +67,7 @@ final readonly class AnalysisReuseRepository
                        )
                    )
                )
-             ORDER BY r.id DESC
+             ORDER BY r.created_at DESC, r.id DESC
              LIMIT 1",
             [
                 $target->documentVersionId,

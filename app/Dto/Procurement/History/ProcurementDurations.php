@@ -13,7 +13,7 @@ final class ProcurementDurations extends Data
     /** @param array<string, int> $byStatus */
     public function __construct(
         public ?Carbon $discoveredAt,
-        public Carbon $publishedAt,
+        public ?Carbon $publishedAt,
         public ?ProcurementStatus $terminalStatus,
         public ?Carbon $terminalAt,
         public ?int $totalDuration,

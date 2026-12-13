@@ -127,6 +127,10 @@ final class GoldBuildCommand extends Command
         $built = 0;
         $rejected = 0;
 
+        if (! $dryRun) {
+            File::ensureDirectoryExists($goldDir);
+        }
+
         foreach ($fixtures as $fixture) {
             $result = $screeningBuilder->build($fixture);
 

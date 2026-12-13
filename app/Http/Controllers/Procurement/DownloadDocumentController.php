@@ -8,6 +8,7 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Http\Controllers\Controller;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 use League\Flysystem\UnableToReadFile;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -30,6 +31,8 @@ final class DownloadDocumentController extends Controller
             $stream = Storage::disk($blob->disk)->readStream($blob->object_key);
         } catch (UnableToReadFile) {
             abort(404);
+        } catch (FilesystemException) {
+            abort(503);
         }
         abort_unless(is_resource($stream), 404);
 

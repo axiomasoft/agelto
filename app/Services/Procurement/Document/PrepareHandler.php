@@ -26,6 +26,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
 use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
@@ -134,6 +135,8 @@ final readonly class PrepareHandler implements StageHandler
                     return new StageSucceeded($reused);
                 }
             }
+        } catch (OperationBudgetExceeded) {
+            return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
         } catch (PolicyUnavailableException $failure) {
             ProcessLog::deliveryWarning('prepare_policy_unavailable', [
                 'stage' => 'prepare',
@@ -230,6 +233,8 @@ final readonly class PrepareHandler implements StageHandler
             }
 
             return $outcome;
+        } catch (OperationBudgetExceeded) {
+            return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
         } catch (PolicyUnavailableException $failure) {
             ProcessLog::deliveryWarning('prepare_policy_unavailable', [
                 'stage' => 'prepare',
@@ -329,7 +334,11 @@ final readonly class PrepareHandler implements StageHandler
 
     private function stageSourceFile(PrepareSource $source, StorageReservationRequest $workspace, string $path, ExecutionContext $execution, float $setupDeadline): void
     {
-        $in = Storage::disk($source->blob->disk)->readStream($source->blob->objectKey);
+        try {
+            $in = Storage::disk($source->blob->disk)->readStream($source->blob->objectKey);
+        } catch (FilesystemException $failure) {
+            throw new ArtifactUnavailable('Preparation source unreadable.', previous: $failure);
+        }
         $out = fopen($path, 'xb');
         if (! is_resource($in) || ! is_resource($out)) {
             if (is_resource($in)) {

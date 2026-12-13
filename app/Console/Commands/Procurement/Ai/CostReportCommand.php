@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Ai;
 
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Support\Numbers\EstimateBcMath;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Billing\LlmSpendReporter;
 use ControLlm\Application\Billing\ReportMoney;
+use ControLlm\Domain\Dto\Reporting\LlmSpendRow;
 use ControLlm\Domain\Dto\Reporting\UsageRow;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -54,6 +56,8 @@ final class CostReportCommand extends Command
 
         $rubPerUsd = ($this->settings ?? app(SafeLlmSettings::class))->budget()['usd_to_rub_rate'];
 
+        $hasMeteredRows = $report->rows->contains(static fn (LlmSpendRow $row): bool => ! self::isSubscriptionRow($row));
+
         $this->table(
             ['provider', 'model', 'purpose', 'calls', 'prompt_tokens', 'cached_tokens', 'cache_write_tokens', 'completion_tokens', 'thinking_tokens', 'cost '.$currency, 'unknown usage/charge', 'reserved '.$currency],
             $report->rows->map(fn ($row): array => [
@@ -66,21 +70,27 @@ final class CostReportCommand extends Command
                 $row->cacheWrite30mTokens + $row->cacheWrite12hTokens,
                 $row->completionTokens,
                 $row->thinkingTokens,
-                $this->formatAmount($row->costMicros),
+                self::isSubscriptionRow($row) ? '— (подписка)' : $this->formatAmount($row->costMicros),
                 $row->unknownCalls,
-                $this->formatAmount($row->reservedMicros),
+                self::isSubscriptionRow($row) ? '— (подписка)' : $this->formatAmount($row->reservedMicros),
             ])->all(),
         );
 
-        $this->line(sprintf('Учтено за %d дн.: %s', $days, $this->formatAmount($report->totalCostMicros)));
-        if ($currency === 'USD') {
-            $this->line(sprintf('%s по курсу %.2f ₽/$ (BudgetAndLimitsSettings)',
-                $this->formatRub($report->totalCostMicros, $rubPerUsd), $rubPerUsd));
+        if ($hasMeteredRows) {
+            $this->line(sprintf('Учтено за %d дн.: %s', $days, $this->formatAmount($report->totalCostMicros)));
+            if ($currency === 'USD') {
+                $this->line(sprintf('%s по курсу %.2f ₽/$ (BudgetAndLimitsSettings)',
+                    $this->formatRub($report->totalCostMicros, $rubPerUsd), $rubPerUsd));
+            }
+        } else {
+            $this->line(sprintf('Учтено за %d дн.: — (подписка)', $days));
         }
         $this->line('Экономия кэша: цена сравнения не зафиксирована.');
-        if ($report->unknownCalls > 0 || $report->reservedMicros > 0) {
+        if ($hasMeteredRows && ($report->unknownCalls > 0 || $report->reservedMicros > 0)) {
             $this->warn(sprintf('Неуточнённые usage/charge: %d; остаётся зарезервировано %s.',
                 $report->unknownCalls, $this->formatAmount($report->reservedMicros)));
+        } elseif (! $hasMeteredRows && $report->unknownCalls > 0) {
+            $this->warn(sprintf('Неуточнённые usage/charge: %d.', $report->unknownCalls));
         }
 
         $this->renderDaily($report->dailyRows);
@@ -108,9 +118,9 @@ final class CostReportCommand extends Command
                 $row->provider,
                 $row->model,
                 $row->calls,
-                $this->formatAmount($row->costMicros),
+                self::isSubscriptionRow($row) ? '— (подписка)' : $this->formatAmount($row->costMicros),
                 $row->unknownCalls,
-                $this->formatAmount($row->reservedMicros),
+                self::isSubscriptionRow($row) ? '— (подписка)' : $this->formatAmount($row->reservedMicros),
             ], $dailyRows),
         );
     }
@@ -131,6 +141,11 @@ final class CostReportCommand extends Command
         ));
     }
 
+    private static function isSubscriptionRow(LlmSpendRow|UsageRow $row): bool
+    {
+        return $row->billingMode === 'subscription_quota';
+    }
+
     private function formatAmount(int $micros): string
     {
         return ReportMoney::format($micros, $this->currency);
@@ -138,13 +153,13 @@ final class CostReportCommand extends Command
 
     private function formatRub(int $micros, float $rubPerUsd): string
     {
-        $rate = (string) $rubPerUsd;
-        if (! is_numeric($rate)) {
+        $rate = EstimateBcMath::fromScalar($rubPerUsd);
+        if ($rate === null || bccomp($rate, '0', 10) < 0) {
             throw new \UnexpectedValueException('ai.cost_report.rub_per_usd must be numeric.');
         }
 
-        $rub = bcmul(num1: bcdiv(num1: (string) $micros, num2: '1000000', scale: 8), num2: $rate, scale: 4);
-        $rounded = bcdiv(bcadd($rub, '0.005', 4), '1', 2);
+        $rub = bcmul(num1: bcdiv(num1: (string) $micros, num2: '1000000', scale: 8), num2: $rate, scale: 6);
+        $rounded = EstimateBcMath::roundMoney($rub);
 
         return $rounded.' ₽';
     }

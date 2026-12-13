@@ -14,6 +14,10 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
+use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
+use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
+use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
+use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\RepresentationWriter;
@@ -55,6 +59,42 @@ final readonly class NativeEstimateStrategy implements PreparationStrategy
                 $parsed = $this->parser->parseLocal($localInput, $version->extension, deadlineAt: $deadlineAt);
             } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 throw $exception;
+            } catch (ArchiveDepthExceededException $exception) {
+                PreparedRepresentationHelper::markUnprocessable(
+                    $this->markUnprocessable,
+                    $document,
+                    UnprocessableReason::ArchiveDepthExceeded,
+                    $exception->getMessage(),
+                );
+
+                return PreparationResult::Unprocessable;
+            } catch (ArchivePasswordProtectedException $exception) {
+                PreparedRepresentationHelper::markUnprocessable(
+                    $this->markUnprocessable,
+                    $document,
+                    UnprocessableReason::PasswordProtected,
+                    $exception->getMessage(),
+                );
+
+                return PreparationResult::Unprocessable;
+            } catch (ArchiveUnsupportedException $exception) {
+                PreparedRepresentationHelper::markUnprocessable(
+                    $this->markUnprocessable,
+                    $document,
+                    UnprocessableReason::ArchiveUnsupported,
+                    $exception->getMessage(),
+                );
+
+                return PreparationResult::Unprocessable;
+            } catch (ArchiveValidationException $exception) {
+                PreparedRepresentationHelper::markUnprocessable(
+                    $this->markUnprocessable,
+                    $document,
+                    $exception->violation->unprocessableReason(),
+                    $exception->getMessage(),
+                );
+
+                return PreparationResult::Unprocessable;
             } catch (RuntimeException $exception) {
                 PreparedRepresentationHelper::markUnprocessable(
                     $this->markUnprocessable,

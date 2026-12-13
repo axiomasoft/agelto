@@ -67,7 +67,14 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
         /** @var Builder<Document> $documents */
         $documents = $query;
         $documents->procurementCatalog()
-            ->with(['procurement.registry.platform', 'platform', 'parentDocument', 'deduplicatedByDocument', 'currentVersion.currentAnalysisRun', 'latestVersion'])
+            ->with([
+                'procurement.registry.platform',
+                'platform',
+                'parentDocument.parentDocument.parentDocument',
+                'deduplicatedByDocument',
+                'currentVersion.currentAnalysisRun',
+                'latestVersion',
+            ])
             ->withCount(['estimates', 'childDocuments']);
 
         return $query;
@@ -100,20 +107,44 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
 
     public static function downloadColumn(): TextColumn
     {
+        /** @var \WeakMap<Document, array{source: ?string, best: ?string, inherited: bool, downloadable: bool}> $cache */
+        $cache = new \WeakMap;
+        $resolve = static function (Document $record) use ($cache): array {
+            if (isset($cache[$record])) {
+                return $cache[$record];
+            }
+
+            $own = self::ownSourceDownloadUrl($record);
+            $source = $own ?? self::sourceDownloadUrl($record);
+            $downloadable = $source === null && $record->downloadableVersion() !== null;
+            $best = $source ?? ($downloadable ? self::downloadUrl($record) : null);
+
+            return $cache[$record] = [
+                'source' => $source,
+                'best' => $best,
+                'inherited' => $own === null && $source !== null,
+                'downloadable' => $downloadable,
+            ];
+        };
+
         return TextColumn::make('file_download')
             ->label('Файл')
-            ->state(fn (Document $record): ?string => self::bestDownloadUrl($record) !== null ? 'Скачать' : null)
-            ->tooltip(fn (Document $record): ?string => match (true) {
-                self::sourceDownloadUrl($record) !== null => self::isInheritedSourceDownload($record)
-                    ? 'Скачать архив с площадки'
-                    : 'Скачать с площадки',
-                $record->downloadableVersion() !== null => 'Скачать сохранённый файл',
-                default => null,
+            ->state(static fn (Document $record): ?string => $resolve($record)['best'] !== null ? 'Скачать' : null)
+            ->tooltip(static function (Document $record) use ($resolve): ?string {
+                $info = $resolve($record);
+
+                return match (true) {
+                    $info['source'] !== null => $info['inherited']
+                        ? 'Скачать архив с площадки'
+                        : 'Скачать с площадки',
+                    $info['downloadable'] => 'Скачать сохранённый файл',
+                    default => null,
+                };
             })
             ->color('primary')
             ->placeholder('—')
-            ->url(fn (Document $record): ?string => self::bestDownloadUrl($record))
-            ->openUrlInNewTab(fn (Document $record): bool => self::sourceDownloadUrl($record) !== null);
+            ->url(static fn (Document $record): ?string => $resolve($record)['best'])
+            ->openUrlInNewTab(static fn (Document $record): bool => $resolve($record)['source'] !== null);
     }
 
     public static function bestDownloadUrl(Document $document): ?string
@@ -154,13 +185,17 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
                 break;
             }
 
-            $current = $current->parentDocument;
+            if ($current->relationLoaded('parentDocument')) {
+                $current = $current->parentDocument;
+            } else {
+                $current = self::ownerVisibilityQuery()->with('parentDocument')->find($current->parent_document_id);
+            }
         }
 
         return null;
     }
 
-    private static function ownSourceDownloadUrl(Document $document): ?string
+    public static function ownSourceDownloadUrl(Document $document): ?string
     {
         $raw = $document->getRawOriginal('access_descriptor');
         $descriptor = is_string($raw) ? json_decode($raw, associative: true) : null;

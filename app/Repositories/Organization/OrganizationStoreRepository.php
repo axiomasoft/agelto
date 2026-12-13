@@ -42,6 +42,7 @@ final readonly class OrganizationStoreRepository
     public function findByIdentifier(OrganizationIdentifierData $identifier): ?Organization
     {
         return OrganizationIdentifier::query()
+            ->with('organization')
             ->where('platform_code', $identifier->platformCode)
             ->where('type', $identifier->type)
             ->where('value', $identifier->value)
@@ -50,7 +51,7 @@ final readonly class OrganizationStoreRepository
 
     public function lock(Organization $organization): Organization
     {
-        return Organization::query()->lockForUpdate()->findOrFail($organization->id);
+        return Organization::query()->with('identifiers')->lockForUpdate()->findOrFail($organization->id);
     }
 
     public function lockTaxResolution(?string $inn, ?string $ogrn): void

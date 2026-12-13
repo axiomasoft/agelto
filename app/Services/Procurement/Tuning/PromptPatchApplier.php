@@ -9,6 +9,7 @@ use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
 use ControLlm\Application\Prompts\PromptCanonReader;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -44,7 +45,13 @@ final readonly class PromptPatchApplier
         }
 
         $path = $this->findFileByKey($suggestion->prompt_key);
-        $newVersion = $this->currentVersion($path) + 1;
+        $currentVersion = $this->currentVersion($path);
+        if ($suggestion->base_version !== null && $currentVersion !== $suggestion->base_version) {
+            throw new RuntimeException(
+                "Конфликт версии промта «{$suggestion->prompt_key}»: предложение основано на v{$suggestion->base_version}, текущая версия в файле v{$currentVersion}.",
+            );
+        }
+        $newVersion = $currentVersion + 1;
 
         $this->rewriteFile($path, $suggestion->proposed_content, $newVersion);
 
@@ -65,9 +72,11 @@ final readonly class PromptPatchApplier
             throw new RuntimeException("Предложение #{$suggestion->id} без decided_by — correction_hint требует автора решения.");
         }
 
-        $this->suggestions->createHint($suggestion);
+        return DB::transaction(function () use ($suggestion): PromptSuggestion {
+            $this->suggestions->createHint($suggestion);
 
-        return $this->suggestions->markApplied($suggestion, null);
+            return $this->suggestions->markApplied($suggestion, null);
+        });
     }
 
     private function findFileByKey(string $promptKey): string
@@ -104,7 +113,10 @@ final readonly class PromptPatchApplier
 
         $rewritten = "---\n".implode("\n", $frontLines)."\n---\n\n".trim($newContent)."\n";
 
-        file_put_contents($path, $rewritten);
+        $written = file_put_contents($path, $rewritten, LOCK_EX);
+        if ($written === false || $written !== strlen($rewritten)) {
+            throw new RuntimeException("Не удалось записать обновлённый файл промта: {$path}");
+        }
     }
 
     /**

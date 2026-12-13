@@ -6,6 +6,7 @@ namespace App\Console\Commands\Procurement\Ai;
 
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubWebhookTransport;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Errors\OperationDenied;
@@ -50,11 +51,18 @@ final class RegisterAgentHubWebhookCommand extends Command
             return self::INVALID;
         }
 
+        $secretKey = $this->resolveWebhookSecretKey($connectionId);
+        if ($secretKey === null) {
+            $this->error("Для подключения AgentHub '{$connectionId}' необходимо явно задать webhook_secret_key в конфигурации.");
+
+            return self::INVALID;
+        }
+
         $lockKey = 'agenthub:webhook:register:'.$connectionId.':'.$this->normalizeUrl($webhookUrl);
         app(ProviderCatalogRepository::class)->lockRegistration(DB::connection($options->connection), $lockKey);
 
         try {
-            return $this->registerUnderLock($transport, $options, $connection, $connectionId, $webhookUrl);
+            return $this->registerUnderLock($transport, $options, $connection, $connectionId, $webhookUrl, $secretKey);
         } finally {
             app(ProviderCatalogRepository::class)->unlockRegistration(DB::connection($options->connection), $lockKey);
         }
@@ -66,6 +74,7 @@ final class RegisterAgentHubWebhookCommand extends Command
         AgeltoAgentHubConnection $connection,
         string $connectionId,
         string $webhookUrl,
+        string $secretKey,
     ): int {
         $listResponse = $transport->listWebhooks($connection);
         if (! $listResponse->successful()) {
@@ -74,7 +83,6 @@ final class RegisterAgentHubWebhookCommand extends Command
             return self::FAILURE;
         }
 
-        $secretKey = $this->resolveWebhookSecretKey($connectionId);
         $envSecretName = strtoupper($secretKey);
 
         $existing = $this->findMatchingEndpoint($listResponse->json('data'), $webhookUrl);
@@ -215,11 +223,9 @@ final class RegisterAgentHubWebhookCommand extends Command
         return rtrim(trim($url), '/');
     }
 
-    private function resolveWebhookSecretKey(string $connectionId): string
+    private function resolveWebhookSecretKey(string $connectionId): ?string
     {
-        $secretKey = config("llm.agenthub.connections.{$connectionId}.webhook_secret_key");
-
-        return is_string($secretKey) && $secretKey !== '' ? $secretKey : 'agenthub_webhook_secret';
+        return AgentHubWebhookController::configuredSecretKey($connectionId);
     }
 
     private function persistEndpointMetadata(ControLlmOptions $options, string $connectionId, string $endpointId, string $url, string $resolvedSecretKey): bool

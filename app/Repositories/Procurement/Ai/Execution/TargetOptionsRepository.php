@@ -32,13 +32,16 @@ final readonly class TargetOptionsRepository
 
     public function topUpAccount(string $value): ?LlmAccount
     {
-        return LlmAccount::query()->whereKey($value)->first(['id', 'label', 'execution_via']);
+        return LlmAccount::query()
+            ->where('billing_mode', '!=', 'subscription_quota')
+            ->whereKey($value)
+            ->first(['id', 'label', 'execution_via']);
     }
 
     /** @return Collection<int,LlmAccount> */
     public function topUpAccounts(?string $pattern, int $limit): Collection
     {
-        $query = LlmAccount::query();
+        $query = LlmAccount::query()->where('billing_mode', '!=', 'subscription_quota');
 
         if ($pattern !== null) {
             $query->where(static function (Builder $builder) use ($pattern): void {

@@ -43,8 +43,6 @@ use App\Services\Platforms\Eis\EisXmlLoader;
  */
 final readonly class EisXmlNoticeParser
 {
-    private const int IKZ_LENGTH = 36;
-
     /**
      * @param  list<string>  $allowedDocumentHosts
      * @return ParsedNotice|null
@@ -242,24 +240,7 @@ final readonly class EisXmlNoticeParser
      */
     private function splitIkz(?string $raw): ?array
     {
-        if ($raw === null) {
-            return null;
-        }
-        $digits = preg_replace('/\D+/', '', $raw) ?? '';
-        if (strlen($digits) !== self::IKZ_LENGTH) {
-            return null;
-        }
-
-        return [
-            'ikz_year' => 2000 + (int) substr($digits, 0, 2),
-            'ikz_customer_code' => substr($digits, 2, 19),
-            'ikz_plan_number' => substr($digits, 21, 4),
-            'ikz_plangraph_number' => substr($digits, 25, 4),
-            'ikz_okpd_class' => substr($digits, 29, 2),
-            'ikz_okpd_subclass' => substr($digits, 31, 1),
-            'ikz_okpd_group' => substr($digits, 32, 1),
-            'ikz_kvr' => substr($digits, 33, 3),
-        ];
+        return EisIkzParser::parseLoose($raw);
     }
 
     /**
@@ -488,14 +469,17 @@ final readonly class EisXmlNoticeParser
 
     private function extractDocumentExternalId(\DOMXPath $xpath, \DOMNode $node, string $url): ?string
     {
+        $canonical = EisDocumentIdExtractor::fromUrl($url);
+        if ($canonical !== null) {
+            return $canonical;
+        }
+
         $query = parse_url($url, PHP_URL_QUERY);
         if (is_string($query)) {
             parse_str($query, $params);
-            foreach (['uid', 'id'] as $key) {
-                $val = $params[$key] ?? null;
-                if (is_string($val) && trim($val) !== '') {
-                    return trim($val);
-                }
+            $id = $params['id'] ?? null;
+            if (is_string($id) && trim($id) !== '') {
+                return trim($id);
             }
         }
 

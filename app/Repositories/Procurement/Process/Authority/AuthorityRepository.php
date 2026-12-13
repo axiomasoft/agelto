@@ -224,7 +224,7 @@ final readonly class AuthorityRepository
             return $exists === null ? PrefixFailure::WorkMissing : PrefixFailure::WorkLocked;
         }
         if ($work->int('input_revision') !== $snapshot->inputRevision || $work->string('input_hash') !== $snapshot->inputHash->hex) {
-            throw new \LogicException('Work input is immutable for its work_key.');
+            return PrefixFailure::SnapshotChanged;
         }
         if (! $this->sameAnalysisStorage($snapshot)) {
             return PrefixFailure::SnapshotChanged;

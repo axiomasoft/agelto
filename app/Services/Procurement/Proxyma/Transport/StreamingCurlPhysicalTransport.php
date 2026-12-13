@@ -178,7 +178,7 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
             $added = true;
             $this->runMultiLoop($multi, $curl, $wire, $state);
 
-            return $this->buildResponse($multi, $curl, $wire, $state, $streamFailed || ($expectedBytes > 0 && $bytesRead !== $expectedBytes));
+            return $this->buildResponse($multi, $curl, $wire, $state, $streamFailed, $expectedBytes > 0 && $bytesRead !== $expectedBytes);
         } finally {
             $state->reader?->close();
             if ($multi !== null) {
@@ -226,8 +226,14 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
         } while ($running > 0);
     }
 
-    private function buildResponse(CurlMultiHandle $multi, CurlHandle $curl, SealedWire $wire, CurlTransferState $state, bool $uploadCorrupted): AttemptResult
-    {
+    private function buildResponse(
+        CurlMultiHandle $multi,
+        CurlHandle $curl,
+        SealedWire $wire,
+        CurlTransferState $state,
+        bool $streamFailed,
+        bool $uploadIncomplete,
+    ): AttemptResult {
         $info = curl_multi_info_read($multi);
         $error = is_array($info) && is_int($info['result'] ?? null) ? $info['result'] : curl_errno($curl);
         $transfer = curl_getinfo($curl);
@@ -241,7 +247,10 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
         $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
         $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
         $verifyResult = curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);
-        $failure = $uploadCorrupted ? TransportFailure::Protocol : $this->classifyFailure($state, $wire, $head, $error, $proxyStatus, $verifyResult);
+        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus, $verifyResult);
+        if ($failure === null && ($streamFailed || ($uploadIncomplete && ($head === null || $head->statusCode < 400)))) {
+            $failure = TransportFailure::Protocol;
+        }
         $bytes = max($state->wireBytes(), $stats === null ? 0 : (int) $stats['size_download']);
         if ($failure !== null) {
             return AttemptResult::failed($failure, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);

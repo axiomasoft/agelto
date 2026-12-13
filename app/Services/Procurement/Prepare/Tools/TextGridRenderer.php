@@ -171,7 +171,6 @@ final readonly class TextGridRenderer
                     phpBinary: TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                     inputPath: $source,
                     maxOutputBytes: $maxJsonBytes,
-                    extraRoDirs: [base_path('bootstrap/proxyma')],
                 );
                 if (is_link($outputPath) || ! is_file($outputPath)) {
                     return false;
@@ -286,7 +285,6 @@ final readonly class TextGridRenderer
                     phpBinary: TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                     inputPath: $source,
                     maxOutputBytes: 1_048_576,
-                    extraRoDirs: [base_path('bootstrap/proxyma')],
                 );
 
                 if (is_link($outputPath) || ! is_file($outputPath)) {

@@ -9,6 +9,7 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Time\Monotonic;
 use Closure;
@@ -199,11 +200,13 @@ final readonly class BoundedToolProcess
             if (! is_array($status)) {
                 throw new ToolCleanupUnconfirmed('Converter group is not confirmed stopped.');
             }
-            if (($status['exit'] ?? null) === 127) {
-                throw new ToolUnavailable('converter_unavailable');
-            }
             $reason = is_string($status['reason'] ?? null) ? $status['reason'] : null;
             $exit = is_int($status['exit'] ?? null) ? $status['exit'] : null;
+            if ($exit === 127
+                || ($exit === 126 && $reason === null)
+                || in_array($reason, ['sandbox_setup_failed', 'unsupported_sandbox_architecture'], true)) {
+                throw new ToolUnavailable($reason ?? 'converter_unavailable');
+            }
             if ($exit !== 0 || $reason !== null) {
                 $detail = $reportStderr ? $this->errorDetail($receipt.'.err') : '';
                 $message = ($reason === 'page_timeout' || $reportStderr) ? ($reason ?? 'page_ocr_error') : 'page_ocr_error';
@@ -258,7 +261,7 @@ final readonly class BoundedToolProcess
 
             throw $exception;
         } finally {
-            if ($cleanup) {
+            if ($cleanup && ! PrepareWorkspace::directoryHasActiveTools($directory)) {
                 PipelineTemporaryFile::deleteDirectory($directory);
             }
         }

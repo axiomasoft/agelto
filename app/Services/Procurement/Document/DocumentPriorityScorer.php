@@ -100,7 +100,7 @@ final readonly class DocumentPriorityScorer
         $tokens = $this->priorityRules();
 
         $isSpreadsheet = $representationKind === RepresentationKind::TextGrid->value
-            || in_array($ext, ['xlsx', 'xls', 'ods'], true);
+            || in_array($ext, ['xlsx', 'xls', 'xlsb', 'ods'], true);
         $isScannedPdf = $ext === 'pdf' && $ocrPageRatio !== null && $ocrPageRatio > 0.5;
 
         $contains = static fn (string $token): bool => str_contains($haystack, $token);

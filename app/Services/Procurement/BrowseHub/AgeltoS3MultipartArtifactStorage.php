@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
@@ -19,6 +20,7 @@ use BrowseHub\Infrastructure\Eloquent\Task;
 use BrowseHub\Infrastructure\Storage\S3MultipartArtifactStorage;
 use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
 use Illuminate\Filesystem\AwsS3V3Adapter;
+use InvalidArgumentException;
 use Override;
 use RuntimeException;
 use Throwable;
@@ -146,13 +148,22 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
             ]));
 
             $this->capacity->finishStoppedWrite($reservation);
-            $verified = $this->blobs->verify($reservation, new ContentHash($sha256), $bytes);
+            try {
+                $verified = $this->blobs->verify($reservation, new ContentHash($sha256), $bytes);
+            } catch (ArtifactUnavailable $verificationFailure) {
+                if ($verificationFailure->getMessage() === 'Immutable object verification failed.') {
+                    throw new InvalidArgumentException('sha256_mismatch', previous: $verificationFailure);
+                }
+                throw $verificationFailure;
+            }
             $metadata = AgeltoBlobArtifactStorage::verifyStaging($this->blobs, $task, $verified, $generation);
-            $promoted = true;
 
-            $extension = $detectedExtension ?? DocumentExtensionDetector::fromContent($mime, null, $filename);
+            $prefix = $detectedExtension === null && $bytes > 0
+                ? $this->readPrefix($completed, min(8192, $bytes))
+                : null;
+            $extension = $detectedExtension ?? DocumentExtensionDetector::fromContent($mime, $prefix, $filename);
 
-            return new StagedArtifact(
+            $staged = new StagedArtifact(
                 stagingKey: $reservation->objectKey(),
                 sha256: $verified->hash->hex,
                 sizeBytes: $verified->sizeBytes,
@@ -162,6 +173,9 @@ final readonly class AgeltoS3MultipartArtifactStorage implements MultipartArtifa
                 metadata: $metadata + ['etag' => $completed->etag, 'source_key' => $completed->key],
                 attachment: $verified,
             );
+            $promoted = true;
+
+            return $staged;
         } finally {
             if (! $promoted) {
                 try {

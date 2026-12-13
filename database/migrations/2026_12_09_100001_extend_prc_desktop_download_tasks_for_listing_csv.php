@@ -28,10 +28,22 @@ SQL);
 
     public function down(): void
     {
-        DB::unprepared(<<<'SQL'
-DROP INDEX IF EXISTS prc_desktop_dl_tasks_kind_work_idx;
+        DB::transaction(static function (): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement('LOCK TABLE prc_desktop_download_tasks IN ACCESS EXCLUSIVE MODE');
 
-DELETE FROM prc_desktop_download_tasks WHERE task_kind <> 'document' OR document_id IS NULL;
+            $hasNonDocumentTasks = DB::table('prc_desktop_download_tasks')
+                ->where(static function ($query): void {
+                    $query->where('task_kind', '<>', 'document')->orWhereNull('document_id');
+                })
+                ->exists();
+
+            if ($hasNonDocumentTasks) {
+                throw new LogicException('Нельзя откатить миграцию: в prc_desktop_download_tasks есть non-document задачи.');
+            }
+
+            DB::unprepared(<<<'SQL'
+DROP INDEX IF EXISTS prc_desktop_dl_tasks_kind_work_idx;
 
 ALTER TABLE prc_desktop_download_tasks
     DROP CONSTRAINT IF EXISTS prc_desktop_dl_tasks_platform_code_check,
@@ -42,5 +54,6 @@ ALTER TABLE prc_desktop_download_tasks
     DROP COLUMN IF EXISTS platform_code,
     DROP COLUMN IF EXISTS task_kind;
 SQL);
+        });
     }
 };

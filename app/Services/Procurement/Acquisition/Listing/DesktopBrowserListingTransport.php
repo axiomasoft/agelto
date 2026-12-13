@@ -138,6 +138,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                     deferSeconds: $deferSeconds,
                     previousErrorCode: $errorCode,
                     taskKind: $taskKind,
+                    allowHtml: $allowHtml,
                     maxAttempts: $maxFailedTasks,
                     expectedFormat: $resolvedFormat,
                     readingKey: $readingKey,
@@ -151,7 +152,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         $activeOther = $this->tasks->activeTaskForWork($workId->value);
         if ($activeOther !== null) {
             $activeStatus = $activeOther->string('status');
-            if ($activeStatus === 'leased' && $activeOther->bool('lease_active')) {
+            if ($activeStatus === 'leased') {
                 return new TransportDeferred(
                     NetworkDeferralReason::WaitingRemoteJob,
                     $this->retryAfter($context, $deferSeconds),
@@ -177,6 +178,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             deferSeconds: $deferSeconds,
             previousErrorCode: null,
             taskKind: $taskKind,
+            allowHtml: $allowHtml,
             maxAttempts: $maxFailedTasks,
             expectedFormat: $resolvedFormat,
             readingKey: $readingKey,
@@ -219,6 +221,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         int $deferSeconds,
         ?string $previousErrorCode,
         string $taskKind = 'listing_csv',
+        bool $allowHtml = false,
         int $maxAttempts = 3,
         string $expectedFormat = 'csv',
         ?string $readingKey = null,
@@ -280,6 +283,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 contextPayload: $contextPayload,
                 taskKind: $taskKind,
                 lease: $context->lease(),
+                allowHtml: $allowHtml,
             );
         } catch (DesktopAttemptsExhausted) {
             return new TransportBlocked(NetworkBlockedReason::PolicyReview);
@@ -419,17 +423,14 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         }
 
         $prefix = substr($rawBytes, 0, 8192);
+        $normalizedPrefix = str_starts_with($prefix, "\xEF\xBB\xBF") ? substr($prefix, 3) : $prefix;
         $detectedMime = MimeDetector::of($prefix);
         $platform = new PlatformCode($platformCode);
         $disallowedHtml = ! $allowHtml && (
             in_array($detectedMime, ['text/html', 'application/xhtml+xml'], true)
-            || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1
+            || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $normalizedPrefix) === 1
         );
-        if (
-            $disallowedHtml
-            || $this->challenges->isChallengeHtml($prefix, $platform)
-            || $this->challenges->isTransientErrorHtml($prefix, $platform)
-        ) {
+        if ($disallowedHtml || $this->challenges->isChallengeHtml($prefix, $platform)) {
             return $this->rejectUploadedAndDecide(
                 taskId: $taskId,
                 workId: $workId,
@@ -474,6 +475,29 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 deferSeconds: $deferSeconds,
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::AttemptsExhausted,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
+            );
+        }
+
+        // Проверяем challenge/transient HTML уже на декодированном UTF-8 теле целиком:
+        // это ловит Windows-1251 страницы ошибок и не блокирует валидные карточки >8 KiB.
+        if (
+            $this->challenges->isChallengeHtml($decoded->utf8, $platform)
+            || $this->challenges->isTransientErrorHtml($decoded->utf8, $platform)
+        ) {
+            return $this->rejectUploadedAndDecide(
+                taskId: $taskId,
+                workId: $workId,
+                platformCode: $platformCode,
+                errorCode: 'antibot_or_html_payload',
+                detail: 'Uploaded desktop payload failed decoded HTML/antibot challenge inspection.',
+                context: $context,
+                deferSeconds: max($deferSeconds, 30),
+                maxFailedTasks: $maxFailedTasks,
+                reason: NetworkDeferralReason::RateLimit,
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
                 readingKey: $readingKey,

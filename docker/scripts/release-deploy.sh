@@ -22,7 +22,11 @@ if [[ "$IMAGE_TAG" == 'latest' ]]; then
     exit 2
 fi
 
-if [[ ! -f "$root_dir/$env_file" ]]; then
+if [[ "$env_file" != /* ]]; then
+    env_file="$root_dir/$env_file"
+fi
+
+if [[ ! -f "$env_file" ]]; then
     echo "Environment file is required: $env_file" >&2
     exit 2
 fi
@@ -31,7 +35,7 @@ compose=(
     docker compose
     --project-directory "$root_dir"
     --project-name "$COMPOSE_PROJECT_NAME"
-    --env-file "$root_dir/$env_file"
+    --env-file "$env_file"
 )
 
 supervisor_overlay=false
@@ -49,7 +53,7 @@ if [[ -n "${COMPOSE_FILE:-}" ]]; then
         if [[ "$item" == */compose.supervisor.yml || "$item" == "$root_dir/docker/compose.supervisor.yml" ]]; then
             supervisor_overlay=true
         fi
-        if [[ "$item" == "$root_dir/docker/compose.desktop-control.yml" ]]; then
+        if [[ "$item" == */compose.desktop-control.yml || "$item" == "$root_dir/docker/compose.desktop-control.yml" ]]; then
             desktop_control_overlay=true
         fi
     done

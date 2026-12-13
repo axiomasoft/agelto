@@ -10,7 +10,9 @@ use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\AdapterValidationOwnerKind;
+use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\InputSuperseded;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
@@ -156,7 +158,7 @@ final class ExecutionContext
     {
         $now = $this->owned();
         $target = $now + $at->since($this->clock->dbNow())->nanos();
-        if ($target > $this->sliceDeadlineNs) {
+        if ($target + $this->finalizationReserve->nanos() > $this->sliceDeadlineNs) {
             throw SliceExhausted::forWork($this->lease->workId->value->value);
         }
         $chunk = Duration::seconds(5)->nanos();
@@ -190,6 +192,9 @@ final class ExecutionContext
         $result = $this->keeper->checkpoint($this->lease, $this->lease->guardProgress($progress), $this->lease->checkpointSeq);
         if ($result->checkpointSeq === null) {
             $this->lost = true;
+            if ($result->status === CheckpointStatus::InputSuperseded) {
+                throw InputSuperseded::forWork($this->lease->workId->value->value);
+            }
 
             throw LeaseLost::forWork($this->lease->workId->value->value);
         }

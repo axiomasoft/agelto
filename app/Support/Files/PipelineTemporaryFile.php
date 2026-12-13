@@ -15,6 +15,7 @@ final class PipelineTemporaryFile
 
     public static function create(string $prefix, string $extension): string
     {
+        self::assertSafePrefix($prefix);
         $directory = self::directory();
 
         if (! is_dir($directory) && ! mkdir($directory, 0700, true) && ! is_dir($directory)) {
@@ -46,6 +47,7 @@ final class PipelineTemporaryFile
 
     public static function createDirectory(string $prefix): string
     {
+        self::assertSafePrefix($prefix);
         $root = self::directory();
 
         if (! is_dir($root) && ! mkdir($root, 0700, true) && ! is_dir($root)) {
@@ -65,11 +67,16 @@ final class PipelineTemporaryFile
 
     public static function deleteDirectory(string $path): void
     {
-        if (! str_starts_with($path, self::directory().'/')) {
+        $normalizedRoot = self::normalizeAbsolutePath(self::directory());
+        $normalizedPath = self::normalizeAbsolutePath($path);
+        if ($normalizedRoot === null
+            || $normalizedPath === null
+            || ! str_starts_with($normalizedPath, $normalizedRoot.'/')
+            || is_link($normalizedPath)) {
             throw new RuntimeException('Refusing to delete a directory outside the pipeline temporary root.');
         }
 
-        (new Filesystem)->remove($path);
+        (new Filesystem)->remove($normalizedPath);
     }
 
     public static function purgeOlderThan(int $seconds): int
@@ -89,6 +96,14 @@ final class PipelineTemporaryFile
 
         foreach (new \FilesystemIterator($directory, \FilesystemIterator::SKIP_DOTS) as $file) {
             if (! $file instanceof SplFileInfo || $file->getMTime() >= $cutoff) {
+                continue;
+            }
+
+            if ($file->isLink()) {
+                if (@unlink($file->getPathname())) {
+                    $removed++;
+                }
+
                 continue;
             }
 
@@ -201,5 +216,12 @@ final class PipelineTemporaryFile
         }
 
         return '/'.implode('/', $parts);
+    }
+
+    private static function assertSafePrefix(string $prefix): void
+    {
+        if ($prefix !== '' && (preg_match('/^[A-Za-z0-9_.-]+$/D', $prefix) !== 1 || str_contains($prefix, '..'))) {
+            throw new RuntimeException('Temporary file prefix is invalid.');
+        }
     }
 }

@@ -102,7 +102,7 @@ final readonly class ProcessLedgerInspector
         return [
             'handler_holds' => 'Активные handler_hold (стадии остановлены после повторяющихся сбоев обработчика): '
                 .implode(', ', $active)
-                .'. Проверьте инциденты и выполните выкладку исправления или php artisan process:control retry-fault',
+                .'. Проверьте инциденты, выполните выкладку исправления и разблокируйте обработчик через php artisan process:control validate-handler',
         ];
     }
 

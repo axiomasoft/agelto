@@ -125,7 +125,6 @@ final readonly class PlatformMetricsReadRepository
     {
         return LedgerRow::all("SELECT b.partition_payload->>'streamKey' AS stream,
                 b.partition_payload->>'windowStart' AS start, b.partition_payload->>'windowEnd' AS finish,
-                max(b.partition_payload->>'closesAt') AS closes_at,
                 bool_and(b.terminal_proof IS NOT NULL) AND bool_or(b.terminal_proof->>'outcome'='complete') AND
                   NOT bool_or(COALESCE(b.terminal_proof->>'outcome' IN ('observed','incomplete'),true)) AS complete
             FROM prc_crawl_blocks b JOIN prc_crawl_runs c ON c.id=b.crawl_run_id

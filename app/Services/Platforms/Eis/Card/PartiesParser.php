@@ -13,7 +13,6 @@ use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
-use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
 use Symfony\Component\DomCrawler\Crawler;
 
@@ -30,10 +29,8 @@ final readonly class PartiesParser
      */
     private const array ROLE_MAP = EisDefaultParsingRules::PARTY_ROLE_MAP;
 
-    /** @phpstan-ignore constructor.unusedParameter */
     public function __construct(
         private ?DetailRuleSetDto $rules = null,
-        ?DomExtractor $dom = null,
         private ?DriftCollector $drift = null,
     ) {}
 

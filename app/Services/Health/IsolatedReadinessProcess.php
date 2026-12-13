@@ -62,6 +62,7 @@ final readonly class IsolatedReadinessProcess
         $pid = null;
         $stdout = '';
         $timedOut = false;
+        $childRunning = true;
         $exitCode = null;
         /** @var array<int, int> $trackedPids */
         $trackedPids = [];
@@ -69,6 +70,7 @@ final readonly class IsolatedReadinessProcess
         try {
             $status = proc_get_status($process);
             $pid = $status['pid'] > 0 ? $status['pid'] : null;
+            $childRunning = $status['running'];
             if ($pid !== null) {
                 $trackedPids[$pid] = $pid;
             }
@@ -80,13 +82,14 @@ final readonly class IsolatedReadinessProcess
                 }
 
                 $status = proc_get_status($process);
+                $childRunning = $status['running'];
                 if ($pid !== null) {
                     foreach (self::collectDescendants($pid) as $descendantPid) {
                         $trackedPids[$descendantPid] = $descendantPid;
                     }
                 }
 
-                if (! $status['running']) {
+                if (! $childRunning) {
                     $exitCode = $status['exitcode'];
                     break;
                 }
@@ -109,7 +112,7 @@ final readonly class IsolatedReadinessProcess
             if (is_resource($stdoutPipe)) {
                 fclose($stdoutPipe);
             }
-            self::terminateAndReapProcessGroup($process, $pid, $trackedPids);
+            self::terminateAndReapProcessGroup($process, $pid, $trackedPids, $timedOut || $childRunning);
         }
 
         if ($timedOut || Monotonic::nanoseconds() > $deadlineNs || ! in_array($exitCode, [0, 1], true)) {
@@ -162,7 +165,7 @@ final readonly class IsolatedReadinessProcess
      * @param  resource  $process
      * @param  array<int, int>  $trackedPids
      */
-    private static function terminateAndReapProcessGroup(mixed $process, ?int $pid, array $trackedPids): void
+    private static function terminateAndReapProcessGroup(mixed $process, ?int $pid, array $trackedPids, bool $needsKill): void
     {
         if ($pid !== null) {
             foreach (array_values($trackedPids) as $rootPid) {
@@ -170,45 +173,67 @@ final readonly class IsolatedReadinessProcess
                     $trackedPids[$descendantPid] = $descendantPid;
                 }
             }
+        }
 
-            if (function_exists('posix_kill')) {
-                @posix_kill(-$pid, 15);
-                foreach ($trackedPids as $targetPid) {
-                    @posix_kill($targetPid, 15);
-                }
-                $graceUntilNs = Monotonic::nanoseconds() + 100_000_000;
-                while (Monotonic::nanoseconds() < $graceUntilNs && self::anyPidPresent($trackedPids)) {
-                    usleep(10_000);
-                }
+        /** @var array<int, int> $descendantPids */
+        $descendantPids = $pid !== null
+            ? array_diff_key($trackedPids, [$pid => $pid])
+            : $trackedPids;
 
-                foreach (array_values($trackedPids) as $rootPid) {
-                    foreach (self::collectDescendants($rootPid) as $descendantPid) {
-                        $trackedPids[$descendantPid] = $descendantPid;
+        if ($needsKill && $pid !== null && function_exists('posix_kill')) {
+            @posix_kill(-$pid, 15);
+            foreach ($trackedPids as $targetPid) {
+                @posix_kill($targetPid, 15);
+            }
+            self::waitForPidsToExit($trackedPids, 100_000_000);
+
+            foreach (array_values($trackedPids) as $rootPid) {
+                foreach (self::collectDescendants($rootPid) as $descendantPid) {
+                    $trackedPids[$descendantPid] = $descendantPid;
+                    if ($descendantPid !== $pid) {
+                        $descendantPids[$descendantPid] = $descendantPid;
                     }
                 }
+            }
 
-                @posix_kill(-$pid, 9);
-                foreach ($trackedPids as $targetPid) {
-                    @posix_kill($targetPid, 9);
-                }
+            @posix_kill(-$pid, 9);
+            foreach ($trackedPids as $targetPid) {
+                @posix_kill($targetPid, 9);
+            }
+        } elseif (! $needsKill && $descendantPids !== [] && function_exists('posix_kill') && self::anyPidPresent($descendantPids)) {
+            foreach ($descendantPids as $targetPid) {
+                @posix_kill($targetPid, 15);
+            }
+            self::waitForPidsToExit($descendantPids, 100_000_000);
+            foreach ($descendantPids as $targetPid) {
+                @posix_kill($targetPid, 9);
             }
         }
 
         @proc_close($process);
 
-        if ($trackedPids !== []) {
+        // После proc_close сам $pid уже сжат waitpid() и может быть переиспользован ОС — сигналим только потомков.
+        if ($descendantPids !== []) {
             $reapUntilNs = Monotonic::nanoseconds() + 800_000_000;
-            while (Monotonic::nanoseconds() < $reapUntilNs && self::anyPidPresent($trackedPids)) {
+            while (Monotonic::nanoseconds() < $reapUntilNs && self::anyPidPresent($descendantPids)) {
                 if (function_exists('posix_kill')) {
-                    if ($pid !== null) {
-                        @posix_kill(-$pid, 9);
-                    }
-                    foreach ($trackedPids as $targetPid) {
+                    foreach ($descendantPids as $targetPid) {
                         @posix_kill($targetPid, 9);
                     }
                 }
                 usleep(10_000);
             }
+        }
+    }
+
+    /**
+     * @param  array<int, int>  $pids
+     */
+    private static function waitForPidsToExit(array $pids, int $graceNs): void
+    {
+        $graceUntilNs = Monotonic::nanoseconds() + $graceNs;
+        while (Monotonic::nanoseconds() < $graceUntilNs && self::anyPidPresent($pids)) {
+            usleep(10_000);
         }
     }
 

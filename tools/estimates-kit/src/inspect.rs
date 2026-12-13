@@ -102,11 +102,6 @@ pub fn build_reference_bundle(
 }
 
 fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) -> String {
-    if let Some(list) = sheets
-        && list.iter().any(|s| s.is_excluded)
-    {
-        return "smeta_ru".to_string();
-    }
     let lower = text_corpus.to_lowercase();
     if lower.contains("гранд-смета")
         || lower.contains("grand-smeta")
@@ -121,7 +116,7 @@ fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) 
     {
         return "rik".to_string();
     }
-    if lower.contains("госстройсмета") || lower.contains("гсс") {
+    if lower.contains("госстройсмета") || contains_token(&lower, "гсс") {
         return "gss".to_string();
     }
     if lower.contains("quantitytakeoff")
@@ -130,30 +125,56 @@ fn detect_excel_template(sheets: &Option<Vec<SheetSummary>>, text_corpus: &str) 
     {
         return "vor_p11".to_string();
     }
+    if let Some(list) = sheets
+        && list.iter().any(|s| s.is_excluded)
+    {
+        return "smeta_ru".to_string();
+    }
     "generic".to_string()
+}
+
+fn contains_token(haystack: &str, needle: &str) -> bool {
+    let mut offset = 0;
+    while let Some(pos) = haystack[offset..].find(needle) {
+        let start = offset + pos;
+        let end = start + needle.len();
+        let before_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphabetic());
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphabetic());
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = end;
+    }
+    false
 }
 
 fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
     let lower = text.to_lowercase();
-    let estimate_markers = [
-        ("lsr", "локальный сметный расчет"),
-        ("lsr_alt", "локальная смета"),
-        ("421_pr", "421/пр"),
-        ("gesn", "гэсн"),
-        ("fer", "фер"),
-        ("ter", "тер"),
-        ("tsn", "тсн"),
-        ("fgis_cs", "фгис цс"),
-        ("kac_tc", "тц_"),
-        ("vor", "ведомость объемов"),
-        ("vor_alt", "ведомость объёмов"),
-        ("quantity_takeoff", "quantitytakeoff"),
-        ("ks2", "кс-2"),
-        ("ks3", "кс-3"),
-        ("os_ssrss", "сводный сметный расчет"),
-        ("os_ssrss_alt", "объектная смета"),
-        ("nds", "ндс"),
-        ("fot", "фот"),
+    let estimate_markers: &[(&str, &str, bool)] = &[
+        ("lsr", "локальный сметный расчет", false),
+        ("lsr_alt", "локальная смета", false),
+        ("421_pr", "421/пр", false),
+        ("gesn", "гэсн", true),
+        ("fer", "фер", true),
+        ("ter", "тер", true),
+        ("tsn", "тсн", true),
+        ("fgis_cs", "фгис цс", false),
+        ("kac_tc", "тц_", false),
+        ("vor", "ведомость объемов", false),
+        ("vor_alt", "ведомость объёмов", false),
+        ("quantity_takeoff", "quantitytakeoff", false),
+        ("ks2", "кс-2", false),
+        ("ks3", "кс-3", false),
+        ("os_ssrss", "сводный сметный расчет", false),
+        ("os_ssrss_alt", "объектная смета", false),
+        ("nds", "ндс", true),
+        ("fot", "фот", true),
     ];
     let non_estimate_markers = [
         ("contract_draft", "проект контракта"),
@@ -165,8 +186,14 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
 
     let est: Vec<String> = estimate_markers
         .iter()
-        .filter(|(_, needle)| lower.contains(needle))
-        .map(|(tag, _)| (*tag).to_string())
+        .filter(|(_, needle, whole_token)| {
+            if *whole_token {
+                contains_token(&lower, needle)
+            } else {
+                lower.contains(needle)
+            }
+        })
+        .map(|(tag, _, _)| (*tag).to_string())
         .collect();
     let non_est: Vec<String> = non_estimate_markers
         .iter()
@@ -178,7 +205,7 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
 
 fn recommend_track(
     format: &str,
-    sheets: &Option<Vec<SheetSummary>>,
+    _sheets: &Option<Vec<SheetSummary>>,
     pdf: &Option<PdfSummary>,
     estimate_cues: &[String],
     non_estimate_cues: &[String],
@@ -195,11 +222,6 @@ fn recommend_track(
                     "track_1b_excel_template_{}",
                     excel_template.unwrap_or("generic")
                 );
-            }
-            if let Some(list) = sheets
-                && list.iter().any(|s| s.is_excluded)
-            {
-                return "track_1b_excel_template_smeta_ru".to_string();
             }
             if estimate_cues.is_empty() && !non_estimate_cues.is_empty() {
                 return "screening_non_estimate_candidate".to_string();
@@ -221,5 +243,41 @@ fn recommend_track(
             "track_2b_vector_pdf_grid".to_string()
         }
         _ => "screening_required".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_cues_require_token_boundaries() {
+        let (est, non_est) =
+            detect_cues("Техническое задание: материалы, характеристики, территория, фото, буфер.");
+        assert!(est.is_empty(), "unexpected estimate cues: {est:?}");
+        assert_eq!(non_est, vec!["tech_spec"]);
+
+        let (est_hit, _) = detect_cues("Применены расценки ФЕР-01 и ТЕР-02, итог с НДС и ФОТ");
+        assert!(est_hit.contains(&"fer".to_string()));
+        assert!(est_hit.contains(&"ter".to_string()));
+        assert!(est_hit.contains(&"nds".to_string()));
+        assert!(est_hit.contains(&"fot".to_string()));
+    }
+
+    #[test]
+    fn explicit_excel_templates_take_precedence_over_excluded_service_sheets() {
+        let sheets = Some(vec![SheetSummary {
+            name: "Настройки".to_string(),
+            visible: "visible".to_string(),
+            is_excluded: true,
+            rows: 10,
+            cols: 4,
+            non_empty_rows: 10,
+        }]);
+        assert_eq!(
+            detect_excel_template(&sheets, "Гранд-Смета 2024"),
+            "grand_smeta"
+        );
+        assert_eq!(detect_excel_template(&sheets, "Обычный текст"), "smeta_ru");
     }
 }

@@ -9,7 +9,9 @@ use tracing::warn;
 
 use crate::alerts::AlertManager;
 use crate::config::{CheckConfig, CheckKind};
-use crate::process::{kill_process_group_now, read_disk_free_percent, spawn_isolated};
+use crate::process::{
+    kill_process_group_now, read_disk_free_percent_async, reap_orphan_zombies_async, spawn_isolated,
+};
 use crate::state::{SharedState, now_epoch_ms};
 
 const MAX_CAPTURE_BYTES: u64 = 262_144;
@@ -37,10 +39,8 @@ pub fn spawn_watchdog_tasks(
                     run_single_check(&chk, &client, &state, &alerts).await;
                     tokio::select! {
                         _ = tokio::time::sleep(interval) => {}
-                        _ = shutdown.changed() => {
-                            if *shutdown.borrow() {
-                                break;
-                            }
+                        _ = crate::wait_shutdown(&mut shutdown) => {
+                            break;
                         }
                     }
                 }
@@ -79,7 +79,7 @@ async fn run_single_check(
         CheckKind::Disk {
             path,
             min_free_percent,
-        } => match read_disk_free_percent(path) {
+        } => match read_disk_free_percent_async(path.clone()).await {
             Ok((free_pct, avail, total)) => {
                 let details = serde_json::json!({
                     "free_percent": (free_pct * 100.0).round() / 100.0,
@@ -128,6 +128,7 @@ async fn run_single_check(
                     entry.duration_ms = elapsed_ms;
                     entry.last_checked_epoch_ms = Some(checked_at);
                     entry.last_error = Some(err.clone());
+                    entry.details = None;
                 }
             }
             alerts.notify_fault(&alert_key, &err).await;
@@ -163,22 +164,48 @@ async fn run_command_check(
         buf
     });
 
+    let deadline = Instant::now() + timeout;
     let wait_res = tokio::time::timeout(timeout, managed.child.wait()).await;
     let status = match wait_res {
         Ok(Ok(status)) => status,
         Ok(Err(err)) => {
             kill_process_group_now(pid);
+            stdout_task.abort();
+            stderr_task.abort();
+            reap_orphan_zombies_async().await;
             return Err(format!("wait failed: {err}"));
         }
         Err(_) => {
             kill_process_group_now(pid);
             let _ = tokio::time::timeout(Duration::from_secs(1), managed.child.wait()).await;
+            stdout_task.abort();
+            stderr_task.abort();
+            reap_orphan_zombies_async().await;
             return Err(format!("command timed out after {}ms", timeout.as_millis()));
         }
     };
 
-    let stdout = stdout_task.await.unwrap_or_default();
-    let stderr = stderr_task.await.unwrap_or_default();
+    let io_grace = deadline
+        .saturating_duration_since(Instant::now())
+        .clamp(Duration::from_millis(200), Duration::from_secs(2));
+    let mut stdout_task = stdout_task;
+    let mut stderr_task = stderr_task;
+    let stdout = match tokio::time::timeout(io_grace, &mut stdout_task).await {
+        Ok(Ok(buf)) => buf,
+        _ => {
+            stdout_task.abort();
+            kill_process_group_now(pid);
+            Vec::new()
+        }
+    };
+    let stderr = match tokio::time::timeout(io_grace, &mut stderr_task).await {
+        Ok(Ok(buf)) => buf,
+        _ => {
+            stderr_task.abort();
+            kill_process_group_now(pid);
+            Vec::new()
+        }
+    };
 
     if !status.success() {
         let stderr_text = String::from_utf8_lossy(&stderr).trim().to_string();

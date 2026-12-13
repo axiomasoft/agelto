@@ -120,9 +120,11 @@ final class DaemonLoop
                     $delayMs = $jitter ? $this->policy->backoffJitteredMs($failures) : $this->policy->backoffMs($failures);
                 } finally {
                     libxml_clear_errors();
-                    gc_collect_cycles();
-                    gc_mem_caches();
                     $ticks++;
+                    gc_collect_cycles();
+                    if ($ticks % 64 === 0 || ($this->memoryUsage)() >= (int) ($this->policy->memoryLimitMb * 512 * 1024)) {
+                        gc_mem_caches();
+                    }
                 }
                 $this->notifySupervisor('tick_done', $kindValue, $instance->value, $tick->errorCode);
                 if ($tick->errorCode !== $reportedError) {
@@ -198,6 +200,7 @@ final class DaemonLoop
     {
         try {
             DB::purge();
+            app()->forgetScopedInstances();
         } catch (\Throwable) {
         }
     }

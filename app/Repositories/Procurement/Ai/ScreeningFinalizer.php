@@ -221,6 +221,8 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         if ($wasHybridEscalated) {
             $effectiveTier = $effectiveTier === ComplexityTier::High ? ComplexityTier::High : ComplexityTier::Medium;
             $effectiveTrack = ComplexityGuard::TRACK_3_LLM;
+        } elseif (! $isTrack2aHybrid && in_array($effectiveTrack, [ComplexityGuard::TRACK_2A_HYBRID_EXCEL, ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED], true)) {
+            $effectiveTrack = ComplexityGuard::TRACK_2B_EXCEL_LLM;
         }
 
         $successors = [];
@@ -267,6 +269,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                             $metrics,
                             $run->documentVersionId,
                             expectedPrefixReuses: count($windows),
+                            effectiveTrack: $effectiveTrack,
                         );
                     }
                     $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);

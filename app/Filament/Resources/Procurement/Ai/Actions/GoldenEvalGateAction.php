@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
+use App\Support\SecretRedactor;
 use ControLlm\Domain\Enums\DocumentTypeScope;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Prompt;
@@ -71,8 +72,10 @@ final class GoldenEvalGateAction
                 $actor = Auth::user();
                 abort_unless($actor instanceof User && $actor->hasPermission(AnalysisPermission::Create), 403);
 
-                $task = is_string($data['task'] ?? null) ? $data['task'] : 'extraction';
-                $split = is_string($data['split'] ?? null) ? $data['split'] : 'all';
+                $rawTask = is_string($data['task'] ?? null) ? $data['task'] : 'extraction';
+                $task = in_array($rawTask, ['extraction', 'screening'], true) ? $rawTask : 'extraction';
+                $rawSplit = is_string($data['split'] ?? null) ? $data['split'] : 'all';
+                $split = in_array($rawSplit, ['all', 'tune', 'holdout'], true) ? $rawSplit : 'all';
                 $dryRun = (bool) ($data['dry_run'] ?? false);
                 $runInBackground = (bool) ($data['run_in_background'] ?? $defaultBackground);
 
@@ -117,15 +120,16 @@ final class GoldenEvalGateAction
                             runId: $trackedRun->id,
                         );
                     } catch (Throwable $exception) {
+                        $safeMessage = SecretRedactor::text($exception->getMessage());
                         $evalRuns->finish($trackedRun, [
                             'ci_status' => 'fail',
                             'finished_at' => now(),
-                            'metrics' => ['error' => $exception->getMessage()],
+                            'metrics' => ['error' => $safeMessage],
                         ]);
 
                         Notification::make()
                             ->title('Ошибка запуска EvalRunJob')
-                            ->body($exception->getMessage())
+                            ->body($safeMessage)
                             ->danger()
                             ->send();
 
@@ -200,22 +204,23 @@ final class GoldenEvalGateAction
                     $exitCode = Artisan::call('estimate:eval:run', $params);
                     $output = trim(Artisan::output());
                 } catch (Throwable $exception) {
+                    $safeMessage = SecretRedactor::text($exception->getMessage());
                     $evalRuns->finish($trackedRun, [
                         'ci_status' => 'fail',
                         'finished_at' => now(),
-                        'metrics' => ['error' => $exception->getMessage()],
+                        'metrics' => ['error' => $safeMessage],
                     ]);
 
                     Notification::make()
                         ->title('Ошибка Golden Eval Gate')
-                        ->body($exception->getMessage())
+                        ->body($safeMessage)
                         ->danger()
                         ->send();
 
                     return;
                 }
 
-                $body = $output !== '' ? mb_substr($output, 0, 500) : '';
+                $body = $output !== '' ? mb_substr(SecretRedactor::text($output), 0, 500) : '';
                 $exactRun = app(EvalRunReadRepository::class)->find($trackedRun->id);
 
                 if ($exitCode !== 0 && ($exactRun === null || $exactRun->finished_at === null)) {

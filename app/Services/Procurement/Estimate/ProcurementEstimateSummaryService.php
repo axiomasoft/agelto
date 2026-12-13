@@ -16,6 +16,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Estimate\EstimateSummaryRepository;
+use App\Support\Numbers\EstimateBcMath;
 use AzGuard\Filament\Authorization\FilamentGate;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -231,8 +232,10 @@ final readonly class ProcurementEstimateSummaryService
         if ($amount === null) {
             return null;
         }
-        $negative = str_starts_with($amount, '-');
-        $abs = $negative ? substr($amount, 1) : $amount;
+        $normalized = EstimateBcMath::parse($amount);
+        $formatted = $normalized !== null ? EstimateBcMath::roundMoney($normalized) : $amount;
+        $negative = str_starts_with($formatted, '-');
+        $abs = $negative ? substr($formatted, 1) : $formatted;
         $parts = explode('.', $abs, 2);
         $intPart = $parts[0] === '' ? '0' : $parts[0];
         $fracPart = str_pad(substr($parts[1] ?? '00', 0, 2), 2, '0');
@@ -272,6 +275,7 @@ final readonly class ProcurementEstimateSummaryService
 
         if (
             $passportType === EstimateType::BillOfQuantities->value
+            || $passportType === EstimateType::DefectList->value
             || $formVariant === EstimateFormVariant::Vor301->value
             || $screeningSubtype === EstimateSubtype::Vor->value
             || $provenanceSubtype === EstimateSubtype::Vor->value

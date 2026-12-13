@@ -21,19 +21,16 @@ use ControLlm\Infrastructure\Eloquent\Prompt;
 #[PolicyFor(PromptPermission::class)]
 final class PromptPolicy
 {
-    #[Decides(PromptPermission::ViewAny)]
     public function viewAny(User $user): bool
     {
         return $user->hasPermission(PromptPermission::ViewAny);
     }
 
-    #[Decides(PromptPermission::View)]
     public function view(User $user, ?Prompt $prompt = null): bool
     {
         return $user->hasPermission(PromptPermission::View);
     }
 
-    #[Decides(PromptPermission::Create)]
     public function create(User $user): bool
     {
         return $user->hasPermission(PromptPermission::Create);
@@ -42,13 +39,13 @@ final class PromptPolicy
     #[Decides(PromptPermission::Update)]
     public function update(User $user, ?Prompt $prompt = null): bool
     {
-        return $user->hasPermission(PromptPermission::Update) && ($prompt === null || ! $prompt->is_protected);
+        return $prompt === null || ! $prompt->is_protected;
     }
 
     #[Decides(PromptPermission::Delete)]
     public function delete(User $user, ?Prompt $prompt = null): bool
     {
-        return $user->hasPermission(PromptPermission::Delete) && ($prompt === null || ! $prompt->is_protected);
+        return $prompt === null || ! $prompt->is_protected;
     }
 
     public function deleteAny(User $user): bool
@@ -59,7 +56,7 @@ final class PromptPolicy
     #[Decides(PromptPermission::Restore)]
     public function restore(User $user, ?Prompt $prompt = null): bool
     {
-        return $user->hasPermission(PromptPermission::Restore) && ($prompt === null || ! $prompt->is_protected);
+        return $prompt === null || ! $prompt->is_protected;
     }
 
     public function restoreAny(User $user): bool
@@ -70,7 +67,7 @@ final class PromptPolicy
     #[Decides(PromptPermission::ForceDelete)]
     public function forceDelete(User $user, ?Prompt $prompt = null): bool
     {
-        return $user->hasPermission(PromptPermission::ForceDelete) && ($prompt === null || ! $prompt->is_protected);
+        return $prompt === null || ! $prompt->is_protected;
     }
 
     public function forceDeleteAny(User $user): bool
@@ -81,10 +78,9 @@ final class PromptPolicy
     #[Decides(PromptPermission::Replicate)]
     public function replicate(User $user, ?Prompt $prompt = null): bool
     {
-        return $user->hasPermission(PromptPermission::Replicate) && ($prompt === null || ! $prompt->is_protected);
+        return $prompt === null || ! $prompt->is_protected;
     }
 
-    #[Decides(PromptPermission::Reorder)]
     public function reorder(User $user): bool
     {
         return $user->hasPermission(PromptPermission::Reorder);

@@ -14,6 +14,7 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use InvalidArgumentException;
 
 final readonly class BulkReanalyzeEstimatesAction
@@ -39,6 +40,12 @@ final readonly class BulkReanalyzeEstimatesAction
             throw new AuthorizationException('Недостаточно прав для повторного анализа смет.');
         }
 
+        if ($estimates instanceof EloquentCollection) {
+            $estimates->loadMissing('documentVersion:id,document_id');
+        }
+
+        /** @var list<int> $candidateDocumentIds */
+        $candidateDocumentIds = [];
         /** @var array<int, true> $seenDocumentIds */
         $seenDocumentIds = [];
         $queued = 0;
@@ -55,11 +62,18 @@ final readonly class BulkReanalyzeEstimatesAction
                 continue;
             }
             $seenDocumentIds[$documentId] = true;
+            $candidateDocumentIds[] = $documentId;
+        }
 
-            if (
-                ! $this->records->activeInCatalog($documentId)
-                || $this->requests->hasPending($documentId)
-            ) {
+        if ($candidateDocumentIds === []) {
+            return ['queued' => 0, 'skipped' => $skipped];
+        }
+
+        $activeIds = $this->records->activeIdsInCatalog($candidateDocumentIds);
+        $pendingIds = $this->requests->pendingDocumentIds($candidateDocumentIds);
+
+        foreach ($candidateDocumentIds as $documentId) {
+            if (! isset($activeIds[$documentId]) || isset($pendingIds[$documentId])) {
                 $skipped++;
 
                 continue;

@@ -17,6 +17,7 @@ use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -112,10 +113,11 @@ final readonly class Okpd2NodeSynchronizer
 
         if (! $dryRun) {
             $syncedAt = now();
-
-            foreach ($crawled as $node) {
-                $this->store->storeOrUpdate(platformId: (int) $platform->id, node: $node, syncedAt: $syncedAt);
-            }
+            DB::transaction(function () use ($crawled, $platform, $syncedAt): void {
+                foreach ($crawled as $node) {
+                    $this->store->storeOrUpdate(platformId: (int) $platform->id, node: $node, syncedAt: $syncedAt);
+                }
+            });
         }
 
         $driftedCodes = [

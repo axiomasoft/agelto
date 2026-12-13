@@ -285,11 +285,13 @@ final class RecoveryReconciler
     /** @param (\Closure(bool=): void)|null $heartbeat */
     private function reconcileDesktopTasks(?\Closure $heartbeat = null): int
     {
-        // Сначала исключаем завершённые работы. Просроченные аренды обрабатываем даже при отключении станции.
+        // Сначала исключаем завершённые работы, но всегда гарантируем квоту для просроченных аренд,
+        // чтобы массовая отмена не вызывала голодание reconcileExpiredLeases().
         $terminal = $this->reconcileTerminalDesktopTasks();
         DaemonStopRequested::checkpoint($heartbeat);
+        $expiredBudget = max(10, self::BATCH - $terminal);
 
-        return $terminal + app(BrowseHubTaskRepository::class)->reconcileExpiredLeases(self::BATCH - $terminal);
+        return $terminal + app(BrowseHubTaskRepository::class)->reconcileExpiredLeases($expiredBudget);
     }
 
     /** Завершает активные desktop-задачи, чьи родительские работы уже перешли в терминальное состояние. */
