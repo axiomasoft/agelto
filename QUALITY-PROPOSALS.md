@@ -4,7 +4,7 @@
 - 1–11 — CI, quality gates и тестовая инфраструктура;
 - 12–18 — краулинг, desktop-worker, очередь загрузок, архивы и разбор документов;
 - 20–29 — безопасность, миграции, транзакции и биллинг;
-- 30–33 — новые гейты CI и глубокие проверки.
+- 30–35 — новые гейты CI и глубокие проверки.
 
 ## CI и quality gates
 
@@ -190,3 +190,21 @@ Squawk-гейт в preflight ловит операции, которые бер�
 репозитория `axiomasoft/agenthub` (`calamine =0.40.0`, `zip 9.1`, `quick-xml 0.42`). Действие владельца:
 принять её в `main` agenthub и выпустить тег, затем поднять `tag` в `tools/estimates-kit/Cargo.toml`,
 обновить `Cargo.lock` (`cargo update -p agenthub-doc-kit`) и проверить `bash docker/scripts/cargo-deny-tools.sh`.
+
+### 34. Packman: не запрещать действия Filament на страницах без ресурса (вход в панель)
+Packman 0.1.4 (`3acb1e0`) регистрирует `Action::configureUsing()` после AzGuard и для включённой защиты
+запрещает любое действие на Livewire-компоненте без ресурса, если это не исключённый виджет. Страница входа
+`Filament\Auth\Pages\Login` ресурса не имеет, поэтому кнопка «Войти» пропадала со страницы `/admin/login`,
+и `Playwright clean install acceptance` падал на `e2e/auth.setup.ts` (прогон `49080184179`). AzGuard в той же
+ситуации разрешает действие. В этой ветке сделан локальный обход: своя `App\Filament\Pages\Auth\Login`
+с `authorize(true)` у двух действий входа. Предложение: в Packman разрешать страницы без ресурса так же, как
+AzGuard, выпустить версию и поднять пин; после этого локальный обход можно убрать.
+
+### 35. `ProviderJointSendTest`: fences потребителя не перепроверяются после ожидания слота
+Тест «Proxyma ожидание slot повторно проверяет каждый consumer fence без HTTP или финансового claim» падает
+на наборах process pause, provider pause, handler hold, owner cancellation и analysis head drift (`denial`
+равен null, строка 279). На `1f04a35e` (прогон `49009062111`) тест проходил. Регрессия пришла с `ff37609f`,
+`2e32930c`, `16e241e5` (новое ожидание в `ProviderNetwork::await`, цикл `AnalysisProviderSendGate`) и пином
+Proxyma `68e3c896` → `8bd830d9`. Локально тест не запускается: нет Docker и `pdo_pgsql`. Причина не
+установлена, поэтому код допуска здесь не менялся: ошибка в проверке прав отправки может разрешить отправку
+после паузы или отмены. Нужен разбор владельцем с прогоном этого теста в rig.
