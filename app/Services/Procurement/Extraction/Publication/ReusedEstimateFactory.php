@@ -11,6 +11,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Ai\Reuse\EstimateSourceRows;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
+use App\Support\Database\PostgresBulkInserter;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /** Перенос одной сметы. Карты локальных ключей не переживают вызов make(). */
@@ -27,6 +28,11 @@ final readonly class ReusedEstimateFactory
 
     public function make(EstimateSourceRows $rows): ?CanonicalEstimateDocument
     {
+        $header = $this->header($rows->header);
+        if ($header === null) {
+            return null;
+        }
+
         $sectionIdToPosition = ReusedEstimateLinks::sectionPositions($rows->sections);
         $totalNodes = ReusedEstimateLinks::totalNodes($rows->totals);
         if ($sectionIdToPosition === null || $totalNodes === null) {
@@ -64,7 +70,9 @@ final readonly class ReusedEstimateFactory
             }
             $sectionId = $item->nullableInt('section_id');
             $wtId = $item->nullableInt('work_type_id');
-            if (($sectionId !== null && ! isset($sectionIdToPosition[$sectionId]))
+            $columns = $this->itemColumns($item);
+            if ($columns === null
+                || ($sectionId !== null && ! isset($sectionIdToPosition[$sectionId]))
                 || ($wtId !== null && ! isset($workTypeIdToTitle[$wtId]))) {
                 return null;
             }
@@ -72,7 +80,7 @@ final readonly class ReusedEstimateFactory
                 'row_index' => $rowIndex,
                 'section_position' => $sectionId === null ? null : $sectionIdToPosition[$sectionId],
                 'work_type_name' => $wtId === null ? null : $workTypeIdToTitle[$wtId],
-                'columns' => $this->itemColumns($item),
+                'columns' => $columns,
             ];
         }
 
@@ -82,17 +90,24 @@ final readonly class ReusedEstimateFactory
             if (! isset($itemIdToRowIndex[$itemId])) {
                 return null;
             }
-            $resourceRows[] = $this->resource($res, $itemIdToRowIndex[$itemId]);
+            $resource = $this->resource($res, $itemIdToRowIndex[$itemId]);
+            if ($resource === null) {
+                return null;
+            }
+            $resourceRows[] = $resource;
         }
 
         $totalRows = [];
         foreach ($rows->totals as $tot) {
+            $numbers = $this->decimals($tot, ['rate', 'amount']);
+            if ($numbers === null) {
+                return null;
+            }
             $totalRows[] = [
                 'position' => $tot->int('position'),
                 'label' => $tot->string('label'),
                 'kind' => $tot->nullableString('kind'),
-                'rate' => $tot->nullableString('rate'),
-                'amount' => $tot->nullableString('amount'),
+                ...$numbers,
                 'chapter_number' => $tot->nullableInt('chapter_number'),
                 ...$totalNodes[$tot->int('id')],
                 ...$this->provenance($tot),
@@ -100,7 +115,7 @@ final readonly class ReusedEstimateFactory
         }
 
         return new CanonicalEstimateDocument(
-            header: $this->header($rows->header),
+            header: $header,
             sections: $sectionRows,
             subsections: $subsectionRows,
             workTypes: array_values($workTypeRows),
@@ -111,9 +126,13 @@ final readonly class ReusedEstimateFactory
         );
     }
 
-    /** @return array<string,mixed> */
-    private function header(LedgerRow $estRow): array
+    /** @return array<string,mixed>|null */
+    private function header(LedgerRow $estRow): ?array
     {
+        $numbers = $this->decimals($estRow, ['total_amount', 'labor_hours_workers', 'labor_hours_machinists']);
+        if ($numbers === null) {
+            return null;
+        }
         $ordinal = $estRow->int('ordinal');
 
         return [
@@ -147,9 +166,7 @@ final readonly class ReusedEstimateFactory
             'source_page_end' => $estRow->nullableInt('source_page_end'),
             'raw_result_disk' => $estRow->nullableString('raw_result_disk'),
             'raw_result_ref' => $estRow->nullableString('raw_result_ref'),
-            'total_amount' => $estRow->nullableString('total_amount'),
-            'labor_hours_workers' => $estRow->nullableString('labor_hours_workers'),
-            'labor_hours_machinists' => $estRow->nullableString('labor_hours_machinists'),
+            ...$numbers,
             ...$this->provenance(
                 $estRow,
                 $this->target->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION,
@@ -172,14 +189,9 @@ final readonly class ReusedEstimateFactory
             if ($title === '' || isset($workTypeRows[$title]) || $wt->nullableInt('parent_id') !== null) {
                 return null;
             }
-            $rates = [];
-            foreach (['overhead_rate', 'overhead_rate_curr', 'profit_rate', 'profit_rate_curr'] as $column) {
-                $rate = $wt->nullableString($column);
-                // PostgreSQL допускает NaN в numeric, пакетная запись требует десятичную строку.
-                if ($rate !== null && ! is_numeric($rate)) {
-                    return null;
-                }
-                $rates[$column] = $rate;
+            $rates = $this->decimals($wt, ['overhead_rate', 'overhead_rate_curr', 'profit_rate', 'profit_rate_curr']);
+            if ($rates === null) {
+                return null;
             }
             $workTypeIdToTitle[$wtId] = $title;
             $workTypeRows[$title] = [
@@ -194,32 +206,42 @@ final readonly class ReusedEstimateFactory
         return [$workTypeRows, $workTypeIdToTitle];
     }
 
-    /** @return array<string,mixed> */
-    private function itemColumns(LedgerRow $item): array
+    /** @return array<string,mixed>|null */
+    private function itemColumns(LedgerRow $item): ?array
     {
+        $numbers = $this->decimals($item, [
+            'unit_multiplier', 'quantity', 'unit_price_base', 'unit_price_curr',
+            'total_price_base', 'total_price_curr', 'index_value',
+        ]);
+        if ($numbers === null) {
+            return null;
+        }
+
         return [
             'code' => $item->nullableString('code'),
             'name' => $item->string('name'),
             'unit' => $item->nullableString('unit'),
             'unit_base' => $item->nullableString('unit_base'),
-            'unit_multiplier' => $item->nullableString('unit_multiplier'),
-            'quantity' => $item->nullableString('quantity'),
-            'unit_price_base' => $item->nullableString('unit_price_base'),
-            'unit_price_curr' => $item->nullableString('unit_price_curr'),
-            'total_price_base' => $item->nullableString('total_price_base'),
-            'total_price_curr' => $item->nullableString('total_price_curr'),
             'index_code' => $item->nullableString('index_code'),
-            'index_value' => $item->nullableString('index_value'),
             'source_position_number' => $item->nullableString('source_position_number'),
             'attributes' => $item->nullableString('attributes'),
             'quality' => $item->nullableString('quality'),
+            ...$numbers,
             ...$this->provenance($item),
         ];
     }
 
-    /** @return array{row_index:int, ...<string,mixed>} */
-    private function resource(LedgerRow $res, int $index): array
+    /** @return array{row_index:int, ...<string,mixed>}|null */
+    private function resource(LedgerRow $res, int $index): ?array
     {
+        $numbers = $this->decimals($res, [
+            'unit_multiplier', 'quantity', 'price_base', 'price_curr',
+            'index_value', 'transport_cost', 'zsr_cost',
+        ]);
+        if ($numbers === null) {
+            return null;
+        }
+
         return [
             'row_index' => $index,
             'resource_type' => $res->string('resource_type'),
@@ -227,17 +249,37 @@ final readonly class ReusedEstimateFactory
             'name' => $res->string('name'),
             'unit' => $res->nullableString('unit'),
             'unit_base' => $res->nullableString('unit_base'),
-            'unit_multiplier' => $res->nullableString('unit_multiplier'),
-            'quantity' => $res->nullableString('quantity'),
-            'price_base' => $res->nullableString('price_base'),
-            'price_curr' => $res->nullableString('price_curr'),
+            'unit_multiplier' => $numbers['unit_multiplier'] ?? null,
+            'quantity' => $numbers['quantity'] ?? null,
+            'price_base' => $numbers['price_base'] ?? null,
+            'price_curr' => $numbers['price_curr'] ?? null,
             'index_code' => $res->nullableString('index_code'),
-            'index_value' => $res->nullableString('index_value'),
+            'index_value' => $numbers['index_value'] ?? null,
             'is_deductible' => $res->bool('is_deductible'),
-            'transport_cost' => $res->nullableString('transport_cost'),
-            'zsr_cost' => $res->nullableString('zsr_cost'),
+            'transport_cost' => $numbers['transport_cost'] ?? null,
+            'zsr_cost' => $numbers['zsr_cost'] ?? null,
             ...$this->provenance($res),
         ];
+    }
+
+    /**
+     * PostgreSQL допускает NaN и Infinity в numeric, пакетная запись требует десятичную строку.
+     *
+     * @param  non-empty-list<string>  $columns
+     * @return array<string, string|null>|null
+     */
+    private function decimals(LedgerRow $row, array $columns): ?array
+    {
+        $values = [];
+        foreach ($columns as $column) {
+            $value = $row->nullableString($column);
+            if ($value !== null && ! PostgresBulkInserter::isDecimalString($value)) {
+                return null;
+            }
+            $values[$column] = $value;
+        }
+
+        return $values;
     }
 
     /** @return array{analysis_provenance:string,analysis_provenance_schema_version:int} */

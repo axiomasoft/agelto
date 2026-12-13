@@ -100,3 +100,44 @@ test('постраничное чтение четырёх МиБ текста �
         ->and($growth)->toBeLessThan(7 * 1024 * 1024)
         ->and($this->tools->calls('pdftotext_bin'))->toHaveCount(1);
 });
+
+test('превышение остатка лимита на второй странице повтора прерывает чтение', function (): void {
+    config(['documents.prepare.artifact_bytes' => 100]);
+    $reader = new PdfPageTextReader(new BoundedToolProcess, app(PreparePolicy::class), $this->workspace, null, Monotonic::seconds() + 15);
+    $this->tools->configure('pdftotext_bin', <<<'PY'
+if "-f" not in args:
+    sys.stdout.write("x")
+elif args[args.index("-f") + 1] == "1":
+    sys.stdout.write("a" * 59 + "\f")
+else:
+    sys.stdout.write("b" * 40 + "\f")
+PY);
+
+    $caught = null;
+    try {
+        $reader->read($this->pdf, 2);
+    } catch (ToolFailed $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught?->reason)->toBe('tool_output_limit')
+        ->and($this->tools->calls('pdftotext_bin'))->toHaveCount(3)
+        ->and(glob($this->workspace.'/*.active'))->toBe([]);
+});
+
+test('превышение лимита на общем чтении не запускает постраничный повтор', function (): void {
+    config(['documents.prepare.artifact_bytes' => 100]);
+    $reader = new PdfPageTextReader(new BoundedToolProcess, app(PreparePolicy::class), $this->workspace, null, Monotonic::seconds() + 15);
+    $this->tools->configure('pdftotext_bin', 'sys.stdout.write("a" * 101)');
+
+    $caught = null;
+    try {
+        $reader->read($this->pdf, 2);
+    } catch (ToolFailed $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught?->reason)->toBe('tool_output_limit')
+        ->and($this->tools->calls('pdftotext_bin'))->toHaveCount(1)
+        ->and(glob($this->workspace.'/*.active'))->toBe([]);
+});

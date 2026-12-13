@@ -187,15 +187,70 @@ test('повреждённая ручная команда завершает т
     'нет модели' => ['llm', null],
     'подменённый документ' => ['document_id', 'other'],
     'нечисловой документ' => ['document_id', 'не указан'],
-    'переполнение идентификатора версии' => ['restore_version_id', str_repeat('9', 40)],
+    'переполнение идентификатора версии строкой' => ['restore_version_id', str_repeat('9', 40)],
     'неверный флаг повторного анализа' => ['force_fresh', 'нет'],
     'неопределённый флаг повторного анализа' => ['force_fresh', null],
     'утраченная версия восстановления' => ['restore_version_id', null],
     'нет версии для повтора' => ['previous_analysis_run_id', '12345678-0000-0000-0000-123456789012'],
+    'поколение удаления архива без версии восстановления' => ['archive_deletion_generation', 1],
+    'отрицательное поколение удаления архива' => ['archive_deletion_generation', -1],
+    'неизвестное поле команды' => ['unexpected', 'extra'],
     'неверный идентификатор команды' => ['command_id', 'other'],
     'другая операция' => ['pipeline', 'other'],
     'изменённый хеш' => ['hash', null],
 ]);
+
+test('повреждённые метаданные, числовое переполнение и неверный ключ запуска не мешают соседней заявке', function (string $fault): void {
+    [$run, $documentId] = PageRuntimeFixtures::preparedBacklog(2);
+    $other = DB::table('prc_documents')->where('id', '<>', $documentId)->sole();
+    $actor = User::factory()->create()->id;
+    $manual = app(ManualDocumentAnalysis::class);
+    $manual->request($documentId, ProcessUuid::random(), $run->recipe->llm, $actor);
+    $request = DB::table('prc_process_runs')->where('kind', 'manual')->sole();
+
+    match ($fault) {
+        'json-number-overflow' => DB::update(
+            "UPDATE prc_process_runs SET configuration_snapshot = jsonb_set(configuration_snapshot, '{restore_version_id}', '9999999999999999999999999999999999999999'::jsonb) WHERE id = ?",
+            [$request->id],
+        ),
+        'json-array' => DB::update(
+            "UPDATE prc_process_runs SET configuration_snapshot = '[]'::jsonb, configuration_hash = decode(?, 'hex') WHERE id = ?",
+            [CanonicalJson::hash([]), $request->id],
+        ),
+        'no-actor' => DB::table('prc_process_runs')->where('id', $request->id)->update(['requested_by' => null]),
+        'bad-trigger-text' => DB::table('prc_process_runs')->where('id', $request->id)->update(['trigger_key' => 'document-analysis:abc:'.$request->id]),
+        'bad-trigger-overflow' => DB::table('prc_process_runs')->where('id', $request->id)->update(['trigger_key' => 'document-analysis:'.str_repeat('9', 40).':'.$request->id]),
+    };
+    $manual->request($other->id, ProcessUuid::random(), $run->recipe->llm, $actor);
+
+    expect($manual->reconcile())->toBe(2)
+        ->and(DB::table('prc_process_runs')->where('id', $request->id)->soleValue('discovery_reason_code'))->toBe('document_analysis_unavailable')
+        ->and(DB::table('prc_analysis_runs')->soleValue('document_version_id'))->toBe($other->current_version_id)
+        ->and($manual->reconcile())->toBe(0)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+    Http::assertNothingSent();
+})->with([
+    'переполнение числа JSON' => 'json-number-overflow',
+    'массив вместо объекта JSON' => 'json-array',
+    'отсутствует автор' => 'no-actor',
+    'нечисловой ключ запуска' => 'bad-trigger-text',
+    'переполнение ID в ключе запуска' => 'bad-trigger-overflow',
+]);
+
+test('непригодная ручная команда отклоняется до обращения к файловому хранилищу', function (): void {
+    [$run, $documentId] = PageRuntimeFixtures::prepared();
+    $manual = app(ManualDocumentAnalysis::class);
+    $manual->request($documentId, ProcessUuid::random(), $run->recipe->llm, User::factory()->create()->id);
+    $request = DB::table('prc_process_runs')->where('kind', 'manual')->sole();
+    DB::table('prc_document_blobs')->where('id', DB::table('prc_document_versions')->where('id', $run->documentVersionId)->soleValue('blob_id'))
+        ->update(['disk' => 'missing_invalid_disk']);
+    DB::table('prc_process_runs')->where('id', $request->id)->update(['configuration_schema_version' => 2]);
+
+    expect($manual->reconcile())->toBe(1)
+        ->and(DB::table('prc_process_runs')->where('id', $request->id)->soleValue('discovery_reason_code'))->toBe('document_analysis_unavailable')
+        ->and(DB::table('prc_analysis_runs')->count())->toBe(0);
+    Http::assertNothingSent();
+});
 
 test('изменение команды между чтением и захватом блокировки требует новой сверки', function (): void {
     [$run, $documentId] = PageRuntimeFixtures::prepared();

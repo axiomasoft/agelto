@@ -21,6 +21,18 @@ final readonly class DocumentAnalysisRequestRepository
 {
     public const string TRIGGER_PREFIX = 'document-analysis:';
 
+    /** @var list<string> */
+    private const array COMMAND_KEYS = [
+        'pipeline',
+        'document_id',
+        'command_id',
+        'llm',
+        'force_fresh',
+        'restore_version_id',
+        'previous_analysis_run_id',
+        'archive_deletion_generation',
+    ];
+
     public function __construct(private RunStoreRepository $runs, private DocumentWorkRepository $documents) {}
 
     public function lockDocumentHead(int $documentId): ?LedgerRow
@@ -120,7 +132,8 @@ final readonly class DocumentAnalysisRequestRepository
 
     public function command(LedgerRow $request): ManualAnalysisCommand
     {
-        $payload = get_object_vars(CanonicalJson::decodeObject($request->string('configuration')));
+        $object = CanonicalJson::decodeObject($request->string('configuration'));
+        $payload = get_object_vars($object);
         $documentId = $request->nullableInt('document_id');
         $actorId = $request->nullableInt('requested_by');
         $restore = $payload['restore_version_id'] ?? null;
@@ -129,8 +142,9 @@ final readonly class DocumentAnalysisRequestRepository
         $archive = $payload['archive_deletion_generation'] ?? null;
         // В версии 1 отсутствующие параметры опускаются, явный null теряет привязку.
         if ($request->int('configuration_schema_version') !== 1 || in_array(null, $payload, true)
-            || ! hash_equals($request->string('configuration_hash'), CanonicalJson::hash($payload))
-            || $documentId === null || $actorId === null
+            || array_diff(array_keys($payload), self::COMMAND_KEYS) !== []
+            || ! hash_equals($request->string('configuration_hash'), CanonicalJson::hash($object))
+            || $documentId === null || $documentId < 1 || $actorId === null || $actorId < 1
             || ($payload['pipeline'] ?? null) !== 'document_analysis'
             || ($payload['document_id'] ?? null) !== $documentId
             || ! is_string($payload['command_id'] ?? null) || ! is_string($payload['llm'] ?? null)

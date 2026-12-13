@@ -70,6 +70,9 @@ final readonly class EstimateMaterializationRepository
         foreach ($this->insertBatch('prc_estimate_sections', $sectionColumns, $sectionRows, 'position, id') as $inserted) {
             $sections[$this->returnedInt($inserted, 'position')] = $this->returnedInt($inserted, 'id');
         }
+        if (count($sections) !== count($sectionRows)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
         foreach ($subsectionRows as &$subsectionRow) {
             /** @var int|null $parentPosition */
             $parentPosition = $subsectionRow['parent_position'];
@@ -139,6 +142,9 @@ final readonly class EstimateMaterializationRepository
                 $items[$this->returnedInt($inserted, 'row_index')] = $this->returnedInt($inserted, 'id');
             }
         }
+        if ($estimate->resources !== [] && count($items) !== count($estimate->items)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
 
         $resourceColumns = ['item_id' => 'int8', 'resource_type' => 'text', 'code' => 'text', 'name' => 'text',
             'unit' => 'text', 'unit_base' => 'text', 'unit_multiplier' => 'numeric', 'quantity' => 'numeric',
@@ -167,9 +173,15 @@ final readonly class EstimateMaterializationRepository
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'], self::withEstimate($estimateId, $totalRows), 'source_node_id, id') as $inserted) {
             $nodes[$this->returnedString($inserted, 'source_node_id')] = $this->returnedInt($inserted, 'id');
         }
+        if (count($nodes) !== count($totalRows)) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
         $childIds = $parentIds = [];
         foreach ($totalRows as $node) {
             if ($node['source_parent_node_id'] !== null) {
+                if ($node['source_parent_node_id'] === $node['source_node_id']) {
+                    throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                }
                 $childIds[] = $this->relatedId($nodes, $node['source_node_id']);
                 $parentIds[] = $this->relatedId($nodes, $node['source_parent_node_id']);
             }

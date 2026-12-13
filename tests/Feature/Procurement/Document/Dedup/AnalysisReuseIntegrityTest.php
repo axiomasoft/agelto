@@ -64,6 +64,7 @@ function publishedAnalysisReusePair(
     string $targetBytes = 'scan-1000',
     AnalysisInputMode $mode = AnalysisInputMode::WindowedStructured,
     bool $legacyCopy = false,
+    string $disposition = 'extract',
 ): array {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
@@ -90,19 +91,28 @@ function publishedAnalysisReusePair(
 
         return new AnalysisRunSnapshot(ProcessUuid::random(), $rev->id, $repId, $text->hash, $recipe, 1, $rev->head->generation, 2, 'seed', inputMode: $mode);
     };
-    $publish = function (AnalysisRunSnapshot $run, ?ProcessUuid $copiedFrom = null): void {
-        app(ProcessTransaction::class)->run(function () use ($run, $copiedFrom): void {
+    $publish = function (AnalysisRunSnapshot $run, ?ProcessUuid $copiedFrom = null) use ($disposition): void {
+        app(ProcessTransaction::class)->run(function () use ($run, $copiedFrom, $disposition): void {
             $document = DB::table('prc_documents')->where('current_version_id', $run->documentVersionId)->lockForUpdate()->sole();
             DB::table('prc_document_versions')->where('id', $run->documentVersionId)->lockForUpdate()->sole();
-            $screening = CanonicalJson::encode(['document_type' => 'estimate', 'confidence' => 0.99, 'summary' => 'ЛСР', 'estimate_cardinality' => 'single', 'tags' => []]);
+            $screening = CanonicalJson::encode([
+                'document_type' => $disposition === 'extract' ? 'estimate' : 'contract_draft',
+                'confidence' => 0.99,
+                'summary' => $disposition === 'extract' ? 'ЛСР' : 'Не смета',
+                'estimate_cardinality' => $disposition === 'extract' ? 'single' : 'none',
+                'tags' => [],
+            ]);
             $analyses = app(AnalysisRepository::class);
             if ($copiedFrom === null) {
                 $analyses->storeRunLocked($run);
                 DB::table('prc_analysis_runs')->where('id', $run->id->value)->update([
-                    'screening_result' => $screening, 'screening_result_schema_version' => 1, 'screening_disposition' => 'extract',
+                    'screening_result' => $screening, 'screening_result_schema_version' => 1, 'screening_disposition' => $disposition,
                 ]);
             } else {
-                expect($analyses->startReusedRunLocked($document->id, $run, $copiedFrom, null, null, $screening, 1, 'extract'))->toBeTrue();
+                expect($analyses->startReusedRunLocked($document->id, $run, $copiedFrom, null, null, $screening, 1, $disposition))->toBeTrue();
+            }
+            if ($disposition !== 'extract') {
+                return;
             }
             DB::update("UPDATE prc_analysis_runs SET publication_status='published', publication_digest=decode(?, 'hex') WHERE id=?",
                 [ContentHash::of('published-estimate')->hex, $run->id->value]);
@@ -207,6 +217,9 @@ test('изменение или блокировка источника при �
             if ($conflict === 'busy') {
                 $review->beginTransaction();
                 $review->table('prc_document_versions')->where('id', $donor->documentVersionId)->lockForUpdate()->sole();
+            } elseif ($conflict === 'busy-run') {
+                $review->beginTransaction();
+                $review->selectOne('SELECT id FROM prc_analysis_runs WHERE id = ? FOR NO KEY UPDATE', [$donor->id->value]);
             } elseif ($conflict === 'busy-estimate') {
                 $review->beginTransaction();
                 $review->table('prc_estimates')->where('analysis_run_id', $donor->id->value)->lockForUpdate()->sole();
@@ -239,7 +252,83 @@ test('изменение или блокировка источника при �
         ->toBe(str_starts_with($conflict, 'busy') ? $donor->id->value : null)
         ->and(DB::table('llm_provider_requests')->count())->toBe(0);
     Http::assertNothingSent();
-})->with([['busy', false], ['busy', true], ['busy-estimate', false], ['invalid', false], ['invalid', true], ['rejected', true]]);
+})->with([['busy', false], ['busy', true], ['busy-run', false], ['busy-estimate', false], ['invalid', false], ['invalid', true], ['rejected', true]]);
+
+test('отклонение или блокировка источника ignore и retain запрещает копирование', function (string $disposition, string $conflict, bool $manual): void {
+    [$donor, $target] = publishedAnalysisReusePair(disposition: $disposition);
+    $projection = StoredScreeningResult::fromArray([
+        'schema_version' => 2,
+        'screening' => ['confidence' => 0.95, 'summary' => 'Не смета', 'estimate_cardinality' => 'none', 'tags' => []],
+        'decision' => [
+            'disposition' => $disposition,
+            'reason' => $disposition === 'ignore' ? 'ignore_rule' : 'low_confidence',
+            'extraction_dispatched' => false,
+        ],
+    ]);
+    $analysisId = app(ProcessTransaction::class)->run(fn () => app(AnalysisResultProjectionRepository::class)
+        ->screening($donor, $projection, AiDocumentType::ContractDraft));
+
+    $document = DB::table('prc_document_versions')->where('id', $target->documentVersionId)->soleValue('document_id');
+    $planner = $manual ? app(ManualDocumentAnalysis::class) : app(AnalysisFeeder::class);
+    if ($manual) {
+        $planner->request($document, ProcessUuid::random(), $target->recipe->llm, User::factory()->create()->id);
+    }
+
+    if ($conflict === 'rejected-before') {
+        expect(app(ReviewAnalysisAction::class)->rejectWithCorrection($analysisId, User::factory()->create()->id, [
+            'reason' => CorrectionReason::WrongValue->value, 'content' => 'Неверная классификация',
+        ]))->toBeTrue();
+        expect($planner->reconcile())->toBe(1)
+            ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBeNull()
+            ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1);
+        Http::assertNothingSent();
+
+        return;
+    }
+
+    $other = 'reuse_screening_'.bin2hex(random_bytes(5));
+    config(["database.connections.{$other}" => config('database.connections.pgsql')]);
+    $review = DB::connection($other);
+    $changed = false;
+    try {
+        $review->statement("SET lock_timeout = '500ms'");
+        DB::listen(static function (QueryExecuted $event) use (&$changed, $review, $donor, $conflict): void {
+            if ($changed || ! str_contains(strtolower($event->sql), 'insert into "prc_ai_analyses"')) {
+                return;
+            }
+            $changed = true;
+            if ($conflict === 'busy') {
+                $review->beginTransaction();
+                $review->table('prc_document_versions')->where('id', $donor->documentVersionId)->lockForUpdate()->sole();
+            } else {
+                $review->table('prc_ai_analyses')->where('analysis_run_id', $donor->id->value)->update(['review_status' => 'rejected']);
+            }
+        });
+        expect($planner->reconcile())->toBe(0)
+            ->and($changed)->toBeTrue()
+            ->and(DB::table('prc_document_versions')->where('id', $target->documentVersionId)->soleValue('current_analysis_run_id'))->toBeNull()
+            ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->count())->toBe(0)
+            ->and(DB::table('prc_ai_analyses')->where('document_version_id', $target->documentVersionId)->count())->toBe(0);
+        if ($manual) {
+            expect(DB::table('prc_process_runs')->where('kind', 'manual')->soleValue('discovery_outcome'))->toBe('collecting');
+        }
+    } finally {
+        if ($review->transactionLevel() > 0) {
+            $review->rollBack();
+        }
+        DB::purge($other);
+    }
+
+    expect($planner->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))
+        ->toBe($conflict === 'busy' ? $donor->id->value : null);
+    Http::assertNothingSent();
+})->with([
+    'ignore отклонено до запуска' => ['ignore', 'rejected-before', false],
+    'retain отклонено до ручного запуска' => ['retain', 'rejected-before', true],
+    'ignore занято при фиксации' => ['ignore', 'busy', true],
+    'retain отклонено при фиксации' => ['retain', 'rejected-late', false],
+]);
 
 test('Одинаковый текст разных оригиналов не переносит опубликованную смету в другую закупку', function (AnalysisInputMode $mode, bool $legacyCopy): void {
     // У двух сканов одинаковая длина и текстовая шапка. Суммы отличаются только в изображении.
@@ -483,10 +572,22 @@ test('Фидер отказывается от всего переноса пр�
         'rate' => DB::table('prc_estimate_work_types')->insert([
             'estimate_id' => $second, 'position' => 1, 'title' => 'Выемка', 'overhead_rate' => 'NaN',
         ]),
+        'header-nan' => DB::table('prc_estimates')->where('id', $second)->update(['total_amount' => 'NaN']),
+        'item-nan' => DB::table('prc_estimate_items')->insert([
+            'estimate_id' => $second, 'row_index' => 1, 'name' => 'Позиция', 'quantity' => 'NaN',
+        ]),
+        'resource-nan' => DB::table('prc_estimate_resources')->insert([
+            'item_id' => DB::table('prc_estimate_items')->insertGetId([
+                'estimate_id' => $second, 'row_index' => 1, 'name' => 'Позиция',
+            ]),
+            'resource_type' => 'material', 'name' => 'Песок', 'price_curr' => 'Infinity',
+        ]),
+        'total-nan' => DB::table('prc_estimate_totals')->where('id', $root)->update(['amount' => 'NaN']),
         'total' => DB::table('prc_estimate_totals')->where('id', $child)->update(['parent_id' => $foreignTotal]),
         'cycle' => DB::table('prc_estimate_totals')->where('id', $root)->update(['parent_id' => $child]),
         'unknown' => DB::table('prc_estimate_totals')->where('id', $root)->update(['source_parent_node_id' => 'missing']),
         'blank' => DB::table('prc_estimate_totals')->where('id', $root)->update(['source_parent_node_id' => '   ']),
+        'blank-with-parent' => DB::table('prc_estimate_totals')->where('id', $child)->update(['source_parent_node_id' => '   ']),
         'conflict' => DB::table('prc_estimate_totals')->where('id', $child)->update(['source_parent_node_id' => 'other']),
     };
 
@@ -513,9 +614,14 @@ test('Фидер отказывается от всего переноса пр�
     'неоднозначное название вида работ' => 'work-types',
     'вложенный вид работ' => 'hierarchy',
     'нечисловая ставка накладных расходов' => 'rate',
+    'NaN в сумме заголовка сметы' => 'header-nan',
+    'NaN в количестве позиции' => 'item-nan',
+    'Infinity в цене ресурса' => 'resource-nan',
+    'NaN в сумме итога' => 'total-nan',
     'родитель итога из другой сметы' => 'total',
     'цикл в итогах' => 'cycle',
     'неизвестный ключ родителя' => 'unknown',
     'родитель указан одними пробелами' => 'blank',
+    'пробельный ключ родителя при заполненном parent_id' => 'blank-with-parent',
     'ключ противоречит parent_id' => 'conflict',
 ]);

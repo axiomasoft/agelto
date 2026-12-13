@@ -24,9 +24,17 @@ final readonly class EstimateComparisonGroup
      */
     public static function partition(array $candidates): Generator
     {
+        foreach ($candidates as $candidate) {
+            if ($candidate['rows'] < 0) {
+                throw new \InvalidArgumentException('Estimate row count must be non-negative.');
+            }
+        }
+
         usort($candidates, static fn (array $a, array $b): int => $a['rows'] <=> $b['rows']);
         foreach (self::segments($candidates, self::rowsMatch(...)) as $byRows) {
-            usort($byRows, static fn (array $a, array $b): int => bccomp($a['total_amount'], $b['total_amount'], 4));
+            // Сортируем с полной точностью дроби: усечение до 4 знаков при сортировке
+            // может поменять местами крайние суммы, чья разность по-разному усекается в bcsub(..., 4).
+            usort($byRows, static fn (array $a, array $b): int => self::compareDecimals($a['total_amount'], $b['total_amount']));
             foreach (self::segments($byRows, self::amountsMatch(...)) as $group) {
                 // Соседство нетранзитивно. Только совпадение крайних значений гарантирует все пары.
                 $rows = array_column($group, 'rows');
@@ -85,5 +93,22 @@ final readonly class EstimateComparisonGroup
         $ratio = bcdiv((string) abs($left - $right), (string) max($left, $right, 1), 6);
 
         return bccomp($ratio, '0.020000', 6) <= 0;
+    }
+
+    /**
+     * @param  numeric-string  $left
+     * @param  numeric-string  $right
+     */
+    private static function compareDecimals(string $left, string $right): int
+    {
+        return bccomp($left, $right, max(self::decimalScale($left), self::decimalScale($right), 4));
+    }
+
+    /** @return int<0, max> */
+    private static function decimalScale(string $value): int
+    {
+        $dot = strpos($value, '.');
+
+        return $dot === false ? 0 : max(0, strlen($value) - $dot - 1);
     }
 }

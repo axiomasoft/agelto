@@ -128,11 +128,20 @@ test('неоднозначная или отсутствующая локаль�
         ->toThrow(PublicationBlocked::class, 'Domain publication is blocked: '.$reason->value)
         ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
 })->with([
+    'корневые разделы совпадают по позиции' => [[
+        'sections' => [
+            ['position' => 0, 'title' => 'Раздел А'],
+            ['position' => 0, 'title' => 'Раздел Б'],
+        ],
+    ], BlockedReason::ChunkConflict],
     'подраздел повторяет позицию раздела' => [[
         'subsections' => [['position' => 0, 'parent_position' => 0, 'title' => 'Подраздел']],
     ], BlockedReason::ChunkConflict],
     'виды работ совпадают по названию' => [[
         'workTypes' => [['position' => 2, 'title' => 'Земляные работы'], ['position' => 3, 'title' => 'Земляные работы']],
+    ], BlockedReason::ChunkConflict],
+    'итог ссылается сам на себя' => [[
+        'totals' => [['position' => 1, 'source_node_id' => '0', 'source_parent_node_id' => '0', 'label' => 'Всего']],
     ], BlockedReason::ChunkConflict],
     'родитель подраздела отсутствует' => [['sections' => []], BlockedReason::ExtractionIncomplete],
     'подраздел позиции отсутствует' => [['subsections' => []], BlockedReason::ExtractionIncomplete],

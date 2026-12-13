@@ -129,6 +129,11 @@ final readonly class PostgresBulkInserter
         return '{'.implode(',', $encoded).'}';
     }
 
+    public static function isDecimalString(string $value): bool
+    {
+        return preg_match('/^-?[0-9]+(?:\.[0-9]+)?$/D', $value) === 1;
+    }
+
     /** @param list<mixed> $values */
     public static function pgNumericArray(array $values): string
     {
@@ -139,7 +144,7 @@ final readonly class PostgresBulkInserter
 
                 continue;
             }
-            if (! is_string($value) || preg_match('/^-?[0-9]+(?:\.[0-9]+)?$/D', $value) !== 1) {
+            if (! is_string($value) || ! self::isDecimalString($value)) {
                 throw new InvalidArgumentException('Expected decimal string array value.');
             }
             $encoded[] = $value;

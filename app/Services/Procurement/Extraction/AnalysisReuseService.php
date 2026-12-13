@@ -171,8 +171,8 @@ final readonly class AnalysisReuseService
             $processRunId,
             $actorId,
         ): bool {
-            if ($publicationDigest !== null && ! $this->reuse->confirmsSource(
-                $sourceRunId, $sourceDocVersionId, $publicationDigest, $sourceEstimateIds,
+            if (! $this->reuse->confirmsSource(
+                $sourceRunId, $sourceDocVersionId, $disposition, $publicationDigest, $sourceEstimateIds,
             )) {
                 return false;
             }
@@ -248,7 +248,7 @@ final readonly class AnalysisReuseService
             // Последняя операция в транзакции. При конфликте откатываем также активацию,
             // проекции и закрытие ручной заявки, включая вложенную точку сохранения.
             if (! $this->reuse->confirmsSource(
-                $sourceRunId, $sourceDocVersionId, $publicationDigest, $sourceEstimateIds, beforeCommit: true,
+                $sourceRunId, $sourceDocVersionId, $disposition, $publicationDigest, $sourceEstimateIds, beforeCommit: true,
             )) {
                 throw new AnalysisReuseConflict;
             }

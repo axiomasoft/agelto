@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\PostgresBulkInserter;
@@ -104,11 +105,39 @@ final readonly class AnalysisReuseRepository
     public function confirmsSource(
         ProcessUuid $runId,
         int $versionId,
+        ScreeningDisposition $disposition,
         ?ContentHash $digest,
         array $estimateIds,
         bool $beforeCommit = false,
     ): bool {
         CallerTransaction::require('Reused analysis source verification');
+
+        $lock = $beforeCommit ? 'FOR SHARE SKIP LOCKED' : '';
+        $runLock = $beforeCommit ? ' FOR SHARE OF r SKIP LOCKED' : '';
+        if ($disposition === ScreeningDisposition::Extract) {
+            if ($digest === null || $estimateIds === []) {
+                return false;
+            }
+            $condition = "r.screening_disposition = 'extract'
+               AND r.publication_status = 'published' AND r.publication_digest = decode(?, 'hex')
+               AND (
+                   SELECT bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
+                      AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]
+                   FROM (
+                       SELECT id, ordinal, validation_status, document_version_id
+                       FROM prc_estimates WHERE analysis_run_id = r.id {$lock}
+                   ) e
+               )";
+            $bindings = [$runId->value, $versionId, $digest->hex, PostgresBulkInserter::pgIntArray($estimateIds)];
+        } elseif ($disposition === ScreeningDisposition::Ignore || $disposition === ScreeningDisposition::Retain) {
+            if ($digest !== null || $estimateIds !== []) {
+                return false;
+            }
+            $condition = 'r.screening_disposition = ?';
+            $bindings = [$runId->value, $versionId, $disposition->value];
+        } else {
+            return false;
+        }
 
         // Операторское ревью сначала блокирует версию. Новая команда под READ COMMITTED
         // увидит и решение оператора, принятое прямо перед получением этой блокировки.
@@ -120,23 +149,12 @@ final readonly class AnalysisReuseRepository
         }
 
         $notRejected = self::NOT_REJECTED;
-        $lock = $beforeCommit ? 'FOR SHARE SKIP LOCKED' : '';
 
         return LedgerRow::one(
             "SELECT r.id FROM prc_analysis_runs r
              WHERE r.id = ? AND r.document_version_id = ? AND r.reused_from_run_id IS NULL AND {$notRejected}
-               AND (r.screening_disposition IN ('ignore', 'retain') OR (
-                   r.publication_status = 'published' AND r.publication_digest = decode(?, 'hex')
-                   AND (
-                       SELECT bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
-                          AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]
-                       FROM (
-                           SELECT id, ordinal, validation_status, document_version_id
-                           FROM prc_estimates WHERE analysis_run_id = r.id {$lock}
-                       ) e
-                   )
-               ))",
-            [$runId->value, $versionId, $digest?->hex, PostgresBulkInserter::pgIntArray($estimateIds)],
+               AND {$condition}{$runLock}",
+            $bindings,
         ) !== null;
     }
 

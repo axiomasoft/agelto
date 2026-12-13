@@ -56,7 +56,14 @@ final readonly class ReusedEstimateLinks
             $parents[$id] = $total->nullableInt('parent_id');
             foreach (['source_node_id' => $id, 'source_parent_node_id' => $parents[$id]] as $column => $node) {
                 $key = $total->nullableString($column);
-                if ($node === null || $key === null || trim($key) === '') {
+                if ($key !== null && trim($key) === '') {
+                    if ($column === 'source_parent_node_id') {
+                        return null;
+                    }
+
+                    continue;
+                }
+                if ($node === null || $key === null) {
                     continue;
                 }
                 if ((isset($keyById[$node]) && $keyById[$node] !== $key)
@@ -87,6 +94,7 @@ final readonly class ReusedEstimateLinks
                     $key = 'node_'.$id.'_'.$suffix;
                 }
                 $keyById[$id] = $key;
+                $idByKey[$key] = $id;
             }
         }
 
