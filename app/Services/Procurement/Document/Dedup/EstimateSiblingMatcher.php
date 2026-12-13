@@ -28,19 +28,24 @@ final readonly class EstimateSiblingMatcher
             return [];
         }
 
-        usort($candidates, static fn (array $a, array $b): int => bccomp($a['total_amount'], $b['total_amount'], 4));
-        // Разрыв больше допуска отделяет независимые группы. Внутри группы по-прежнему
-        // проверяем каждую пару с каноном, поскольку совпадение сумм нетранзитивно.
         $groupById = [];
-        $group = 0;
-        foreach ($candidates as $i => $candidate) {
-            if ($i > 0 && ! self::amountsMatch($candidate, $candidates[$i - 1])) {
-                $group++;
+        $allWithinTolerance = [];
+        $fingerprintIds = [];
+        foreach (EstimateComparisonGroup::partition($candidates) as $index => $group) {
+            $allWithinTolerance[$index] = $group->allWithinTolerance;
+            foreach ($group->candidates as $candidate) {
+                $groupById[$candidate['id']] = $index;
             }
-            $groupById[$candidate['id']] = $group;
+            if ($unnumbered) {
+                $ids = $group->allWithinTolerance ? array_column($group->candidates, 'id') : $this->comparableIds($group->candidates);
+                array_push($fingerprintIds, ...$ids);
+            }
+        }
+        if ($groupById === []) {
+            return [];
         }
 
-        $fingerprints = $unnumbered ? $this->loadFingerprints($this->comparableIds($candidates)) : [];
+        $fingerprints = $this->loadFingerprints($fingerprintIds);
         usort($candidates, static fn (array $a, array $b): int => ($a['priority'] <=> $b['priority']) ?: ($a['id'] <=> $b['id']));
 
         /** @var array<int, list<EstimateCandidate>> $anchors */
@@ -48,13 +53,27 @@ final readonly class EstimateSiblingMatcher
         $duplicates = [];
         foreach ($candidates as $candidate) {
             $id = $candidate['id'];
-            if ($unnumbered && ! isset($fingerprints[$id])) {
+            $group = $groupById[$id] ?? null;
+            if ($group === null || ($unnumbered && ! isset($fingerprints[$id]))) {
                 continue;
             }
 
-            $group = $groupById[$id];
+            if (! $unnumbered && $allWithinTolerance[$group]) {
+                // Все остальные документы совпадут с первым каноном. Его собственные сметы независимы.
+                $first = $anchors[$group][0] ??= $candidate;
+                if ($candidate['document_id'] !== $first['document_id']) {
+                    $duplicates[$id] = $first['id'];
+                }
+
+                continue;
+            }
+
             foreach ($anchors[$group] ?? [] as $anchor) {
-                if (! self::amountsMatch($candidate, $anchor) || ! self::rowsMatchAcrossDocuments($candidate, $anchor)) {
+                if ($candidate['document_id'] === $anchor['document_id']) {
+                    continue;
+                }
+                if (! $allWithinTolerance[$group]
+                    && (! EstimateComparisonGroup::amountsMatch($candidate, $anchor) || ! EstimateComparisonGroup::rowsMatch($candidate, $anchor))) {
                     continue;
                 }
                 if ($unnumbered && ! self::fingerprintsMatch($fingerprints[$id], $fingerprints[$anchor['id']])) {
@@ -87,12 +106,12 @@ final readonly class EstimateSiblingMatcher
                 continue;
             }
 
-            while (! self::amountsMatch($candidate, $candidates[$left])) {
+            while (! EstimateComparisonGroup::amountsMatch($candidate, $candidates[$left])) {
                 $left++;
             }
-            for ($i = $left; isset($candidates[$i]) && self::amountsMatch($candidate, $candidates[$i]); $i++) {
+            for ($i = $left; isset($candidates[$i]) && EstimateComparisonGroup::amountsMatch($candidate, $candidates[$i]); $i++) {
                 $other = $candidates[$i];
-                if (self::rowsMatchAcrossDocuments($candidate, $other)) {
+                if ($candidate['document_id'] !== $other['document_id'] && EstimateComparisonGroup::rowsMatch($candidate, $other)) {
                     $ids[$candidate['id']] = true;
                     $ids[$other['id']] = true;
                     break;
@@ -104,38 +123,15 @@ final readonly class EstimateSiblingMatcher
     }
 
     /**
-     * @param  EstimateCandidate  $a
-     * @param  EstimateCandidate  $b
-     */
-    private static function amountsMatch(array $a, array $b): bool
-    {
-        $diff = bcsub($a['total_amount'], $b['total_amount'], 4);
-
-        return bccomp($diff, '-0.0500', 4) >= 0 && bccomp($diff, '0.0500', 4) <= 0;
-    }
-
-    /**
-     * @param  EstimateCandidate  $a
-     * @param  EstimateCandidate  $b
-     */
-    private static function rowsMatchAcrossDocuments(array $a, array $b): bool
-    {
-        if ($a['document_id'] === $b['document_id']) {
-            return false;
-        }
-
-        $maxRows = max($a['rows'], $b['rows'], 1);
-        $rowRatio = bcdiv((string) abs($a['rows'] - $b['rows']), (string) $maxRows, 6);
-
-        return bccomp($rowRatio, '0.020000', 6) <= 0;
-    }
-
-    /**
      * @param  Fingerprint  $a
      * @param  Fingerprint  $b
      */
     private static function fingerprintsMatch(array $a, array $b): bool
     {
+        if (10 * min(count($a), count($b)) < 7 * max(count($a), count($b))) {
+            return false;
+        }
+
         $intersection = count(array_intersect_key($a, $b));
         $union = count($a) + count($b) - $intersection;
 

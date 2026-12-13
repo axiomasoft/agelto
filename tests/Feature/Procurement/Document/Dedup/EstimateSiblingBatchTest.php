@@ -139,3 +139,63 @@ test('разные диапазоны суммы не конкурируют, ц
         ->and($nearLow->refresh()->duplicate_of_estimate_id)->toBe($low->id)
         ->and($outlier->refresh()->duplicate_of_estimate_id)->toBeNull();
 });
+
+test('выбор канона в плотных группах совпадает с полным перебором по приоритету и ID', function (bool $unnumbered): void {
+    $procurement = Procurement::factory()->create();
+    $files = ['a' => 'xml', 'b' => 'xml', 'c' => 'xlsx', 'd' => 'pdf'];
+    $priorities = ['xml' => 1, 'xlsx' => 4, 'pdf' => 5];
+    $sources = $ordinals = $candidates = $sections = [];
+    foreach ([
+        // Документ, число строк, сумма, число общих признаков от первого до N.
+        ['d', 100, '-100.00', 7], ['a', 100, '-100.00', 7], ['a', 100, '-100.00', 10],
+        ['b', 100, '-100.00', 11], ['b', 100, '-100.00', 0], ['c', 100, '-100.00', 10],
+        ['a', 49, '-100.05', 8], ['c', 50, '-100.00', 9], ['d', 51, '-99.95', 10],
+        ['d', 0, '0', 2], ['c', 0, '0.05', 2], ['a', 1, '0', 2], ['a', 1, '0', 2],
+        ['b', 0, '1.00', 2], ['d', 0, '1.0501', 2],
+        ['a', 980000, '10', 10], ['b', 1000001, '10', 7], ['c', 1000002, '10', 11],
+    ] as [$file, $rows, $amount, $size]) {
+        $ordinals[$file] = ($ordinals[$file] ?? 0) + 1;
+        $estimate = siblingEstimate($procurement, $files[$file], [
+            'ordinal' => $ordinals[$file], 'rows_extracted' => $rows, 'total_amount' => $amount,
+            'estimate_number' => $unnumbered ? null : '7',
+        ], $sources[$file] ?? null);
+        $sources[$file] ??= $estimate;
+        $tokens = $size === 0 ? [] : range(1, $size);
+        foreach ($tokens as $token) {
+            $sections[] = ['estimate_id' => $estimate->id, 'position' => $token, 'title' => 'Раздел '.$token];
+        }
+        $candidates[] = ['id' => $estimate->id, 'priority' => $priorities[$files[$file]],
+            'file' => $file, 'rows' => $rows, 'amount' => $amount, 'tokens' => $tokens];
+    }
+    DB::table('prc_estimate_sections')->insert($sections);
+
+    usort($candidates, static fn (array $a, array $b): int => [$a['priority'], $a['id']] <=> [$b['priority'], $b['id']]);
+    $anchors = $expected = [];
+    foreach ($candidates as $candidate) {
+        foreach ($anchors as $anchor) {
+            $diff = bcsub($candidate['amount'], $anchor['amount'], 4);
+            $rowDiff = abs($candidate['rows'] - $anchor['rows']);
+            $maxRows = max($candidate['rows'], $anchor['rows'], 1);
+            if ($candidate['file'] === $anchor['file'] || bccomp(ltrim($diff, '-'), '0.05', 4) > 0
+                || bccomp(bcdiv((string) $rowDiff, (string) $maxRows, 6), '0.02', 6) > 0) {
+                continue;
+            }
+            if ($unnumbered) {
+                $union = array_unique([...$candidate['tokens'], ...$anchor['tokens']]);
+                $common = array_intersect($candidate['tokens'], $anchor['tokens']);
+                if ($union === [] || count($common) / count($union) < 0.7) {
+                    continue;
+                }
+            }
+            $expected[$candidate['id']] = $anchor['id'];
+
+            continue 2;
+        }
+        $anchors[] = $candidate;
+    }
+    ksort($expected);
+    expect(siblingQueryCounts($procurement))->toBe([count($expected), (int) $unnumbered, 1])
+        ->and(DB::table('prc_estimates')->where('procurement_id', $procurement->id)
+            ->whereNotNull('duplicate_of_estimate_id')->orderBy('id')->pluck('duplicate_of_estimate_id', 'id')->all())
+        ->toBe($expected);
+})->with(['с номером' => false, 'без номера' => true]);
