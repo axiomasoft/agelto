@@ -57,22 +57,7 @@ final class AnalysisRepository
     /** @return \Generator<int,non-empty-list<PreparedAnalysisCandidate>> */
     public function preparedPages(int $maxPages): \Generator
     {
-        // Один снимок словаря на проход. Изменения настроек учитываются при следующей сверке.
-        $query = $this->preparedQuery();
-        $after = null;
-        for ($page = 0; $page < $maxPages; $page++) {
-            $candidates = $query->fetch(after: $after);
-            if ($candidates === []) {
-                return;
-            }
-
-            yield $candidates;
-
-            if (count($candidates) < PreparedAnalysisQuery::PAGE_SIZE) {
-                return;
-            }
-            $after = $candidates[array_key_last($candidates)];
-        }
+        yield from $this->preparedQuery()->pages($maxPages);
     }
 
     public function preparedCandidate(int $versionId): ?PreparedAnalysisCandidate

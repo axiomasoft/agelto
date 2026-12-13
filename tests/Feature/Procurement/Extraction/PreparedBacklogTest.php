@@ -19,6 +19,36 @@ use Tests\Support\ProcessCore\PageRuntimeFixtures;
 
 pest()->group('document-processing', 'analysis-execution');
 
+test('полная последняя страница не вызывает повторную сортировку очереди', function (int $count, array $sizes): void {
+    PageRuntimeFixtures::preparedBacklog($count);
+    DB::table('prc_documents')->update(['title' => 'Приложение.pdf', 'extension' => 'pdf']);
+    $reads = 0;
+    DB::listen(static function ($query) use (&$reads): void {
+        if (str_contains($query->sql, 'priority_score')) {
+            $reads++;
+        }
+    });
+
+    $pages = iterator_to_array(app(AnalysisRepository::class)->preparedPages(4));
+    expect(array_map(count(...), $pages))->toBe($sizes)
+        ->and($reads)->toBe(count($sizes))
+        ->and(array_column(array_merge(...$pages), 'documentVersionId'))->toBe(
+            DB::table('prc_document_versions')->orderBy('id')->pluck('id')->all(),
+        );
+})->with([[50, [50]], [51, [50, 1]], [100, [50, 50]]]);
+
+test('следующая страница перечитывает доступных и пропускает предыдущую при смене приоритета', function (): void {
+    PageRuntimeFixtures::preparedBacklog(53);
+    DB::table('prc_documents')->update(['title' => 'Приложение.pdf', 'extension' => 'pdf']);
+    $ids = DB::table('prc_document_versions')->orderBy('id')->pluck('id')->all();
+    $pages = app(AnalysisRepository::class)->preparedPages(2);
+    expect(array_column($pages->current(), 'documentVersionId'))->toBe(array_slice($ids, 0, 50));
+    DB::table('prc_documents')->where('current_version_id', $ids[0])->update(['title' => 'Контракт.pdf']);
+    DB::table('prc_documents')->where('current_version_id', $ids[50])->update(['removed_at' => now()]);
+    $pages->next();
+    expect(array_column($pages->current(), 'documentVersionId'))->toBe(array_slice($ids, 51));
+});
+
 test('при одном отказе из первых 50 планируется ещё ровно одна версия со второй страницы', function (): void {
     [$run] = PageRuntimeFixtures::preparedBacklog(54);
     DB::table('prc_documents')->update(['title' => 'Приложение.pdf', 'extension' => 'pdf']);

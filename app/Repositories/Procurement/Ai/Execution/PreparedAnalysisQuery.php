@@ -82,6 +82,35 @@ final readonly class PreparedAnalysisQuery
         ];
     }
 
+    /** @return \Generator<int,non-empty-list<PreparedAnalysisCandidate>> */
+    public function pages(int $maxPages): \Generator
+    {
+        $after = null;
+        $previousIds = [];
+        for ($page = 0; $page < $maxPages; $page++) {
+            // Исключаем только предыдущую страницу до расчёта приоритета. Размер SQL-параметра
+            // ограничен, а переход через более ранние страницы по-прежнему задаёт курсор.
+            $rows = $this->rows(excludeVersionIds: $previousIds, limit: self::PAGE_SIZE + 1, after: $after);
+            // Лишняя строка лишь подтверждает продолжение. При следующем чтении снова
+            // проверяем доступность версии, включая появившиеся ручные заявки.
+            $hasMore = count($rows) > self::PAGE_SIZE;
+            if ($hasMore) {
+                array_pop($rows);
+            }
+            if ($rows === []) {
+                return;
+            }
+            $candidates = array_map(self::candidate(...), $rows);
+            unset($rows);
+            yield $candidates;
+            if (! $hasMore) {
+                return;
+            }
+            $after = $candidates[array_key_last($candidates)];
+            $previousIds = array_column($candidates, 'documentVersionId');
+        }
+    }
+
     /**
      * @param  list<int>  $excludeVersionIds
      * @return list<PreparedAnalysisCandidate>
@@ -91,6 +120,26 @@ final readonly class PreparedAnalysisQuery
         bool $includeAnalyzed = false,
         array $excludeVersionIds = [],
         int $limit = self::PAGE_SIZE,
+        ?PreparedAnalysisCandidate $after = null,
+    ): array {
+        return array_map(self::candidate(...), $this->rows(
+            limit: max(1, min($limit, self::PAGE_SIZE)),
+            versionId: $versionId,
+            includeAnalyzed: $includeAnalyzed,
+            excludeVersionIds: $excludeVersionIds,
+            after: $after,
+        ));
+    }
+
+    /**
+     * @param  list<int>  $excludeVersionIds
+     * @return list<LedgerRow>
+     */
+    private function rows(
+        int $limit,
+        ?int $versionId = null,
+        bool $includeAnalyzed = false,
+        array $excludeVersionIds = [],
         ?PreparedAnalysisCandidate $after = null,
     ): array {
         // Формат ключа document-analysis:<id>:<uuid>. LIKE исключает NULL до NOT IN.
@@ -118,11 +167,12 @@ final readonly class PreparedAnalysisQuery
             $bindings[] = $after->priority;
             $bindings[] = $after->documentVersionId;
         }
-        $bindings[] = max(1, min($limit, self::PAGE_SIZE));
+        $bindings[] = $limit;
 
         $preferred = self::PREFERRED_REPRESENTATION;
         $priority = self::PRIORITY;
-        $rows = LedgerRow::all(
+
+        return LedgerRow::all(
             "WITH documents AS (
                 SELECT d.id AS document_id, d.head_generation, d.platform_id, d.procurement_id,
                        d.title AS document_title, d.extension AS document_extension,
@@ -168,8 +218,11 @@ final readonly class PreparedAnalysisQuery
              ORDER BY page.priority_score, page.version_id",
             $bindings,
         );
+    }
 
-        return array_map(static fn (LedgerRow $row): PreparedAnalysisCandidate => new PreparedAnalysisCandidate(
+    private static function candidate(LedgerRow $row): PreparedAnalysisCandidate
+    {
+        return new PreparedAnalysisCandidate(
             documentId: $row->int('document_id'),
             documentVersionId: $row->int('version_id'),
             representationId: $row->int('representation_id'),
@@ -186,6 +239,6 @@ final readonly class PreparedAnalysisQuery
             documentExtension: $row->nullableString('document_extension'),
             priority: $row->int('priority_score'),
             platformCode: $row->nullableString('platform_code'),
-        ), $rows);
+        );
     }
 }
