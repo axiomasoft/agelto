@@ -4,7 +4,7 @@
 - 1–11 — CI, quality gates и тестовая инфраструктура;
 - 12–18 — краулинг, desktop-worker, очередь загрузок, архивы и разбор документов;
 - 20–29 — безопасность, миграции, транзакции и биллинг;
-- 30–32 — новые гейты CI и глубокие проверки.
+- 30–33 — новые гейты CI и глубокие проверки.
 
 ## CI и quality gates
 
@@ -179,3 +179,14 @@ Squawk-гейт в preflight ловит операции, которые бер�
 значения округления. После них поднять `min_score` профиля в `tests/mutation-profiles.json`.
 Профиль `process-db-failures` даёт 94,74 %: 2 выживших мутанта в `DatabaseFailureClassifier`
 (строки 26–27: проверка `instanceof` и ранний `return false`).
+
+### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
+`cargo-deny` в задаче `Rust supply chain` красный с момента появления `tools/estimates-kit` (прогон
+`48935836504`): `agenthub-doc-kit` из тега `v1.2.0-rc.1` держит `calamine =0.26.1`, а с ним `zip 2.2.3` и
+`quick-xml 0.31` — 11 уязвимостей (RUSTSEC-2025-0168, RUSTSEC-2026-0194/0195/0367/0368/0369/0429/0436/0545/
+0548/0628: запись за пределы каталога при распаковке, паники и неограниченная память на подложенных
+`.xlsx`/`.xls`/`.ods`). estimates-kit разбирает сметы от заказчиков, то есть недоверенный ввод, поэтому
+игнорировать их в `tools/deny.toml` нельзя. Исправление уже есть в ветке `refactor/ci-polish-20261212`
+репозитория `axiomasoft/agenthub` (`calamine =0.40.0`, `zip 9.1`, `quick-xml 0.42`). Действие владельца:
+принять её в `main` agenthub и выпустить тег, затем поднять `tag` в `tools/estimates-kit/Cargo.toml`,
+обновить `Cargo.lock` (`cargo update -p agenthub-doc-kit`) и проверить `bash docker/scripts/cargo-deny-tools.sh`.
