@@ -1016,14 +1016,14 @@
         },
         {
             "path": "database/migrations/2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php",
-            "sha256": "4a622e0bb415fa3e98f105ee41615dcc8290f1e4c46aed9cf0482c1ab525e219",
+            "sha256": "f5c75707109183b5c8314dc0949d0ab8066d5e7c72c52002b713c3770cf23151",
             "action": "alter",
             "owner_item": "Desktop listing CSV transport",
             "reason": "Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга."
         },
         {
             "path": "database/migrations/2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php",
-            "sha256": "90ff99d4065cd750b75f4f316a4dbdacd42a7a2cb07101f420e13631321eb4a4",
+            "sha256": "5b386407d8572433e3ae408c9439624bf61df6ba36d3b28cde0016b14c28d8a0",
             "action": "alter",
             "owner_item": "Desktop detail part transport",
             "reason": "Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов."
