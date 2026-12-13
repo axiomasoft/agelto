@@ -27,6 +27,7 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -163,6 +164,9 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             if ($reuse->tryReuse($candidate, $run)) {
                 return true;
             }
+        } catch (AnalysisReuseConflict) {
+            // Блокировка источника при проверке не должна приводить к платному запуску.
+            return false;
         } catch (PolicyUnavailableException $failure) {
             ProcessLog::deliveryWarning('analysis_feeder_policy_unavailable', [
                 'document_version_id' => $candidate->documentVersionId,

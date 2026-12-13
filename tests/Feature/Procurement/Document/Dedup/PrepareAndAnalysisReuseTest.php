@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Actions\Procurement\Ai\ReviewAnalysisAction;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
@@ -35,6 +36,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -50,6 +52,7 @@ use App\Models\User;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\PrepareFinalizer;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
@@ -899,6 +902,84 @@ function publishedAnalysisReusePair(
 
     return [$donor, $prepare($targetBytes)];
 }
+
+test('отклонённый оператором анализ не становится источником даже при valid у всех смет', function (): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $analysis = app(ProcessTransaction::class)->run(fn () => app(AnalysisResultProjectionRepository::class)
+        ->extraction($donor, ContentHash::of('published-estimate')));
+    $rejected = app(ReviewAnalysisAction::class)->rejectWithCorrection($analysis, User::factory()->create()->id, [
+        'reason' => CorrectionReason::WrongValue->value, 'content' => 'Проверить сумму',
+    ]);
+
+    expect($rejected)->toBeTrue()
+        ->and(DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('validation_status'))->toBe('valid')
+        ->and(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBeNull()
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+test('изменение или блокировка источника при публикации откатывает только копию и оставляет заявку для следующего прохода', function (string $conflict, bool $manual): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    if ($conflict === 'rejected') {
+        app(ProcessTransaction::class)->run(fn () => app(AnalysisResultProjectionRepository::class)
+            ->extraction($donor, ContentHash::of('published-estimate')));
+    }
+    $document = DB::table('prc_document_versions')->where('id', $target->documentVersionId)->soleValue('document_id');
+    $planner = $manual ? app(ManualDocumentAnalysis::class) : app(AnalysisFeeder::class);
+    if ($manual) {
+        $planner->request($document, ProcessUuid::random(), $target->recipe->llm, User::factory()->create()->id);
+    }
+
+    $other = 'reuse_fixture_'.bin2hex(random_bytes(5));
+    config(["database.connections.{$other}" => config('database.connections.pgsql')]);
+    $review = DB::connection($other);
+    $changed = false;
+    try {
+        expect($review->getDatabaseName())->toBe(DB::connection()->getDatabaseName())
+            ->and($review->selectOne('SELECT pg_backend_pid() AS pid')->pid)->not->toBe(DB::selectOne('SELECT pg_backend_pid() AS pid')->pid);
+        $review->statement("SET lock_timeout = '500ms'");
+        DB::listen(static function (QueryExecuted $event) use (&$changed, $review, $donor, $conflict): void {
+            if ($changed || ! str_contains($event->sql, 'INSERT INTO prc_analysis_promotions')) {
+                return;
+            }
+            $changed = true;
+            if ($conflict === 'busy') {
+                $review->beginTransaction();
+                $review->table('prc_document_versions')->where('id', $donor->documentVersionId)->lockForUpdate()->sole();
+            } elseif ($conflict === 'busy-estimate') {
+                $review->beginTransaction();
+                $review->table('prc_estimates')->where('analysis_run_id', $donor->id->value)->lockForUpdate()->sole();
+            } elseif ($conflict === 'rejected') {
+                $review->table('prc_ai_analyses')->where('analysis_run_id', $donor->id->value)->update(['review_status' => 'rejected']);
+            } else {
+                $review->table('prc_estimates')->where('analysis_run_id', $donor->id->value)->update(['validation_status' => 'suspicious']);
+            }
+        });
+        $created = $planner->reconcile();
+        expect($changed)->toBeTrue()
+            ->and($created)->toBe(0)
+            ->and(DB::transactionLevel())->toBe(0)
+            ->and(DB::table('prc_document_versions')->where('id', $target->documentVersionId)->soleValue('current_analysis_run_id'))->toBeNull();
+        foreach (['prc_analysis_runs', 'prc_ai_analyses', 'prc_estimates', 'prc_analysis_promotions', 'prc_process_work'] as $table) {
+            expect(DB::table($table)->where('document_version_id', $target->documentVersionId)->count())->toBe(0);
+        }
+        if ($manual) {
+            expect(DB::table('prc_process_runs')->where('kind', 'manual')->soleValue('discovery_outcome'))->toBe('collecting');
+        }
+    } finally {
+        if ($review->transactionLevel() > 0) {
+            $review->rollBack();
+        }
+        DB::purge($other);
+    }
+
+    expect($planner->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))
+        ->toBe(str_starts_with($conflict, 'busy') ? $donor->id->value : null)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+    Http::assertNothingSent();
+})->with([['busy', false], ['busy', true], ['busy-estimate', false], ['invalid', false], ['invalid', true], ['rejected', true]]);
 
 test('Одинаковый текст разных оригиналов не переносит опубликованную смету в другую закупку', function (AnalysisInputMode $mode, bool $legacyCopy): void {
     // У двух сканов одинаковая длина и текстовая шапка. Суммы отличаются только в изображении.

@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -185,6 +186,8 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
                 $this->reruns->runFromRun(new ProcessUuid($previousRun), $context,
                     commandId: new ProcessUuid($request->string('command_id')), actorId: $actor, requestQueued: true);
             }
+        } catch (AnalysisReuseConflict) {
+            return false;
         } catch (InvalidArgumentException $failure) {
             ProcessLog::deliveryWarning('manual_analysis_unavailable', [
                 'request_id' => $id->value,

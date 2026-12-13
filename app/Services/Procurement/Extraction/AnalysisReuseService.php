@@ -21,6 +21,7 @@ use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
@@ -176,7 +177,7 @@ final readonly class AnalysisReuseService
             $processRunId,
             $actorId,
         ): bool {
-            if ($publicationDigest !== null && ! $this->reuse->confirmsPublication(
+            if ($publicationDigest !== null && ! $this->reuse->confirmsSource(
                 $sourceRunId, $sourceDocVersionId, $publicationDigest, $sourceEstimateIds,
             )) {
                 return false;
@@ -248,6 +249,14 @@ final readonly class AnalysisReuseService
                     actor: $actorId === null ? ActorKind::System : ActorKind::Operator,
                     actorId: $actorId,
                 );
+            }
+
+            // Последняя операция в транзакции. При конфликте откатываем также активацию,
+            // проекции и закрытие ручной заявки, включая вложенную точку сохранения.
+            if (! $this->reuse->confirmsSource(
+                $sourceRunId, $sourceDocVersionId, $publicationDigest, $sourceEstimateIds, beforeCommit: true,
+            )) {
+                throw new AnalysisReuseConflict;
             }
 
             return true;

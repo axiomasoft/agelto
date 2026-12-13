@@ -15,6 +15,13 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class AnalysisReuseRepository
 {
+    private const string NOT_REJECTED = <<<'SQL'
+        NOT EXISTS (
+            SELECT 1 FROM prc_ai_analyses a
+            WHERE a.analysis_run_id = r.id AND a.review_status = 'rejected'
+        )
+        SQL;
+
     /**
      * Даже при windowed_structured после скрининга модель может получить оригинал.
      * Сравниваем и исходные байты, и представление. Прежние копии не служат
@@ -22,6 +29,8 @@ final readonly class AnalysisReuseRepository
      */
     public function findSource(AnalysisRunSnapshot $target, string $verifierVersion): ?LedgerRow
     {
+        $notRejected = self::NOT_REJECTED;
+
         return LedgerRow::one(
             "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
              FROM prc_analysis_runs r
@@ -35,6 +44,7 @@ final readonly class AnalysisReuseRepository
                AND donor.id <> target.id
                AND r.reused_from_run_id IS NULL
                AND r.screening_result IS NOT NULL
+               AND {$notRejected}
                AND (
                    r.screening_disposition IN ('ignore', 'retain')
                    OR (
@@ -82,24 +92,47 @@ final readonly class AnalysisReuseRepository
     }
 
     /**
-     * Повторная сверка в транзакции получателя после чтения всех позиций.
-     * Не берём блокировки смет чужой закупки перед её собственным порядком блокировок.
+     * Сначала проверяем прочитанный набор без блокировки другой закупки. После всех
+     * записей получателя повторяем проверку под разделяемыми блокировками до commit.
      *
      * @param  list<int>  $estimateIds  В порядке ordinal, как при чтении заголовков.
      */
-    public function confirmsPublication(ProcessUuid $runId, int $versionId, ContentHash $digest, array $estimateIds): bool
-    {
+    public function confirmsSource(
+        ProcessUuid $runId,
+        int $versionId,
+        ?ContentHash $digest,
+        array $estimateIds,
+        bool $beforeCommit = false,
+    ): bool {
         CallerTransaction::require('Reused analysis source verification');
+
+        // Операторское ревью сначала блокирует версию. Новая команда под READ COMMITTED
+        // увидит и решение оператора, принятое прямо перед получением этой блокировки.
+        if ($beforeCommit && LedgerRow::one(
+            'SELECT id FROM prc_document_versions WHERE id = ? FOR SHARE SKIP LOCKED',
+            [$versionId],
+        ) === null) {
+            return false;
+        }
+
+        $notRejected = self::NOT_REJECTED;
+        $lock = $beforeCommit ? 'FOR SHARE SKIP LOCKED' : '';
 
         return LedgerRow::one(
             "SELECT r.id FROM prc_analysis_runs r
-             JOIN prc_estimates e ON e.analysis_run_id = r.id
-             WHERE r.id = ? AND r.document_version_id = ? AND r.publication_status = 'published'
-               AND r.publication_digest = decode(?, 'hex') AND r.reused_from_run_id IS NULL
-             GROUP BY r.id
-             HAVING bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
-                AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]",
-            [$runId->value, $versionId, $digest->hex, PostgresBulkInserter::pgIntArray($estimateIds)],
+             WHERE r.id = ? AND r.document_version_id = ? AND r.reused_from_run_id IS NULL AND {$notRejected}
+               AND (r.screening_disposition IN ('ignore', 'retain') OR (
+                   r.publication_status = 'published' AND r.publication_digest = decode(?, 'hex')
+                   AND (
+                       SELECT bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
+                          AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]
+                       FROM (
+                           SELECT id, ordinal, validation_status, document_version_id
+                           FROM prc_estimates WHERE analysis_run_id = r.id {$lock}
+                       ) e
+                   )
+               ))",
+            [$runId->value, $versionId, $digest?->hex, PostgresBulkInserter::pgIntArray($estimateIds)],
         ) !== null;
     }
 
