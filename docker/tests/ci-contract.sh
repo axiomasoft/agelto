@@ -109,6 +109,10 @@ assert 'CORE_TEST_PARALLEL: auto' in jobs['tests']
 assert 'ENV_FILE: .env.example' in ci and 'ENV_FILE: .env.example' in tia
 assert 'run: make bootstrap MODE=dev' not in ci + tia
 assert 'make core-test-tia' in tia and './.github/actions/setup-core-test' in tia
+# The rig's own TIA budget must fire before the job limit, so a slow recording fails with evidence.
+tia_budget = int(re.search(r'"tia": (\d+)', Path('docker/tests/process-core/rig.py').read_text()).group(1))
+tia_timeout = int(re.search(r'^    timeout-minutes: (\d+)$', tia, re.M).group(1))
+assert tia_timeout * 60 >= tia_budget + 600, f'TIA job timeout {tia_timeout} min must exceed the rig budget {tia_budget} s plus setup'
 # DAG: path routing -> cheap preflight -> rig jobs -> one required gate.
 assert 'dorny/paths-filter@' in jobs['changes']
 browser_filter = jobs['changes'].split('            browser:\n', 1)[1].split('            image:\n', 1)[0]

@@ -31,7 +31,11 @@ env:
 jobs:
   baseline:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # The recording is one serial pcov process (~50 min on 2026-12-11 and growing), and the rig
+    # bounds it by SUITE_BUDGET_SECONDS["tia"] (7200 s) in rig.py. The job limit must outlast that
+    # budget plus the rig start, otherwise Actions cancels the job first and the rig never writes
+    # its blocked-session snapshot or the failure artifact (runs 48829026800, 49009062176).
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
