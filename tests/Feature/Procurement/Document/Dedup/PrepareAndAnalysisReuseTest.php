@@ -998,6 +998,54 @@ test('Одинаковый текст разных оригиналов не п�
     'есть старая копия с неверным источником' => [AnalysisInputMode::AttachedDocumentDialogue, true],
 ]);
 
+test('перенос читает дочерние таблицы пакетами и разделяет локальные ключи смет', function (int $count, int $reads, ?int $secondRows): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $first = DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('id');
+    // ID и ordinal идут в разном порядке, все локальные ключи совпадают.
+    foreach (range($count, 1) as $ordinal) {
+        $id = $ordinal === 1 ? $first : DB::table('prc_estimates')->insertGetId([
+            'uuid' => (string) Str::uuid(), 'analysis_run_id' => $donor->id->value,
+            'document_version_id' => $donor->documentVersionId, 'ordinal' => $ordinal,
+            'rows_extracted' => $ordinal === 2 ? $secondRows : 1, 'validation_status' => 'valid',
+        ]);
+        $section = DB::table('prc_estimate_sections')->insertGetId(['estimate_id' => $id, 'position' => 1, 'title' => 'Р-'.$ordinal]);
+        $workType = DB::table('prc_estimate_work_types')->insertGetId(['estimate_id' => $id, 'position' => 1, 'title' => 'В-'.$ordinal]);
+        $item = DB::table('prc_estimate_items')->insertGetId([
+            'estimate_id' => $id, 'row_index' => 1, 'section_id' => $section, 'work_type_id' => $workType, 'name' => 'П-'.$ordinal,
+        ]);
+        DB::table('prc_estimate_resources')->insert(['item_id' => $item, 'resource_type' => 'material', 'name' => 'М-'.$ordinal]);
+        DB::table('prc_estimate_totals')->insert(['estimate_id' => $id, 'position' => 1, 'label' => 'И-'.$ordinal, 'source_node_id' => 'sum']);
+    }
+
+    $queries = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$queries): void {
+        if (preg_match('/^\s*SELECT\b.*?\bFROM prc_estimate_(sections|items|work_types|resources|totals)\b/is', $query->sql)
+            && ! str_contains($query->sql, 'FOR UPDATE')) {
+            $queries++;
+        }
+    });
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and($queries)->toBe($reads);
+    $rows = DB::select('SELECT e.ordinal, s.title AS section, w.title AS work_type, i.name, r.name AS material, t.label
+        FROM prc_estimates e JOIN prc_estimate_items i ON i.estimate_id=e.id
+        JOIN prc_estimate_sections s ON i.section_id=s.id AND s.estimate_id=e.id
+        JOIN prc_estimate_work_types w ON w.id=i.work_type_id AND w.estimate_id=e.id
+        JOIN prc_estimate_resources r ON r.item_id=i.id JOIN prc_estimate_totals t ON t.estimate_id=e.id
+        WHERE e.document_version_id=? ORDER BY e.ordinal', [$target->documentVersionId]);
+    expect($rows)->toHaveCount($count);
+    foreach ($rows as $offset => $row) {
+        $n = $offset + 1;
+        expect(array_values((array) $row))->toBe([$n, 'Р-'.$n, 'В-'.$n, 'П-'.$n, 'М-'.$n, 'И-'.$n]);
+    }
+    Http::assertNothingSent();
+})->with([
+    'один пакет' => [6, 5, 1],
+    'превышено число смет' => [17, 10, 1],
+    'неизвестный объём' => [3, 15, null],
+    'крупная смета' => [3, 15, 1000],
+    'ровно тысяча позиций' => [3, 5, 998],
+]);
+
 test('Переиспользование связывает ранний подраздел и старые итоги с родителями новой сметы', function (): void {
     [$donor, $target] = publishedAnalysisReusePair();
     $estimateId = DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('id');
@@ -1146,7 +1194,7 @@ test('Фидер отказывается от всего переноса пр�
         ]),
         'validation', 'late-validation' => DB::listen(static function (QueryExecuted $query) use ($second, $fault, &$changedAfterSelection): void {
             // Статус может измениться как до чтения заголовков, так и при сборке позиций.
-            $marker = $fault === 'validation' ? 'AS pub_digest_hex' : 'FROM prc_estimate_items WHERE estimate_id = ?';
+            $marker = $fault === 'validation' ? 'AS pub_digest_hex' : 'FROM prc_estimate_items WHERE estimate_id';
             if (! $changedAfterSelection && str_contains($query->sql, $marker)) {
                 $changedAfterSelection = true;
                 DB::table('prc_estimates')->where('id', $second)->update(['validation_status' => 'suspicious']);

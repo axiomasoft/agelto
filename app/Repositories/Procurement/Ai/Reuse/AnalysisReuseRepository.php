@@ -15,6 +15,10 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class AnalysisReuseRepository
 {
+    private const int BATCH_ESTIMATES = 16;
+
+    private const int BATCH_ITEMS = 1000;
+
     private const string NOT_REJECTED = <<<'SQL'
         NOT EXISTS (
             SELECT 1 FROM prc_ai_analyses a
@@ -136,40 +140,77 @@ final readonly class AnalysisReuseRepository
         ) !== null;
     }
 
-    /** @return list<LedgerRow> */
-    public function sections(int $estimateId): array
+    /**
+     * Пять чтений на пакет. Таблицы независимы, поэтому соединение всех дочерних
+     * строк перемножило бы разделы, позиции, ресурсы и итоги одной сметы.
+     *
+     * @param  list<LedgerRow>  $headers
+     * @return \Generator<int, EstimateSourceRows>
+     */
+    public function details(array $headers): \Generator
     {
-        return LedgerRow::all('SELECT * FROM prc_estimate_sections WHERE estimate_id = ? ORDER BY position ASC, id ASC', [$estimateId]);
+        foreach ($this->batches($headers) as $batch) {
+            $ids = PostgresBulkInserter::pgIntArray(array_map(static fn (LedgerRow $row): int => $row->int('id'), $batch));
+            $sections = self::groupByEstimate(
+                'SELECT * FROM prc_estimate_sections WHERE estimate_id = ANY(?::bigint[]) ORDER BY estimate_id, position, id', $ids);
+            $totals = self::groupByEstimate(
+                'SELECT * FROM prc_estimate_totals WHERE estimate_id = ANY(?::bigint[]) ORDER BY estimate_id, position, id', $ids);
+            $types = self::groupByEstimate(
+                'SELECT * FROM prc_estimate_work_types WHERE estimate_id = ANY(?::bigint[]) ORDER BY estimate_id, position, id', $ids);
+            $items = self::groupByEstimate(
+                'SELECT * FROM prc_estimate_items WHERE estimate_id = ANY(?::bigint[]) ORDER BY estimate_id, row_index, id', $ids);
+            $resources = self::groupByEstimate(
+                'SELECT i.estimate_id, r.* FROM prc_estimate_resources r
+                 JOIN prc_estimate_items i ON i.id = r.item_id
+                 WHERE i.estimate_id = ANY(?::bigint[]) ORDER BY i.estimate_id, i.row_index, r.id', $ids);
+
+            // Выдача в порядке ordinal, локальные номера позиций могут повторяться в разных сметах.
+            foreach ($batch as $header) {
+                $id = $header->int('id');
+                yield new EstimateSourceRows(
+                    header: $header, sections: $sections[$id] ?? [], workTypes: $types[$id] ?? [],
+                    items: $items[$id] ?? [], resources: $resources[$id] ?? [], totals: $totals[$id] ?? [],
+                );
+                unset($sections[$id], $types[$id], $items[$id], $resources[$id], $totals[$id]);
+            }
+        }
     }
 
-    /** @return list<LedgerRow> */
-    public function workTypes(int $estimateId): array
+    /**
+     * Крупную смету и старую запись с неизвестным объёмом читаем отдельно.
+     * Оценка числа позиций влияет только на размер пакета, никогда на полноту данных.
+     *
+     * @param  list<LedgerRow>  $headers
+     * @return \Generator<int, non-empty-list<LedgerRow>>
+     */
+    private function batches(array $headers): \Generator
     {
-        return LedgerRow::all('SELECT * FROM prc_estimate_work_types WHERE estimate_id = ? ORDER BY position ASC, id ASC', [$estimateId]);
+        $batch = [];
+        $size = 0;
+        foreach ($headers as $header) {
+            $rows = max(1, $header->nullableInt('rows_extracted') ?? self::BATCH_ITEMS);
+            if ($batch !== [] && (count($batch) >= self::BATCH_ESTIMATES || $size + $rows > self::BATCH_ITEMS)) {
+                yield $batch;
+                $batch = [];
+                $size = 0;
+            }
+            $batch[] = $header;
+            $size += $rows;
+        }
+        if ($batch !== []) {
+            yield $batch;
+        }
     }
 
-    /** @return list<LedgerRow> */
-    public function items(int $estimateId): array
+    /** @return array<int, list<LedgerRow>> */
+    private static function groupByEstimate(string $sql, string $ids): array
     {
-        return LedgerRow::all('SELECT * FROM prc_estimate_items WHERE estimate_id = ? ORDER BY row_index ASC, id ASC', [$estimateId]);
-    }
+        $grouped = [];
+        foreach (LedgerRow::cursor($sql, [$ids]) as $row) {
+            $grouped[$row->int('estimate_id')][] = $row;
+        }
 
-    /** @return list<LedgerRow> */
-    public function resources(int $estimateId): array
-    {
-        return LedgerRow::all(
-            'SELECT r.* FROM prc_estimate_resources r
-             JOIN prc_estimate_items i ON i.id = r.item_id
-             WHERE i.estimate_id = ?
-             ORDER BY i.row_index ASC, r.id ASC',
-            [$estimateId],
-        );
-    }
-
-    /** @return list<LedgerRow> */
-    public function totals(int $estimateId): array
-    {
-        return LedgerRow::all('SELECT * FROM prc_estimate_totals WHERE estimate_id = ? ORDER BY position ASC, id ASC', [$estimateId]);
+        return $grouped;
     }
 
     public function publishLocked(AnalysisRunSnapshot $run, ContentHash $publicationDigest): void
