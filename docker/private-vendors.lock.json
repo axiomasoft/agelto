@@ -47,7 +47,7 @@
         "host": "github.com",
         "path": "axiomasoft/packman"
       },
-      "commit": "f42915299044fc1f794e3383bc4b880d2a7661e7",
+      "commit": "d82c6dc237d151a174a656eb40995b433fbd33d5",
       "packages": [
         {
           "name": "axiomasoft/packman",
