@@ -6,6 +6,7 @@ use App\Actions\Procurement\Ai\ReviewAnalysisAction;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
+use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
@@ -13,6 +14,7 @@ use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Document\CoverageUnit;
@@ -36,6 +38,7 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -121,6 +124,44 @@ function publishedAnalysisReusePair(
 
     return [$donor, $prepare($targetBytes)];
 }
+
+test('ошибка чтения скрининга не превращается в запрос нового анализа', function (): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $failed = false;
+    DB::listen(static function (QueryExecuted $event) use (&$failed): void {
+        if (! $failed && str_contains($event->sql, 'SELECT result::text AS result_json, document_type')) {
+            $failed = true;
+            throw new QueryException('pgsql', $event->sql, [], new PDOException('fixture read failure'));
+        }
+    });
+
+    $feeder = app(AnalysisFeeder::class);
+    expect(fn () => $feeder->reconcile())->toThrow(QueryException::class, 'fixture read failure');
+    expect(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->count())->toBe(0)
+        ->and(DB::table('prc_process_work')->count())->toBe(0)
+        ->and($feeder->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBe($donor->id->value);
+    Http::assertNothingSent();
+});
+
+test('скрининг донора должен соответствовать решению о публикации', function (bool $agrees): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $projection = StoredScreeningResult::fromArray([
+        'schema_version' => 2,
+        'screening' => ['confidence' => 0.99, 'summary' => 'ЛСР', 'estimate_cardinality' => 'single', 'tags' => []],
+        'decision' => $agrees
+            ? ['disposition' => 'extract', 'reason' => 'analyzer_available', 'extraction_dispatched' => true]
+            : ['disposition' => 'retain', 'reason' => 'low_confidence', 'extraction_dispatched' => false],
+    ]);
+    app(ProcessTransaction::class)->run(fn () => app(AnalysisResultProjectionRepository::class)
+        ->screening($donor, $projection, AiDocumentType::Estimate));
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))
+        ->toBe($agrees ? $donor->id->value : null)
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->count())->toBe((int) $agrees);
+    Http::assertNothingSent();
+})->with([true, false]);
 
 test('отклонённый оператором анализ не становится источником даже при valid у всех смет', function (): void {
     [$donor, $target] = publishedAnalysisReusePair();

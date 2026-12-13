@@ -262,6 +262,10 @@ final readonly class AnalysisReuseService
      */
     private function resolveScreeningProjectionInputs(LedgerRow $source, ScreeningDisposition $disposition): ?array
     {
+        if ($disposition === ScreeningDisposition::Review) {
+            return null;
+        }
+
         try {
             $rawScreening = json_decode($source->string('screening_result'), associative: true, flags: JSON_THROW_ON_ERROR);
             if (! is_array($rawScreening)) {
@@ -274,20 +278,21 @@ final readonly class AnalysisReuseService
 
             $existingProjection = $this->reuse->screeningProjection($source->string('id'));
             if ($existingProjection !== null) {
-                $decodedProjection = json_decode($existingProjection->string('result_json'), associative: true, flags: JSON_THROW_ON_ERROR);
-                if (is_array($decodedProjection)) {
-                    $typedProjection = [];
-                    foreach ($decodedProjection as $k => $v) {
-                        if (is_string($k)) {
-                            $typedProjection[$k] = $v;
-                        }
-                    }
-
-                    return [
-                        'stored' => StoredScreeningResult::fromArray($typedProjection),
-                        'document_type' => AiDocumentType::tryFrom($existingProjection->string('document_type')) ?? $documentType,
-                    ];
+                $type = $existingProjection->nullableString('document_type');
+                $result = $existingProjection->nullableString('result_json');
+                if ($type === null || $result === null) {
+                    return null;
                 }
+                $decoded = json_decode($result, associative: true, flags: JSON_THROW_ON_ERROR);
+                if (! is_array($decoded)) {
+                    return null;
+                }
+                $stored = StoredScreeningResult::fromArray(array_filter($decoded, is_string(...), ARRAY_FILTER_USE_KEY));
+                if ($stored->decision->disposition !== $disposition) {
+                    return null;
+                }
+
+                return ['stored' => $stored, 'document_type' => AiDocumentType::tryFrom($type) ?? $documentType];
             }
 
             $confidence = is_numeric($rawScreening['confidence'] ?? null) ? (float) $rawScreening['confidence'] : 1.0;
@@ -321,7 +326,9 @@ final readonly class AnalysisReuseService
                 ),
                 'document_type' => $documentType,
             ];
-        } catch (\Throwable) {
+        } catch (\JsonException|\InvalidArgumentException) {
+            // Повреждённые данные исключают перенос. При сбое БД решение о новом
+            // анализе откладываем до повтора наравне с ошибкой чтения самого прогона.
             return null;
         }
     }
