@@ -48,10 +48,12 @@ final readonly class CallerOutbound
     public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
-        if ($context instanceof ExecutionContext) {
-            app(ProxyPool::class)->acquire($context->lease());
-        }
         try {
+            // Inside try: a lease lost while waiting for the proxy slot is the same OwnerLost block as
+            // a lease lost during the send. ProxySlotUnavailable still reaches WorkRunner as proxy_wait.
+            if ($context instanceof ExecutionContext) {
+                app(ProxyPool::class)->acquire($context->lease());
+            }
             $wireBody = null;
             if ($payload->bodyStream !== null) {
                 $wireBody = self::streamingWireBody(

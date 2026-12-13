@@ -92,6 +92,7 @@ test('enums сохраняют точные конечные work stage control 
     expect(array_column(StageCode::cases(), 'value'))->toBe(['listing', 'detail', 'status_refresh', 'download', 'prepare', 'screening', 'extraction', 'publication']);
     expect(array_column(ControlMode::cases(), 'value'))->toBe(['enabled', 'paused']);
     expect(array_column(DeferralReason::cases(), 'value'))->toBe([
+        'proxy_wait',
         'no_route',
         'target_cooldown',
         'rate_limit',

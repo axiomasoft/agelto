@@ -115,7 +115,8 @@ test('truncated listing становится partial checkpoint без canonical
         $result = $platform === 'eis' ? EisContractManifest::listing($outbound)->fetch(EisContractManifest::request(), $context)
             : JsonContractManifest::source($outbound)->fetchListing(JsonContractManifest::request(), $context);
 
-        return (new FetchOutcomeBridge)->partial($result, new FixtureStageCheckpoint(0));
+        // Position 1 advances past the initial checkpoint: WorkRunner defers a Partial that keeps it.
+        return (new FetchOutcomeBridge)->partial($result, new FixtureStageCheckpoint(1));
     });
     $work = ExecutionFixtures::listingWork();
     expect(contractBridgeDelivery($work))->toBe(DeliveryOutcome::Executed);
@@ -138,7 +139,7 @@ test('missing required detail и schema failure не расходуют item bud
             : JsonContractManifest::source($outbound)->fetchDetail(JsonContractManifest::detailRequest(), $context);
 
         return $result instanceof FetchItemRejected ? (new FetchOutcomeBridge)->failure($result)
-            : (new FetchOutcomeBridge)->partial($result, new FixtureStageCheckpoint(0, StageCode::Detail));
+            : (new FetchOutcomeBridge)->partial($result, new FixtureStageCheckpoint(1, StageCode::Detail));
     });
     $work = ExecutionFixtures::detailWork();
     $before = DB::table('prc_procurements')->get()->toJson();

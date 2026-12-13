@@ -178,6 +178,58 @@ test('каждая относительная markdown-ссылка ведёт �
     expect($violations)->toBe([]);
 });
 
+// VitePress публикует только страницы из docs/ (и docs/public), поэтому ссылка на код, тест или
+// патч внутри сайта становится мёртвой и роняет сборку образа. Такие файлы связываются через GitHub.
+test('ссылки внутри сайта ведут на страницы, а на файлы репозитория — через GitHub', function (): void {
+    $docsRoot = (string) realpath(base_path('docs'));
+    $violations = [];
+
+    foreach (documentationMarkdownFiles() as $path) {
+        $relativePath = documentationRelativePath($path);
+        $contents = (string) file_get_contents($path);
+        preg_match_all('/(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)/', $contents, $matches, PREG_OFFSET_CAPTURE);
+
+        foreach ($matches[1] as [$rawTarget, $offset]) {
+            $line = substr_count($contents, "\n", 0, $offset) + 1;
+
+            if (preg_match('#^https://github\.com/axiomasoft/agelto/blob/main/([^\#?]+)#', $rawTarget, $github) === 1) {
+                if (! is_file(base_path(rawurldecode($github[1])))) {
+                    $violations[] = sprintf('%s:%d: файл %s не найден в репозитории.', $relativePath, $line, $github[1]);
+                }
+
+                continue;
+            }
+
+            $target = explode('#', $rawTarget, 2)[0];
+
+            if ($target === '' || preg_match('/^(https?:|mailto:)/', $target)) {
+                continue;
+            }
+
+            // Неразрешимые ссылки сообщает тест существования файлов выше.
+            $resolvedPath = resolveDocumentationLink($path, $target);
+
+            if ($resolvedPath === null) {
+                continue;
+            }
+
+            $published = str_starts_with($resolvedPath, $docsRoot.'/')
+                && (str_ends_with($resolvedPath, '.md') || str_starts_with($resolvedPath, $docsRoot.'/public/'));
+
+            if (! $published) {
+                $violations[] = sprintf(
+                    '%s:%d: VitePress не публикует %s; сошлитесь через https://github.com/axiomasoft/agelto/blob/main/<путь>.',
+                    $relativePath,
+                    $line,
+                    $rawTarget,
+                );
+            }
+        }
+    }
+
+    expect($violations)->toBe([]);
+});
+
 test('список временных исключений пуст', function (): void {
     expect(DOCS_INTEGRITY_EXCLUDED_PATHS)->toBe([]);
 });

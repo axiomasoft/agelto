@@ -8,7 +8,7 @@ status: living
 
 Рабочая ветка `main`. База `16e241e5`, последний коммит кода `2087a96e`. Для ревью используйте `git diff 16e241e5..2087a96e`. Миграций и изменений зависимостей нет.
 
-Данные ниже относятся к этой версии. В [третьей итерации](iteration-3.md) изменились блокировки источника, обработка конфликтов при копировании и план чтения очереди. Сценарии целостности переноса теперь находятся в [отдельном файле](../../../../tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php).
+Данные ниже относятся к этой версии. В [третьей итерации](iteration-3.md) изменились блокировки источника, обработка конфликтов при копировании и план чтения очереди. Сценарии целостности переноса теперь находятся в [отдельном файле](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php).
 
 [Аудит 12 декабря](../../../../docs/dev/audits/2026-12-12/_index.md) охватил границы репозиториев и разбиение тестов. Первая итерация 13 декабря затронула восемь подсистем, включая доставку, повторы, хранение и публикацию. В этой итерации проверяем путь подготовленного документа до сверки смет. Схема БД, правила доступа, сетевой транспорт, промпты, цены и включение платного анализа остаются прежними.
 
@@ -34,7 +34,7 @@ status: living
 - Подайте ручную заявку после выборки, до активации. Автоматический путь повторно проверит заявку, документ, версию, поколения и доступность оригинала в каталоге под блокировками. Ожидается одна ручная работа. Повреждённый снимок модели завершает только эту заявку с `document_analysis_unavailable`.
 - Проверьте `process.analysis_feeder_skipped` при отказе маршрутизатора. Остаются код причины, идентификатор версии и класс ошибки. Текст исключения не записывается. При общем исчерпании аккаунтов сохраняются пауза и сводное событие.
 
-[Выбор страницы](../../../../app/Repositories/Procurement/Ai/Execution/PreparedAnalysisQuery.php) · [Блокировки](../../../../app/Repositories/Procurement/Ai/AnalysisRepository.php) · [Планировщик](../../../../app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php) · [Ручная заявка](../../../../app/Services/Procurement/Extraction/Orchestration/ManualDocumentAnalysis.php) · [Тесты прохода](../../../../tests/Feature/Procurement/Extraction/PreparedBacklogTest.php) · [Тесты словаря](../../../../tests/Feature/Procurement/Document/Dedup/DocumentPriorityScorerTest.php)
+[Выбор страницы](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/Execution/PreparedAnalysisQuery.php) · [Блокировки](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/AnalysisRepository.php) · [Планировщик](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php) · [Ручная заявка](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Orchestration/ManualDocumentAnalysis.php) · [Тесты прохода](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Extraction/PreparedBacklogTest.php) · [Тесты словаря](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/DocumentPriorityScorerTest.php)
 
 ### 2. Проверка объектов · `0a06bc6a`
 
@@ -42,7 +42,7 @@ status: living
 
 Усечение, подмена и лишний байт дают `BlobIntegrityMismatchException` при проверке объекта из каталога. Пустое чтение без конца потока даёт `ArtifactUnavailable`. При исключении наблюдателя сохраняется исходная ошибка, поток закрывается. Для S3 проверяется потоковый режим чтения при сверке и ремонте.
 
-[BlobStore](../../../../app/Services/Procurement/Document/BlobStore.php) · [Общий цикл](../../../../app/Support/Streams/BoundedStreamHasher.php) · [Границы чтения](../../../../tests/Unit/Procurement/Document/Storage/BlobStoreTest.php) · [Сбои S3](../../../../tests/Feature/Procurement/Document/Storage/S3CrashRecoveryTest.php)
+[BlobStore](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Document/BlobStore.php) · [Общий цикл](https://github.com/axiomasoft/agelto/blob/main/app/Support/Streams/BoundedStreamHasher.php) · [Границы чтения](https://github.com/axiomasoft/agelto/blob/main/tests/Unit/Procurement/Document/Storage/BlobStoreTest.php) · [Сбои S3](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Storage/S3CrashRecoveryTest.php)
 
 ### 3. Прямые связи дублей · `54953895`
 
@@ -50,7 +50,7 @@ status: living
 
 На суммах 100,00 → 100,05 → 100,10 средняя смета связана с первой, последняя остаётся самостоятельной. Сначала выбирается приоритет формата, затем меньший ID. Изменённые связи записываются пакетами до 500 строк. При одинаковой позиции порядок разделов уточняется по ID.
 
-[Сопоставление](../../../../app/Services/Procurement/Document/Dedup/EstimateSiblingMatcher.php) · [Пакетный SQL](../../../../app/Repositories/Procurement/Estimate/Dedup/EstimateSiblingRepository.php) · [Тесты счётчиков и границ](../../../../tests/Feature/Procurement/Document/Dedup/EstimateSiblingBatchTest.php)
+[Сопоставление](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Document/Dedup/EstimateSiblingMatcher.php) · [Пакетный SQL](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Estimate/Dedup/EstimateSiblingRepository.php) · [Тесты счётчиков и границ](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/EstimateSiblingBatchTest.php)
 
 ### 4. Перенос опубликованного анализа · `5340d41f`
 
@@ -58,7 +58,7 @@ status: living
 
 Цикл, отсутствующий родитель, конфликт ключей, вложенные виды работ и разделы глубже двух уровней исключают копирование всего набора. Для извлечённых смет перед записью повторно проверяются версия источника, статус публикации, её хеш, упорядоченный список ID и статус `valid` каждой сметы. Проверьте отказ при изменении второй сметы. У получателя не должно появиться частичной публикации.
 
-[Перенос](../../../../app/Services/Procurement/Extraction/AnalysisReuseService.php) · [Восстановление связей](../../../../app/Services/Procurement/Extraction/Publication/ReusedEstimateLinks.php) · [Сверка источника](../../../../app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php) · [Тесты переноса](../../../../tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php)
+[Перенос](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/AnalysisReuseService.php) · [Восстановление связей](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Publication/ReusedEstimateLinks.php) · [Сверка источника](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php) · [Тесты переноса](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php)
 
 ### 5. Сверка ВОР и ЛСР · `07623452`
 
@@ -66,11 +66,11 @@ status: living
 
 Сравните со старым последовательным поиском 165 сочетаний количества, единицы и порядка строк. Проверяются пустая единица, отрицательные величины, граница допуска, первый пример расхождения и порядок сообщений о ценах, формулах и объёмах.
 
-[Верификатор ВОР](../../../../app/Services/Procurement/Extraction/Verification/VorVerifier.php) · [Индекс объёмов](../../../../app/Services/Procurement/Extraction/Verification/LsrQuantityIndex.php) · [Эталонный перебор](../../../../tests/Unit/Procurement/Extraction/Verification/VorVerificationTest.php)
+[Верификатор ВОР](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Verification/VorVerifier.php) · [Индекс объёмов](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Verification/LsrQuantityIndex.php) · [Эталонный перебор](https://github.com/axiomasoft/agelto/blob/main/tests/Unit/Procurement/Extraction/Verification/VorVerificationTest.php)
 
 ### 6. Регрессия предыдущей итерации · `1b3abf81`
 
-После изменения `proxy_wait_since` сместилась позиция UUID в SQL. [Тест отсрочки](../../../../tests/Feature/Procurement/Process/Execution/AuditProcessRegressionTest.php) теперь находит UUID работы среди параметров и проверяет записанную причину `storage_unavailable`. Сохранены проверки времени повтора, нижней границы и случайной добавки до 10 %. Рабочая логика отсрочки не менялась.
+После изменения `proxy_wait_since` сместилась позиция UUID в SQL. [Тест отсрочки](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Process/Execution/AuditProcessRegressionTest.php) теперь находит UUID работы среди параметров и проверяет записанную причину `storage_unavailable`. Сохранены проверки времени повтора, нижней границы и случайной добавки до 10 %. Рабочая логика отсрочки не менялась.
 
 ## Как воспроизвести проверку
 
@@ -103,4 +103,4 @@ make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/AuditP
 - Повторная сверка публикации выполняется в транзакции получателя. Блокировки чужой закупки до конца записи нет. Изменение источника после сверки остаётся возможным. Отказ от копирования может привести к обычному вызову модели, когда такой вызов разрешён.
 - В локальном плане PostgreSQL на 54 документах список активных ручных заявок читается один раз на страницу. Отбор представлений всё ещё затрагивает все 54 версии на каждой странице. В плотной группе смет число сравнений с канонами может расти квадратично.
 - CI, длительные нагрузочные прогоны, платные модели, внешние площадки и рабочее хранилище не использовались. Проверки S3 выполнены на стенде. Измерений скорости в рабочей среде нет.
-- Для полного отката кода отменяйте коммиты от `2087a96e` до `1b3abf81` в обратном порядке и обновите процессы. При выборочном откате сверки объёмов или переноса смет согласуйте точное число классов в [архитектурном тесте](../../../../tests/Unit/Architecture/CoreKnowsNoDocumentTypeTest.php). Откат кода сохраняет уже записанные результаты.
+- Для полного отката кода отменяйте коммиты от `2087a96e` до `1b3abf81` в обратном порядке и обновите процессы. При выборочном откате сверки объёмов или переноса смет согласуйте точное число классов в [архитектурном тесте](https://github.com/axiomasoft/agelto/blob/main/tests/Unit/Architecture/CoreKnowsNoDocumentTypeTest.php). Откат кода сохраняет уже записанные результаты.

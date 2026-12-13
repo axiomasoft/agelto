@@ -33,11 +33,11 @@ test('оператор исправляет некорректный адрес 
     await page.goto(`${providers}/create`);
 
     const main = page.getByRole('main');
-    const address = main.getByRole('textbox', { name: 'Адрес API' });
+    const address = main.getByRole('textbox', { name: 'API Base URL' });
     const create = main.getByRole('button', { name: 'Создать', exact: true });
 
-    await main.getByRole('textbox', { name: /^Код/ }).fill(code);
-    await main.getByRole('textbox', { name: /^Тип подключения/ }).fill('gemini');
+    await main.getByRole('textbox', { name: /^Provider code/ }).fill(code);
+    await main.getByRole('textbox', { name: /^Driver/ }).fill('gemini');
     await address.fill('некорректный-адрес');
     await create.click();
 
@@ -48,6 +48,6 @@ test('оператор исправляет некорректный адрес 
     await address.fill(endpoint);
     await create.click();
     await expect(page).toHaveURL(/\/providers\/[^/]+\/edit$/);
-    await expect(main.getByRole('textbox', { name: /^Код/ })).toHaveValue(code);
+    await expect(main.getByRole('textbox', { name: /^Provider code/ })).toHaveValue(code);
     await expect(address).toHaveValue(endpoint);
 });

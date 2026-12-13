@@ -314,10 +314,10 @@
             }
         },
         "packman": {
-            "commit": "3acb1e0d95488d493919d2d20ea7d73b07c1dfc6",
+            "commit": "d82c6dc237d151a174a656eb40995b433fbd33d5",
             "packages": {
                 "packages/core": "df2ac900ad380c140eb679f73bf4ce6f290c521b6f6848ae7e173a0efff3bfb4",
-                "packages/filament": "8aece582fcf2fed47dda514c57a2a75f14958fd8f3b36314755b46c19d99a47b",
+                "packages/filament": "91c75677d33ecac95378bad1b04d45413e10272afc0213b94df3cdf5d18e48f6",
                 "packages/panels": "5e1f2e71f9e834de11eab4f3796f69322088b5ba669746f7d107044de36b0342",
                 "packages/plugins": "f6e5095bb6b5d5f0fba50cdcf6e8c28219417a394945711881ba9fee7d94c9d3",
                 "packages/schema": "f71f6b20eeda86a52b709ac33ea718443c86ace6666ff2741e0711b67c4ab6c5"

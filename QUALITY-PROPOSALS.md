@@ -4,7 +4,7 @@
 - 1–11 — CI, quality gates и тестовая инфраструктура;
 - 12–18 — краулинг, desktop-worker, очередь загрузок, архивы и разбор документов;
 - 20–29 — безопасность, миграции, транзакции и биллинг;
-- 30–32 — новые гейты CI и глубокие проверки.
+- 30–37 — новые гейты CI и глубокие проверки.
 
 ## CI и quality gates
 
@@ -179,3 +179,34 @@ Squawk-гейт в preflight ловит операции, которые бер�
 значения округления. После них поднять `min_score` профиля в `tests/mutation-profiles.json`.
 Профиль `process-db-failures` даёт 94,74 %: 2 выживших мутанта в `DatabaseFailureClassifier`
 (строки 26–27: проверка `instanceof` и ранний `return false`).
+
+### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
+Решено в ветке `refactor/ci-polish-20261213`: `tools/estimates-kit` закреплён на коммите `dac2f75` ветки
+`refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` (`calamine 0.40.0`, `zip 9.9.0`,
+`quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые. Осталось: после слияния ветки agenthub и
+выпуска тега заменить `rev` на `tag`.
+
+### 34. Packman: не запрещать действия Filament на страницах без ресурса (вход в панель)
+Решено: в `axiomasoft/packman` ветка `fix/allow-resourceless-filament-actions` (`d82c6dc`) приводит правило
+к поведению AzGuard: для компонента без ресурса действует ответ Filament по умолчанию, иначе разрешение, а
+запрет остаётся только для виджетов, которые панель не исключила. Узкого исключения для SimplePage было мало:
+ресурсы ControLlm не используют `AuthorizesResource` (их закрывают собственные `canX()`), поэтому на
+`/admin/ai/providers/create` пропадали кнопки «Создать» и «Отмена». Пин Packman поднят на `d82c6dc`, обход в
+`AdminPanelProvider` удалён. Осталось: после слияния ветки Packman перезакрепить пин на merge-коммит.
+
+### 35. `ProviderJointSendTest`: fences потребителя не перепроверяются после ожидания слота
+Решено: Proxyma выдаёт permit только в окне 1 с до слота, а `ProviderNetwork::await()` после `16e241e5` спал
+на `DemandWait` до самого `retryAt`, поэтому permit появлялся в момент claim и изменение в конце ожидания
+проигрывало гонку. Теперь после каждого шага ожидания (≤500 мс) резерв повторяется, permit берётся заранее,
+и транзакция claim перепроверяет fences владельца после ожидания.
+
+### 36. Playwright: сценарии e2e не обновлены под ControLlm (английские подписи, новый путь prompts)
+Решено в e2e: сценарии используют подписи формы ControLlm и путь `/admin/ai/prompts` (редирект со старого
+пути намеренно не покрывает prompts).
+
+### 37. ControLlm: перевести подписи форм и карточек на русский
+Формы и карточки ресурсов ControLlm (15 файлов, около 200 подписей: «Provider code», «API Base URL»,
+«Prompt Settings» и т. д.) заданы английскими строками в коде, хотя у пакета есть `resources/lang/ru`, а
+`docs/operators/panel/ai-setup.md` описывает русские подписи («Код провайдера», «Адрес API»). Предлагается
+перевести подписи в ControLlm через `__('controllm::…')` с файлами en/ru, затем вернуть русские селекторы в
+`e2e/operator-workflow.spec.ts` и `e2e/admin-navigation-responsive.spec.ts`.

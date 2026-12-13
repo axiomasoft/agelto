@@ -26,7 +26,7 @@ status: living
 
 Для решения `extract` и проекции `retain` копирование запрещено. Прогоны без проекции по-прежнему поддерживаются. Отдельно воспроизведите сбой чтения БД и проверьте, что ошибка передана вызывающему коду до создания задания.
 
-[Перенос](../../../../app/Services/Procurement/Extraction/AnalysisReuseService.php) · [Выбор и блокировки](../../../../app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php) · [Сценарии целостности](../../../../tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php) · [Конкурентное ревью](../../../../tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php)
+[Перенос](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/AnalysisReuseService.php) · [Выбор и блокировки](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php) · [Сценарии целостности](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php) · [Конкурентное ревью](https://github.com/axiomasoft/agelto/blob/main/tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php)
 
 ### 2. Ручная заявка и очередь · `49e3e9c9`, `1b592e04`, `c679c038`
 
@@ -34,7 +34,7 @@ status: living
 
 Для 50, 51 и 100 доступных версий ожидаются страницы `[50]`, `[50, 1]` и `[50, 50]`. Измените заголовок уже выданной версии и удалите следующую до чтения второй страницы. Обе должны отсутствовать во второй выдаче. Дополнительная строка нужна для проверки продолжения. Действуют прежние пределы в 50 успешных запусков и 200 страниц на проход.
 
-[Разбор команд](../../../../app/Repositories/Procurement/Ai/DocumentAnalysisRequestRepository.php) · [Ручная обработка](../../../../app/Services/Procurement/Extraction/Orchestration/ManualDocumentAnalysis.php) · [Выбор страниц](../../../../app/Repositories/Procurement/Ai/Execution/PreparedAnalysisQuery.php) · [Сценарии очереди](../../../../tests/Feature/Procurement/Extraction/PreparedBacklogTest.php)
+[Разбор команд](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/DocumentAnalysisRequestRepository.php) · [Ручная обработка](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Orchestration/ManualDocumentAnalysis.php) · [Выбор страниц](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Ai/Execution/PreparedAnalysisQuery.php) · [Сценарии очереди](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Extraction/PreparedBacklogTest.php)
 
 ### 3. Чтение и публикация смет · `a73b29bf`, `b77a3a23`, `698dd9bc`, `c679c038`
 
@@ -42,19 +42,19 @@ status: living
 
 Запись требует открытой транзакции. Проверьте отсутствующего родителя, неоднозначный ключ корневого раздела, подраздела, вида работ, позиции или итога, самоссылку итога и пропуск строки триггером стенда. Ошибка `ExtractionIncomplete` или `ChunkConflict` останавливает публикацию. Проверяется число вставленных строк и обновлённых связей итогов. Для ресурсов и позиций без ресурсов достаточно счётчика затронутых строк. Списки ключей для них не возвращаются.
 
-[Сборка копии](../../../../app/Services/Procurement/Extraction/Publication/ReusedEstimateFactory.php) · [Запись](../../../../app/Repositories/Procurement/Estimate/Publication/EstimateMaterializationRepository.php) · [Пакетная вставка](../../../../app/Support/Database/PostgresBulkInserter.php) · [Проверка отката](../../../../tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php)
+[Сборка копии](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Extraction/Publication/ReusedEstimateFactory.php) · [Запись](https://github.com/axiomasoft/agelto/blob/main/app/Repositories/Procurement/Estimate/Publication/EstimateMaterializationRepository.php) · [Пакетная вставка](https://github.com/axiomasoft/agelto/blob/main/app/Support/Database/PostgresBulkInserter.php) · [Проверка отката](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php)
 
 ### 4. Сравнение смет · `96f0238f`, `c679c038`
 
 Группы разделяются по разрывам числа строк и суммы (с сортировкой сумм по полной точности десятичной дроби и проверкой неотрицательности числа строк). Допуски прежние — 2 % при делении с шестью знаками и 0,0500 по сумме. Сметы одного документа не подавляют друг друга. Для безномерных смет сохраняется порог Жаккара 0,7. Для группы из 18 смет сравните результат с полным перебором в обоих режимах. Совпадение соседних пар не гарантирует совпадения крайних смет. Каждый дубль должен ссылаться непосредственно на каноническую смету.
 
-[Разбиение](../../../../app/Services/Procurement/Document/Dedup/EstimateComparisonGroup.php) · [Сопоставление](../../../../app/Services/Procurement/Document/Dedup/EstimateSiblingMatcher.php) · [Пороги](../../../../tests/Unit/Procurement/Document/EstimateComparisonGroupTest.php) · [Эталонный перебор](../../../../tests/Feature/Procurement/Document/Dedup/EstimateSiblingBatchTest.php)
+[Разбиение](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Document/Dedup/EstimateComparisonGroup.php) · [Сопоставление](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Document/Dedup/EstimateSiblingMatcher.php) · [Пороги](https://github.com/axiomasoft/agelto/blob/main/tests/Unit/Procurement/Document/EstimateComparisonGroupTest.php) · [Эталонный перебор](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Dedup/EstimateSiblingBatchTest.php)
 
 ### 5. Чтение PDF · `3dd35352`
 
 Проверьте разделитель страниц на границе порций по 64 КиБ, пустые страницы и символ UTF-8 по обе стороны границы. Если число страниц расходится с ожидаемым, чтение повторяется постранично. Удалённые разделители входят в общий лимит байтов этого повтора. При ошибке инструмента или превышении лимита частичный результат не принимается.
 
-[Чтение текста](../../../../app/Services/Procurement/Prepare/Tools/PdfPageTextReader.php) · [Границы и память](../../../../tests/Feature/Procurement/Document/Prepare/PdfPageTextReaderTest.php) · [Проверка с утилитами](../../../../tests/Feature/Procurement/Document/Prepare/RealToolsTest.php)
+[Чтение текста](https://github.com/axiomasoft/agelto/blob/main/app/Services/Procurement/Prepare/Tools/PdfPageTextReader.php) · [Границы и память](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Prepare/PdfPageTextReaderTest.php) · [Проверка с утилитами](https://github.com/axiomasoft/agelto/blob/main/tests/Feature/Procurement/Document/Prepare/RealToolsTest.php)
 
 ## Что измерено на стенде
 
