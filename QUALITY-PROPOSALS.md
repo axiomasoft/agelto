@@ -181,18 +181,18 @@ Squawk-гейт в preflight ловит операции, которые бер�
 (строки 26–27: проверка `instanceof` и ранний `return false`).
 
 ### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
-Решено в ветке `refactor/ci-polish-20261213`: `tools/estimates-kit` закреплён на коммите `dac2f75` ветки
-`refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` (`calamine 0.40.0`, `zip 9.9.0`,
-`quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые. Осталось: после слияния ветки agenthub и
-выпуска тега заменить `rev` на `tag`.
+Решено: ветка `refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` влита в `main` (`a47e7ee`),
+`tools/estimates-kit` закреплён на коммите `dac2f75` из `main` (`calamine 0.40.0`, `zip 9.9.0`,
+`quick-xml 0.42.0`); `cargo-deny-tools.sh` и osv-scanner чистые. Осталось: после выпуска тега в
+`axiomasoft/agenthub` заменить `rev` на `tag`.
 
 ### 34. Packman: не запрещать действия Filament на страницах без ресурса (вход в панель)
-Решено: в `axiomasoft/packman` ветка `fix/allow-resourceless-filament-actions` (`d82c6dc`) приводит правило
-к поведению AzGuard: для компонента без ресурса действует ответ Filament по умолчанию, иначе разрешение, а
-запрет остаётся только для виджетов, которые панель не исключила. Узкого исключения для SimplePage было мало:
-ресурсы ControLlm не используют `AuthorizesResource` (их закрывают собственные `canX()`), поэтому на
-`/admin/ai/providers/create` пропадали кнопки «Создать» и «Отмена». Пин Packman поднят на `d82c6dc`, обход в
-`AdminPanelProvider` удалён. Осталось: после слияния ветки Packman перезакрепить пин на merge-коммит.
+Решено: ветка `fix/allow-resourceless-filament-actions` репозитория `axiomasoft/packman` влита в `main`
+(`144fdae`). Правило приведено к поведению AzGuard: для компонента без ресурса действует ответ Filament
+по умолчанию, иначе разрешение, а запрет остаётся только для виджетов, которые панель не исключила. Узкого
+исключения для SimplePage было мало: ресурсы ControLlm не используют `AuthorizesResource` (их закрывают
+собственные `canX()`), поэтому на `/admin/ai/providers/create` пропадали кнопки «Создать» и «Отмена».
+Пин Packman закреплён на merge-коммите `144fdae`, обход в `AdminPanelProvider` удалён.
 
 ### 35. `ProviderJointSendTest`: fences потребителя не перепроверяются после ожидания слота
 Решено: Proxyma выдаёт permit только в окне 1 с до слота, а `ProviderNetwork::await()` после `16e241e5` спал

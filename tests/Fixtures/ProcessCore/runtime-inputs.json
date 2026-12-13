@@ -314,7 +314,7 @@
             }
         },
         "packman": {
-            "commit": "d82c6dc237d151a174a656eb40995b433fbd33d5",
+            "commit": "144fdaed8af878d31791044196d4c50d406cb7d7",
             "packages": {
                 "packages/core": "df2ac900ad380c140eb679f73bf4ce6f290c521b6f6848ae7e173a0efff3bfb4",
                 "packages/filament": "91c75677d33ecac95378bad1b04d45413e10272afc0213b94df3cdf5d18e48f6",
