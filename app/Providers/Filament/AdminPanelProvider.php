@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Providers\Filament;
 
-use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Filament\Support\PackagePanelAccess;
@@ -16,6 +15,7 @@ use AzGuard\Filament\AzGuardPlugin;
 use BrowseHub\Filament\BrowseHubPlugin;
 use ControLlm\Contracts\Authorization\Authorizer;
 use ControLlm\Filament\ControLlmPlugin;
+use Filament\Actions\Action;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -45,6 +45,19 @@ class AdminPanelProvider extends PanelProvider
         Gate::before(PackagePanelAccess::model(...));
         Livewire::listen('mount', PackagePanelAccess::widget(...));
         Livewire::listen('hydrate', PackagePanelAccess::widget(...));
+
+        // Packman 0.1.4 registers Action::configureUsing() after AzGuard and denies actions on
+        // components without a resource, which removed the guest "Sign in" button. Important
+        // configurations run last, so this restores only the login page's authenticate actions.
+        Action::configureUsing(
+            static function (Action $action): void {
+                // Only Filament's login page defines an action named "authenticate".
+                if ($action->getName() === 'authenticate') {
+                    $action->authorize(true);
+                }
+            },
+            isImportant: true,
+        );
     }
 
     public function panel(Panel $panel): Panel
@@ -53,7 +66,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
-            ->login(Login::class)
+            ->login()
             ->colors([
                 'primary' => Color::Amber,
             ])

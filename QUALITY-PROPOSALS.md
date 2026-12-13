@@ -196,8 +196,10 @@ Packman 0.1.4 (`3acb1e0`) регистрирует `Action::configureUsing()` п
 запрещает любое действие на Livewire-компоненте без ресурса, если это не исключённый виджет. Страница входа
 `Filament\Auth\Pages\Login` ресурса не имеет, поэтому кнопка «Войти» пропадала со страницы `/admin/login`,
 и `Playwright clean install acceptance` падал на `e2e/auth.setup.ts` (прогон `49080184179`). AzGuard в той же
-ситуации разрешает действие. В этой ветке сделан локальный обход: своя `App\Filament\Pages\Auth\Login`
-с `authorize(true)` у двух действий входа. Предложение: в Packman разрешать страницы без ресурса так же, как
+ситуации разрешает действие. В этой ветке сделан локальный обход в `AdminPanelProvider::boot()`: important
+`Action::configureUsing()` (выполняется после Packman) ставит `authorize(true)` только действиям
+`authenticate`, которые есть лишь у страницы входа. Подкласс Login не подошёл: он меняет action маршрута
+`admin/login`, и `AdminRouteInventoryTest` сверяет его с замороженной матрицей ролей. Предложение: в Packman разрешать страницы без ресурса так же, как
 AzGuard, выпустить версию и поднять пин; после этого локальный обход можно убрать.
 
 ### 35. `ProviderJointSendTest`: fences потребителя не перепроверяются после ожидания слота
