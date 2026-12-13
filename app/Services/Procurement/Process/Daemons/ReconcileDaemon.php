@@ -11,10 +11,8 @@ use App\Services\Procurement\Process\Contracts\HeartbeatReconcileCategory;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
-use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Closure;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Reconcile daemon: tick 5 s ±20%, bounded категории recovery одна за другой. Категории
@@ -59,27 +57,28 @@ final class ReconcileDaemon implements ProcessDaemon
 
     public function tick(?Closure $heartbeat = null): DaemonTick
     {
+        $boundary = new DaemonTransactionBoundary;
         if (! $this->baselineEnsured && $this->authoritySync !== null) {
             $this->authoritySync->ensureBaseline();
             $this->baselineEnsured = true;
+            $boundary->assertClean();
         }
         $processed = 0;
         $error = null;
         foreach ($this->categories as $category) {
-            $heartbeat?->__invoke();
-            $level = DB::connection()->transactionLevel();
+            DaemonStopRequested::checkpoint($heartbeat);
             try {
                 $processed += $category instanceof HeartbeatReconcileCategory
                     ? $category->reconcileWithHeartbeat($heartbeat)
                     : $category->reconcile($heartbeat);
             } catch (\Throwable $failure) {
-                if ($failure instanceof DaemonStopRequested || DB::connection()->transactionLevel() !== $level
-                    || (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure))) {
+                if ($boundary->mustAbort($failure)) {
                     throw $failure;
                 }
                 ProcessLog::daemonError('reconcile', 'reconcile_category_failed', $failure, ['category' => $category->name()]);
                 $error = 'reconcile_category_failed';
             }
+            $boundary->assertClean();
         }
 
         return new DaemonTick($processed, $error);

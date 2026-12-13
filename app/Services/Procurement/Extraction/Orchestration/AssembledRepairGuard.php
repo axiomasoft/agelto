@@ -4,12 +4,41 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
+use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
+use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Errors\OperationDenied;
+use Throwable;
 
 /** The repair may change only the authorized pages. Metadata and coverage stay immutable. */
 final class AssembledRepairGuard
 {
+    /** Финализатор дополнительно проверяет отсутствие отправки в журнале под блокировкой. */
+    public static function declineBeforeSend(?ContentHash $repairKey, ?WorkCheckpointEnvelope $checkpoint, Throwable $failure): ?RepairDeclined
+    {
+        if ($repairKey === null || ! $failure instanceof OperationDenied
+            || ! self::hasNoUnresolvedSend($checkpoint)
+            || ! in_array($failure->getMessage(), RepairDeclined::REASONS, true)) {
+            return null;
+        }
+
+        return new RepairDeclined($repairKey, $failure->getMessage());
+    }
+
+    public static function hasNoUnresolvedSend(?WorkCheckpointEnvelope $checkpoint): bool
+    {
+        if ($checkpoint === null) {
+            return true;
+        }
+        $plan = $checkpoint->providerRecoveryPlan;
+
+        return $plan instanceof NoProviderRecovery || $plan->mode === ProviderRecoveryMode::KnownRetryEligible;
+    }
+
     /** @param array<string,mixed> $payload
      * @param  array<string,int>  $anchors
      */

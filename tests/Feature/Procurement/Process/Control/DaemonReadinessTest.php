@@ -6,28 +6,43 @@ use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
+use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\Duration;
+use App\Dto\Procurement\Process\Projection\ProjectedEvent;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
+use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
+use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
+use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Contracts\WorkWakePublisher;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
+use App\Services\Procurement\Process\Daemons\OutboxDelivery;
+use App\Services\Procurement\Process\Daemons\ProjectorDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RelayDaemon;
+use App\Services\Procurement\Process\Execution\StageQueueMap;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
+use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Process\Projection\MetricProjector;
+use App\Services\Procurement\Process\Projection\ProjectionPolicy;
+use App\Services\Procurement\Process\Projection\ProjectionRegistry;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\Procurement\Process\Projection\ProjectionFixtures;
 
 pest()->group('delivery-and-daemon-lifecycle');
 
@@ -433,26 +448,32 @@ test('relay при недоступном Redis: liveness свежий, readines
     ExecutionFixtures::authority([StageCode::Listing]);
     ExecutionFixtures::listingWork();
     app(WorkFeeder::class)->tick('acquisition');
-    app()->instance(WorkWakePublisher::class, new class implements WorkWakePublisher
+    $publisher = new class implements WorkWakePublisher
     {
+        public int $attempts = 0;
+
         public function publish(WorkWake $wake): void
         {
+            $this->attempts++;
+
             throw new RuntimeException('connection refused password=secret');
         }
-    });
-    $calls = 0;
+    };
+    app()->instance(WorkWakePublisher::class, $publisher);
     $seen = null;
+    $polls = 0;
 
-    loopFor(loopClock())->run(app(RelayDaemon::class), LedgerFixtures::uuid(), function () use (&$calls, &$seen): bool {
-        if (++$calls < 2) {
-            return false;
+    loopFor(loopClock())->run(app(RelayDaemon::class), LedgerFixtures::uuid(), function () use ($publisher, &$seen, &$polls): bool {
+        if ($publisher->attempts === 0) {
+            return ++$polls > 20;
         }
         $seen = [app(DaemonReadiness::class)->of(DaemonKind::Relay), DB::table('prc_process_daemon_heartbeats')->value('last_error_code')];
 
         return true;
     });
 
-    expect($seen)->toBe([DaemonHealth::Degraded, 'redis_publish_failed'])
+    expect($publisher->attempts)->toBe(1)
+        ->and($seen)->toBe([DaemonHealth::Degraded, 'redis_publish_failed'])
         ->and(DB::table('prc_process_outbox')->where('kind', 'work_wake')->whereNull('published_at')->count())->toBe(1);
 });
 
@@ -550,3 +571,195 @@ test('health каждой активированной роли использу
     $this->artisan('process:daemon', ['daemon' => $kind->value, '--health' => true])
         ->expectsOutput($kind->value.': healthy')->assertExitCode(0);
 })->with([DaemonKind::Relay, DaemonKind::Reconcile, DaemonKind::Feed]);
+
+test('состояние всех ролей читается одним запросом, свежая ошибка не перекрывает живой здоровый процесс', function (): void {
+    $repository = app(DaemonHeartbeatRepository::class);
+    $healthy = LedgerFixtures::uuid();
+    $repository->register($healthy, DaemonKind::Relay);
+    $repository->register(LedgerFixtures::uuid(), DaemonKind::Relay, 'tick_failed');
+    $repository->register(LedgerFixtures::uuid(), DaemonKind::Feed, 'tick_failed');
+    $queries = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$queries): void {
+        if (str_contains($query->sql, 'prc_process_daemon_heartbeats')) {
+            $queries++;
+        }
+    });
+    $readiness = app(DaemonReadiness::class);
+
+    expect($readiness->all())->toBe([
+        'relay' => DaemonHealth::Healthy,
+        'reconcile' => DaemonHealth::Down,
+        'feed' => DaemonHealth::Degraded,
+        'project' => DaemonHealth::Down,
+    ])->and($queries)->toBe(1);
+
+    $repository->retire($healthy);
+    expect($readiness->all()['relay'])->toBe(DaemonHealth::Degraded);
+});
+
+test('цикл откатывает незавершённую транзакцию до heartbeat, задержки и выхода', function (string $outcome): void {
+    $clock = loopClock();
+    $baseline = DB::connection()->transactionLevel();
+    $instance = LedgerFixtures::uuid();
+    $seen = null;
+    $daemon = loopProbe(DaemonKind::Feed, function (object $probe) use ($instance, $outcome, &$seen): DaemonTick {
+        if ($probe->ticks === 1) {
+            DB::connection()->beginTransaction();
+            DB::table('prc_process_daemon_heartbeats')->where('instance_id', $instance->value)->delete();
+
+            return match ($outcome) {
+                'stop' => throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL),
+                'error' => throw new RuntimeException('fixture interrupted'),
+                'return' => new DaemonTick(1),
+            };
+        }
+        $seen = [DB::connection()->transactionLevel(), DB::table('prc_process_daemon_heartbeats')->where('instance_id', $instance->value)->value('last_error_code')];
+
+        return DaemonTick::idle();
+    });
+
+    expect(loopFor($clock)->run($daemon, $instance, fn (): bool => $daemon->ticks >= 2))->toBe(DaemonLoop::STOP_SIGNAL)
+        ->and($seen)->toBe($outcome === 'stop' ? null : [$baseline, 'tick_failed'])
+        ->and(array_sum($clock->sleeps))->toBe($outcome === 'stop' ? 0 : 1000)
+        ->and(DB::connection()->transactionLevel())->toBe($baseline)
+        ->and(DB::table('prc_process_daemon_heartbeats')->where('instance_id', $instance->value)->exists())->toBeFalse();
+})->with(['return', 'error', 'stop']);
+
+test('feed и reconcile прерывают пачку при утечке транзакции или потере соединения', function (string $role, string $reason): void {
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $baseline = DB::connection()->transactionLevel();
+    $category = Mockery::mock(ReconcileCategory::class);
+    $category->shouldReceive('name')->andReturn('fixture_broken');
+    $category->shouldReceive('reconcile')->once()->andReturnUsing(static function () use ($reason): int {
+        if ($reason === 'disconnect') {
+            $failure = new PDOException('fixture disconnect');
+            $failure->errorInfo = ['08006'];
+            throw $failure;
+        }
+
+        DB::connection()->beginTransaction();
+        if ($reason === 'exception') {
+            throw new RuntimeException('fixture leak');
+        }
+
+        return 1;
+    });
+    $next = Mockery::mock(ReconcileCategory::class);
+    $next->shouldReceive('name')->andReturn('fixture_next');
+    $next->shouldNotReceive('reconcile');
+    if ($role === 'feed') {
+        $daemon = app(FeederDaemon::class);
+        $daemon->registerProducer($category);
+        $daemon->registerProducer($next);
+        expect(fn () => $daemon->registerProducer($next))->toThrow(LogicException::class, 'already registered');
+    } else {
+        $daemon = new ReconcileDaemon(app(DaemonPolicy::class));
+        $daemon->register($category);
+        $daemon->register($next);
+    }
+
+    $expected = match ($reason) {
+        'return' => 'changed the transaction level',
+        'exception' => 'fixture leak',
+        'disconnect' => 'fixture disconnect',
+    };
+    expect(fn () => $daemon->tick())->toThrow($expected)
+        ->and(DB::connection()->transactionLevel())->toBe($baseline);
+})->with(['feed', 'reconcile'])->with(['return', 'exception', 'disconnect']);
+
+test('project и relay прерывают пачку при утечке транзакции и освобождают остаток захватов', function (string $role, bool $throws): void {
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $baseline = DB::connection()->transactionLevel();
+    $outbox = app(OutboxRepository::class);
+    if ($role === 'project') {
+        ['work' => $work] = ProjectionFixtures::workInRun();
+        ProjectionFixtures::transition($work, 'succeeded', null, 'running');
+        $secondId = DB::table('prc_process_outbox')->where('kind', 'projection')->orderByDesc('available_at')->orderByDesc('message_id')->value('message_id');
+        $reducers = app(ProjectionRegistry::class)->all();
+        $first = array_shift($reducers);
+        $leaking = new class($first, $throws) implements ProjectionReducer
+        {
+            public function __construct(private ProjectionReducer $inner, private bool $throws) {}
+
+            public function key(): string
+            {
+                return $this->inner->key();
+            }
+
+            public function version(): int
+            {
+                return $this->inner->version();
+            }
+
+            public function entityKinds(): array
+            {
+                return $this->inner->entityKinds();
+            }
+
+            public function metrics(): array
+            {
+                return $this->inner->metrics();
+            }
+
+            public function reduce(ProjectedEvent $event): array
+            {
+                DB::connection()->beginTransaction();
+                if ($this->throws) {
+                    throw new RuntimeException('projector leak');
+                }
+
+                return $this->inner->reduce($event);
+            }
+        };
+        $projector = new MetricProjector(new ProjectionRegistry([$leaking, ...$reducers]), app(ProjectionRepository::class), app(ProcessTransaction::class));
+        $daemon = new ProjectorDaemon($outbox, app(OutboxDelivery::class), app(ProcessPayloadCodec::class), $projector, app(ProjectionPolicy::class), app(DaemonPolicy::class));
+        $expectedException = $throws ? RuntimeException::class : LogicException::class;
+    } else {
+        $id1 = LedgerFixtures::uuid();
+        $id2 = LedgerFixtures::uuid();
+        $w1 = ExecutionFixtures::listingWork();
+        $w2 = ExecutionFixtures::listingWork();
+        $outbox->enqueueWorkWake($id1, $w1, new DeliveryGeneration(1), StageCode::Listing);
+        $outbox->enqueueWorkWake($id2, $w2, new DeliveryGeneration(1), StageCode::Listing);
+        $secondId = $id2->value;
+        $publisher = Mockery::mock(WorkWakePublisher::class);
+        $publisher->shouldReceive('publish')->once()->andReturnUsing(static function () use ($throws): void {
+            DB::connection()->beginTransaction();
+            if ($throws) {
+                throw new RuntimeException('relay leak');
+            }
+        });
+        $daemon = new RelayDaemon($outbox, app(OutboxDelivery::class), app(ProcessPayloadCodec::class), app(StageQueueMap::class), $publisher, app(DaemonPolicy::class));
+        $expectedException = LogicException::class;
+    }
+
+    expect(fn () => $daemon->tick())->toThrow($expectedException)
+        ->and(DB::connection()->transactionLevel())->toBe($baseline)
+        ->and(DB::table('prc_process_outbox')->where('message_id', $secondId)->value('claim_token'))->toBeNull();
+})->with(['project', 'relay'])->with([false, true]);
+
+test('snapshot возвращает живой здоровый экземпляр роли при наличии деградировавшего соседа', function (): void {
+    $heartbeats = new DaemonHeartbeatRepository;
+    $healthy = LedgerFixtures::uuid();
+    $degraded = LedgerFixtures::uuid();
+    $heartbeats->register($healthy, DaemonKind::Relay);
+    DB::update("UPDATE prc_process_daemon_heartbeats SET last_tick_at = clock_timestamp() - interval '2 seconds' WHERE instance_id = ?", [$healthy->value]);
+    $heartbeats->register($degraded, DaemonKind::Relay, 'redis_publish_failed');
+
+    $snapshot = $heartbeats->snapshot(30)[DaemonKind::Relay->value];
+    expect($snapshot->health)->toBe(DaemonHealth::Healthy)
+        ->and($snapshot->instanceId)->toBe($healthy->value)
+        ->and($snapshot->lastErrorCode)->toBeNull();
+});
+
+test('ошибка вычисления задержки не сбрасывает экспоненциальную паузу цикла', function (): void {
+    $clock = loopClock();
+    $daemon = Mockery::mock(ProcessDaemon::class);
+    $daemon->shouldReceive('kind')->andReturn(DaemonKind::Project);
+    $daemon->shouldReceive('tick')->twice()->andReturn(DaemonTick::idle());
+    $daemon->shouldReceive('delayMs')->twice()->andThrow(new LogicException('fixture delay'));
+    $started = $clock->monotonicNs();
+    loopFor($clock)->run($daemon, LedgerFixtures::uuid(), static fn (): bool => $clock->monotonicNs() - $started >= 3_000_000_000);
+
+    expect(array_sum($clock->sleeps))->toBe(3000);
+});

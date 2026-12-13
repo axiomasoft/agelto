@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Document;
+namespace App\Services\Procurement\Document\Retention;
 
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
+use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\GarbageCollectionDisk;
 use App\Support\Database\TransactionGuard;
 use Illuminate\Support\Facades\Config;
 

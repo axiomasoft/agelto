@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
+use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -15,13 +16,16 @@ use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
+use App\Services\Procurement\Process\Diagnostics\StageQueueInspector;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use BrowseHub\Database\SchemaTables;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Laravel\Horizon\Contracts\SupervisorRepository;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\Procurement\Process\Projection\ProjectionFixtures;
@@ -414,4 +418,90 @@ test('Desktop API отклоняет JSON с глубиной > 16 уровне�
     // Valid shallow JSON passes depth guard and hits auth (401 without token).
     $this->postJson('/api/desktop/v1/ack', ['profile_name' => 'p-1', 'status' => 'applied'])
         ->assertStatus(401);
+});
+
+test('process:diagnostics сохраняет отчёт при сбое Horizon без повторного чтения очереди', function (): void {
+    Http::fake();
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->once()->andThrow(new RuntimeException('Horizon temporarily offline'));
+    $this->instance(SupervisorRepository::class, $supervisors);
+    $heartbeats = app(DaemonHeartbeatRepository::class);
+    $heartbeats->register(LedgerFixtures::uuid(), DaemonKind::Relay, 'redis_publish_failed');
+
+    expect(Artisan::call('process:diagnostics', ['--json' => true]))->toBe(0);
+    $report = json_decode(trim(Artisan::output()), true, flags: JSON_THROW_ON_ERROR);
+    expect($report['status'])->toBe('alert')
+        ->and($report['findings']['stage_queues'])->toContain('RuntimeException')
+        ->and($report['findings']['daemon_unhealthy'])->toContain('relay=degraded', 'redis_publish_failed', 'feed=down')
+        ->and($report['stage_queues'])->toBeNull()
+        ->and($report['desktop_queue'])->toHaveKey('by_kind');
+    Http::assertNothingSent();
+});
+
+test('process:diagnostics читает показатели каждой очереди один раз на отчёт', function (): void {
+    Http::fake();
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->once()->andReturn([]);
+    $this->instance(SupervisorRepository::class, $supervisors);
+    $stages = $desktop = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$stages, &$desktop): void {
+        if (str_contains($query->sql, 'AS oldest_due_age_seconds')) {
+            $stages++;
+        }
+        if (str_contains($query->sql, 'AS avg_claims_completed')) {
+            $desktop++;
+        }
+    });
+
+    expect(Artisan::call('process:diagnostics', ['--json' => true]))->toBe(0)
+        ->and([$stages, $desktop])->toBe([1, 1]);
+    Http::assertNothingSent();
+});
+
+test('диагностика не засчитывает время ожидания удалённого результата как простой готовой работы', function (): void {
+    $work = ExecutionFixtures::listingWork();
+    DB::table('prc_process_work')->where('id', $work->value->value)->update([
+        'state' => 'deferred', 'reason_code' => 'waiting_remote_job',
+        'created_at' => DB::raw("clock_timestamp() - interval '1 day'"),
+        'due_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+    ]);
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->twice()->andReturn([
+        (object) ['status' => 'running', 'processes' => ['process_long:process-listing' => 1]],
+    ]);
+    $this->instance(SupervisorRepository::class, $supervisors);
+
+    $queue = app(StageQueueInspector::class)->snapshot()['queues']['listing'];
+    expect($queue['eligible_backlog'])->toBe(1)
+        ->and($queue['waiting_remote_job_count'])->toBe(0)
+        ->and($queue['oldest_eligible_age_seconds'])->toBeLessThan(30)
+        ->and($queue['status'])->toBe('active_backlog');
+
+    DB::table('prc_process_work')->where('id', $work->value->value)->update([
+        'state' => 'admitted', 'reason_code' => null, 'due_at' => null,
+        'dispatch_claim_until' => DB::raw("clock_timestamp() + interval '5 minutes'"),
+        'updated_at' => DB::raw('clock_timestamp()'),
+    ]);
+    $admittedQueue = app(StageQueueInspector::class)->snapshot()['queues']['listing'];
+    expect($admittedQueue['eligible_backlog'])->toBe(1)
+        ->and($admittedQueue['oldest_eligible_age_seconds'])->toBeLessThan(30)
+        ->and($admittedQueue['status'])->toBe('active_backlog');
+});
+
+test('диагностика называет конкретную очередь подтипа без воркера и не затрагивает скрининг', function (): void {
+    $queues = ['process-ai', ...ExtractionQueueGroup::queues()];
+    config(['process.queue_groups' => ['extraction' => ExtractionQueueGroup::class],
+        'horizon.defaults.supervisor-process-ai.queue' => $queues]);
+    $missing = array_pop($queues);
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->once()->andReturn([
+        (object) ['status' => 'running', 'options' => ['connection' => 'process_ai'], 'processes' => array_fill_keys($queues, 1)],
+    ]);
+    $this->instance(SupervisorRepository::class, $supervisors);
+
+    $snapshot = app(StageQueueInspector::class)->snapshot();
+    expect($snapshot['queues']['extraction']['unconsumed_queues'])->toBe(['process_ai:'.$missing])
+        ->and($snapshot['queues']['extraction']['has_active_consumer'])->toBeFalse()
+        ->and($snapshot['findings']['stage_queue_extraction'])->toContain('process_ai:'.$missing)
+        ->and($snapshot['findings'])->not->toHaveKey('stage_queue_screening');
 });

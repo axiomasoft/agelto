@@ -68,7 +68,7 @@ final class DaemonLoop
         $reportedError = null;
         $failures = 0;
         $ticks = 0;
-        $baselineTxLevel = $this->currentTransactionLevel();
+        $boundary = new DaemonTransactionBoundary;
         $kindValue = $daemon->kind()->value;
         try {
             $this->heartbeats->register($instance, $daemon->kind());
@@ -96,20 +96,23 @@ final class DaemonLoop
                 if ($stop !== null) {
                     return $stop;
                 }
-                if ($this->currentTransactionLevel() > $baselineTxLevel) {
-                    $this->purgeConnection();
-                }
-                ProcessSettingsReset::forgetAll();
                 $this->notifySupervisor('tick_start', $kindValue, $instance->value, $reportedError);
                 try {
+                    ProcessSettingsReset::forgetAll();
                     $tick = $daemon->tick(heartbeat: $heartbeat);
-                    $failures = 0;
+                    $boundary->assertClean();
                     $delayMs = $daemon->delayMs($tick);
+                    $boundary->assertClean();
+                    $failures = 0;
                 } catch (DaemonStopRequested $stop) {
+                    $boundary->restore();
+
                     return $stop->getMessage();
                 } catch (\Throwable $failure) {
                     $failures++;
-                    if ($this->currentTransactionLevel() > $baselineTxLevel || DatabaseFailureClassifier::isTransient($failure)) {
+                    $boundary->restore();
+                    if (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure)
+                        && DB::connection()->transactionLevel() === 0) {
                         $this->purgeConnection();
                     }
                     $tick = new DaemonTick(0, self::errorCode($failure));
@@ -188,15 +191,6 @@ final class DaemonLoop
             $this->heartbeats->retire($instance);
         } catch (\Throwable $failure) {
             ProcessLog::daemonError($daemon->kind()->value, 'heartbeat_retire_failed', $failure);
-        }
-    }
-
-    private function currentTransactionLevel(): int
-    {
-        try {
-            return DB::connection()->transactionLevel();
-        } catch (\Throwable) {
-            return 0;
         }
     }
 

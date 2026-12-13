@@ -23,10 +23,8 @@ final readonly class PageBatchOcr implements PdfPreparationTools
 
     public function pageCount(string $source, string $directory, ExecutionContext $execution, float $deadline): int
     {
-        $info = $this->run([$this->toolBin('pdfinfo_bin', 'pdfinfo'), $source], $directory, $execution, $deadline, inputPath: $source);
-        if (preg_match('/^Pages:\s+(\d+)$/m', $info, $m) !== 1 || (int) $m[1] < 1) {
-            throw new ToolFailed('invalid_pdf_page_count');
-        }
+        $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
+        $count = $reader->pageCount($source);
         // Recipe carries tool major identities; patch security upgrades must not break sealed recipes.
         $versions = [];
         $versionCommands = [
@@ -55,7 +53,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             throw new PreparationRecipeMismatch('Installed tool versions differ from the sealed preparation recipe.');
         }
 
-        return (int) $m[1];
+        return $count;
     }
 
     public function batch(string $source, string $directory, PrepareRange $range, ExecutionContext $execution, float $deadline): PdfBatchText
@@ -65,7 +63,8 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         $pdf = $prefix.'.pdf';
         $ocr = $prefix.'-ocr.pdf';
         $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
-        $native = $this->text($pdf, $range->length(), $directory, $execution, $deadline);
+        $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
+        $native = $reader->read($pdf, $range->length());
 
         $selected = [];
         $blanks = [];
@@ -76,16 +75,15 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
                 continue;
             }
-            $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline);
+            $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline, checkBody: $length >= 3);
             if ($length >= 3) {
-                // A short native caption is legitimate unless the rendered body has several
-                // distinct horizontal bands of ink which the text layer cannot account for.
-                if ($raster === null || ! $this->hasBodyInk($raster)) {
+                // Одной подписи достаточно только после проверки растра на пропущенную таблицу.
+                if ($raster !== null && ! $raster->hasBodyInk) {
                     continue;
                 }
                 $mixed[$i] = true;
             }
-            $proof = $length < 3 && $raster !== null ? $this->analyzePgmBlank($raster) : null;
+            $proof = $raster?->blankProof;
             if ($proof !== null) {
                 $blanks[$i] = $proof;
             } elseif (count($selected) < $budget) {
@@ -98,7 +96,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--pages', implode(',', $selected),
                 '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
                 '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $prefix.'.sidecar', $pdf, $ocr], $directory, $execution, $deadline);
-            $all = $this->text($ocr, $range->length(), $directory, $execution, $deadline);
+            $all = $reader->read($ocr, $range->length());
         }
 
         if ($this->policy->paddleBundle !== null) {
@@ -153,33 +151,6 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9));
     }
 
-    /** @return non-empty-list<string> */
-    private function text(string $pdf, int $count, string $dir, ?ExecutionContext $ctx, float $deadline): array
-    {
-        $pdftotext = $this->toolBin('pdftotext_bin', 'pdftotext');
-        $output = $this->run([$pdftotext, '-layout', '-enc', 'UTF-8', $pdf, '-'], $dir, $ctx, $deadline);
-        $pages = explode("\f", $output);
-        if (end($pages) === '') {
-            array_pop($pages);
-        }
-        if (count($pages) === $count && $pages !== []) {
-            return $pages;
-        }
-
-        // Literal form-feed characters inside PDF text can split page counts; fall back per page.
-        if ($count < 1) {
-            throw new ToolFailed('page_mapping_mismatch');
-        }
-
-        $perPage = [];
-        for ($p = 1; $p <= $count; $p++) {
-            $pageOut = $this->run([$pdftotext, '-layout', '-enc', 'UTF-8', '-f', (string) $p, '-l', (string) $p, $pdf, '-'], $dir, $ctx, $deadline);
-            $perPage[] = str_replace("\f", '', $pageOut);
-        }
-
-        return $perPage;
-    }
-
     private function toolBin(string $key, string $default): string
     {
         return TypedConfig::nonEmptyString("ai.tools.{$key}", $default);
@@ -202,13 +173,12 @@ final readonly class PageBatchOcr implements PdfPreparationTools
 
     public function probeBlankPage(string $batchPdf, int $batchPageNumber, string $dir, ?ExecutionContext $ctx, float $deadline): ?string
     {
-        $raster = $this->pageRaster($batchPdf, $batchPageNumber, $dir, $ctx, $deadline);
-
-        return $raster === null ? null : $this->analyzePgmBlank($raster);
+        return $this->pageRaster($batchPdf, $batchPageNumber, $dir, $ctx, $deadline)?->blankProof;
     }
 
-    private function pageRaster(string $batchPdf, int $batchPageNumber, string $dir, ?ExecutionContext $ctx, float $deadline): ?string
+    private function pageRaster(string $batchPdf, int $batchPageNumber, string $dir, ?ExecutionContext $ctx, float $deadline, bool $checkBody = false): ?PdfPageRaster
     {
+        $batchPdf = $this->process->inputPath($batchPdf);
         $prefix = $dir.'/blank-'.bin2hex(random_bytes(4)).'-p'.$batchPageNumber;
         $pgmPath = $prefix.'.pgm';
 
@@ -220,144 +190,38 @@ final readonly class PageBatchOcr implements PdfPreparationTools
                 '-singlefile',
                 $batchPdf,
                 $prefix,
-            ], $dir, $ctx, $deadline);
+            ], $dir, $ctx, $deadline, inputPath: $batchPdf);
 
-            if (! is_file($pgmPath)) {
+            if (! is_file($pgmPath) || is_link($pgmPath)) {
                 return null;
             }
 
-            $raw = @file_get_contents($pgmPath);
-            if (! is_string($raw) || $raw === '') {
+            $stream = @fopen($pgmPath, 'rb');
+            if ($stream === false) {
                 return null;
             }
+            try {
+                return PdfPageRaster::inspect($stream, $checkBody, static function () use ($ctx, $deadline): void {
+                    $ctx?->tick();
+                    if (Monotonic::seconds() >= $deadline) {
+                        throw new ToolFailed('page_timeout', reason: 'page_timeout');
+                    }
+                });
+            } finally {
+                fclose($stream);
+            }
+        } catch (ToolFailed $failure) {
+            // Отказ самого рендера оставляет страницу для OCR. Лимиты и дедлайн обрабатывает стратегия.
+            if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
+                throw $failure;
+            }
 
-            return $raw;
-        } catch (ToolFailed) {
             return null;
         } finally {
-            if (is_file($pgmPath)) {
+            if (is_file($pgmPath) || is_link($pgmPath)) {
                 @unlink($pgmPath);
             }
         }
-    }
-
-    /** @return array{int, int, string}|null */
-    private function rasterPixels(string $raw): ?array
-    {
-        $offset = 0;
-        $tokens = [];
-        $len = strlen($raw);
-
-        while (count($tokens) < 4 && $offset < $len) {
-            while ($offset < $len && ctype_space($raw[$offset])) {
-                $offset++;
-            }
-            if ($offset < $len && $raw[$offset] === '#') {
-                $nl = strpos($raw, "\n", $offset);
-                $offset = $nl === false ? $len : $nl + 1;
-
-                continue;
-            }
-            $start = $offset;
-            while ($offset < $len && ! ctype_space($raw[$offset])) {
-                $offset++;
-            }
-            if ($offset > $start) {
-                $tokens[] = substr($raw, $start, $offset - $start);
-            }
-        }
-
-        if (count($tokens) !== 4 || $tokens[0] !== 'P5') {
-            return null;
-        }
-
-        $width = (int) $tokens[1];
-        $height = (int) $tokens[2];
-        $maxVal = (int) $tokens[3];
-        if ($width < 1 || $height < 1 || $maxVal < 1 || $maxVal > 255 || $offset >= $len) {
-            return null;
-        }
-
-        // Exactly one whitespace byte separates maxval from raw P5 pixel bytes.
-        $pixels = substr($raw, $offset + 1);
-        $expectedBytes = $width * $height;
-        if (strlen($pixels) !== $expectedBytes) {
-            return null;
-        }
-
-        return [$width, $height, $pixels];
-    }
-
-    private function hasBodyInk(string $raw): bool
-    {
-        $raster = $this->rasterPixels($raw);
-        if ($raster === null) {
-            return false;
-        }
-        [$width, $height, $pixels] = $raster;
-        if ($width < 100 || $height < 100) {
-            return false;
-        }
-        $margin = intdiv($width, 12);
-        // A single logo, signature or rule must not qualify as a whole page of text.
-        $bands = array_filter(range(2, 7), fn (int $band): bool => $this->bandHasInk($pixels, $width, $height, $margin, $band));
-
-        return count($bands) >= 4;
-    }
-
-    private function bandHasInk(string $pixels, int $width, int $height, int $margin, int $band): bool
-    {
-        $lines = 0;
-        $end = intdiv(($band + 1) * $height, 10);
-        for ($y = intdiv($band * $height, 10); $y < $end; $y++) {
-            $ink = 0;
-            for ($x = $margin; $x < $width - $margin; $x++) {
-                if (ord($pixels[$y * $width + $x]) < 160) {
-                    $ink++;
-                }
-            }
-            if ($ink >= $width * 0.02 && $ink <= $width * 0.6 && ++$lines >= 3) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function analyzePgmBlank(string $raw): ?string
-    {
-        $raster = $this->rasterPixels($raw);
-        if ($raster === null) {
-            return null;
-        }
-        [, , $pixels] = $raster;
-        $count = strlen($pixels);
-
-        $sum = 0;
-        for ($i = 0; $i < $count; $i++) {
-            $sum += ord($pixels[$i]);
-        }
-        $mean = $sum / $count;
-
-        $sqDiff = 0.0;
-        $inkPixels = 0;
-        for ($i = 0; $i < $count; $i++) {
-            $px = ord($pixels[$i]);
-            $diff = $px - $mean;
-            $sqDiff += $diff * $diff;
-            if (abs($diff) > 25.0) {
-                $inkPixels++;
-            }
-        }
-
-        $stddev = sqrt($sqDiff / $count);
-        $inkRatio = $inkPixels / $count;
-
-        if ($mean >= 240.0 && $stddev <= 2.0 && $inkRatio <= 0.0005) {
-            return sprintf('raster_blank:mean=%.1f;stddev=%.3f;ink_ratio=%.5f', $mean, $stddev, $inkRatio);
-        }
-
-        return null;
     }
 
     /** @param non-empty-list<string> $command */

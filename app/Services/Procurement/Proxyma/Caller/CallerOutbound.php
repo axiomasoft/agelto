@@ -25,7 +25,7 @@ use App\Enums\Procurement\Network as E;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
-use App\Exceptions\Procurement\Process\ExecutionInterrupted;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Proxy\CallerEvidenceRepository;
 use App\Repositories\Procurement\Proxy\OutboundAttemptRepository;
 use App\Services\Procurement\Network\ProxyPool;
@@ -98,7 +98,8 @@ final readonly class CallerOutbound
 
             return new TransportBlocked(str_contains($denied->reason, 'owner')
                 ? E\NetworkBlockedReason::OwnerLost : E\NetworkBlockedReason::ConfigurationHold);
-        } catch (OutboundOwnershipLost|ExecutionInterrupted) {
+        } catch (OutboundOwnershipLost|LeaseLost) {
+            // Остальные управляющие выходы (срез, недоступная зависимость) обрабатывает WorkRunner.
             return new TransportBlocked(E\NetworkBlockedReason::OwnerLost);
         }
     }
@@ -340,11 +341,11 @@ final readonly class CallerOutbound
         $actualLength = 0;
         while (! feof($stream)) {
             $chunk = fread($stream, 65_536);
-            if ($chunk === false) {
+            if ($chunk === false || ($chunk === '' && ! feof($stream))) {
                 throw new \InvalidArgumentException('Unable to read request body stream.');
             }
             if ($chunk === '') {
-                continue;
+                break;
             }
             $actualLength += strlen($chunk);
             if ($actualLength > HttpRequestPayload::MAX_STREAM_WIRE_BYTES) {

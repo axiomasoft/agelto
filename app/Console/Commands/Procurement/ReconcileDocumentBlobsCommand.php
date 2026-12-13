@@ -6,7 +6,7 @@ namespace App\Console\Commands\Procurement;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;

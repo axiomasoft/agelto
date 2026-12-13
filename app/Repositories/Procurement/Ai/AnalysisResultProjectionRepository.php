@@ -16,7 +16,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;

@@ -6,13 +6,13 @@ namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Execution\QueueRoute;
+use App\Dto\Procurement\Process\Governance\StageWorkload;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Laravel\Horizon\Contracts\SupervisorRepository;
-use LogicException;
 
 /**
  * @phpstan-type StageQueueReport array<string, array{
@@ -22,6 +22,7 @@ use LogicException;
  *     status: 'no_work'|'paused'|'waiting_remote_job'|'storage_unavailable'|'no_route'|'active_backlog'|'unconsumed_queue'|'stalled_progress',
  *     has_active_consumer: bool,
  *     processes: int,
+ *     unconsumed_queues: list<string>,
  *     eligible_backlog: int,
  *     paused_count: int,
  *     waiting_remote_job_count: int,
@@ -35,8 +36,8 @@ final readonly class StageQueueInspector
     public function __construct(
         private StageQueueMap $queueMap,
         private ProcessPolicy $policy,
+        private StageRegistry $stageRegistry,
         private ?SupervisorRepository $supervisorRepository = null,
-        private ?StageRegistry $stageRegistry = null,
         private ProcessLedgerReadRepository $diagnostics = new ProcessLedgerReadRepository,
     ) {}
 
@@ -48,14 +49,21 @@ final readonly class StageQueueInspector
      */
     public function stageQueueCoverage(): array
     {
+        return $this->snapshot()['findings'];
+    }
+
+    /** @return array{queues: StageQueueReport, findings: array<string, string>} */
+    public function snapshot(): array
+    {
         $supervisors = $this->activeSupervisors();
-        $report = $this->inspectStageQueues();
+        $report = $this->report($supervisors);
         $findings = [];
 
         $unconsumedWithBacklog = [];
         foreach ($report as $stage => $entry) {
             if ($supervisors !== [] && ! $entry['has_active_consumer']) {
-                $findings['stage_queue_'.$stage] = "Очередь стадии {$stage} ({$entry['connection']}:{$entry['queue']}) не обслуживается активным supervisor Horizon (eligible backlog={$entry['eligible_backlog']}, oldest={$entry['oldest_eligible_age_seconds']}с)";
+                $missing = implode(', ', $entry['unconsumed_queues']);
+                $findings['stage_queue_'.$stage] = "Очередь стадии {$stage} ({$missing}) не обслуживается активным supervisor Horizon (eligible backlog={$entry['eligible_backlog']}, oldest={$entry['oldest_eligible_age_seconds']}с)";
             }
 
             if ($supervisors === [] && $entry['eligible_backlog'] > 0) {
@@ -73,63 +81,76 @@ final readonly class StageQueueInspector
                 .'. Проверьте сервис horizon и выполните php artisan app:readiness --only=horizon';
         }
 
-        return $findings;
+        return ['queues' => $report, 'findings' => $findings];
     }
 
     /** @return StageQueueReport */
     public function inspectStageQueues(): array
     {
+        return $this->report($this->activeSupervisors());
+    }
+
+    /**
+     * @param  list<object>  $supervisors
+     * @return StageQueueReport
+     */
+    private function report(array $supervisors): array
+    {
         $routes = $this->queueMap->routes();
-        $supervisors = $this->activeSupervisors();
         $pausedScopeSet = $this->pausedControlScopes();
         $heldStageSet = $this->heldHandlerStages();
-        [$eligibleByStage, $pausedByStage, $oldestAgeByStage, $waitingRemoteByStage, $storageUnavailableByStage, $noRouteByStage] = $this->fetchStageWorkMetrics($pausedScopeSet, $heldStageSet);
+        $workloads = $this->fetchStageWorkMetrics($pausedScopeSet, $heldStageSet);
+        $overdue = [];
+        foreach ($routes as $route) {
+            $stage = $route->stage->value;
+            $workload = $workloads[$stage] ?? null;
+            if ($workload === null || $workload->eligible === 0) {
+                continue;
+            }
+
+            $minutes = $this->stageStuckMinutes($route->stage);
+            if ($workload->oldestEligibleSeconds >= $minutes * 60) {
+                $overdue[$stage] = $minutes;
+            }
+        }
+        $completed = $this->diagnostics->recentlyCompletedStages($overdue);
 
         $report = [];
         foreach ($routes as $route) {
             $stage = $route->stage->value;
-            $processes = $this->routeProcessCount($supervisors, $route);
-            $hasActiveConsumer = $processes > 0;
-            foreach ($this->queueMap->groupQueues($route->stage) as $queue) {
+            $processes = 0;
+            $missing = [];
+            foreach ([$route->queue, ...$this->queueMap->groupQueues($route->stage)] as $queue) {
                 $active = $this->routeProcessCount($supervisors, $route, $queue);
                 $processes += $active;
-                $hasActiveConsumer = $hasActiveConsumer && $active > 0;
+                if ($active === 0) {
+                    $missing[] = $route->connection.':'.$queue;
+                }
             }
-            $eligibleBacklog = $eligibleByStage[$stage] ?? 0;
-            $pausedCount = $pausedByStage[$stage] ?? 0;
-            $waitingRemoteCount = $waitingRemoteByStage[$stage] ?? 0;
-            $storageUnavailableCount = $storageUnavailableByStage[$stage] ?? 0;
-            $noRouteCount = $noRouteByStage[$stage] ?? 0;
-            $oldestEligibleAgeSeconds = $eligibleBacklog > 0 ? ($oldestAgeByStage[$stage] ?? 0) : 0;
+            $hasActiveConsumer = $missing === [];
+            $workload = $workloads[$stage] ?? new StageWorkload;
             $isStagePaused = $this->areScopesPaused($route->stage, $this->policy->stageScopes($route->stage), $pausedScopeSet, $heldStageSet);
-            $stuckMinutes = $this->stageStuckMinutes($route->stage);
-            $isStalled = $eligibleBacklog > 0
-                && $oldestEligibleAgeSeconds >= $stuckMinutes * 60
-                && ! $this->diagnostics->hasRecentStageCompletion($stage, $stuckMinutes);
 
             $report[$stage] = [
                 'stage' => $stage,
                 'connection' => $route->connection,
                 'queue' => $route->queue,
                 'status' => $this->classifyStageStatus(
-                    $eligibleBacklog,
-                    $pausedCount,
+                    $workload,
                     $isStagePaused,
                     $hasActiveConsumer,
                     $supervisors !== [],
-                    $isStalled,
-                    $waitingRemoteCount,
-                    $storageUnavailableCount,
-                    $noRouteCount,
+                    isset($overdue[$stage]) && ! isset($completed[$stage]),
                 ),
                 'has_active_consumer' => $hasActiveConsumer,
                 'processes' => $processes,
-                'eligible_backlog' => $eligibleBacklog,
-                'paused_count' => $pausedCount,
-                'waiting_remote_job_count' => $waitingRemoteCount,
-                'storage_unavailable_count' => $storageUnavailableCount,
-                'no_route_count' => $noRouteCount,
-                'oldest_eligible_age_seconds' => $oldestEligibleAgeSeconds,
+                'unconsumed_queues' => $missing,
+                'eligible_backlog' => $workload->eligible,
+                'paused_count' => $workload->paused,
+                'waiting_remote_job_count' => $workload->waitingRemote,
+                'storage_unavailable_count' => $workload->storageUnavailable,
+                'no_route_count' => $workload->noRoute,
+                'oldest_eligible_age_seconds' => $workload->oldestEligibleSeconds,
             ];
         }
 
@@ -139,91 +160,53 @@ final readonly class StageQueueInspector
     /**
      * @param  array<string, true>  $pausedScopeSet
      * @param  array<string, true>  $heldStageSet
-     * @return array{0: array<string, int>, 1: array<string, int>, 2: array<string, int>, 3: array<string, int>, 4: array<string, int>, 5: array<string, int>}
+     * @return array<string, StageWorkload>
      */
     private function fetchStageWorkMetrics(array $pausedScopeSet, array $heldStageSet): array
     {
-        /** @var array<string, int> $eligibleByStage */
-        $eligibleByStage = [];
-        /** @var array<string, int> $pausedByStage */
-        $pausedByStage = [];
-        /** @var array<string, int> $oldestAgeByStage */
-        $oldestAgeByStage = [];
-        /** @var array<string, int> $waitingRemoteByStage */
-        $waitingRemoteByStage = [];
-        /** @var array<string, int> $storageUnavailableByStage */
-        $storageUnavailableByStage = [];
-        /** @var array<string, int> $noRouteByStage */
-        $noRouteByStage = [];
-
-        /** @var list<object{stage: mixed, cohort_key: mixed, due_count: mixed, paused_count: mixed, waiting_remote_count: mixed, storage_unavailable_count: mixed, no_route_count: mixed, oldest_due_age_seconds: mixed}> $workRows */
-        $workRows = $this->diagnostics->workByStage();
-
-        foreach ($workRows as $row) {
-            $stage = DiagnosticValues::stringValue($row->stage, 'work stage');
-            $cohort = DiagnosticValues::stringValue($row->cohort_key, 'work cohort_key');
-            $dueCount = DiagnosticValues::integerValue($row->due_count, 'due work count');
-            $pausedWorkCount = DiagnosticValues::integerValue($row->paused_count, 'paused work count');
-            $waitingRemote = DiagnosticValues::integerValue($row->waiting_remote_count, 'waiting remote work count');
-            $storageUnavailable = DiagnosticValues::integerValue($row->storage_unavailable_count, 'storage unavailable work count');
-            $noRoute = DiagnosticValues::integerValue($row->no_route_count, 'no route work count');
-            $oldestDueAge = max(0, $this->signedIntegerValue($row->oldest_due_age_seconds, 'oldest due work age'));
-
+        $totals = [];
+        foreach ($this->diagnostics->workByStage() as $row) {
+            $stage = $row->string('stage');
+            $cohort = $row->string('cohort_key');
             $stageCode = StageCode::tryFrom($stage);
-            $isCohortPaused = $stageCode !== null
+            $paused = $stageCode !== null
                 && $this->areScopesPaused($stageCode, $this->policy->workScopes($stageCode, $cohort), $pausedScopeSet, $heldStageSet);
-
-            if ($waitingRemote > 0) {
-                $waitingRemoteByStage[$stage] = ($waitingRemoteByStage[$stage] ?? 0) + $waitingRemote;
-            }
-            if ($storageUnavailable > 0) {
-                $storageUnavailableByStage[$stage] = ($storageUnavailableByStage[$stage] ?? 0) + $storageUnavailable;
-            }
-            if ($noRoute > 0) {
-                $noRouteByStage[$stage] = ($noRouteByStage[$stage] ?? 0) + $noRoute;
-            }
-
-            if ($isCohortPaused) {
-                $pausedByStage[$stage] = ($pausedByStage[$stage] ?? 0) + $dueCount + $pausedWorkCount;
-
-                continue;
-            }
-
-            $eligibleByStage[$stage] = ($eligibleByStage[$stage] ?? 0) + $dueCount;
-            $pausedByStage[$stage] = ($pausedByStage[$stage] ?? 0) + $pausedWorkCount;
-            if ($dueCount > 0) {
-                $oldestAgeByStage[$stage] = max($oldestAgeByStage[$stage] ?? 0, $oldestDueAge);
-            }
+            $due = $row->int('due_count');
+            $previous = $totals[$stage] ?? new StageWorkload;
+            $totals[$stage] = new StageWorkload(
+                eligible: $previous->eligible + ($paused ? 0 : $due),
+                paused: $previous->paused + $row->int('paused_count') + ($paused ? $due : 0),
+                waitingRemote: $previous->waitingRemote + $row->int('waiting_remote_count'),
+                storageUnavailable: $previous->storageUnavailable + $row->int('storage_unavailable_count'),
+                noRoute: $previous->noRoute + $row->int('no_route_count'),
+                oldestEligibleSeconds: max($previous->oldestEligibleSeconds, $paused ? 0 : $row->int('oldest_due_age_seconds')),
+            );
         }
 
-        return [$eligibleByStage, $pausedByStage, $oldestAgeByStage, $waitingRemoteByStage, $storageUnavailableByStage, $noRouteByStage];
+        return $totals;
     }
 
     /**
      * @return 'no_work'|'paused'|'waiting_remote_job'|'storage_unavailable'|'no_route'|'active_backlog'|'unconsumed_queue'|'stalled_progress'
      */
     private function classifyStageStatus(
-        int $eligibleBacklog,
-        int $pausedCount,
+        StageWorkload $workload,
         bool $isStagePaused,
         bool $hasActiveConsumer,
         bool $hasSupervisors,
         bool $isStalled,
-        int $waitingRemoteCount = 0,
-        int $storageUnavailableCount = 0,
-        int $noRouteCount = 0,
     ): string {
-        if ($eligibleBacklog === 0) {
-            if ($pausedCount > 0 || $isStagePaused) {
+        if ($workload->eligible === 0) {
+            if ($workload->paused > 0 || $isStagePaused) {
                 return 'paused';
             }
-            if ($storageUnavailableCount > 0) {
+            if ($workload->storageUnavailable > 0) {
                 return 'storage_unavailable';
             }
-            if ($noRouteCount > 0) {
+            if ($workload->noRoute > 0) {
                 return 'no_route';
             }
-            if ($waitingRemoteCount > 0) {
+            if ($workload->waitingRemote > 0) {
                 return 'waiting_remote_job';
             }
 
@@ -259,9 +242,8 @@ final readonly class StageQueueInspector
     /**
      * @param  list<object>  $supervisors
      */
-    private function routeProcessCount(array $supervisors, QueueRoute $route, ?string $queue = null): int
+    private function routeProcessCount(array $supervisors, QueueRoute $route, string $queue): int
     {
-        $queue ??= $route->queue;
         $compoundKey = "{$route->connection}:{$queue}";
         $total = 0;
 
@@ -320,7 +302,7 @@ final readonly class StageQueueInspector
                 continue;
             }
             $stageCode = StageCode::tryFrom($stageKey);
-            $activeVersion = $stageCode !== null ? $this->stageRegistry?->handlerVersion($stageCode) : null;
+            $activeVersion = $stageCode !== null ? $this->stageRegistry->handlerVersion($stageCode) : null;
             if ($activeVersion !== null && $activeVersion !== $version) {
                 continue;
             }
@@ -359,18 +341,5 @@ final readonly class StageQueueInspector
         ];
 
         return $thresholds[$stageEnum->value] ?? $defaultMinutes;
-    }
-
-    private function signedIntegerValue(mixed $value, string $context): int
-    {
-        if (is_int($value)) {
-            return $value;
-        }
-
-        if (is_string($value) && preg_match('/^-?\d+$/', $value) === 1) {
-            return (int) $value;
-        }
-
-        throw new LogicException("{$context} должен быть целым числом.");
     }
 }

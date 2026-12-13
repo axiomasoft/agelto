@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Daemons;
 
+use App\Dto\Procurement\Process\Governance\DaemonHeartbeat;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
@@ -22,12 +23,19 @@ final readonly class DaemonReadiness
         return $this->heartbeats->health($kind, $this->policy->liveSeconds);
     }
 
+    /** @return array<string, DaemonHeartbeat> Только роли с записью heartbeat. */
+    public function snapshot(): array
+    {
+        return $this->heartbeats->snapshot($this->policy->liveSeconds);
+    }
+
     /** @return array<string, DaemonHealth> активированные daemons по значению kind */
     public function all(): array
     {
+        $snapshot = $this->snapshot();
         $health = [];
         foreach (DaemonKind::activeKinds() as $kind) {
-            $health[$kind->value] = $this->of($kind);
+            $health[$kind->value] = $snapshot[$kind->value]->health ?? DaemonHealth::Down;
         }
 
         return $health;

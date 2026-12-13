@@ -20,9 +20,12 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -31,6 +34,11 @@ use Illuminate\Support\Facades\DB;
 /** Typed canonical rows, deliberately independent of the legacy AnalysisRun model binding. */
 final class AnalysisRepository
 {
+    private const string WINDOW_SELECT = "SELECT id,run_id,window_key,encode(input_hash,'hex') AS input_hex,
+        input_range,input_range_schema_version,expected_coverage,expected_coverage_schema_version FROM prc_analysis_windows";
+
+    private const int WINDOW_BATCH_SIZE = 128;
+
     public function __construct(
         private readonly DocumentAnalysisRequestRepository $requests,
         private readonly ?DocumentPriorityScorer $priorityScorer = null,
@@ -494,14 +502,22 @@ final class AnalysisRepository
         return $raw === null ? null : new ProcessUuid($raw);
     }
 
-    public function screenedType(ProcessUuid $run, ContentHash $recipe): AiDocumentType
+    public function screenedType(ProcessUuid $run, ContentHash $recipe, ?int $generation = null): AiDocumentType
     {
-        $row = LedgerRow::one("SELECT CASE
-            WHEN screening_result IS NULL AND recipe_json->>'analyzer_version' LIKE 'estimate-%' THEN 'estimate'
+        // Прямой разбор вложения и копия оконного плана запускаются без скрининга.
+        // Если скрининг сохранён, его решение всегда имеет приоритет.
+        $row = LedgerRow::one("SELECT generation, CASE
             WHEN screening_disposition='extract' THEN screening_result->>'document_type'
-            END AS document_type FROM prc_analysis_runs WHERE id=? AND recipe_hash=decode(?, 'hex')", [$run->value, $recipe->hex]);
+            WHEN screening_result IS NULL AND (recipe_json->>'analyzer_version' LIKE 'estimate-%'
+                OR (input_mode=? AND recipe_json->>'analyzer_version'=?)) THEN 'estimate'
+            END AS document_type FROM prc_analysis_runs WHERE id=? AND recipe_hash=decode(?, 'hex')", [
+            AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::ANALYZER_VERSION, $run->value, $recipe->hex,
+        ]);
+        if ($row === null || ($generation !== null && $row->int('generation') !== $generation)) {
+            return AiDocumentType::Unknown;
+        }
 
-        return AiDocumentType::tryFrom($row?->nullableString('document_type') ?? '') ?? AiDocumentType::Unknown;
+        return AiDocumentType::tryFrom($row->nullableString('document_type') ?? '') ?? AiDocumentType::Unknown;
     }
 
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot
@@ -525,15 +541,32 @@ final class AnalysisRepository
 
     public function storeWindowLocked(AnalysisWindowSnapshot $window): void
     {
+        $this->storeWindowsLocked($window->run, [$window]);
+    }
+
+    /** @param list<AnalysisWindowSnapshot> $windows */
+    public function storeWindowsLocked(AnalysisRunSnapshot $run, array $windows): void
+    {
         CallerTransaction::require('Analysis window creation');
-        if ($this->getRun($window->run->id) != $window->run) {
+        if ($windows === [] || count($windows) > 4096 || $this->getRun($run->id) != $run) {
             throw new \InvalidArgumentException('Analysis run/representation drift.');
         }
-        DB::insert("INSERT INTO prc_analysis_windows(id,run_id,window_key,input_hash,input_range,input_range_schema_version,expected_coverage,expected_coverage_schema_version,state,checkpoint_version)
-            VALUES (?,?,?,decode(?,'hex'),?::jsonb,1,?::jsonb,1,'pending',0)", [
-            $window->id->value, $window->run->id->value, $window->windowKey, $window->inputHash->hex,
-            CanonicalJson::encode($window->range->fields()), CanonicalJson::encode(['estimate_ordinal' => $window->estimateOrdinal, 'anchors' => $window->sourceAnchors]),
-        ]);
+        foreach ($windows as $window) {
+            if ($window->run != $run) {
+                throw new \InvalidArgumentException('Window belongs to a different analysis run.');
+            }
+        }
+        foreach (array_chunk($windows, self::WINDOW_BATCH_SIZE) as $batch) {
+            $values = implode(',', array_fill(0, count($batch), "(?,?,?,decode(?,'hex'),?::jsonb,1,?::jsonb,1,'pending',0)"));
+            $bindings = [];
+            foreach ($batch as $window) {
+                array_push($bindings, $window->id->value, $run->id->value, $window->windowKey, $window->inputHash->hex,
+                    CanonicalJson::encode($window->range->fields()),
+                    CanonicalJson::encode(['estimate_ordinal' => $window->estimateOrdinal, 'anchors' => $window->sourceAnchors]));
+            }
+            DB::insert("INSERT INTO prc_analysis_windows(id,run_id,window_key,input_hash,input_range,input_range_schema_version,
+                expected_coverage,expected_coverage_schema_version,state,checkpoint_version) VALUES {$values}", $bindings);
+        }
     }
 
     public function storeWindowProgressLocked(AnalysisWindowSnapshot $window, ExtractionCheckpoint $checkpoint): void
@@ -567,8 +600,47 @@ final class AnalysisRepository
 
     public function getWindow(ProcessUuid $id): AnalysisWindowSnapshot
     {
-        $row = LedgerRow::one("SELECT *,encode(input_hash,'hex') AS input_hex FROM prc_analysis_windows WHERE id=?", [$id->value])
+        $row = LedgerRow::one(self::WINDOW_SELECT.' WHERE id=?', [$id->value])
             ?? throw new \InvalidArgumentException('Unknown analysis window.');
+
+        return $this->restoreWindow($row, $this->getRun(new ProcessUuid($row->string('run_id'))));
+    }
+
+    public function windowFor(ExtractionWindowInput $input): AnalysisWindowSnapshot
+    {
+        $row = LedgerRow::one(self::WINDOW_SELECT.' WHERE run_id=? AND window_key=?', [$input->analysisRunId->value, $input->windowKey])
+            ?? throw new \InvalidArgumentException('Missing analysis window.');
+        $run = $this->getRun($input->analysisRunId);
+        if ($run->recipe->hash != $input->recipeHash) {
+            throw new \InvalidArgumentException('Analysis recipe drift.');
+        }
+
+        return $this->restoreWindow($row, $run);
+    }
+
+    /**
+     * Все окна используют один проверенный снимок рецепта и источника в пределах чтения.
+     *
+     * @return array<string, AnalysisWindowSnapshot>
+     */
+    public function windowsForRun(AnalysisRunSnapshot $run): array
+    {
+        if ($this->getRun($run->id) != $run) {
+            throw new \InvalidArgumentException('Analysis run/representation drift.');
+        }
+        $windows = [];
+        foreach (LedgerRow::cursor(self::WINDOW_SELECT.' WHERE run_id=? LIMIT 4097', [$run->id->value]) as $row) {
+            if (count($windows) >= 4096) {
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            }
+            $windows[$row->string('id')] = $this->restoreWindow($row, $run);
+        }
+
+        return $windows;
+    }
+
+    private function restoreWindow(LedgerRow $row, AnalysisRunSnapshot $run): AnalysisWindowSnapshot
+    {
         if ($row->int('input_range_schema_version') !== 1 || $row->int('expected_coverage_schema_version') !== 1) {
             throw new \InvalidArgumentException('Unknown window codec; create a new analysis.');
         }
@@ -583,23 +655,10 @@ final class AnalysisRepository
             }
             $anchors[$anchor] = $page;
         }
-        $window = new AnalysisWindowSnapshot($id, $this->getRun(new ProcessUuid($row->string('run_id'))), $row->string('window_key'),
+        $window = new AnalysisWindowSnapshot(new ProcessUuid($row->string('id')), $run, $row->string('window_key'),
             AnalysisRangeCodec::restore($range), $coverage->integer('estimate_ordinal'), $anchors);
         if ($window->inputHash->hex !== $row->string('input_hex')) {
             throw new \InvalidArgumentException('Stored window input hash drift.');
-        }
-
-        return $window;
-    }
-
-    public function windowFor(ExtractionWindowInput $input): AnalysisWindowSnapshot
-    {
-        $id = LedgerRow::one('SELECT id FROM prc_analysis_windows WHERE run_id=? AND window_key=?',
-            [$input->analysisRunId->value, $input->windowKey])?->string('id')
-            ?? throw new \InvalidArgumentException('Missing analysis window.');
-        $window = $this->getWindow(new ProcessUuid($id));
-        if ($window->run->recipe->hash != $input->recipeHash) {
-            throw new \InvalidArgumentException('Analysis recipe drift.');
         }
 
         return $window;

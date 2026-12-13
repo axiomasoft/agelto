@@ -8,10 +8,12 @@ use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
+use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -47,6 +49,8 @@ use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtraction
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
+use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
+use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
 use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
@@ -1732,16 +1736,17 @@ test('EstimatePublisher читает persisted состояние ремонта
         ->and($repairId->targetIdentity)->toBe($repairTargetHash);
 });
 
-test('Частичное totals-only окно не выбрасывает PublicationBlocked до сборки остальных окон сметы', function (): void {
-    [, $pageLease, $pageRun] = PageRuntimeFixtures::work();
+test('фрагмент только с итогами ждёт остальных строк сметы до проверки арифметики', function (): void {
+    [, $pageLease, $pageRun] = PageRuntimeFixtures::work(coverageStrategy: new CoverageStrategy(4, 0));
+    $windowRange = new PageRange(0, 4);
     $pageRange = new PageRange(0, 1);
     $pageWindow = new AnalysisWindowSnapshot(
         LedgerFixtures::uuid(),
         $pageRun,
-        'pages:0:1',
-        $pageRange,
+        'pages:0:4',
+        $windowRange,
         1,
-        $pageRun->source?->anchorsFor($pageRange) ?? [],
+        $pageRun->source?->anchorsFor($windowRange) ?? [],
     );
     app(ProcessTransaction::class)->run(function () use ($pageRun, $pageWindow): void {
         DB::select('SELECT id FROM prc_documents WHERE id=(SELECT document_id FROM prc_document_versions WHERE id=?) FOR UPDATE', [$pageRun->documentVersionId]);
@@ -1751,9 +1756,6 @@ test('Частичное totals-only окно не выбрасывает Public
             new AnalysisWindowPlan($pageRun, 1, $pageWindow->range, [$pageWindow]),
         ]);
     });
-    $extractionHandler = app(ExtractionHandler::class);
-    $evalWindowRepair = (new ReflectionClass($extractionHandler))->getMethod('evaluateWindowRepair');
-    $evalWindowRepair->setAccessible(true);
     $totalsOnlyOutput = new PageExtractionOutput(
         rows: [],
         totals: [
@@ -1761,7 +1763,7 @@ test('Частичное totals-only окно не выбрасывает Public
                 estimate_ordinal: 1,
                 node_id: 'tot1',
                 parent_id: null,
-                source_anchor: 'page:0:line:0',
+                source_anchor: 'page:0:line:1',
                 label: 'Всего',
                 value: '1000.00',
                 kind: TotalKind::GrandTotal,
@@ -1771,14 +1773,12 @@ test('Частичное totals-only окно не выбрасывает Public
         ],
         covered_pages: [0],
     );
-    expect($evalWindowRepair->invoke(
-        $extractionHandler,
+    expect(app(AnalysisPlanRepository::class)->planForWindow($pageWindow, singleOnly: true)?->windows)->toEqual([$pageWindow]);
+    expect(app(WindowRepairPlanner::class)->evaluate(
         $pageWindow,
         $pageRange,
         $totalsOnlyOutput,
-        0,
-        '1.00000000',
-        '0.00000000',
+        new RepairBudget(new ExtractionProgress, null, '1.00000000', '0.00000000', 0),
         app(ExecutionContextFactory::class)->open($pageLease),
     ))->toBeNull();
 });

@@ -122,7 +122,7 @@ final readonly class RerunAnalysisAction
         }
 
         $analyzerVersion = match (true) {
-            $attached => 'attached-estimate/1',
+            $attached => AttachedEstimateContract::ANALYZER_VERSION,
             $previousRun->recipe->analyzerVersion === AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER => AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
             default => 'estimate-pages/1',
         };

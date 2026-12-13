@@ -6,11 +6,11 @@ namespace App\Console\Commands\Procurement;
 
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
-use App\Services\Procurement\Document\BlobRetentionPolicy;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\RetentionCursor;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -43,10 +43,16 @@ final class DocumentBlobGcCommand extends Command
         }
         $policy = new BlobRetentionPolicy($mode);
         $eligible = $bytes = $evicted = $failed = $skipped = 0;
-        // Rotate a bounded batch so a damaged object or repeated veto cannot starve the next document.
-        $cursorKey = 'documents.retention.cursor.'.Config::string('documents.retention.platform').'.'.$mode->value;
-        $after = $apply ? Cache::get($cursorKey, 0) : 0;
-        foreach ($repository->candidates($policy, is_int($after) ? $after : 0) as $candidate) {
+        $cursor = RetentionCursor::originals(Config::string('documents.retention.platform'), $mode);
+        $rows = $apply
+            ? $repository->scan($policy, $cursor->position(), max(10, $limit * 2))
+            : $repository->candidates($policy);
+        $lastExamined = null;
+        foreach ($rows as $id => $candidate) {
+            $lastExamined = $id;
+            if ($candidate === null) {
+                continue;
+            }
             $eligible++;
             $bytes += $candidate->blob->sizeBytes;
             if (! $apply) {
@@ -62,10 +68,12 @@ final class DocumentBlobGcCommand extends Command
                 $failed++;
                 $this->error('Ошибка обработки оригинала '.$candidate->blob->id->value.' ('.$error::class.').');
             }
-            if ($evicted >= $limit || $eligible >= max(10, $limit * 2)) {
-                Cache::put($cursorKey, $candidate->documentId, now()->addDay());
+            if ($evicted >= $limit) {
                 break;
             }
+        }
+        if ($apply && $lastExamined !== null) {
+            $cursor->advance($lastExamined);
         }
         $this->line(($apply ? 'apply' : 'dry-run')." policy={$mode->value} eligible={$eligible} bytes={$bytes} evicted={$evicted} skipped={$skipped} failed={$failed}");
 

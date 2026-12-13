@@ -27,6 +27,7 @@ use ControLlm\Application\Execution\SendClaimResult;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Admission\QueueLimits;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -231,6 +232,34 @@ test('ordinary llm-вызов игнорирует исчерпанные probe:
     }
 });
 
+test('прерывание после фиксации резерва до передачи в gate освобождает очередь и не допускает отправку', function (): void {
+    $server = new WireFixture;
+    try {
+        $f = new ProviderSendFixtures($server);
+        $reserved = false;
+        // Первая сверка времени вне транзакции после выдачи permit. Остановка без гонки по таймеру.
+        DB::listen(static function (QueryExecuted $query) use (&$reserved, $f): void {
+            if (str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, 'pxm_permits')) {
+                $reserved = true;
+            } elseif ($reserved && $query->connection->transactionLevel() === 0 && str_contains($query->sql, 'clock_timestamp()')) {
+                $reserved = false;
+                throw LeaseLost::forWork($f->work->value->value);
+            }
+        });
+
+        expect(fn () => $f->gate()->claimSend($f->operation, $f->wire))->toThrow(LeaseLost::class)
+            ->and(PackageNetworkFacts::permits()->soleValue('state'))->toBe('cancelled_before_send')
+            ->and(PackageNetworkFacts::demands()->soleValue('state'))->toBe('cancelled')
+            ->and(DB::table('pxm_budgets')->where('inflight', '>', 0)->exists())->toBeFalse()
+            ->and(DB::table('pxm_reservations')->where('state', '!=', 'released')->exists())->toBeFalse()
+            ->and(PackageNetworkFacts::attempts()->count())->toBe(0)
+            ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->outcome)->toBe('not_sent')
+            ->and($server->receipts())->toBe([]);
+    } finally {
+        $server->stop();
+    }
+});
+
 test('ProviderNetwork отменяет permit и откладывает вызов до ClaimSend при нехватке post-claim headroom', function (): void {
     $server = new WireFixture;
     $originalLimits = app(QueueLimits::class);
@@ -273,6 +302,27 @@ test('сохраняет код API и статус по физическому 
         expect($call->http_status)->toBe(429)
             ->and($call->failure_code)->toBe('resource_exhausted')
             ->and($attempt->failure_context)->toContain('RESOURCE_EXHAUSTED')->not->toContain('secret-text');
+    } finally {
+        $server->stop();
+    }
+});
+
+test('истёкший или освобождённый финансовый резерв при ClaimSend откладывает работу как Financial, а не блокирует конфигурацию', function (): void {
+    $server = new WireFixture;
+    try {
+        $f = new ProviderSendFixtures($server);
+        DB::table('llm_budget_reservations')
+            ->where('id', $f->operation->reservationId)
+            ->update(['state' => 'released']);
+
+        $claim = $f->gate()->claimSend($f->operation, $f->wire);
+        $outcome = app(AnalysisSendPolicy::class)->outcome(new AnalysisSendDenied($claim), new ScreeningProgress);
+
+        expect($claim->denial)->toBe(ProviderSendDenial::Financial)
+            ->and($outcome)->toBeInstanceOf(StageDeferred::class)
+            ->and($outcome->reason->value)->toBe('provider_budget')
+            ->and(PackageNetworkFacts::permits()->where('state', 'cancelled_before_send')->count())->toBe(1)
+            ->and($server->receipts())->toBe([]);
     } finally {
         $server->stop();
     }

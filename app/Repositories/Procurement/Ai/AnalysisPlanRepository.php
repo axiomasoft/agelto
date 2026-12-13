@@ -51,7 +51,7 @@ final readonly class AnalysisPlanRepository
         foreach ($groups as $ordinal => $pages) {
             $required = new PageRange($pages[0], $pages[count($pages) - 1] + 1);
             $plan = (new WindowPlanner)->plan($run, $ordinal, $required, $source->anchorsFor($required));
-            $windows = [...$windows, ...$plan->windows];
+            array_push($windows, ...$plan->windows);
             $declarations[] = ['estimate_ordinal' => $ordinal, 'required' => $required->fields(),
                 'windows' => array_map(static fn ($w): string => $w->id->value, $plan->windows)];
         }
@@ -71,9 +71,7 @@ final readonly class AnalysisPlanRepository
         if ($declarations === [] || count($declarations) > 128 || count($windows) > 4096) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
-        foreach ($windows as $window) {
-            $this->analyses->storeWindowLocked($window);
-        }
+        $this->analyses->storeWindowsLocked($run, $windows);
         if (DB::update("UPDATE prc_analysis_runs SET declared_coverage=?::jsonb WHERE id=? AND declared_coverage_schema_version=2 AND declared_coverage->'estimates'='null'::jsonb", [$json, $run->id->value]) !== 1) {
             throw new \LogicException('Source discovery sealing CAS failed.');
         }
@@ -90,18 +88,23 @@ final readonly class AnalysisPlanRepository
         if ($plans === [] || count($plans) > 128) {
             throw new \InvalidArgumentException('A bounded independent source plan is required.');
         }
+        $stored = $this->analyses->windowsForRun($run);
         $declarations = [];
         foreach ($plans as $plan) {
             if ($plan->run != $run || isset($declarations[$plan->estimateOrdinal])) {
                 throw new \InvalidArgumentException('Conflicting source plan identity.');
             }
             foreach ($plan->windows as $window) {
-                if ($this->analyses->getWindow($window->id) != $window) {
+                if (($stored[$window->id->value] ?? null) != $window) {
                     throw new \InvalidArgumentException('Source plan window drift.');
                 }
+                unset($stored[$window->id->value]);
             }
             $declarations[$plan->estimateOrdinal] = ['estimate_ordinal' => $plan->estimateOrdinal,
                 'required' => $plan->required->fields(), 'windows' => array_map(static fn ($w): string => $w->id->value, $plan->windows)];
+        }
+        if ($stored !== []) {
+            throw new \InvalidArgumentException('Undeclared analysis windows.');
         }
         ksort($declarations);
         $json = CanonicalJson::encode(['estimates' => array_values($declarations), ...($run->source === null ? [] : ['source' => $run->source->fields()])]);
@@ -125,14 +128,25 @@ final readonly class AnalysisPlanRepository
     }
 
     /**
-     * @param  non-empty-list<AnalysisWindowPlan>  $sourcePlans
+     * @param  list<AnalysisWindowPlan>  $sourcePlans
      * @return non-empty-list<AnalysisWindowPlan>
      */
     public function copyPlansLocked(array $sourcePlans, AnalysisRunSnapshot $targetRun): array
     {
         CallerTransaction::require('Analysis window plan copy');
+        if ($sourcePlans === []) {
+            throw new \InvalidArgumentException('Cannot copy an empty source plan.');
+        }
+        $basis = $sourcePlans[0]->run;
+        if ($basis->representationHash != $targetRun->representationHash || $basis->recipe->preparationHash != $targetRun->recipe->preparationHash) {
+            throw new \InvalidArgumentException('Source plan representation mismatch.');
+        }
         $plans = [];
+        $allWindows = [];
         foreach ($sourcePlans as $original) {
+            if ($original->run != $basis) {
+                throw new \InvalidArgumentException('Cannot combine windows from different analysis runs.');
+            }
             $windows = [];
             foreach ($original->windows as $source) {
                 $window = new AnalysisWindowSnapshot(
@@ -143,67 +157,90 @@ final readonly class AnalysisPlanRepository
                     $source->estimateOrdinal,
                     $source->sourceAnchors,
                 );
-                $this->analyses->storeWindowLocked($window);
                 $windows[] = $window;
+                $allWindows[] = $window;
             }
             $plans[] = new AnalysisWindowPlan($targetRun, $original->estimateOrdinal, $original->required, $windows);
         }
+        $this->analyses->storeWindowsLocked($targetRun, $allWindows);
         $this->sealLocked($targetRun, $plans);
 
         return $plans;
     }
 
+    /**
+     * Проверка отдельного окна не должна загружать все соседние окна перед каждым ответом.
+     * Ранний выход разрешает лишь пропустить ремонт. Разрешить его может только полный план.
+     */
+    public function planForWindow(AnalysisWindowSnapshot $window, bool $singleOnly = false): ?AnalysisWindowPlan
+    {
+        if ($singleOnly && LedgerRow::one(
+            "SELECT id FROM prc_analysis_windows WHERE run_id=? AND id<>? AND expected_coverage->>'estimate_ordinal'=? LIMIT 1",
+            [$window->run->id->value, $window->id->value, (string) $window->estimateOrdinal],
+        ) !== null) {
+            return null;
+        }
+        foreach ($this->plans($window->run) as $plan) {
+            if ($plan->estimateOrdinal === $window->estimateOrdinal && (! $singleOnly || count($plan->windows) === 1)
+                && in_array($window, $plan->windows)) {
+                return $plan;
+            }
+        }
+
+        return null;
+    }
+
     /** @return non-empty-list<AnalysisWindowPlan> */
     public function plans(AnalysisRunSnapshot $run): array
     {
-        return $this->resolvePlans($run, []);
-    }
-
-    /**
-     * @param  array<string, true>  $visited
-     * @return non-empty-list<AnalysisWindowPlan>
-     */
-    private function resolvePlans(AnalysisRunSnapshot $run, array $visited): array
-    {
-        $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version,reused_from_run_id FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
-        if ($row === null) {
-            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
-        }
-
-        $reusedFrom = $row->nullableString('reused_from_run_id');
-        $declared = $row->nullableString('declared_coverage');
-        $schemaVersion = $row->nullableInt('declared_coverage_schema_version');
-        $hasLocalPlan = $declared !== null && in_array($schemaVersion, [1, 2], true);
-        $missingLocalEstimates = $hasLocalPlan && $schemaVersion === 2 && PayloadReader::json($declared)->isNull('estimates');
-        if ($missingLocalEstimates) {
-            $hasLocalPlan = false;
-        }
-        if ($hasLocalPlan) {
-            $windowCount = LedgerRow::one('SELECT count(*) AS count FROM prc_analysis_windows WHERE run_id=?', [$run->id->value])?->int('count') ?? 0;
-            if ($windowCount === 0 && $reusedFrom !== null) {
-                $hasLocalPlan = false;
+        $visited = [];
+        while (! isset($visited[$run->id->value])) {
+            $visited[$run->id->value] = true;
+            $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version,reused_from_run_id FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
+            if ($row === null) {
+                break;
             }
-        }
-
-        if (! $hasLocalPlan) {
-            $nextId = $reusedFrom ?? ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue ? $run->basisRunId?->value : null);
-            if ($nextId !== null && ! isset($visited[$run->id->value])) {
-                $visited[$run->id->value] = true;
-                if (! isset($visited[$nextId])) {
-                    return $this->resolvePlans($this->analyses->getRun(new ProcessUuid($nextId)), $visited);
+            $reusedFrom = $row->nullableString('reused_from_run_id');
+            $declared = $row->nullableString('declared_coverage');
+            $version = $row->nullableInt('declared_coverage_schema_version');
+            if ($declared !== null && in_array($version, [1, 2], true)) {
+                $data = PayloadReader::json($declared);
+                if ($version === 1 || ! $data->isNull('estimates')) {
+                    $stored = $this->analyses->windowsForRun($run);
+                    if ($stored !== [] || $reusedFrom === null) {
+                        return $this->restorePlans($run, $data, $version === 2, $stored);
+                    }
                 }
             }
 
-            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            $nextId = $reusedFrom ?? ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue ? $run->basisRunId?->value : null);
+            if ($nextId === null || isset($visited[$nextId])) {
+                break;
+            }
+            $basis = $this->analyses->getRun(new ProcessUuid($nextId));
+            // Копия может принадлежать другой версии документа, но имеет тот же рецепт.
+            // У кандидата допустима смена модели, а версия документа должна совпасть.
+            if ($basis->representationHash != $run->representationHash
+                || ($reusedFrom !== null ? $basis->recipe->hash != $run->recipe->hash : $basis->documentVersionId !== $run->documentVersionId)) {
+                throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
+            }
+            $run = $basis;
         }
-        $data = PayloadReader::json($row->string('declared_coverage'));
-        $pageSource = $row->int('declared_coverage_schema_version') === 2;
+
+        throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+    }
+
+    /**
+     * @param  array<string, AnalysisWindowSnapshot>  $stored
+     * @return non-empty-list<AnalysisWindowPlan>
+     */
+    private function restorePlans(AnalysisRunSnapshot $run, PayloadReader $data, bool $pageSource, array $stored): array
+    {
         $data->keys($pageSource ? ['source', 'estimates'] : ['estimates']);
         if ($pageSource && ($run->source === null || CanonicalJson::encode($run->source->fields()) !== CanonicalJson::encode($data->object('source')->object))) {
             throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         $plans = [];
-        $seen = [];
         foreach ($data->list('estimates') as $entry) {
             if (! $entry instanceof \stdClass) {
                 throw new \InvalidArgumentException('Invalid source estimate declaration.');
@@ -217,16 +254,15 @@ final readonly class AnalysisPlanRepository
             }
             $windows = [];
             foreach ($estimate->list('windows') as $id) {
-                if (! is_string($id) || isset($seen[$id]) || count($seen) >= 4096) {
+                if (! is_string($id) || ! isset($stored[$id])) {
                     throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
                 }
-                $seen[$id] = true;
-                $windows[] = $this->analyses->getWindow(new ProcessUuid($id));
+                $windows[] = $stored[$id];
+                unset($stored[$id]);
             }
             $plans[] = new AnalysisWindowPlan($run, $estimate->integer('estimate_ordinal'), $required, $windows);
         }
-        $count = LedgerRow::one('SELECT count(*) AS count FROM prc_analysis_windows WHERE run_id=?', [$run->id->value])?->int('count');
-        if ($plans === [] || count($plans) > 128 || count($seen) !== $count) {
+        if ($plans === [] || count($plans) > 128 || $stored !== []) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
         if ($pageSource) {

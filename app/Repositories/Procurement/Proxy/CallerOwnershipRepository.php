@@ -8,7 +8,9 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use ControLlm\Database\SchemaTables;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Domain\Execution\OperationCorrelation;
 use Proxyma\Domain\Execution\OwnerRef;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
@@ -41,6 +43,27 @@ final readonly class CallerOwnershipRepository
             ->where('o.id', $physical->value)->where('a.physical_attempt_id', $physical->value)
             ->where('o.owner_type', 'process_attempt')->where('o.owner_id', $lease->attemptId->value)
             ->where('o.owner_token', $lease->token->value)->where('o.owner_generation', $lease->generation)->exists();
+    }
+
+    /** Одна операция FiniteOutboundExecutor соответствует одной физической попытке. */
+    public function unclaimedDemand(OperationCorrelation $operation): ?Uuid
+    {
+        $tables = PackageSchema::tables();
+        $owner = $operation->owner;
+        $id = DB::table($tables['demands'].' as d')
+            ->join($tables['operations'].' as o', 'o.id', '=', 'd.operation_id')
+            ->whereColumn('d.tenant_key', 'o.tenant_key')->where('o.tenant_key', $owner->tenantKey->value)
+            ->where('o.owner_type', $owner->ownerType)->where('o.owner_id', $owner->ownerId)
+            ->where('o.owner_token', $owner->token())->where('o.owner_generation', $owner->generation)
+            ->where('d.operation_id', $operation->operationId->value)
+            ->where('d.physical_attempt_id', $operation->operationId->value)
+            ->whereIn('d.state', ['active', 'admitted'])
+            ->whereNotExists(static function (Builder $query) use ($tables): void {
+                $query->selectRaw('1')->from($tables['permits'].' as p')->whereColumn('p.demand_id', 'd.id');
+            })
+            ->value('d.id');
+
+        return is_string($id) ? new Uuid($id) : null;
     }
 
     /** @param list<string> $targets */
@@ -98,6 +121,7 @@ final readonly class CallerOwnershipRepository
             ->where('state', 'running')
             ->where('generation', $lease->generation)
             ->where('owner_token', $lease->token->value)
+            ->whereRaw('lease_until > clock_timestamp()')
             ->exists();
     }
 

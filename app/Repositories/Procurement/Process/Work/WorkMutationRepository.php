@@ -17,6 +17,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\ManualRetryKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
@@ -35,8 +36,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Управляющие мутации ledger под полным prefix: CancelWork —
  * hard cancel конкретного nonterminal work, CancelRun — отмена намерения run без слепой отмены
- * shared work, RetryHandlerFaultedWork — новый explicit manual intent/work key вместо исчерпанного
- * blocked(handler_fault_limit). Все методы выполняются в ProcessTransaction вызывающего Action;
+ * shared work, RetryWork — новый manual intent/work key для заблокированной или неудачной работы.
+ * Все методы выполняются в ProcessTransaction вызывающего Action;
  * RBAC проверяет caller, bypass state через adapters запрещён. Generation+1 отзывает владельца,
  * поздняя публикация невозможна; история (attempts, transitions, run links) не удаляется.
  */
@@ -125,24 +126,28 @@ final readonly class WorkMutationRepository
 
         $pinnedPlan = $this->works->lockedCheckpoint($prefix->work)?->providerRecoveryPlan;
         $hadActiveLinkage = $pinnedPlan instanceof ProviderRecoveryPlan
-            && DB::table('prc_analysis_llm_requests')
-                ->where('work_id', $snapshot->workId->value->value)
-                ->where('physical_call_id', $pinnedPlan->physicalCallId->value)
-                ->where('recovery_active', true)
-                ->exists();
+            && $this->hasActiveProviderRequest($snapshot->workId, $pinnedPlan->physicalCallId);
 
         $provider->revokeUnclaimedLocked($snapshot->workId, $finding);
 
         $linkageConsumed = $hadActiveLinkage
-            && ! DB::table('prc_analysis_llm_requests')
-                ->where('work_id', $snapshot->workId->value->value)
-                ->where('physical_call_id', $pinnedPlan->physicalCallId->value)
-                ->where('recovery_active', true)
-                ->exists();
+            && ! $this->hasActiveProviderRequest($snapshot->workId, $pinnedPlan->physicalCallId);
 
         $this->applyCancelUpdate($snapshot, $prefix, WorkState::from($prefix->work->string('state')), $reason, $actorId, $ids, $linkageConsumed);
 
         return new WorkMutationResult(WorkMutationStatus::Applied);
+    }
+
+    private function hasActiveProviderRequest(WorkId $workId, ?ProcessUuid $physicalCall = null): bool
+    {
+        $active = DB::table('prc_analysis_llm_requests')
+            ->where('work_id', $workId->value->value)
+            ->where('recovery_active', true);
+        if ($physicalCall !== null) {
+            $active->where('physical_call_id', $physicalCall->value);
+        }
+
+        return $active->exists();
     }
 
     private function validateCancelPreconditions(
@@ -296,11 +301,9 @@ final readonly class WorkMutationRepository
     }
 
     /**
-     * RetryHandlerFaultedWork: прежний blocked(handler_fault_limit) fenced → superseded, прежний
-     * active intent → terminal, новый manual intent (intent_key = commandId, поэтому повтор той же
-     * команды — Duplicate) → active, successor work с новым work_key и свежим budget → ready;
-     * required run links переносятся (старые становятся observes: история сохранена). Автоматический
-     * scheduler эту мутацию не вызывает.
+     * Заблокированная работа переходит в superseded, failed_item сохраняет состояние.
+     * Обе получают один переход manual_retry. Преемник получает новый intent, свежие
+     * бюджеты и required-связи запусков. Повтор той же команды возвращает Duplicate.
      *
      * @param  array{intent: ProcessUuid, feed: ProcessUuid, work: ProcessUuid, work_event: ProcessUuid, work_projection: ProcessUuid, event: ProcessUuid, projection: ProcessUuid}  $ids
      */
@@ -311,12 +314,14 @@ final readonly class WorkMutationRepository
         string $reason,
         ?int $actorId,
         array $ids,
-        bool $failedItem = false,
-        bool $quarantine = false,
+        ManualRetryKind $kind,
     ): WorkMutationResult|PrefixFailure {
-        CallerTransaction::require('Handler fault retry');
+        CallerTransaction::require('Manual work retry');
         $reason = self::reason($reason);
-        $input = $snapshot->input;
+        // intent_key уникален во всех полосах. Один UUID команды на двух разных работах
+        // должен дать VersionConflict даже при одновременной отправке.
+        $intentKey = ContentHash::of('manual-retry:v1:'.$commandId->value);
+        DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [$intentKey->hex]);
         $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
         if ($prefix === PrefixFailure::WorkMissing) {
             return WorkMutationResult::refused(WorkMutationStatus::NotFound);
@@ -324,17 +329,16 @@ final readonly class WorkMutationRepository
         if ($prefix instanceof PrefixFailure) {
             return $prefix;
         }
-        $intentKey = ContentHash::of('manual-retry:v1:'.$commandId->value);
         if (($existingResult = $this->findExistingManualRetry($intentKey, $snapshot->workId)) !== null) {
             return $existingResult;
         }
-        if (($refused = $this->validateRetryEligibility($snapshot, $prefix, $expectedTransitionSeq, $failedItem, $quarantine)) !== null) {
+        if (($refused = $this->validateRetryEligibility($snapshot, $prefix, $expectedTransitionSeq, $kind)) !== null) {
             return $refused;
         }
 
         $newIntent = $ids['intent'];
         $this->replaceIntentForRetry($snapshot, $prefix, $intentKey, $newIntent);
-        $successor = $this->supersedeWorkForRetry($snapshot, $prefix->work, $commandId, $newIntent, $reason, $actorId, $ids, $failedItem);
+        $successor = $this->storeManualRetry($snapshot, $prefix->work, $commandId, $newIntent, $reason, $actorId, $ids, $kind);
         $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($snapshot->handler->stage));
 
         return new WorkMutationResult(WorkMutationStatus::Applied, $successor);
@@ -342,9 +346,13 @@ final readonly class WorkMutationRepository
 
     private function findExistingManualRetry(ContentHash $intentKey, WorkId $workId): ?WorkMutationResult
     {
+        // При смене head один detail intent может иметь несколько работ. Команда
+        // возвращает исходного преемника, указанного в событии manual_retry.
         $existing = LedgerRow::one(
             "SELECT w.id AS work_id, w.work_identity->'manual_retry'->>'retry_of_work_id' AS retry_of_work_id
-             FROM prc_operation_intents i JOIN prc_process_work w ON w.intent_id = i.id WHERE i.intent_key = decode(?, 'hex')",
+             FROM prc_operation_intents i
+             LEFT JOIN prc_process_work w ON w.intent_id = i.id AND w.work_identity->'manual_retry'->>'intent_id' = i.id::text
+             WHERE i.intent_key = decode(?, 'hex')",
             [$intentKey->hex],
         );
         if ($existing === null) {
@@ -353,36 +361,40 @@ final readonly class WorkMutationRepository
         if ($existing->nullableString('retry_of_work_id') !== $workId->value->value) {
             return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
         }
-        $successor = $existing->nullableString('work_id');
 
-        return new WorkMutationResult(WorkMutationStatus::Duplicate, $successor === null ? null : new WorkId(new ProcessUuid($successor)));
+        return new WorkMutationResult(WorkMutationStatus::Duplicate, new WorkId(new ProcessUuid($existing->string('work_id'))));
     }
 
     private function validateRetryEligibility(
         AuthoritySnapshot $snapshot,
         LockedPrefix $prefix,
         int $expectedTransitionSeq,
-        bool $failedItem,
-        bool $quarantine,
+        ManualRetryKind $kind,
     ): ?WorkMutationResult {
         $work = $prefix->work;
         if ($work->int('transition_seq') !== $expectedTransitionSeq) {
             return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
         }
-        if ($failedItem ? $work->string('state') !== WorkState::FailedItem->value
-            : ($work->string('state') !== WorkState::Blocked->value || ($quarantine
-                ? $work->nullableString('quarantine_tier') === null
-                : $work->nullableString('reason_code') !== BlockedReason::HandlerFaultLimit->value))) {
+        $state = WorkState::from($work->string('state'));
+        $eligible = match ($kind) {
+            ManualRetryKind::HandlerFault => $state === WorkState::Blocked
+                && $work->nullableString('reason_code') === BlockedReason::HandlerFaultLimit->value,
+            ManualRetryKind::Quarantine => $state === WorkState::Blocked && $work->nullableString('quarantine_tier') !== null,
+            ManualRetryKind::FailedItem => $state === WorkState::FailedItem
+                && FailedItemRetryQuery::unretried()->where('w.id', $snapshot->workId->value->value)->exists(),
+        };
+        if (! $eligible) {
             return WorkMutationResult::refused(WorkMutationStatus::NotEligible);
         }
         if ($prefix->group !== null) {
             throw new \LogicException('Fault-limited work cannot retain an active admission group.');
         }
-        if ((! $failedItem && ! $prefix->intentActive) || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
+        if (($kind !== ManualRetryKind::FailedItem && ! $prefix->intentActive)
+            || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
         }
         $envelope = $this->works->lockedCheckpoint($work);
-        if ($envelope?->providerRecoveryPlan instanceof ProviderRecoveryPlan) {
+        if ($envelope?->providerRecoveryPlan instanceof ProviderRecoveryPlan || $this->hasActiveProviderRequest($snapshot->workId)) {
             return WorkMutationResult::refused(WorkMutationStatus::ProviderUnresolved);
         }
 
@@ -439,7 +451,7 @@ final readonly class WorkMutationRepository
     /**
      * @param  array{event: ProcessUuid, projection: ProcessUuid, work: ProcessUuid, work_event: ProcessUuid, work_projection: ProcessUuid}  $ids
      */
-    private function supersedeWorkForRetry(
+    private function storeManualRetry(
         AuthoritySnapshot $snapshot,
         LedgerRow $work,
         ProcessUuid $commandId,
@@ -447,8 +459,9 @@ final readonly class WorkMutationRepository
         string $reason,
         ?int $actorId,
         array $ids,
-        bool $failedItem,
+        ManualRetryKind $kind,
     ): WorkId {
+        $failedItem = $kind === ManualRetryKind::FailedItem;
         $generation = $work->int('generation');
         $row = $failedItem ? LedgerRow::one(
             "UPDATE prc_process_work SET transition_seq=transition_seq+1, updated_at=clock_timestamp(), quarantine_tier=NULL, quarantined_at=NULL

@@ -15,9 +15,9 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 final readonly class ProcessLedgerInspector
 {
     public function __construct(
-        private ?StageRegistry $stageRegistry = null,
-        private ?DaemonReadiness $daemons = null,
-        private ?DaemonPolicy $daemonPolicy = null,
+        private StageRegistry $stageRegistry,
+        private DaemonReadiness $daemons,
+        private DaemonPolicy $daemonPolicy,
         private ProcessLedgerReadRepository $diagnostics = new ProcessLedgerReadRepository,
     ) {}
 
@@ -88,7 +88,7 @@ final readonly class ProcessLedgerInspector
                 continue;
             }
             $stageCode = StageCode::tryFrom($stageKey);
-            $activeVersion = $stageCode !== null ? $this->stageRegistry?->handlerVersion($stageCode) : null;
+            $activeVersion = $stageCode !== null ? $this->stageRegistry->handlerVersion($stageCode) : null;
             if ($activeVersion !== null && $activeVersion !== $version) {
                 continue;
             }
@@ -109,27 +109,23 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function daemonHealth(): array
     {
-        if ($this->daemons === null) {
-            return [];
-        }
+        $snapshot = $this->daemons->snapshot();
 
         // На пустой тестовой БД без записей heartbeats не генерируем ложный шум.
-        if (app()->environment('testing') && ! $this->diagnostics->hasHeartbeats()) {
+        if (app()->environment('testing') && $snapshot === []) {
             return [];
         }
 
-        $liveSeconds = $this->daemonPolicy !== null ? $this->daemonPolicy->liveSeconds : 30;
+        $liveSeconds = $this->daemonPolicy->liveSeconds;
         $unhealthy = [];
         foreach (DaemonKind::activeKinds() as $kind) {
-            $status = $this->daemons->of($kind);
+            $latest = $snapshot[$kind->value] ?? null;
+            $status = $latest->health ?? DaemonHealth::Down;
             if ($status === DaemonHealth::Healthy) {
                 continue;
             }
-            $latest = $this->diagnostics->latestHeartbeat($kind);
-            $latestErr = $latest !== null && is_string($latest->last_error_code ?? null) ? $latest->last_error_code : '';
-            $latestTick = $latest !== null && is_string($latest->last_tick_at ?? null) ? $latest->last_tick_at : '';
-            $err = $latestErr !== '' ? " error={$latestErr}" : '';
-            $tick = $latestTick !== '' ? " last_tick={$latestTick}" : ' no_heartbeat';
+            $err = ($latest?->lastErrorCode !== null && $latest->lastErrorCode !== '') ? " error={$latest->lastErrorCode}" : '';
+            $tick = $latest !== null ? " last_tick={$latest->lastTickAt}" : ' no_heartbeat';
             $unhealthy[] = "{$kind->value}={$status->value}({$tick}{$err})";
         }
 

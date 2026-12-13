@@ -7,7 +7,6 @@ namespace App\Console\Commands\Process;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
-use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
@@ -39,11 +38,6 @@ final class ProcessDaemonCommand extends Command
 {
     private bool $stopping = false;
 
-    public function __construct(private readonly ProcessLedgerReadRepository $diagnostics)
-    {
-        parent::__construct();
-    }
-
     public function handle(DaemonReadiness $readiness, DaemonLoop $loop): int
     {
         $kind = DaemonKind::tryFrom((string) $this->argument('daemon'));
@@ -53,19 +47,15 @@ final class ProcessDaemonCommand extends Command
             return self::INVALID;
         }
         if ($this->option('health') || $this->option('alive')) {
-            $health = $readiness->of($kind);
+            $latest = $readiness->snapshot()[$kind->value] ?? null;
+            $health = $latest->health ?? DaemonHealth::Down;
             $this->line("{$kind->value}: {$health->value}");
             if ($this->getOutput()->isVerbose()) {
-                $latest = $this->diagnostics->latestDaemonInstance($kind);
                 if ($latest === null) {
                     $this->line('heartbeat: none (демон ещё не запускался или его запись устарела)');
                 } else {
-                    $instanceId = is_string($latest->instance_id ?? null) ? $latest->instance_id : 'unknown';
-                    $host = is_string($latest->host ?? null) ? $latest->host : 'unknown';
-                    $pid = is_scalar($latest->pid ?? null) ? (string) $latest->pid : '0';
-                    $lastTick = is_string($latest->last_tick_at ?? null) ? $latest->last_tick_at : 'unknown';
-                    $lastErr = is_string($latest->last_error_code ?? null) && $latest->last_error_code !== '' ? $latest->last_error_code : 'none';
-                    $this->line("heartbeat: instance={$instanceId} host={$host} pid={$pid} last_tick_at={$lastTick} last_error_code={$lastErr}");
+                    $lastErr = ($latest->lastErrorCode !== null && $latest->lastErrorCode !== '') ? $latest->lastErrorCode : 'none';
+                    $this->line("heartbeat: instance={$latest->instanceId} host={$latest->host} pid={$latest->pid} last_tick_at={$latest->lastTickAt} last_error_code={$lastErr}");
                 }
             }
 

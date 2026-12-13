@@ -89,13 +89,14 @@ final class RuntimeCaller
 
             return $state;
         });
-        $targets = $this->records->relatedTargets($source);
-        $this->targets = array_values(array_filter($targets, is_string(...)));
-        $this->context = new TenantContext(TenantKey::system(), new ActorRef('runtime', Uuid::random()->value));
-        $this->owner = app(ProcessOwnerAuthority::class)->reference($lease, $provider);
-        $this->operation = $plan->physicalRequestId->value;
-        $this->probe = $state->purpose->value === 'probe';
         try {
+            $targets = $this->records->relatedTargets($source);
+            $this->targets = array_values(array_filter($targets, is_string(...)));
+            $this->owner = app(ProcessOwnerAuthority::class)->reference($lease, $provider);
+            $this->operation = $plan->physicalRequestId->value;
+            $this->probe = $state->purpose->value === 'probe';
+            $this->context = new TenantContext(TenantKey::system(), new ActorRef('runtime', Uuid::random()->value));
+
             return $callback();
         } finally {
             $this->context = null;

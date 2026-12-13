@@ -138,6 +138,19 @@ final class ExecutionContext
         return $end + $this->finalizationReserve->nanos() <= $this->sliceDeadlineNs && $end < $this->localLeaseDeadlineNs();
     }
 
+    /** Допустимое время ожидания до запуска эффекта длительностью $needed с учётом finalization reserve. */
+    public function waitBudgetFor(Duration $needed): Duration
+    {
+        if ($this->lost) {
+            return Duration::nanoseconds(0);
+        }
+        $now = $this->clock->monotonicNs();
+        $bySlice = $this->sliceDeadlineNs - $now - $needed->nanos() - $this->finalizationReserve->nanos();
+        $byLease = $this->localLeaseDeadlineNs() - $now - $needed->nanos();
+
+        return Duration::nanoseconds(max(0, min($bySlice, $byLease)));
+    }
+
     /** Ожидание до DB instant частями ≤5 s с tick между ними; срок за пределами slice — SliceExhausted сразу. */
     public function sleepUntil(DbInstant $at): void
     {

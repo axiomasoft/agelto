@@ -66,9 +66,10 @@ final class ProcessRunStatusCommand extends Command
             $report['work_groups_truncated'] = count($groups) >= 20;
             $pausedScopes = $this->diagnostics->orderedPausedKeys();
             $unhealthyDaemons = [];
-            if ($this->diagnostics->hasHeartbeats()) {
+            $snapshot = $daemons->snapshot();
+            if ($snapshot !== []) {
                 foreach (DaemonKind::activeKinds() as $kind) {
-                    $status = $daemons->of($kind);
+                    $status = $snapshot[$kind->value]->health ?? DaemonHealth::Down;
                     if ($status !== DaemonHealth::Healthy) {
                         $unhealthyDaemons[$kind->value] = $status->value;
                     }

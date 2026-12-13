@@ -6,6 +6,8 @@ use App\Dto\Procurement\Process\Execution\DeliveryEnvelope;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Outcomes\StagePartial;
+use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
@@ -164,6 +166,28 @@ test('SliceExhausted без checkpoint — deferred(slice_exhausted), с уст�
         ->and(DB::table('prc_crawl_blocks')->whereRaw("cursor->>'position' = '7'")->count())->toBe(1);
 });
 
+test('повторный Partial с той же позицией не создаёт бесконечную цепочку ready', function (): void {
+    config(['process.max_consecutive_deferrals' => 2]);
+    $handler = runnerHandler();
+    $handler->behavior = static fn (): StagePartial => new StagePartial(new FixtureStageCheckpoint(7), new MissingParts(['slice_exhausted']));
+    $work = runnerAdmitted();
+    $runner = app(WorkRunner::class);
+    $runner->runDelivery(runnerEnvelope($work));
+    expect(runnerWork($work)->state)->toBe('ready');
+
+    app(WorkFeeder::class)->tick('acquisition');
+    $runner->runDelivery(runnerEnvelope($work));
+    $row = runnerWork($work);
+    expect([$row->state, $row->reason_code, $row->checkpoint_seq])->toBe(['deferred', 'slice_exhausted', 1]);
+
+    DB::update("UPDATE prc_process_work SET due_at = clock_timestamp() - interval '1 second' WHERE id = ?", [$work->value->value]);
+    app(WorkFeeder::class)->tick('acquisition');
+    $runner->runDelivery(runnerEnvelope($work));
+    $row = runnerWork($work);
+    expect([$row->state, $row->reason_code, $row->checkpoint_seq])->toBe(['blocked', 'deferral_limit', 1])
+        ->and($handler->calls)->toBe(3);
+});
+
 test('typed dependency: storage → deferred(storage_unavailable); database → без finalize; agenthub → deferred(provider_unavailable)', function (): void {
     $handler = runnerHandler();
     $handler->behavior = static fn () => throw new DependencyUnavailable(Dependency::Storage);
@@ -273,4 +297,20 @@ test('повтор без нового прогресса сохраняет у�
         ->and($after->due_at)->not->toBeNull()
         ->and($after->checkpoint)->toBe($before->checkpoint)
         ->and($after->checkpoint_seq)->toBe($before->checkpoint_seq);
+});
+
+test('StagePartial с пустым начальным прогрессом при checkpoint=null откладывается и не сбрасывает consecutive_deferrals', function (): void {
+    $handler = runnerHandler();
+    $handler->behavior = static fn (): StageOutcome => new StagePartial(
+        new FixtureStageCheckpoint(0),
+        new MissingParts(['slice_exhausted']),
+    );
+    $work = runnerAdmitted();
+    DB::table('prc_process_work')->where('id', $work->value->value)->update(['consecutive_deferrals' => 4]);
+
+    expect(app(WorkRunner::class)->runDelivery(runnerEnvelope($work)))->toBe(DeliveryOutcome::Executed);
+
+    $row = DB::table('prc_process_work')->where('id', $work->value->value)->sole();
+    expect([$row->state, $row->reason_code, $row->consecutive_deferrals])->toBe(['deferred', 'slice_exhausted', 5])
+        ->and($row->due_at)->not->toBeNull();
 });

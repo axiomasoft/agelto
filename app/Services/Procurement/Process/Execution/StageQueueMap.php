@@ -25,7 +25,7 @@ final readonly class StageQueueMap
     /** @var array<string, QueueRoute> */
     private array $routes;
 
-    /** @var array<string,WorkQueueGroup> */
+    /** @var array<string, array{resolver: WorkQueueGroup, queues: list<string>}> */
     private array $groups;
 
     public function __construct(ProcessPolicy $policy, Repository $config)
@@ -77,8 +77,12 @@ final readonly class StageQueueMap
                 throw new \InvalidArgumentException('Invalid process.queue_groups entry');
             }
             $route = $routes[$key];
-            $groups[$key] = new $class;
-            foreach ($class::queues() as $queue) {
+            $names = $class::queues();
+            if ($names === [] || in_array('', $names, true) || count(array_unique($names)) !== count($names) || in_array($route->queue, $names, true)) {
+                throw new \InvalidArgumentException('Invalid process.queue_groups queues for '.$key);
+            }
+            $groups[$key] = ['resolver' => new $class, 'queues' => $names];
+            foreach ($names as $queue) {
                 if (self::horizonTimeout($config, $route->connection, $queue, $key) !== $route->horizonTimeout) {
                     throw new \InvalidArgumentException('Incompatible queue group timeout for '.$queue);
                 }
@@ -90,14 +94,18 @@ final readonly class StageQueueMap
     /** @return list<string> */
     public function groupQueues(StageCode $stage): array
     {
-        return isset($this->groups[$stage->value]) ? $this->groups[$stage->value]::queues() : [];
+        return $this->groups[$stage->value]['queues'] ?? [];
     }
 
     public function queueFor(WorkWake $wake): string
     {
         $group = $this->groups[$wake->stage->value] ?? null;
-        $queue = $group?->forWork($wake->workId);
-        if ($queue !== null && ! in_array($queue, $group::queues(), true)) {
+        if ($group === null) {
+            return $this->forStage($wake->stage)->queue;
+        }
+
+        $queue = $group['resolver']->forWork($wake->workId);
+        if ($queue !== null && ! in_array($queue, $group['queues'], true)) {
             throw new \LogicException('Unregistered process delivery queue.');
         }
 

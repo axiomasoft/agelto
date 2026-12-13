@@ -55,7 +55,7 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
                 }
             }
         }
-        if ($chunk !== null && ($checkpoint === null || $physicalCallId === null)) {
+        if ($chunk !== null && ($checkpoint === null || ($physicalCallId === null && ! in_array($repairReason, RepairDeclined::REASONS, true)))) {
             throw new \InvalidArgumentException('Chunk requires explicit progress and operation consumption.');
         }
         if ($recoveredAsset !== null && ($chunk !== null || $consumedRange !== null || $blocked !== null

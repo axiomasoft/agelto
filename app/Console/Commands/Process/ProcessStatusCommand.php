@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Process;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
@@ -27,8 +28,12 @@ final class ProcessStatusCommand extends Command
         parent::__construct();
     }
 
-    public function handle(PlatformRegistry $platforms, PlatformMetricsReadRepository $metrics, DaemonReadiness $daemons): int
-    {
+    public function handle(
+        PlatformRegistry $platforms,
+        PlatformMetricsReadRepository $metrics,
+        DaemonReadiness $daemons,
+        ProxyPoolRepository $proxies,
+    ): int {
         $filter = $this->option('platform');
         try {
             $definitions = is_string($filter) && $filter !== ''
@@ -66,7 +71,7 @@ final class ProcessStatusCommand extends Command
                     .' reason='.($work->reason === null ? 'none' : $work->reason->value).' count='.$work->count);
             }
         }
-        foreach (app(ProxyPoolRepository::class)->status() as $row) {
+        foreach ($proxies->status() as $row) {
             $stage = $row->string('stage');
             $oldest = $row->int('oldest_seconds');
             $this->line("Ожидание прокси stage={$stage} priority=".ProxyPool::weight($stage)
@@ -88,13 +93,14 @@ final class ProcessStatusCommand extends Command
 
     private function printRuntimeBlockers(DaemonReadiness $daemons): void
     {
-        if ($this->diagnostics->hasHeartbeats()) {
+        $snapshot = $daemons->snapshot();
+        if ($snapshot !== []) {
             $parts = [];
             foreach (DaemonKind::activeKinds() as $kind) {
-                $status = $daemons->of($kind);
+                $status = $snapshot[$kind->value]->health ?? DaemonHealth::Down;
                 $err = '';
-                if ($status->value !== 'healthy') {
-                    $code = $this->diagnostics->lastError($kind);
+                if ($status !== DaemonHealth::Healthy) {
+                    $code = $snapshot[$kind->value]->lastErrorCode ?? null;
                     if (is_string($code) && $code !== '') {
                         $err = "({$code})";
                     }

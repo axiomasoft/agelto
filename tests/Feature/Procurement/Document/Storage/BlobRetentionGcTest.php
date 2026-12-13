@@ -35,16 +35,18 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\PartitionCoverage;
-use App\Services\Procurement\Document\BlobRetentionPolicy;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -326,6 +328,54 @@ test('лимит ограничивает размер одной партии',
         Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
     }
 });
+
+test('обход учитывает отсеянную политикой строку и возвращается к началу без повторов', function (): void {
+    $rejected = new BlobRetentionFixture('conflict');
+    $next = new BlobRetentionFixture;
+    $repo = app(BlobRetentionRepository::class);
+    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+    expect(iterator_to_array($repo->scan($policy, 0, 1)))->toBe([$rejected->document->id => null]);
+    $batch = iterator_to_array($repo->scan($policy, $rejected->document->id, 3));
+    expect(array_keys($batch))->toBe([$next->document->id, $rejected->document->id])
+        ->and($batch[$next->document->id]->versionId)->toBe($next->version->id)
+        ->and($batch[$rejected->document->id])->toBeNull();
+    $this->artisan('documents:blobs:gc --policy=after_processing --limit=1')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    $rejected->assertRetained();
+    $next->assertRetained();
+});
+
+test('числовой курсор Redis продолжает обход с нужного документа и сохраняется при просмотре', function (): void {
+    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
+    $first = new BlobRetentionFixture;
+    $second = new BlobRetentionFixture;
+    $key = 'documents.retention.cursor.eis.after_processing';
+    Cache::put($key, (string) $first->document->id, now()->addDay());
+    $this->artisan('documents:blobs:gc --limit=1')->expectsOutputToContain('eligible=2')->assertSuccessful();
+    $this->artisan('documents:blobs:gc --apply --limit=1')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    $first->assertRetained();
+    Storage::disk($second->version->blob->disk)->assertMissing($second->version->blob->objectKey);
+    $this->artisan('documents:blobs:gc --apply --limit=1')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk($first->version->blob->disk)->assertMissing($first->version->blob->objectKey);
+});
+
+test('захват отклоняет старый снимок во время ремонта и после его завершения', function (bool $original): void {
+    $f = new BlobRetentionFixture;
+    $repo = app(BlobRetentionRepository::class);
+    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+    $candidate = $repo->candidates($policy)->current();
+    expect($candidate)->not->toBeNull();
+    $repairs = app(ArtifactRepairRepository::class);
+    $target = $original ? $candidate->blob : $candidate->representation;
+    expect($repairs->beginRepair($target))->toBeTrue();
+    expect($repo->claim($candidate, $policy))->toBeNull()->and($repo->candidates($policy)->current())->toBeNull();
+    $repairs->finishRepair($target);
+    $fresh = $repo->candidates($policy)->current();
+    expect($fresh->blob)->toEqual($candidate->blob)
+        ->and($fresh->representation)->toEqual($candidate->representation)
+        ->and($fresh->snapshotHash)->not->toBe($candidate->snapshotHash)
+        ->and($repo->claim($candidate, $policy))->toBeNull();
+    $f->assertRetained();
+})->with(['оригинал' => true, 'представление' => false]);
 
 test('подмена исходника байтами того же размера не разрешает физическое удаление или списание', function (): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);

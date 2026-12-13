@@ -9,7 +9,6 @@ use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
-use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
@@ -46,6 +45,7 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentRead;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -64,7 +64,6 @@ use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Contracts\Prompts\PromptScopeRegistry;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
@@ -103,6 +102,9 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             throw new \InvalidArgumentException('Document extraction input required.');
         }
         $progress = new ExtractionProgress;
+        $run = null;
+        $requests = null;
+        $sourceHash = null;
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
             $lease = $execution->lease();
@@ -206,10 +208,34 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 );
             }
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
-            if ($input->repairKey !== null && $failure instanceof OperationDenied
-                && $execution->lease()->checkpoint?->providerRecoveryPlan === null
-                && in_array($failure->getMessage(), RepairDeclined::REASONS, true)) {
-                return new StageSucceeded(new RepairDeclined($input->repairKey, $failure->getMessage()));
+            $declined = AssembledRepairGuard::declineBeforeSend($input->repairKey, $execution->lease()->checkpoint, $failure);
+            if ($declined !== null) {
+                return new StageSucceeded($declined);
+            }
+            if ($input->repairKey === null && $input->sliceIndex === null
+                && $progress instanceof AttachedDocumentUpload
+                && $progress->reaskCount > 0
+                && $progress->pendingCanonicalJson !== null
+                && $progress->previousJobId !== null
+                && $failure instanceof OperationDenied
+                && in_array($failure->getMessage(), RepairDeclined::REASONS, true)
+                && AssembledRepairGuard::hasNoUnresolvedSend($execution->lease()->checkpoint)) {
+                $primaryCallId = $requests->completedCallIdForRemoteJob($run->id, $execution->lease()->workId, $progress->previousJobId);
+                if ($primaryCallId !== null) {
+                    $attempts = max(0, $progress->reaskCount - 1);
+                    $requests->recordRunRepairState($run->id, $attempts, $failure->getMessage());
+
+                    return new StageSucceeded(new DocumentExtractionCompleted(
+                        new ProcessUuid($primaryCallId),
+                        new ProcessUuid($progress->previousJobId),
+                        $sourceHash,
+                        new ContentHash(hash('sha256', $progress->pendingCanonicalJson)),
+                        $progress->pendingCanonicalJson,
+                        reaskAttempts: $attempts,
+                        reaskReason: $failure->getMessage(),
+                        cumulativeReaskCostUsd: $progress->cumulativeReaskCostUsd,
+                    ));
+                }
             }
 
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -223,23 +249,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         }
 
         $currentReaskCount = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
-        $requestsRepo = $this->resolveRequests();
-        $docAttempts = $requestsRepo?->documentRepairAttempts($run->documentVersionId) ?? 0;
-        $effectiveReaskCount = max($currentReaskCount, $docAttempts);
-        $ledgerPrimary = $requestsRepo?->settledPrimaryCostUsd($run->documentVersionId);
-        $receiptCost = $this->nullableReceiptCostUsd($receipt);
-        $prevPrimary = $progress instanceof AttachedDocumentUpload && $progress->primaryCostUsd !== '0.00000000'
-            ? EstimateBcMath::parse($progress->primaryCostUsd)
-            : null;
-        $effectivePrimaryCost = $ledgerPrimary ?? ($currentReaskCount > 0 ? $prevPrimary : ($receiptCost ?? $prevPrimary));
-        $primaryCostUsd = $effectivePrimaryCost ?? '0.00000000';
-
-        $docCumulative = $requestsRepo !== null ? $requestsRepo->cumulativeRepairCostUsd($run->documentVersionId) : '0.00000000';
-        $prevCumulative = EstimateBcMath::parse($progress instanceof AttachedDocumentUpload ? $progress->cumulativeReaskCostUsd : '0.00000000') ?? '0.00000000';
-        $receiptCumulative = ($currentReaskCount > 0 && $receiptCost !== null)
-            ? EstimateBcMath::add($prevCumulative, $receiptCost, 8)
-            : $prevCumulative;
-        $cumulativeReaskCostUsd = bccomp($docCumulative, $receiptCumulative, 8) > 0 ? $docCumulative : $receiptCumulative;
+        $budget = RepairBudget::afterReceipt($requests, $run->documentVersionId, $progress, $receipt);
 
         $canFallbackToPending = $progress instanceof AttachedDocumentUpload
             && $currentReaskCount > 0
@@ -298,7 +308,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 }
             } catch (\InvalidArgumentException|\JsonException $repairStructureFailure) {
                 if ($canFallbackToPending && $pendingCanonicalJson !== null) {
-                    $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, 'repair_response_invalid');
+                    $requests->recordRunRepairState($run->id, $budget->attempts, 'repair_response_invalid');
 
                     return new StageSucceeded(new DocumentExtractionCompleted(
                         new ProcessUuid($receipt->call->authorization->physicalCallId),
@@ -306,9 +316,9 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                         $sourceHash,
                         new ContentHash(hash('sha256', $pendingCanonicalJson)),
                         $pendingCanonicalJson,
-                        reaskAttempts: $effectiveReaskCount,
+                        reaskAttempts: $budget->attempts,
                         reaskReason: 'repair_response_invalid',
-                        cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                        cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
                     ));
                 }
 
@@ -349,14 +359,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     continue;
                 }
                 $proposedUpperBound = $this->prepareAttachedRepairUpperBound($run, $llmContext, $system, $user, $verification);
-                $decision = $policy->decide($verification, new ReaskBudgetContext(
-                    reaskCount: $effectiveReaskCount,
-                    primaryCostUsd: $effectivePrimaryCost,
-                    reaskEstimatedCostUsd: $proposedUpperBound,
-                    cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
-                    analysisTrack: $analysisTrack,
-                    previousJobId: $jobId,
-                ));
+                $decision = $policy->decide($verification, $budget->context($proposedUpperBound, $analysisTrack, $jobId));
                 if ($decision->shouldReask) {
                     $repairDecision = $decision;
                     break;
@@ -373,7 +376,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         if ($repairDecision !== null) {
             $fileId = $progress instanceof AttachedDocumentUpload ? $progress->fileId->value : $this->async->uploadedFile($execution);
             if ($fileId === null) {
-                $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, 'repair_file_missing');
+                $requests->recordRunRepairState($run->id, $budget->attempts, 'repair_file_missing');
 
                 return new StageSucceeded(new DocumentExtractionCompleted(
                     new ProcessUuid($receipt->call->authorization->physicalCallId),
@@ -381,17 +384,17 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $sourceHash,
                     new ContentHash(hash('sha256', $result)),
                     $encodedCanonical,
-                    reaskAttempts: $effectiveReaskCount,
+                    reaskAttempts: $budget->attempts,
                     reaskReason: 'repair_file_missing',
-                    cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                    cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
                 ));
             }
             $nextProgress = new AttachedDocumentUpload(
                 fileId: new ProcessUuid($fileId),
                 sourceHash: $sourceHash,
-                reaskCount: $effectiveReaskCount + 1,
-                primaryCostUsd: $primaryCostUsd,
-                cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                reaskCount: $budget->attempts + 1,
+                primaryCostUsd: $budget->primaryCostUsd ?? '0.00000000',
+                cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
                 previousJobId: $jobId,
                 pendingCanonicalJson: $encodedCanonical,
                 pendingRepairPayload: $repairDecision->repairPayload,
@@ -409,13 +412,28 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             } catch (OutboundUnavailable $unavailable) {
                 return $this->sendPolicy->networkOutcome($unavailable->outcome);
             } catch (OperationDenied $denied) {
+                if (in_array($denied->getMessage(), RepairDeclined::REASONS, true)) {
+                    $requests->recordRunRepairState($run->id, $budget->attempts, $denied->getMessage());
+
+                    return new StageSucceeded(new DocumentExtractionCompleted(
+                        new ProcessUuid($receipt->call->authorization->physicalCallId),
+                        new ProcessUuid($jobId),
+                        $sourceHash,
+                        new ContentHash(hash('sha256', $result)),
+                        $encodedCanonical,
+                        reaskAttempts: $budget->attempts,
+                        reaskReason: $denied->getMessage(),
+                        cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+                    ));
+                }
+
                 return $this->sendPolicy->deniedOutcome($denied, $nextProgress);
             }
         }
 
         // Individual slices do not own a decision for the assembled document.
         if ($input->sliceIndex === null) {
-            $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, $terminalReason);
+            $requests->recordRunRepairState($run->id, $budget->attempts, $terminalReason);
         }
 
         return new StageSucceeded(new DocumentExtractionCompleted(
@@ -424,9 +442,9 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $sourceHash,
             new ContentHash(hash('sha256', $didMergeRepair ? $encodedCanonical : $result)),
             $encodedCanonical,
-            reaskAttempts: $effectiveReaskCount,
+            reaskAttempts: $budget->attempts,
             reaskReason: $terminalReason,
-            cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+            cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
         ));
     }
 
@@ -1680,30 +1698,6 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
 
             return bcadd($upperBound, '0', 8);
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    /** @return numeric-string|null */
-    private function nullableReceiptCostUsd(VerifiedReceipt $receipt): ?string
-    {
-        $cost = $receipt->assessment->cost;
-        if ($cost === null) {
-            return null;
-        }
-        $parsed = EstimateBcMath::parse($cost);
-
-        return $parsed !== null && bccomp($parsed, '0', 8) >= 0 ? bcadd($parsed, '0', 8) : null;
-    }
-
-    private function resolveRequests(): ?AnalysisRequestRepository
-    {
-        if ($this->requests !== null) {
-            return $this->requests;
-        }
-        try {
-            return Container::getInstance()->make(AnalysisRequestRepository::class);
         } catch (\Throwable) {
             return null;
         }

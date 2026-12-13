@@ -14,6 +14,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -23,6 +24,9 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class OutboxRepository
 {
+    // В конвертах только ключи и идентификаторы. Ограничиваем объём ещё до передачи пачки в PHP.
+    private const int MAX_ENVELOPE_BYTES = 65_536;
+
     public function __construct(private ProcessPayloadCodec $codec) {}
 
     public function prunePublished(int $retentionDays, int $limit): int
@@ -112,23 +116,31 @@ final readonly class OutboxRepository
                  WHERE kind = ? AND published_at IS NULL AND available_at <= clock_timestamp()
                    AND (claim_until IS NULL OR claim_until <= clock_timestamp())
                  ORDER BY available_at, message_id LIMIT ? FOR UPDATE SKIP LOCKED
+             ), claimed AS (
+                 UPDATE prc_process_outbox o
+                 SET claim_token = ?, claim_until = clock_timestamp() + make_interval(secs => ?), attempts = attempts + 1
+                 FROM picked
+                 WHERE o.message_id = picked.message_id
+                 RETURNING o.message_id, o.kind, o.payload, o.payload_schema_version, o.attempts, o.available_at
              )
-             UPDATE prc_process_outbox o
-             SET claim_token = ?, claim_until = clock_timestamp() + make_interval(secs => ?), attempts = attempts + 1
-             FROM picked
-             WHERE o.message_id = picked.message_id
-             RETURNING o.message_id, o.kind, o.payload::text AS payload, o.payload_schema_version, o.attempts, o.available_at::text AS available_at',
-            [$kind->value, $limit, $token->value, $claimSeconds],
+             SELECT message_id, kind, payload_schema_version, attempts,
+                    CASE WHEN octet_length(payload::text) <= ? THEN payload::text END AS payload
+             FROM claimed ORDER BY available_at, message_id',
+            [$kind->value, $limit, $token->value, $claimSeconds, self::MAX_ENVELOPE_BYTES],
         );
-        usort($rows, static fn (LedgerRow $a, LedgerRow $b): int => [$a->string('available_at'), $a->string('message_id')] <=> [$b->string('available_at'), $b->string('message_id')]);
 
-        return array_map(static fn (LedgerRow $row): ClaimedOutboxMessage => new ClaimedOutboxMessage(
-            messageId: new ProcessUuid($row->string('message_id')),
-            kind: OutboxKind::from($row->string('kind')),
-            payload: new VersionedPayload($row->string('payload'), $row->int('payload_schema_version')),
-            claimToken: $token,
-            attempts: $row->int('attempts'),
-        ), $rows);
+        return array_map(static function (LedgerRow $row) use ($token): ClaimedOutboxMessage {
+            // В БД payload NOT NULL. При превышении лимита оригинал остаётся в outbox для разбора.
+            $payload = $row->nullableString('payload');
+
+            return new ClaimedOutboxMessage(
+                messageId: new ProcessUuid($row->string('message_id')),
+                kind: OutboxKind::from($row->string('kind')),
+                payload: new VersionedPayload($payload, $payload === null ? null : $row->int('payload_schema_version')),
+                claimToken: $token,
+                attempts: $row->int('attempts'),
+            );
+        }, $rows);
     }
 
     /**
@@ -156,10 +168,12 @@ final readonly class OutboxRepository
     /** @param list<ClaimedOutboxMessage> $messages */
     public function releaseClaims(array $messages, string $errorCode): void
     {
+        // При повторном захвате сигнал об остановке или сбой соседа не снимает карантин.
         $this->updateClaims(
             messages: $messages,
-            assignments: 'claim_token = NULL, claim_until = NULL, last_error_code = ?',
-            bindings: [$errorCode],
+            assignments: 'claim_token = NULL, claim_until = NULL,
+                last_error_code = CASE WHEN starts_with(last_error_code, ?) THEN last_error_code ELSE ? END',
+            bindings: [self::QUARANTINE_PREFIX, $errorCode],
         );
     }
 
@@ -198,12 +212,7 @@ final readonly class OutboxRepository
      */
     public function quarantine(ClaimedOutboxMessage $message, string $errorCode, int $retrySeconds): bool
     {
-        return DB::update(
-            'UPDATE prc_process_outbox
-             SET claim_token = NULL, claim_until = NULL, last_error_code = ?, available_at = clock_timestamp() + make_interval(secs => ?)
-             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
-            [$errorCode, $retrySeconds, $message->messageId->value, $message->kind->value, $message->claimToken->value],
-        ) === 1;
+        return $this->defer($message, $errorCode, $retrySeconds);
     }
 
     /** Count a failed application only while this consumer owns the unpublished projection. */
@@ -218,29 +227,42 @@ final readonly class OutboxRepository
     }
 
     /**
-     * Временная отсрочка без quarantine (например maintenance projector): claim снимается, сообщение
-     * снова становится доступным через $delaySeconds по DB clock; readiness degraded не вызывает.
+     * Временная отсрочка не создаёт и не снимает карантин. При повторной проверке
+     * сообщение покидает карантин только после успешного подтверждения.
      */
     public function defer(ClaimedOutboxMessage $message, string $code, int $delaySeconds): bool
     {
         return DB::update(
             'UPDATE prc_process_outbox
-             SET claim_token = NULL, claim_until = NULL, last_error_code = ?, available_at = clock_timestamp() + make_interval(secs => ?)
+             SET claim_token = NULL, claim_until = NULL,
+                 last_error_code = CASE WHEN starts_with(last_error_code, ?) AND NOT ?::boolean THEN last_error_code ELSE ? END,
+                 available_at = clock_timestamp() + make_interval(secs => ?)
              WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
-            [$code, $delaySeconds, $message->messageId->value, $message->kind->value, $message->claimToken->value],
+            [self::QUARANTINE_PREFIX, str_starts_with($code, self::QUARANTINE_PREFIX), $code, $delaySeconds,
+                $message->messageId->value, $message->kind->value, $message->claimToken->value],
         ) === 1;
     }
 
     /** Код ошибки quarantine всегда начинается с этого префикса: retry publish его не использует. */
     public const string QUARANTINE_PREFIX = 'quarantined_';
 
-    /** Число сообщений kind, удерживаемых quarantine: persistent признак degraded readiness. */
+    /** Для heartbeat достаточно первой строки, даже когда в карантине вся пачка. */
+    public function hasQuarantined(OutboxKind $kind): bool
+    {
+        return $this->quarantined($kind)->exists();
+    }
+
     public function quarantinedCount(OutboxKind $kind): int
     {
-        return (LedgerRow::one(
-            'SELECT count(*) AS held FROM prc_process_outbox WHERE kind = ? AND published_at IS NULL AND left(last_error_code, ?) = ?',
-            [$kind->value, strlen(self::QUARANTINE_PREFIX), self::QUARANTINE_PREFIX],
-        ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('held');
+        return $this->quarantined($kind)->count();
+    }
+
+    private function quarantined(OutboxKind $kind): Builder
+    {
+        return DB::table('prc_process_outbox')
+            ->where('kind', $kind->value)
+            ->whereNull('published_at')
+            ->whereRaw('starts_with(last_error_code, ?)', [self::QUARANTINE_PREFIX]);
     }
 
     /** Возраст самого раннего готового unpublished сообщения kind (lag для readiness), null — очередь пуста. */
@@ -283,6 +305,7 @@ final readonly class OutboxRepository
                  AND o2.kind = 'work_wake'
                  AND o2.published_at IS NULL
                  AND o2.available_at > clock_timestamp()
+                 AND starts_with(o2.last_error_code, ?) IS NOT TRUE
                  AND (o2.claim_until IS NULL OR o2.claim_until <= clock_timestamp())
                 WHERE r.lane_id = ?
                   AND r.state = 'admitted'
@@ -300,8 +323,9 @@ final readonly class OutboxRepository
             )
               AND o.published_at IS NULL
               AND o.available_at > clock_timestamp()
+              AND starts_with(o.last_error_code, ?) IS NOT TRUE
             SQL,
-            [$parentLaneId, $parentLaneId, $parentLaneId],
+            [$parentLaneId, $parentLaneId, self::QUARANTINE_PREFIX, $parentLaneId, self::QUARANTINE_PREFIX],
         );
     }
 

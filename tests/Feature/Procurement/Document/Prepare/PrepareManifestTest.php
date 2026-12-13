@@ -1,9 +1,11 @@
 <?php
 
 declare(strict_types=1);
+use App\Dto\Procurement\Document\Prepare\PdfBatchText;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
+use App\Dto\Procurement\Document\Prepare\PrepareRange;
 use App\Dto\Procurement\Process\Execution\CheckpointResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\LeaseRenewal;
@@ -22,6 +24,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
@@ -30,6 +33,7 @@ use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Document\PrepareWorkspace;
+use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
@@ -377,4 +381,36 @@ test('finalizer отвергает чужой source hash до transfer publicat
     expect(fn () => app(WorkFinalizer::class)->finish($ctx->lease(), $forged))->toThrow(InvalidArgumentException::class)
         ->and(DB::table('prc_document_representations')->count())->toBe(0)
         ->and(DB::table('prc_process_work')->where('id', $f->work->value->value)->value('state'))->toBe('running');
+});
+
+test('кодек подготовки проверяет размер списков до записи и принимает граничную длину', function (): void {
+    $codec = new PrepareStageCodec;
+    $hash = ContentHash::of('large-manifest');
+    $ranges = array_map(static fn (int $i): PrepareRange => new PrepareRange($i, $i + 1), range(0, 9999));
+    $boundary = new PrepareOcrCheckpoint($hash, $hash, 10000, 10000, $ranges);
+    $encoded = $codec->encodeCheckpoint($boundary);
+    expect($codec->decodeCheckpoint($encoded)->pending)->toHaveCount(10000);
+
+    $ranges[] = new PrepareRange(10000, 10001);
+    $excess = new PrepareOcrCheckpoint($hash, $hash, 10001, 10001, $ranges);
+    expect(fn () => $codec->encodeCheckpoint($excess))->toThrow(PreparePayloadLimitExceeded::class);
+});
+
+test('превышение лимита при сохранении не затирает последний читаемый checkpoint и освобождает новый артефакт', function (): void {
+    $f = new PrepareFixtures;
+    $ctx = $f->context();
+    $tools = Mockery::mock(PdfPreparationTools::class);
+    $tools->shouldReceive('pageCount')->once()->andReturn(1);
+    $tools->shouldReceive('batch')->once()->andReturn(new PdfBatchText("[page:1]\ncontent\n", [
+        new PreparePage(1, PageTextStatus::NativeText, str_repeat('x', 2_097_152)),
+    ], 1));
+
+    $outcome = $f->handler($tools)->execute($f->input, $ctx);
+    expect($outcome)->toBeInstanceOf(StageBlocked::class)
+        ->and($outcome->reason)->toBe(BlockedReason::ConverterPolicyIncompatible)
+        ->and($ctx->lease()->checkpointSeq)->toBe(1)
+        ->and($ctx->lease()->checkpoint->stageProgress->pending)->toEqual([new PrepareRange(0, 1)])
+        ->and(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->state)->toBe(WorkState::Blocked)
+        ->and(DB::table('prc_process_work')->where('id', $f->work->value->value)->value('checkpoint_seq'))->toBe(1)
+        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->whereIn('status', ['writing', 'reserved', 'staged', 'cleaning'])->count())->toBe(0);
 });

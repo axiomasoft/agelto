@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Document;
+namespace App\Services\Procurement\Document\Retention;
 
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
@@ -12,6 +12,9 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
+use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;

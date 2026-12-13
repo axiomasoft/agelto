@@ -8,12 +8,15 @@ use App\Actions\Procurement\Document\BulkReprepareDocumentsAction;
 use App\Actions\Procurement\Estimate\BulkMarkEstimatesReviewedAction;
 use App\Actions\Procurement\Estimate\BulkReanalyzeEstimatesAction;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Outcomes\StageFailedItem;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Network\ResponseKind;
@@ -28,19 +31,23 @@ use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Procurement\Ai\Analysis;
+use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -197,6 +204,7 @@ test('Оператор перепарсивает сметы и подтверж
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
         'document_version_id' => $ver->id,
+        'step' => AnalysisStep::Extraction,
         'status' => AnalysisStatus::Succeeded,
         'review_status' => ReviewStatus::Unreviewed,
     ]);
@@ -327,6 +335,8 @@ test('BulkMarkEstimatesReviewed хранит idempotency command UUID (не от
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
         'document_version_id' => $ver->id,
+        'step' => AnalysisStep::Extraction,
+        'document_type' => AiDocumentType::Estimate,
         'status' => AnalysisStatus::Succeeded,
         'review_status' => ReviewStatus::Unreviewed,
     ]);
@@ -376,6 +386,84 @@ test('BulkMarkEstimatesReviewed хранит idempotency command UUID (не от
     $replay = app(BulkMarkEstimatesReviewedAction::class)->execute($operator, [$est2], $cmd2);
     expect($replay)->toBe(['reviewed' => 1, 'skipped' => 0])
         ->and($analysis->fresh()->review_status)->toBe(ReviewStatus::Rejected);
+});
+
+test('BulkMarkEstimatesReviewed подтверждает только выбранную публикацию после проверки всех её смет', function (): void {
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+    $procurement = Procurement::factory()->create();
+    $owner = ['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id];
+    $document = Document::factory()->create($owner + ['status' => DocumentStatus::Prepared]);
+    $version = DocumentVersion::factory()->for($document)->create();
+    $representation = DocumentRepresentation::factory()->create(['document_version_id' => $version->id]);
+    $previous = AiFixtures::pinScreening($representation->id)->id->value;
+    $current = AiFixtures::pinScreening($representation->id)->id->value;
+    DB::table('prc_analysis_runs')->whereIn('id', [$previous, $current])->update([
+        'publication_status' => 'published',
+        'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
+    ]);
+    $screening = Analysis::factory()->create([
+        'document_version_id' => $version->id, 'analysis_run_id' => $current, 'step' => AnalysisStep::Screening,
+    ]);
+    $estimate = static fn (string $run, int $ordinal): Estimate => Estimate::factory()->create($owner + [
+        'document_version_id' => $version->id, 'analysis_id' => null, 'analysis_run_id' => $run,
+        'ordinal' => $ordinal, 'estimate_number' => $run.'-'.$ordinal,
+    ]);
+    $oldFirst = $estimate($previous, 1);
+    $oldSecond = $estimate($previous, 2);
+    $first = $estimate($current, 1);
+    $second = $estimate($current, 2);
+    $select = static fn (string $run, int $revision) => app(SelectPrimaryEstimateAction::class)->selectPrimary(
+        new SelectPrimaryCommand(ProcessUuid::random()->value, $version->id, $run, $revision, $operator->id),
+    );
+    $review = app(BulkMarkEstimatesReviewedAction::class);
+
+    // Более свежий запуск уже есть, но основным пока выбран предыдущий.
+    $select($previous, 0);
+    $oldAnalysis = Analysis::query()->where('analysis_run_id', $previous)->sole();
+    expect($review->execute($operator, [$oldFirst], ProcessUuid::random()))->toBe(['reviewed' => 1, 'skipped' => 0])
+        ->and($oldAnalysis->refresh()->review_status)->toBe(ReviewStatus::Unreviewed);
+
+    // Пользователь успел выбрать строку до переключения основной публикации.
+    $select($current, 1);
+    $analysis = Analysis::query()->where('analysis_run_id', $current)->where('step', AnalysisStep::Extraction)->sole();
+    expect($review->execute($operator, [$oldSecond, $first], ProcessUuid::random()))->toBe(['reviewed' => 1, 'skipped' => 1])
+        ->and($oldSecond->refresh()->verified_at)->toBeNull()
+        ->and($first->refresh()->verified_by)->toBe($operator->id)
+        ->and($analysis->refresh()->review_status)->toBe(ReviewStatus::Unreviewed)
+        ->and(DatasetExample::query()->where('document_version_id', $version->id)->exists())->toBeFalse();
+
+    $command = ProcessUuid::random();
+    $result = $review->execute($operator, [$second], $command);
+    expect($result)->toBe(['reviewed' => 1, 'skipped' => 0])
+        ->and($review->execute($operator, [$second], $command))->toBe($result)
+        ->and($analysis->refresh()->review_status)->toBe(ReviewStatus::Approved)
+        ->and($oldAnalysis->refresh()->review_status)->toBe(ReviewStatus::Unreviewed)
+        ->and($screening->refresh()->review_status)->toBe(ReviewStatus::Unreviewed);
+    $gold = DatasetExample::query()->where('document_version_id', $version->id)->sole();
+    expect($gold->analysis_id)->toBe($analysis->id)
+        ->and(array_column($gold->gold['estimates'], 'estimate_number'))->toBe([$current.'-1', $current.'-2']);
+});
+
+test('BulkMarkEstimatesReviewed пропускает выборку после смены версии документа', function (): void {
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+    $document = Document::factory()->create();
+    $version = DocumentVersion::factory()->for($document)->create();
+    $analysis = Analysis::factory()->create(['document_version_id' => $version->id, 'step' => AnalysisStep::Extraction]);
+    $estimate = Estimate::factory()->create([
+        'document_version_id' => $version->id, 'analysis_id' => $analysis->id,
+        'procurement_id' => $document->procurement_id, 'platform_id' => $document->platform_id,
+    ]);
+
+    DocumentVersion::factory()->for($document)->create();
+    $result = app(BulkMarkEstimatesReviewedAction::class)->execute($operator, [$estimate], ProcessUuid::random());
+    expect($result)->toBe(['reviewed' => 0, 'skipped' => 1])
+        ->and($estimate->refresh()->verified_at)->toBeNull()
+        ->and($analysis->refresh()->review_status)->toBe(ReviewStatus::Unreviewed)
+        ->and(DatasetExample::query()->where('analysis_id', $analysis->id)->exists())->toBeFalse();
 });
 
 test('BulkReprepare сериализует command UUID до проверки готовности, фиксирует skip при отсутствии версии и не запускается на повторе после появления версии', function (): void {
@@ -455,6 +543,7 @@ test('BulkMarkEstimatesReviewed захватывает блокировки Docu
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
         'document_version_id' => $ver->id,
+        'step' => AnalysisStep::Extraction,
         'status' => AnalysisStatus::Succeeded,
         'review_status' => ReviewStatus::Unreviewed,
     ]);

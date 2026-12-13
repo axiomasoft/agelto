@@ -101,7 +101,7 @@ final readonly class LaunchCandidateAnalysisAction
             }
             $original = $planningBasis->recipe;
             $context = $this->context($command, $attached, $contract);
-            $recipe = new AnalysisRecipe($original->preparationHash, $attached ? 'attached-estimate/1' : $original->analyzerVersion, $original->tasks,
+            $recipe = new AnalysisRecipe($original->preparationHash, $attached ? AttachedEstimateContract::ANALYZER_VERSION : $original->analyzerVersion, $original->tasks,
                 $context, $original->coverage, $original->currency, $original->locale,
                 $original->screening, $original->arithmetic);
             $run = new AnalysisRunSnapshot(id: $id, documentVersionId: $versionId, representationId: $basis->representationId,

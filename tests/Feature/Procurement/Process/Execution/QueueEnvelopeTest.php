@@ -8,10 +8,13 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
 use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
+use App\Services\Procurement\Process\Contracts\WorkQueueGroup;
 use App\Services\Procurement\Process\Contracts\WorkWakePublisher;
+use App\Services\Procurement\Process\Daemons\DaemonLoop;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\RelayDaemon;
@@ -436,4 +439,130 @@ test('Horizon partitions extraction by the screened prompt pack and checks every
     ]);
     expect($map->queueFor($wake))->toBe('process-ai-ks2_ks3')
         ->and($map->queueFor(new WorkWake($work, new DeliveryGeneration(1), LedgerFixtures::uuid(), 1, StageCode::Screening)))->toBe('process-ai');
+});
+
+test('relay завершает текущую доставку и возвращает остаток пачки сразу при остановке', function (): void {
+    $outbox = app(OutboxRepository::class);
+    foreach (range(1, 3) as $generation) {
+        $outbox->enqueueWorkWake(LedgerFixtures::uuid(), new WorkId(LedgerFixtures::uuid()), new DeliveryGeneration($generation), StageCode::Listing);
+    }
+    $publisher = envelopePublisher();
+    $level = DB::transactionLevel();
+    $heartbeat = static function (bool $interruptible = false) use ($publisher, $level): void {
+        if ($interruptible && count($publisher->published) === 1) {
+            expect(DB::transactionLevel())->toBe($level);
+
+            throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL);
+        }
+    };
+    $relay = app(RelayDaemon::class);
+    expect(fn () => $relay->tick($heartbeat))->toThrow(DaemonStopRequested::class)
+        ->and($publisher->published)->toHaveCount(1)
+        ->and(DB::table('prc_process_outbox')->where('kind', 'work_wake')->whereNull('published_at')
+            ->whereNull('claim_token')->whereNull('claim_until')->where('last_error_code', 'relay_stopped')->count())->toBe(2)
+        ->and($relay->tick()->processed)->toBe(2)
+        ->and(array_unique(array_map(static fn (WorkWake $wake): string => $wake->messageId->value, $publisher->published)))->toHaveCount(3);
+});
+
+test('relay не выдаёт сбой чтения маршрута из БД за отказ Redis', function (): void {
+    $work = envelopeAdmitted();
+    $failure = new PDOException('fixture queue route lookup failed');
+    $failure->errorInfo = ['08006'];
+    envelopePublisher($failure);
+
+    expect(fn () => app(RelayDaemon::class)->tick())->toThrow(PDOException::class, 'fixture queue route lookup failed');
+    $row = envelopeWakeRow($work);
+    expect([$row->published_at, $row->claim_token, $row->last_error_code])->toBe([null, null, 'relay_route_failed']);
+});
+
+test('feeder не подтверждает сообщение для отсутствующей полосы и обрабатывает соседнее', function (): void {
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $outbox = app(OutboxRepository::class);
+    $unknown = LedgerFixtures::uuid();
+    $valid = LedgerFixtures::uuid();
+    $outbox->enqueueFeederWake($unknown, 'missing.lane');
+    $outbox->enqueueFeederWake($valid, 'acquisition');
+
+    expect(app(FeederDaemon::class)->tick()->errorCode)->toBe('outbox_quarantined');
+    $row = DB::table('prc_process_outbox')->where('message_id', $unknown->value)->sole();
+    expect([$row->published_at, $row->claim_token, $row->last_error_code])->toBe([null, null, 'quarantined_lane_missing'])
+        ->and(DB::table('prc_process_incidents')->where('scope_key', 'outbox:feeder_wake')->where('evidence->message_id', $unknown->value)->count())->toBe(1)
+        ->and(DB::table('prc_process_outbox')->where('message_id', $valid->value)->value('published_at'))->not->toBeNull();
+});
+
+test('свободная полоса не ускоряет повтор карантинного пробуждения', function (): void {
+    $work = envelopeAdmitted();
+    $wake = envelopeWakeRow($work);
+    DB::table('prc_process_outbox')->where('message_id', $wake->message_id)->update([
+        'last_error_code' => 'quarantined_schema_unsupported',
+        'available_at' => DB::raw("clock_timestamp() + interval '1 hour'"),
+    ]);
+    $lane = DB::table('prc_process_lanes')->where('lane_key', 'acquisition')->value('id');
+
+    expect(app(OutboxRepository::class)->wakeAdmittedForLane($lane))->toBe(0)
+        ->and(DB::table('prc_process_outbox')->where('message_id', $wake->message_id)
+            ->whereRaw("available_at > clock_timestamp() + interval '50 minutes'")->exists())->toBeTrue();
+});
+
+test('relay не подтверждает сообщение с подменённым идентификатором в полезной нагрузке', function (): void {
+    $work = envelopeAdmitted();
+    DB::table('prc_process_outbox')->where('message_id', envelopeWakeRow($work)->message_id)
+        ->update(['payload->message_id' => LedgerFixtures::uuid()->value]);
+    $publisher = envelopePublisher();
+    expect(app(RelayDaemon::class)->tick()->errorCode)->toBe('outbox_quarantined')
+        ->and($publisher->published)->toBe([])
+        ->and(envelopeWakeRow($work)->last_error_code)->toBe('quarantined_payload_invalid');
+});
+
+test('слишком большой конверт остаётся в outbox, воркер получает только его ключ и продолжает пачку', function (): void {
+    $payload = json_encode(['unexpected' => str_repeat('x', 65_536)], JSON_THROW_ON_ERROR);
+    $id = envelopeRawWake($payload);
+    $outbox = app(OutboxRepository::class);
+    $claimed = $outbox->claim(OutboxKind::WorkWake, LedgerFixtures::uuid(), 1, 30);
+    expect($claimed)->toHaveCount(1)
+        ->and($claimed[0]->messageId->value)->toBe($id)
+        ->and($claimed[0]->payload->json)->toBeNull();
+    $outbox->releaseClaims($claimed, 'fixture_release');
+
+    $valid = LedgerFixtures::uuid();
+    $outbox->enqueueWorkWake($valid, new WorkId(LedgerFixtures::uuid()), new DeliveryGeneration(1), StageCode::Listing);
+    $publisher = envelopePublisher();
+    $tick = app(RelayDaemon::class)->tick();
+    $quarantined = DB::table('prc_process_outbox')->where('message_id', $id)->sole();
+    expect([$tick->processed, $tick->errorCode])->toBe([1, 'outbox_quarantined'])
+        ->and($publisher->published)->toHaveCount(1)
+        ->and($publisher->published[0]->messageId)->toEqual($valid)
+        ->and($quarantined->published_at)->toBeNull()
+        ->and($quarantined->last_error_code)->toBe('quarantined_payload_too_large')
+        ->and(json_decode($quarantined->payload, true))->toEqual(json_decode($payload, true));
+});
+
+test('маршрутизация и диагностика используют один проверенный список очередей до перезапуска воркера', function (): void {
+    $group = new class implements WorkQueueGroup
+    {
+        public static function queues(): array
+        {
+            return config('test.queues');
+        }
+
+        public function forWork(WorkId $id): ?string
+        {
+            return config('test.selection');
+        }
+    };
+    config(['process.queue_groups' => ['extraction' => $group::class],
+        'horizon.defaults.supervisor-process-ai.queue' => ['process-ai', 'process-ai-a', 'process-ai-b']]);
+    foreach ([[], [''], ['process-ai'], ['process-ai-a', 'process-ai-a']] as $invalid) {
+        config(['test.queues' => $invalid]);
+        expect(envelopeMapFailure()?->getMessage())->toContain('process.queue_groups');
+    }
+
+    config(['test.queues' => ['process-ai-a'], 'test.selection' => 'process-ai-a']);
+    $map = app(StageQueueMap::class);
+    $wake = new WorkWake(new WorkId(LedgerFixtures::uuid()), new DeliveryGeneration(1), LedgerFixtures::uuid(), 1, StageCode::Extraction);
+    expect($map->queueFor($wake))->toBe('process-ai-a');
+
+    config(['test.queues' => ['process-ai-b'], 'test.selection' => 'process-ai-b']);
+    expect($map->groupQueues(StageCode::Extraction))->toBe(['process-ai-a'])
+        ->and(fn () => $map->queueFor($wake))->toThrow(LogicException::class, 'Unregistered process delivery queue');
 });

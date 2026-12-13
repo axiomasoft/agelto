@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Procurement\Document\RetentionMode;
-use App\Services\Procurement\Document\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use Carbon\CarbonImmutable;
 
 it('protects unfinished analyses and never evicts estimates under the immediate rule', function (RetentionMode $mode): void {

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Document;
+namespace App\Services\Procurement\Document\Retention;
 
 /** Потоковая проверка текста во время сверки SHA. Текст документа нигде не сохраняется. */
 final class RepresentationEstimateSignals

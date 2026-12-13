@@ -12,6 +12,11 @@ use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Platforms\Eis\Filters\Okpd2NodeSynchronizer;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -19,7 +24,9 @@ use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
+use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
+use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use ControLlm\Application\Execution\ProviderCodecs;
 use Database\Factories\Llm\ProviderFactory;
 use Illuminate\Support\Facades\DB;
@@ -228,10 +235,59 @@ test('смена generation между подготовкой и claim запр�
         $result = app(CallerOutbound::class)->execute($f->plan(), $context, $f->gate(), $wire->policy(), new TransferBudget(262144, 262144));
         expect($result)->toBeInstanceOf(TransportBlocked::class)
             ->and($changed)->toBeTrue()
+            ->and(DB::table(PackageSchema::tables()['demands'])->soleValue('state'))->toBe('cancelled')
+            ->and(DB::table(PackageSchema::tables()['permits'])->count())->toBe(0)
             ->and($wire->receipts())->toBeEmpty();
     } finally {
         $wire->stop();
     }
+});
+
+test('прерывания при проверке бюджета сохраняют причину для WorkRunner до первого запроса', function (): void {
+    $wire = new WireFixture;
+    try {
+        $f = new PermitFixtures($wire);
+        ProxymaCallerFixtures::install($wire);
+        $platform = DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id');
+        foreach ([SliceExhausted::forWork('fixture'), new DependencyUnavailable(Dependency::Storage), LeaseLost::forWork('fixture')] as $failure) {
+            $context = $f->context(static fn () => throw $failure);
+            DB::table('prc_outbound_operations')->where('id', $context->lease()->id->value)->update(['platform_id' => $platform]);
+            $execute = fn () => app(CallerOutbound::class)->execute(
+                $f->plan(), $context, $f->gate(), $wire->policy(), new TransferBudget(262144, 262144),
+            );
+            if ($failure instanceof LeaseLost) {
+                $result = $execute();
+                expect($result)->toBeInstanceOf(TransportBlocked::class)
+                    ->and($result->reason)->toBe(NetworkBlockedReason::OwnerLost);
+            } else {
+                expect($execute)->toThrow($failure::class, $failure->getMessage());
+            }
+            expect(app(RuntimeCaller::class)->context())->toBeNull();
+        }
+        expect(DB::table(PackageSchema::tables()['demands'])->count())->toBe(0)
+            ->and($wire->receipts())->toBeEmpty();
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('ошибка подготовки владельца не оставляет открытый контекст в том же воркере', function (): void {
+    $f = new PermitFixtures;
+    $context = $f->context();
+    DB::table('prc_outbound_operations')->where('id', $context->lease()->id->value)
+        ->update(['platform_id' => DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id')]);
+    $runtime = app(RuntimeCaller::class);
+    $authority = app(ProcessOwnerAuthority::class);
+    app()->bind(ProcessOwnerAuthority::class, static fn () => throw new RuntimeException('fixture outage'));
+    try {
+        expect(fn () => $runtime->run($f->plan(), $context, static fn () => false))->toThrow(RuntimeException::class, 'fixture outage')
+            ->and($runtime->context())->toBeNull();
+    } finally {
+        app()->instance(ProcessOwnerAuthority::class, $authority);
+    }
+
+    expect($runtime->run($f->plan(), $context, fn () => $runtime->context() !== null))->toBeTrue()
+        ->and($runtime->context())->toBeNull();
 });
 
 test('package path не даёт unconfigured provider получить сетевой транспорт без owning gate', function (): void {

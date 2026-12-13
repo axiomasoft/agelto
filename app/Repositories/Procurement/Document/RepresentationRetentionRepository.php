@@ -4,56 +4,95 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document;
 
+use App\Dto\Procurement\Document\Storage\RepresentationRetentionCandidate;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 
 /** Освобождает ссылку только после замены. Физические объекты обрабатывает DocumentStorageReconciler. */
 final readonly class RepresentationRetentionRepository
 {
-    public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions, private BlobStore $blobs) {}
+    public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}
 
-    /** @return list<LedgerRow> */
-    public function candidates(int $days, int $limit): array
+    /** @return list<RepresentationRetentionCandidate> */
+    public function candidates(int $days, int $limit, int $afterId = 0): array
     {
-        return LedgerRow::all('SELECT * FROM prc_expirable_representations(?) ORDER BY id LIMIT ?', [$days, $limit]);
+        $selection = self::selection();
+        $rows = LedgerRow::all($selection.' AND x.id>? ORDER BY x.id LIMIT ?', [$days, $afterId, $limit]);
+        if ($afterId > 0 && count($rows) < $limit) {
+            $rows = array_merge($rows, LedgerRow::all($selection.' AND x.id<=? ORDER BY x.id LIMIT ?', [$days, $afterId, $limit - count($rows)]));
+        }
+
+        return array_map(self::candidate(...), $rows);
     }
 
-    public function retire(LedgerRow $row, int $days): bool
+    /** Проверку байтов замены до начала транзакции выполняет DocumentRepresentationEviction. */
+    public function retireVerified(RepresentationRetentionCandidate $candidate, int $days): bool
     {
-        if (! Config::boolean('documents.retention.representations_enabled') || $days !== Config::integer('documents.retention.representation_days')) {
-            throw new \LogicException('Очистка представлений выключена или срок изменился.');
-        }
+        return $this->transactions->run(function () use ($candidate, $days): bool {
+            $id = $candidate->id;
+            $this->capacity->lockDomains([$candidate->domainId, $candidate->replacement->domainId]);
+            LedgerRow::one('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$candidate->documentId]);
+            LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$candidate->versionId]);
+            RetentionStorageSnapshot::lock($candidate->blobId, $candidate->replacement->id);
+            LedgerRow::all('SELECT id FROM prc_document_representations WHERE id IN (?,?) ORDER BY id FOR UPDATE',
+                [$id, $candidate->replacementId]);
 
-        $live = LedgerRow::one("SELECT b.*,encode(b.content_hash,'hex') AS hash
-            FROM prc_document_versions v JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id
-            JOIN prc_document_representations r ON r.id=a.representation_id
-            JOIN prc_document_blobs b ON b.id=r.blob_id AND b.deletion_marked_at IS NULL
-            WHERE v.id=? AND a.id=v.current_analysis_run_id", [$row->int('version_id')]);
-        if ($live === null) {
-            return false;
-        }
-        $replacement = ArtifactRepository::reference($live);
-        $this->blobs->verifyBlobReference($replacement);
+            $row = LedgerRow::one(self::selection().' AND x.id=?', [$days, $id]);
+            if ($row === null || self::candidate($row) != $candidate) {
+                return false;
+            }
 
-        return $this->transactions->run(function () use ($row, $days, $replacement): bool {
-            $id = $row->int('id');
-            $this->capacity->lockDomains([new ProcessUuid($row->string('domain_id')), $replacement->domainId]);
-            LedgerRow::one('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$row->int('document_id')]);
-            LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$row->int('version_id')]);
-            LedgerRow::all('SELECT id FROM prc_document_blobs WHERE id IN (?,?) ORDER BY id FOR UPDATE', [$row->string('blob_id'), $replacement->id->value]);
-            LedgerRow::one('SELECT id FROM prc_document_representations WHERE id=? FOR UPDATE', [$id]);
+            // Триггер повторяет проверку срока и ссылок в том же операторе, который архивирует снимок.
             DB::selectOne("SELECT set_config('agelto.retire_representation',?,true), set_config('agelto.representation_days',?,true)", [(string) $id, (string) $days]);
 
-            return DB::delete('DELETE FROM prc_document_representations r USING prc_expirable_representations(?) x
-                WHERE r.id=? AND x.id=r.id AND x.blob_id=? AND x.document_id=? AND x.version_id=? AND x.domain_id=?
-                    AND EXISTS (SELECT FROM prc_document_versions v JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id
-                        JOIN prc_document_representations rep ON rep.id=a.representation_id
-                        WHERE v.id=x.version_id AND rep.blob_id=?)',
-                [$days, $id, $row->string('blob_id'), $row->int('document_id'), $row->int('version_id'), $row->string('domain_id'), $replacement->id->value]) === 1;
+            return DB::delete('DELETE FROM prc_document_representations WHERE id=?', [$id]) === 1;
         });
+    }
+
+    private static function candidate(LedgerRow $row): RepresentationRetentionCandidate
+    {
+        return new RepresentationRetentionCandidate(
+            id: $row->int('expired_id'),
+            documentId: $row->int('document_id'),
+            versionId: $row->int('version_id'),
+            blobId: new ProcessUuid($row->string('expired_blob_id')),
+            domainId: new ProcessUuid($row->string('domain_id')),
+            runId: new ProcessUuid($row->string('run_id')),
+            replacementId: $row->int('replacement_id'),
+            replacement: ArtifactRepository::reference($row),
+            replacementGeneration: $row->int('deletion_generation'),
+            storageRevision: $row->string('storage_revision'),
+        );
+    }
+
+    private static function selection(): string
+    {
+        $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
+        $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
+
+        return <<<SQL
+            SELECT x.id AS expired_id, x.document_id, x.version_id, x.blob_id AS expired_blob_id, x.domain_id,
+                   a.id AS run_id, r.id AS replacement_id, rb.*, encode(rb.content_hash,'hex') AS hash,
+                   {$storageRevision}::text AS storage_revision
+            FROM prc_expirable_representations(?) x
+            JOIN prc_documents d ON d.id=x.document_id
+            JOIN prc_document_versions v ON v.id=x.version_id
+            JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id
+                AND a.expected_document_head_generation=d.head_generation AND a.expected_analysis_generation=v.analysis_generation
+            JOIN prc_document_representations r ON r.id=a.representation_id
+                AND r.coverage_manifest_schema_version=1
+                AND COALESCE(r.coverage_manifest->'quality_label','"complete"'::jsonb)='"complete"'::jsonb
+            JOIN prc_document_blobs rb ON rb.id=r.blob_id AND rb.disk=r.disk AND rb.object_key=r.storage_path
+                AND rb.verified_at IS NOT NULL AND rb.evicted_at IS NULL
+            LEFT JOIN prc_storage_reservations rs ON rs.id=rb.id
+            JOIN prc_document_blobs b ON b.id=x.blob_id
+            JOIN prc_storage_reservations s ON s.id=b.id
+            WHERE (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
+                AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
+              AND {$noAnalysisReferences}
+            SQL;
     }
 }

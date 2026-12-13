@@ -113,6 +113,7 @@ test('MAX_TOKENS commits only a left-first split and restart never accepts the b
     $lease = FinalizeFixtures::running($work);
     expect($lease->checkpoint->stageProgress->checkpoint->pending)->toBe([])
         ->and($lease->checkpoint->stageProgress->checkpoint->acceptedChunks)->toHaveCount(2)
+        ->and($lease->checkpoint->stageProgress->primaryCostUsd)->toBe('0.00600003')
         ->and(DB::table('prc_analysis_chunks')->count())->toBe(2)
         ->and(DB::table('llm_provider_calls')->count())->toBe(3)
         ->and(DB::table('llm_budget_reservations')->count())->toBe(3)

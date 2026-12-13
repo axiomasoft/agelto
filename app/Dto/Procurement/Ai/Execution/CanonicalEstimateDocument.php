@@ -39,6 +39,9 @@ use ControLlm\Application\Schema\CanonicalJson;
  */
 final readonly class CanonicalEstimateDocument
 {
+    /** Оба пути публикации сохраняют сводные строки КС-3 вместе с обычными позициями. */
+    private const array PERSISTED_ROW_TYPES = [RowType::Item->value, RowType::SummaryRow->value];
+
     /**
      * @param  array<string,mixed>  $header
      * @param  list<array<string,mixed>>  $sections
@@ -131,7 +134,6 @@ final readonly class CanonicalEstimateDocument
             'source_page_end' => $sourcePageEnd,
             'rows_expected' => $estimate->plan->required instanceof RowRange
                 ? $estimate->plan->required->end - $estimate->plan->required->start : null,
-            'rows_extracted' => count(array_filter($estimate->rows, static fn ($row): bool => $row->row->row_type === RowType::Item)),
             'validation_status' => $validationStatus,
             'validation_notes' => $validationNotes,
             ...self::provenance($estimate, array_values($chunks), null),
@@ -161,7 +163,7 @@ final readonly class CanonicalEstimateDocument
 
                 continue;
             }
-            if ($row->row_type !== RowType::Item) {
+            if (! in_array($row->row_type->value, self::PERSISTED_ROW_TYPES, true)) {
                 continue;
             }
 
@@ -187,6 +189,7 @@ final readonly class CanonicalEstimateDocument
             }
         }
 
+        $header['rows_extracted'] = count($itemRows);
         $totalRows = [];
         foreach ($estimate->totals as $position => $node) {
             $totalRows[] = ['position' => $position, 'label' => $node->label, 'kind' => $node->kind?->value,
@@ -389,7 +392,7 @@ final readonly class CanonicalEstimateDocument
 
                 continue;
             }
-            if (! in_array($row['row_type'], ['item', 'summary_row'], true)) {
+            if (! in_array($row['row_type'], self::PERSISTED_ROW_TYPES, true)) {
                 continue;
             }
             $equipment = $row['equipment_costs'] ?? null;

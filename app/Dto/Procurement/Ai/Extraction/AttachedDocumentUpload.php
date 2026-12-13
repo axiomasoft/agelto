@@ -36,6 +36,15 @@ final readonly class AttachedDocumentUpload implements StageCheckpoint
         if ($reaskCount < 0 || $reaskCount > 2) {
             throw new \InvalidArgumentException('Attached document reaskCount must be between 0 and 2.');
         }
+        $sliceBounds = [$targetStartPage, $targetEndPage, $sliceStartPage, $sliceEndPage, $contextLeadPages];
+        $hasExtraSliceFields = $sliceBytes !== null || $uploadedHash !== null || $estimateOrdinal !== null;
+        if ($sliceIndex === null) {
+            if ($hasExtraSliceFields || array_any($sliceBounds, static fn (?int $value): bool => $value !== null)) {
+                throw new \InvalidArgumentException('Slice metadata requires sliceIndex.');
+            }
+        } elseif (array_any($sliceBounds, static fn (?int $value): bool => $value === null)) {
+            throw new \InvalidArgumentException('Sliced upload requires complete page bounds.');
+        }
     }
 
     public function stage(): StageCode

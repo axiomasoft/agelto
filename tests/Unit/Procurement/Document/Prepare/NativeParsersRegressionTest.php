@@ -5,18 +5,22 @@ declare(strict_types=1);
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
+use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\Arps\Arps110Parser;
 use App\Services\Procurement\Prepare\DocumentFormatInspector;
 use App\Services\Procurement\Prepare\Gge\GgeXmlParser;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\NativeEstimateFormatDetector;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\OcrConverter;
+use App\Services\Procurement\Prepare\Tools\PaddleOcrFallback;
 use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
@@ -458,9 +462,10 @@ test('PageBatchOcr пропускает ocrmypdf для текстового PDF
     try {
         $tools = FakePrepareTools::instance();
         $tools->configure(key: 'pdfinfo_bin', code: 'print("pdfinfo version 25.09.1\nPages: 2")');
-        $tools->configure(key: 'qpdf_bin', code: 'print("qpdf version 12.2.99")');
+        $tools->configure(key: 'qpdf_bin', code: 'print("qpdf version 12.2.99") if "--version" in args else Path(args[-1]).write_bytes(b"%PDF-1.4")');
         $tools->configure(key: 'tesseract_bin', code: 'print("tesseract 5.5.9")');
         $tools->configure(key: 'ocrmypdf_bin', code: 'print("16.9.2+dfsg1") if "--version" in args else sys.exit("ocrmypdf must not run")');
+        $tools->configure(key: 'pdftoppm_bin', code: 'Path(args[-1] + ".pgm").write_bytes(b"P5\n100 100\n255\n" + b"\xff" * 10000)');
         $tools->configure(key: 'pdftotext_bin', code: <<<'PY'
 if '-v' in args:
     print("pdftotext version 25.09.1")
@@ -810,7 +815,7 @@ test('PageBatchOcr отвергает чёрный и усечённый рас�
     try {
         $tools = FakePrepareTools::instance();
         $tools->configure(key: 'pdfinfo_bin', code: 'print("pdfinfo version 25.09.1\nPages: 1")');
-        $tools->configure(key: 'qpdf_bin', code: 'print("qpdf version 12.2.99 (libjpeg 8.0)")');
+        $tools->configure(key: 'qpdf_bin', code: 'print("qpdf version 12.2.99 (libjpeg 8.0)") if "--version" in args else Path(args[-1]).write_bytes(b"%PDF-1.4")');
         $tools->configure(key: 'tesseract_bin', code: 'print("tesseract 5.5.0 (leptonica-1.84.1)")');
         $tools->configure(key: 'ocrmypdf_bin', code: <<<'PY'
 if '--version' in args:
@@ -1060,7 +1065,10 @@ for y in range(10, 160 if page == "1" else 20):
         pixels[y*200+30:y*200+60] = b"\x00" * 30
 Path(args[-1] + ".pgm").write_bytes(b"P5\n200 200\n255\n" + pixels)
 PY);
-        $tools->configure(key: 'ocrmypdf_bin', code: 'assert args[args.index("--pages") + 1] == "1"');
+        $tools->configure(key: 'ocrmypdf_bin', code: <<<'PY'
+assert args[args.index("--pages") + 1] == "1"
+Path(args[-1]).write_bytes(b"%PDF-1.4")
+PY);
         $ocr = app(PageBatchOcr::class);
         $ctx = ToolContext::make();
         $deadline = hrtime(true) / 1e9 + 30;
@@ -1072,8 +1080,141 @@ PY);
         expect($limited->pages[0]->status)->toBe(PageTextStatus::NotAttempted)
             ->and($limited->pages[1]->status)->toBe(PageTextStatus::NativeText)
             ->and($tools->calls('ocrmypdf_bin'))->toHaveCount(1);
+
+        $tools->configure(key: 'pdftoppm_bin', code: <<<'PY'
+if args[args.index("-f") + 1] == "1":
+    sys.exit(1)
+Path(args[-1] + ".pgm").write_bytes(b"P5\n200 200\n255\n" + b"\xff" * 10)
+PY);
+        $unknown = $ocr->batch($pdf, $dir, new PrepareRange(0, 2, ocrBudget: 0), $ctx, $deadline);
+        expect($unknown->pages[0]->status)->toBe(PageTextStatus::NotAttempted)
+            ->and($unknown->pages[1]->status)->toBe(PageTextStatus::NotAttempted)
+            ->and($tools->calls('ocrmypdf_bin'))->toHaveCount(1);
     } finally {
         @unlink($pdf);
         File::deleteDirectory($dir);
     }
 });
+
+test('превышение лимита при построении растра сохраняет причину и не выдаёт заголовок за полную страницу', function (): void {
+    config(['documents.prepare.artifact_bytes' => 1024]);
+    $tools = FakePrepareTools::instance();
+    $tools->configure('qpdf_bin', 'Path(args[-1]).write_bytes(b"%PDF-1.4")');
+    $tools->configure('pdftotext_bin', 'print("ЛСР\f", end="")');
+    $tools->configure('pdftoppm_bin', 'Path(args[-1] + ".pgm").touch(); print("x" * 4096)');
+    app(BoundedToolProcess::class)->inWorkspace('pgm_limit_', static function (string $dir): void {
+        $pdf = $dir.'/test.pdf';
+        file_put_contents($pdf, '%PDF-1.4');
+        $ocr = app(PageBatchOcr::class);
+        $fault = null;
+        try {
+            $ocr->batch($pdf, $dir, new PrepareRange(0, 1, ocrBudget: 0), ToolContext::make(), hrtime(true) / 1e9 + 30);
+        } catch (ToolFailed $failure) {
+            $fault = $failure;
+        }
+        expect($fault?->reason)->toBe('tool_output_limit')
+            ->and(glob($dir.'/*.pgm'))->toBe([]);
+    });
+});
+
+test('PageBatchOcr ограничивает суммарный вывод pdftotext при повторе по страницам', function (): void {
+    config(['documents.prepare.artifact_bytes' => 1024]);
+    $tools = FakePrepareTools::instance();
+    $tools->configure('qpdf_bin', 'Path(args[-1]).write_bytes(b"%PDF-1.4")');
+    $tools->configure('pdftotext_bin', 'print("x" * 768 if "-f" in args else "\f" * 200, end="")');
+    app(BoundedToolProcess::class)->inWorkspace('pdf_limit_', static function (string $dir): void {
+        $pdf = $dir.'/test.pdf';
+        file_put_contents($pdf, '%PDF-1.4');
+        $ocr = app(PageBatchOcr::class);
+        expect(fn () => $ocr->batch($pdf, $dir, new PrepareRange(0, 3), ToolContext::make(), hrtime(true) / 1e9 + 30))
+            ->toThrow(ToolFailed::class);
+    });
+    expect($tools->calls('pdftotext_bin'))->toHaveCount(3);
+});
+
+test('PdfTextExtractor читает внешний файл постранично и не запускает pdftotext при нулевом остатке', function (int $bytesPerPage): void {
+    config(['documents.prepare.artifact_bytes' => 1024]);
+    $tools = FakePrepareTools::instance();
+    $tools->configure('pdfinfo_bin', 'print("Pages: 2")');
+    $tools->configure('pdftotext_bin', <<<'PY'
+assert Path(args[-2]).read_bytes() == b"%PDF-1.4"
+if "-f" in args:
+    page = args[args.index("-f") + 1]
+    sys.stdout.write(page * (data["bytes"] - 1) + "\f")
+else:
+    sys.stdout.write("\f" * 100)
+PY, ['bytes' => $bytesPerPage]);
+    $pdf = tempRegressionFile('%PDF-1.4', 'pdf');
+    try {
+        app(BoundedToolProcess::class)->inWorkspace('pdf_pages_', static function (string $dir) use ($pdf, $tools, $bytesPerPage): void {
+            $extractor = app(PdfTextExtractor::class);
+            $extract = static fn () => $extractor->extractAnchoredPages($pdf, $dir, null, hrtime(true) / 1e9 + 30);
+            if ($bytesPerPage === 1024) {
+                expect($extract)->toThrow(ToolFailed::class, 'tool_output_limit');
+                expect($tools->calls('pdftotext_bin'))->toHaveCount(2);
+
+                return;
+            }
+            $result = $extract();
+            expect($result['text'])->toBe("[page:1]\n".str_repeat('1', 511)."\n[page:2]\n".str_repeat('2', 511)."\n")
+                ->and($tools->calls('pdftotext_bin'))->toHaveCount(3);
+        });
+    } finally {
+        @unlink($pdf);
+    }
+})->with([512, 1024]);
+
+test('PdfTextExtractor сохраняет причину ограничения при повторном извлечении после OCR и удаляет временный PDF', function (): void {
+    config(['documents.prepare.artifact_bytes' => 1024]);
+    $tools = FakePrepareTools::instance();
+    $tools->configure('pdfinfo_bin', 'print("Pages: 2")');
+    $tools->configure('pdftotext_bin', <<<'PY'
+if Path(args[-2]).read_bytes() == b"%PDF-1.4":
+    sys.stdout.write("Текст\f\f")
+else:
+    sys.stdout.write("x" * 768 if "-f" in args else "\f" * 100)
+PY);
+    $tools->configure('pdftoppm_bin', 'Path(args[-1] + ".pgm").write_bytes(b"P5\n10 10\n255\n" + b"\x00" * 100)');
+    $tools->configure('ocrmypdf_bin', 'Path(args[-1]).write_bytes(b"%PDF-ocr")');
+    app(BoundedToolProcess::class)->inWorkspace('ocr_pages_', static function (string $dir): void {
+        $pdf = $dir.'/test.pdf';
+        file_put_contents($pdf, '%PDF-1.4');
+        $fault = null;
+        try {
+            app(PdfTextExtractor::class)->extractAnchoredPages($pdf, $dir, ToolContext::make(), hrtime(true) / 1e9 + 30);
+        } catch (ToolFailed $failure) {
+            $fault = $failure;
+        }
+        expect($fault?->reason)->toBe('tool_output_limit')
+            ->and(glob($dir.'/extract-ocr-*.pdf'))->toBe([]);
+    });
+    expect($tools->calls('pdftotext_bin'))->toHaveCount(4);
+});
+
+test('PdfTextExtractor отказывает до pdftotext при недостоверном числе страниц', function (string $reported, string $message): void {
+    $tools = FakePrepareTools::instance();
+    $tools->configure('pdfinfo_bin', 'print(data["info"])', ['info' => $reported]);
+    $tools->configure('pdftotext_bin', 'sys.exit(1)');
+    app(BoundedToolProcess::class)->inWorkspace('pdf_count_', static function (string $dir) use ($message): void {
+        $pdf = $dir.'/test.pdf';
+        file_put_contents($pdf, '%PDF-1.4');
+        expect(fn () => app(PdfTextExtractor::class)->extractAnchoredPages($pdf, $dir, null, hrtime(true) / 1e9 + 30))
+            ->toThrow(ToolFailed::class, $message);
+    });
+    expect($tools->calls('pdftotext_bin'))->toBe([]);
+})->with([
+    ['Pages: 0', 'invalid_pdf_page_count'],
+    ['Pages: 99999999999999999999', 'page_mapping_mismatch'],
+]);
+
+test('PaddleOCR отличает сбой установки от ошибки отдельной страницы', function (int $exit, string $exception): void {
+    config(['documents.prepare.paddle_bundle' => str_repeat('f', 64)]);
+    $process = app(BoundedToolProcess::class);
+    $process->inWorkspace('paddle_status_', static function (string $dir) use ($process, $exit, $exception): void {
+        $script = $dir.'/recognize.py';
+        file_put_contents($script, "raise SystemExit({$exit})\n");
+        $ocr = new PaddleOcrFallback($process, app(PreparePolicy::class), python: 'python3', script: $script);
+        expect(fn () => $ocr->recognize($dir.'/page.pdf', [3], $dir, ToolContext::make(), hrtime(true) / 1e9 + 30))
+            ->toThrow($exception);
+    });
+})->with([[78, PreparationRecipeMismatch::class], [69, ToolUnavailable::class], [1, ToolFailed::class]]);

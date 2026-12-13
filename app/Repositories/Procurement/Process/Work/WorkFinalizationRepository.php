@@ -166,19 +166,31 @@ final readonly class WorkFinalizationRepository
             return new FinishLockedResult(CompletionResult::invariantViolation());
         }
 
-        $deferrals = 0;
-        if ($outcome instanceof StageDeferred && FailurePolicy::counted($outcome->reason)) {
-            $deferrals = $work->int('consecutive_deferrals') + 1;
-            if ($deferrals >= max(1, config()->integer('process.max_consecutive_deferrals'))
-                && ! ($current?->providerRecoveryPlan instanceof ProviderRecoveryPlan)) {
-                $decision = new FinalizationDecision(state: WorkState::Blocked, terminalKind: 'blocked',
-                    reason: BlockedReason::DeferralLimit->value, checkpoint: $current);
-            }
+        // Ожидание слота между двумя сбоями сохраняет серию. Диагностика относится
+        // только к текущей попытке, поэтому сам накопленный счётчик её не создаёт.
+        $counted = $outcome instanceof StageDeferred && FailurePolicy::counted($outcome->reason);
+        $deferrals = in_array($decision->state, [WorkState::Deferred, WorkState::Blocked], true)
+            ? $work->int('consecutive_deferrals') + (int) $counted
+            : 0;
+        $errorCode = match (true) {
+            $outcome instanceof StageFailedItem => $outcome->reason->value,
+            $outcome instanceof StageBlocked => FailurePolicy::blockedErrorCode($outcome->reason, $prefix->handlerHealthy),
+            $counted, $outcome instanceof HandlerFaultEvidence => $decision->reason,
+            default => null,
+        };
+        if ($counted && $deferrals >= max(1, config()->integer('process.max_consecutive_deferrals'))
+            && ! ($current?->providerRecoveryPlan instanceof ProviderRecoveryPlan)) {
+            $decision = new FinalizationDecision(
+                state: WorkState::Blocked,
+                terminalKind: 'blocked',
+                reason: BlockedReason::DeferralLimit->value,
+                checkpoint: $current,
+            );
         }
         $this->applyDecision(
             $lease,
             $deferrals,
-            $outcome instanceof StageFailedItem || $outcome instanceof StageDeferred ? $outcome->reason->value : $decision->reason,
+            $errorCode,
             $work,
             $group,
             count($prefix->members),
@@ -275,7 +287,9 @@ final readonly class WorkFinalizationRepository
              SET state = ?, reason_code = ?, due_at = {$dueSql},
                  provider_recovery_due_at = CASE WHEN ?::int = 1 THEN clock_timestamp() + make_interval(secs => ?) ELSE NULL END,
                  checkpoint = ?::jsonb, checkpoint_schema_version = ?, checkpoint_seq = checkpoint_seq + ?,
-                 consecutive_deferrals = ?, item_failures = item_failures + ?, owner_token = NULL, lease_until = NULL, dispatch_claim_until = NULL,
+                 consecutive_deferrals = ?, item_failures = item_failures + ?,
+                 proxy_wait_since = CASE WHEN ?::text = 'deferred' AND ?::text = 'proxy_wait' THEN proxy_wait_since ELSE NULL END,
+                 owner_token = NULL, lease_until = NULL, dispatch_claim_until = NULL,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running'
              RETURNING transition_seq",
@@ -283,7 +297,8 @@ final readonly class WorkFinalizationRepository
                 $decision->state->value, $decision->reason, ...$dueBindings,
                 $decision->providerRecovery ? 1 : 0, self::PROVIDER_RECOVERY_SECONDS,
                 $payload->json, $payload->schemaVersion, $decision->progressSaved ? 1 : 0,
-                $deferrals, $decision->itemIncrement, $lease->workId->value->value, $lease->generation, $lease->token->value,
+                $deferrals, $decision->itemIncrement, $decision->state->value, $decision->reason,
+                $lease->workId->value->value, $lease->generation, $lease->token->value,
             ],
         ) ?? throw new \LogicException('Finalize fence did not match the locked running work.');
         $closed = DB::update(
@@ -295,8 +310,7 @@ final readonly class WorkFinalizationRepository
             throw new \LogicException('Finalize must close exactly the current attempt.');
         }
         $details = [];
-        if ($code !== null && ($decision->state !== WorkState::Deferred || $deferrals > 0
-            || $decision->itemIncrement > 0 || $decision->faultSignature !== null)) {
+        if ($code !== null) {
             $details = AttemptFailureRepository::record($lease->workId->value->value, $lease->attemptId->value,
                 $decision->state, $decision->reason, $code, $input, $decision->checkpoint?->stageProgress);
         }

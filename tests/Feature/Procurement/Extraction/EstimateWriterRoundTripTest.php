@@ -568,3 +568,45 @@ test('EstimateWriter и toContract() сохраняют quantity_formula (GGE VO
             'amount_reporting_period' => '150000.00',
         ]);
 });
+
+test('публикация собранной КС-3 сохраняет сводную строку, три периода и связь с разделом', function (): void {
+    $run = createPersistedRunForWriterTest(5);
+    $range = new RowRange(0, 2);
+    $window = new AnalysisWindowSnapshot(ProcessUuid::random(), $run, 'rows:0:2', $range, 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $chunk = ProcessUuid::random();
+    $amounts = new RowAttributes(
+        amount_since_start: '590000.00',
+        amount_since_year_start: '320000.00',
+        amount_reporting_period: '0.00',
+    );
+    $estimate = new StitchedEstimate(
+        plan: new AnalysisWindowPlan($run, 1, $range, [$window]),
+        rows: [
+            new AnchoredEstimateRow(1, 'p0:r0', 0, new EstimateRow(
+                row_index: 0, row_type: RowType::SectionHeader, name: 'Раздел 1',
+            )),
+            new AnchoredEstimateRow(1, 'p0:r1', 0, new EstimateRow(
+                row_index: 1, row_type: RowType::SummaryRow, name: 'Всего работ и затрат', attributes: $amounts,
+            )),
+        ],
+        totals: [],
+        rowChunks: ['p0:r0' => [$chunk], 'p0:r1' => [$chunk]],
+        totalChunks: [],
+        passport: ['estimate_subtype' => 'ks3'],
+    );
+
+    $document = CanonicalEstimateDocument::fromStitched($estimate, null, null);
+    app(ProcessTransaction::class)->run(static fn () => app(EstimateWriter::class)->writeEstimate($document));
+    $saved = Estimate::query()->where('analysis_run_id', $run->id->value)->sole();
+    $row = Item::query()->where('estimate_id', $saved->id)->sole();
+    $contract = app(EstimateToContractMapper::class)->toContract($saved);
+
+    expect($saved->rows_extracted)->toBe(1)
+        ->and($row->section_id)->not->toBeNull()
+        ->and($contract['rows'][1]['row_type'])->toBe('summary_row')
+        ->and($contract['rows'][1]['attributes'])->toMatchArray([
+            'amount_since_start' => '590000.00',
+            'amount_since_year_start' => '320000.00',
+            'amount_reporting_period' => '0.00',
+        ]);
+});

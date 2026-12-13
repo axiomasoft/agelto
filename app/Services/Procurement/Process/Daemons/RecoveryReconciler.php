@@ -22,7 +22,6 @@ use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
-use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Container\Attributes\Singleton;
@@ -202,10 +201,14 @@ final class RecoveryReconciler
      */
     private function isolated(string $category, WorkId $workId, \Closure $step): int
     {
+        $boundary = new DaemonTransactionBoundary;
         try {
-            return $step();
+            $changed = $step();
+            $boundary->assertClean();
+
+            return $changed;
         } catch (\Throwable $failure) {
-            if (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure)) {
+            if ($boundary->mustAbort($failure)) {
                 throw $failure;
             }
             $this->workFailure ??= $failure;
@@ -307,12 +310,14 @@ final class RecoveryReconciler
         foreach ($this->recovery->uncheckedFaults(self::BATCH, $this->uncheckedFaultsCursor) as $candidate) {
             DaemonStopRequested::checkpoint($heartbeat);
             $ids = self::ids();
+            $boundary = new DaemonTransactionBoundary;
             try {
                 if ($this->transaction->run(fn (): bool => $this->recovery->detectFault($candidate, $ids))) {
                     $checked++;
                 }
+                $boundary->assertClean();
             } catch (\Throwable $failure) {
-                if (DatabaseFailureClassifier::isTransient($failure) && ! DatabaseFailureClassifier::isContention($failure)) {
+                if ($boundary->mustAbort($failure)) {
                     throw $failure;
                 }
                 $firstFailure ??= $failure;

@@ -13,8 +13,54 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 pest()->group('provider-financial-ledger', 'analysis-execution');
 
 beforeEach(function (): void {
-    FinancialFixtures::reset();
+    $this->period = FinancialFixtures::reset();
     $this->versionId = DocumentVersion::factory()->create()->id;
+});
+
+test('бюджет различает отсутствие платежа, оплаченный ноль, фактическое списание и резерв ремонта', function (): void {
+    [, , $window, , $operation] = FinancialFixtures::authorized($this->period);
+    $version = $window->run->documentVersionId;
+    $repo = app(AnalysisRequestRepository::class);
+    expect($repo->settledPrimaryCostUsd($version))->toBeNull();
+
+    DB::table('llm_budget_reservations')->where('operation_id', $operation->physicalCallId)
+        ->update(['state' => 'settled', 'settled_amount' => '0.001']);
+    expect($repo->settledPrimaryCostUsd($version))->toBe('0.00100000');
+    $call = DB::table('llm_provider_calls')->where('physical_call_id', $operation->physicalCallId);
+    $call->update(['cost_actual' => '0']);
+    expect($repo->settledPrimaryCostUsd($version))->toBe('0.00000000');
+    $call->update(['cost_actual' => '0.00000001']);
+    expect($repo->settledPrimaryCostUsd($version))->toBe('0.00000001')
+        ->and($repo->settledPrimaryCostUsd($this->versionId))->toBeNull();
+
+    expect($repo->authorizeAndReserveRepair($version, 'bound', '1', '0.00000002', physicalCallId: $operation->physicalCallId)['allowed'])->toBeTrue();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $budget = $repo->documentRepairBudget($version);
+        $queries = DB::getQueryLog();
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect($budget)->toBe(['attempts' => 1, 'primary_cost_usd' => null, 'cumulative_cost_usd' => '0.00000002'])
+        ->and(array_filter($queries, static fn (array $query): bool => str_contains($query['query'], 'prc_document_version_runtime_states')))->toHaveCount(1)
+        ->and($repo->settledPrimaryCostUsd($version))->toBeNull()
+        ->and($repo->cumulativeRepairCostUsd($version))->toBe($budget['cumulative_cost_usd']);
+    $call->update(['cost_actual' => '0.00000003']);
+    expect($repo->cumulativeRepairCostUsd($version))->toBe('0.00000003');
+});
+
+test('до получения цены ремонта действует верхняя граница, для неизвестного вызова сохраняется резерв', function (): void {
+    [, , $window, , $operation] = FinancialFixtures::authorized($this->period);
+    $version = $window->run->documentVersionId;
+    $repo = app(AnalysisRequestRepository::class);
+    $upper = DB::table('llm_budget_reservations')->where('operation_id', $operation->physicalCallId)->soleValue('upper_bound');
+    expect($repo->authorizeAndReserveRepair($version, 'bound', '1', '0.00000001', physicalCallId: $operation->physicalCallId)['allowed'])->toBeTrue()
+        ->and($repo->cumulativeRepairCostUsd($version))->toBe($upper)
+        ->and($repo->authorizeAndReserveRepair($this->versionId, 'absent', '1', '0.1', physicalCallId: 'legacy-id')['allowed'])->toBeTrue()
+        ->and($repo->cumulativeRepairCostUsd($this->versionId))->toBe('0.10000000');
 });
 
 test('параллельное завершение двух частей допускает один резерв ремонта на версию', function (): void {

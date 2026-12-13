@@ -85,6 +85,13 @@ final readonly class ChunkCommitter implements StageResultRepository
                 || ($input->repairKey !== null && $progress->consumedRepairTargetIdentity === null)) {
                 throw new \InvalidArgumentException('Repair revision binding mismatch.');
             }
+            if ($progress->physicalCallId === null && (
+                $input->repairKey !== null
+                || ! in_array($progress->repairReason, RepairDeclined::REASONS, true)
+                || ! $this->requests->hasConsumedPrimaryGeneration($window->run->id, $input->recipeHash, $window->subrangeInputHash($progress->chunk->range))
+            )) {
+                throw new \LogicException('Fallback chunk commit requires an already consumed primary generation.');
+            }
             $this->chunks->storeLocked($progress->chunk);
         }
         $this->coverage->assertPartition($window, $progress->checkpoint);

@@ -10,19 +10,18 @@ use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
-use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
+use App\Services\Procurement\Process\Daemons\OutboxDelivery;
 use App\Services\Procurement\Process\Daemons\ProjectorDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Daemons\RelayDaemon;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Proxyma\Application\Recovery\Reconciler;
@@ -71,9 +70,9 @@ final class AcceptanceScenario
         // with the real daemon without registering unrelated document/acquisition producers. The lanes
         // above are pinned by this fixture, so the daemon must not re-sync them from persisted settings.
         $this->feeder = new FeederDaemon(
-            app(OutboxRepository::class), app(IncidentRepository::class), app(ProcessPayloadCodec::class),
+            app(OutboxRepository::class), app(OutboxDelivery::class), app(ProcessPayloadCodec::class),
             app(WorkFeeder::class), app(ProcessPolicy::class), app(DaemonPolicy::class),
-            app(ProcessClock::class), app(ProcessTransaction::class),
+            app(ProcessClock::class),
         );
     }
 

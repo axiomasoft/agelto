@@ -6,13 +6,10 @@ namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
-use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
@@ -22,7 +19,6 @@ use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Closure;
 
 /**
@@ -44,18 +40,21 @@ final class FeederDaemon implements ProcessDaemon
 
     public function registerProducer(ReconcileCategory $producer): void
     {
-        $this->producers[$producer->name()] = $producer;
+        $name = $producer->name();
+        if (isset($this->producers[$name])) {
+            throw new \LogicException('Feed producer is already registered: '.$name);
+        }
+        $this->producers[$name] = $producer;
     }
 
     public function __construct(
         private readonly OutboxRepository $outbox,
-        private readonly IncidentRepository $incidents,
+        private readonly OutboxDelivery $delivery,
         private readonly ProcessPayloadCodec $codec,
         private readonly WorkFeeder $feeder,
         private readonly ProcessPolicy $process,
         private readonly DaemonPolicy $policy,
         private readonly ProcessClock $clock,
-        private readonly ProcessTransaction $transaction,
         private readonly ?ProcessAuthoritySync $authoritySync = null,
     ) {}
 
@@ -66,16 +65,16 @@ final class FeederDaemon implements ProcessDaemon
 
     public function tick(?Closure $heartbeat = null): DaemonTick
     {
+        $boundary = new DaemonTransactionBoundary;
         if (! $this->baselineEnsured && $this->authoritySync !== null) {
             $this->authoritySync->ensureBaseline();
             $this->baselineEnsured = true;
+            $boundary->assertClean();
         }
-        $token = ProcessUuid::random();
-        /** @var list<ClaimedOutboxMessage> $wakes */
-        $wakes = $this->transaction->run(fn (): array => $this->outbox->claim(OutboxKind::FeederWake, $token, $this->policy->feedWakeBatch, $this->policy->feedClaimSeconds));
+        $wakes = $this->delivery->claim(OutboxKind::FeederWake);
         $now = $this->clock->monotonicNs();
         if ($wakes === [] && $this->nextFullTickNs !== null && $now < $this->nextFullTickNs) {
-            return new DaemonTick(0, $this->outbox->quarantinedCount(OutboxKind::FeederWake) > 0 ? 'outbox_quarantined' : null);
+            return $this->delivery->completed(OutboxKind::FeederWake, 0);
         }
 
         try {
@@ -85,9 +84,10 @@ final class FeederDaemon implements ProcessDaemon
                 DaemonStopRequested::checkpoint($heartbeat);
                 try {
                     $granted += $producer->reconcile($heartbeat);
-                } catch (DaemonStopRequested $stop) {
-                    throw $stop;
                 } catch (\Throwable $failure) {
+                    if ($boundary->mustAbort($failure)) {
+                        throw $failure;
+                    }
                     $firstFailure ??= $failure;
                     ProcessLog::daemonError(
                         daemon: 'feed',
@@ -96,6 +96,7 @@ final class FeederDaemon implements ProcessDaemon
                         context: ['producer' => $name],
                     );
                 }
+                $boundary->assertClean();
             }
             $parentByLane = array_column($this->process->lanes(), 'parentKey', 'key');
             $decodedWakes = $this->decodeWakes(wakes: $wakes, parentByLane: $parentByLane);
@@ -111,9 +112,10 @@ final class FeederDaemon implements ProcessDaemon
                         $granted += $this->feeder->admitTargeted($lane, array_values($targets), $heartbeat);
                     }
                     $granted += $this->feeder->tick($lane, $heartbeat);
-                } catch (DaemonStopRequested $stop) {
-                    throw $stop;
                 } catch (\Throwable $failure) {
+                    if ($boundary->mustAbort($failure)) {
+                        throw $failure;
+                    }
                     $failedLanes[$lane] = true;
                     $firstFailure ??= $failure;
                     ProcessLog::daemonError(
@@ -123,25 +125,21 @@ final class FeederDaemon implements ProcessDaemon
                         context: ['lane' => $lane],
                     );
                 }
+                $boundary->assertClean();
             }
-            DaemonStopRequested::checkpoint($heartbeat);
-            $consumed = $this->consume(decoded: $decodedWakes, failedLanes: $failedLanes);
+            $consumed = $this->consume(decoded: $decodedWakes, failedLanes: $failedLanes, heartbeat: $heartbeat);
             if ($firstFailure !== null) {
                 throw $firstFailure;
             }
         } catch (\Throwable $failure) {
-            // CAS освобождает только оставшиеся claims. Исходный сбой классифицирует loop.
-            try {
-                $this->outbox->releaseClaims(messages: $wakes, errorCode: $failure instanceof DaemonStopRequested ? 'feed_stopped' : 'feed_tick_failed');
-            } catch (\Throwable $releaseFailure) {
-                ProcessLog::daemonError(daemon: 'feed', code: 'release_claim_failed', failure: $releaseFailure);
-            }
+            $code = $failure instanceof DaemonStopRequested ? 'feed_stopped' : 'feed_tick_failed';
+            $this->delivery->release($this->kind(), $wakes, $code);
 
             throw $failure;
         }
         $this->nextFullTickNs = $now + DaemonPolicy::jittered($this->policy->feedTickSeconds, $this->policy->feedJitterPercent) * 1_000_000;
 
-        return new DaemonTick($granted + $consumed, $this->outbox->quarantinedCount(OutboxKind::FeederWake) > 0 ? 'outbox_quarantined' : null);
+        return $this->delivery->completed(OutboxKind::FeederWake, $granted + $consumed);
     }
 
     public function delayMs(DaemonTick $last): int
@@ -165,8 +163,9 @@ final class FeederDaemon implements ProcessDaemon
         $targets = [];
 
         foreach ($wakes as $wake) {
-            if ($wake->payload->schemaVersion !== 1) {
-                $invalid[] = ['wake' => $wake, 'reason' => 'schema_unsupported'];
+            $error = $this->delivery->envelopeError($wake);
+            if ($error !== null) {
+                $invalid[] = ['wake' => $wake, 'reason' => $error];
 
                 continue;
             }
@@ -178,6 +177,11 @@ final class FeederDaemon implements ProcessDaemon
                 continue;
             }
             $lane = $decoded['lane'];
+            if (! array_key_exists($lane, $parentByLane)) {
+                $invalid[] = ['wake' => $wake, 'reason' => 'lane_missing'];
+
+                continue;
+            }
             $parentLane = $parentByLane[$lane] ?? $lane;
             $valid[] = ['wake' => $wake, 'parentLane' => $parentLane];
             if ($decoded['workId'] !== null) {
@@ -195,11 +199,13 @@ final class FeederDaemon implements ProcessDaemon
      *     targets: array<string, array<string, WorkId>>
      * }  $decoded
      * @param  array<string, true>  $failedLanes
+     * @param  (Closure(bool=): void)|null  $heartbeat
      */
-    private function consume(array $decoded, array $failedLanes): int
+    private function consume(array $decoded, array $failedLanes, ?Closure $heartbeat): int
     {
         foreach ($decoded['invalid'] as $item) {
-            $this->quarantine(wake: $item['wake'], reason: $item['reason']);
+            DaemonStopRequested::checkpoint($heartbeat);
+            $this->delivery->reject(message: $item['wake'], reason: $item['reason']);
         }
 
         $accepted = [];
@@ -209,27 +215,8 @@ final class FeederDaemon implements ProcessDaemon
             }
         }
 
-        return $this->outbox->markPublishedBatch($accepted);
-    }
+        DaemonStopRequested::checkpoint($heartbeat);
 
-    private function quarantine(ClaimedOutboxMessage $wake, string $reason): void
-    {
-        $code = OutboxRepository::QUARANTINE_PREFIX.$reason;
-        $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
-        ProcessLog::quarantined($code, ['message_id' => $wake->messageId->value]);
-        $this->transaction->run(function () use ($wake, $code, $ids): void {
-            if (! $this->outbox->quarantine($wake, $code, 3600)) {
-                return;
-            }
-            $this->incidents->open(
-                fingerprint: ContentHash::of('outbox-quarantine:v1:feeder_wake:'.$code),
-                scopeKey: 'outbox:feeder_wake',
-                kind: 'outbox_quarantine',
-                evidence: ['code' => $code, 'message_id' => $wake->messageId->value],
-                incidentId: $ids[0],
-                eventId: $ids[1],
-                projectionMessageId: $ids[2],
-            );
-        });
+        return $this->outbox->markPublishedBatch($accepted);
     }
 }

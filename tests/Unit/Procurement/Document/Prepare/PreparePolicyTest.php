@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -9,7 +10,7 @@ use App\Repositories\Procurement\Document\DownloadFinalizer;
 use App\Repositories\Procurement\Document\PrepareFinalizer;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\Tools\PaddleOcrFallback;
-use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
+use App\Services\Procurement\Prepare\Tools\PdfPageRaster;
 use App\Settings\DocumentAcquisitionSettings;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -69,10 +70,38 @@ test('OCR распознаёт текст по трём строкам в чет
         }
     }
 
-    $ocr = app(PageBatchOcr::class);
-    $method = new ReflectionMethod($ocr, 'hasBodyInk');
-    expect($method->invoke($ocr, "P5\n100 100\n255\n".$pixels))->toBe($expected);
+    $stream = fopen('php://temp', 'w+b');
+    try {
+        fwrite($stream, "P5\n100 100\n255\n".$pixels);
+        rewind($stream);
+        $raster = PdfPageRaster::inspect($stream, true, static function (): void {});
+        expect($raster->hasBodyInk)->toBe($expected);
+    } finally {
+        fclose($stream);
+    }
 })->with([[3, 3, false], [4, 3, true], [6, 2, false]]);
+
+test('проверка пустоты читает весь растр порциями, учитывает последний фрагмент и проверяет срок', function (): void {
+    $stream = fopen('php://temp', 'w+b');
+    try {
+        fwrite($stream, "P5\n# comment\n1024 129\n255\n".str_repeat("\xff", 131072).str_repeat("\0", 1024));
+        rewind($stream);
+        $ticks = 0;
+        $raster = PdfPageRaster::inspect($stream, false, static function () use (&$ticks): void {
+            $ticks++;
+        });
+        expect($raster)->not->toBeNull()->and($raster->blankProof)->toBeNull()
+            ->and($ticks)->toBeGreaterThanOrEqual(3);
+        fseek($stream, 100);
+        expect(PdfPageRaster::inspect($stream, false, static function (): void {}))->not->toBeNull();
+        rewind($stream);
+        expect(fn () => PdfPageRaster::inspect($stream, false, static function (): void {
+            throw new ToolFailed('page_timeout', reason: 'page_timeout');
+        }))->toThrow(ToolFailed::class, 'page_timeout');
+    } finally {
+        fclose($stream);
+    }
+});
 
 test('локальный PaddleOCR меняет рецепт и сопоставляет только выбранные страницы', function (): void {
     $base = app(PreparePolicy::class)->hash->hex;
@@ -83,6 +112,10 @@ test('локальный PaddleOCR меняет рецепт и сопостав
     $first = ['page' => 1, 'text' => 'Заголовок'];
     $second = ['page' => 2, 'text' => 'Итого 1000'];
     expect($map([$first, $second]))->toBe([2 => 'Заголовок', 5 => 'Итого 1000']);
+    expect(fn () => PaddleOcrFallback::map($format([$first]), str_repeat('a', 64), [2]))
+        ->toThrow(PreparationRecipeMismatch::class);
+    expect(fn () => PaddleOcrFallback::map(json_encode(['bundle' => str_repeat('a', 64), 'pages' => []], JSON_THROW_ON_ERROR), $digest, [2, 5]))
+        ->toThrow(PreparationRecipeMismatch::class);
     foreach ([[$first], [$second, $first], [$first, $first], [$first, ['page' => 2, 'text' => "[page:1]\nX"]]] as $bad) {
         expect(fn () => $map($bad))->toThrow(ToolFailed::class);
     }

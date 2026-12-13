@@ -290,7 +290,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             preparation: $candidate->preparationHash,
             context: $context,
             coverage: new CoverageStrategy(windowSpan: $windowPages, overlap: 1),
-            analyzerVersion: $attached ? 'attached-estimate/1' : $analyzerVersion,
+            analyzerVersion: $attached ? AttachedEstimateContract::ANALYZER_VERSION : $analyzerVersion,
         );
 
         return new AnalysisRunSnapshot(

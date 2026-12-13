@@ -252,10 +252,11 @@ final readonly class AnalysisCallCoordinator
                 $reservation = $this->mapping->authorizeAndReserveRepair(
                     documentVersionId: $run->documentVersionId,
                     repairKey: $plan->identity->logicalKey,
-                    primaryCostUsd: $this->mapping->settledPrimaryCostUsd($run->documentVersionId),
+                    primaryCostUsd: null,
                     repairUpperBoundUsd: $plan->pricing->upperBound,
                     maxReasks: $limits['attempts'],
                     budgetFraction: $limits['fraction'],
+                    resolvePrimaryCost: true,
                 );
                 if (! $reservation['allowed']) {
                     throw new OperationDenied($reservation['reason']);

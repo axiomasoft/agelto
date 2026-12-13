@@ -15,9 +15,10 @@ use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Document\BlobRetentionPolicy;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
+use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryPath;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -29,16 +30,44 @@ use Illuminate\Support\Facades\DB;
 /** Защиты общих ссылок действуют независимо от выбранной политики срока хранения. */
 final readonly class BlobRetentionRepository
 {
+    private const int PAGE_SIZE = 100;
+
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions, private CatalogDocumentAccess $access) {}
 
     /** @return \Generator<int, BlobRetentionCandidate> */
     public function candidates(BlobRetentionPolicy $policy, int $afterDocument = 0): \Generator
     {
-        $rows = LedgerRow::cursor($this->selection($policy).' ORDER BY (d.id > ?) DESC, d.id', [Config::string('documents.retention.platform'), $afterDocument]);
-        foreach ($rows as $row) {
-            $candidate = $this->candidate($row, $policy);
+        foreach ($this->scan($policy, $afterDocument) as $candidate) {
             if ($candidate !== null) {
                 yield $candidate;
+            }
+        }
+    }
+
+    /**
+     * Верхняя граница фиксируется один раз, чтобы обход завершался и при непрерывной загрузке.
+     * Строки, отклонённые политикой в PHP, тоже расходуют лимит и сдвигают курсор.
+     *
+     * @return \Generator<int, BlobRetentionCandidate|null>
+     */
+    public function scan(BlobRetentionPolicy $policy, int $afterDocument, int $limit = PHP_INT_MAX): \Generator
+    {
+        $lastId = LedgerRow::one('SELECT max(id) AS id FROM prc_documents')?->nullableInt('id') ?? 0;
+        $start = min($lastId, max(0, $afterDocument));
+        $sql = $this->selection($policy).' AND d.id>? AND d.id<=? ORDER BY d.id LIMIT ?';
+        $platform = Config::string('documents.retention.platform');
+        foreach ([[$start, $lastId], [0, $start]] as [$cursor, $end]) {
+            while ($cursor < $end && $limit > 0) {
+                $size = min(self::PAGE_SIZE, $limit);
+                $rows = LedgerRow::all($sql, [$platform, $cursor, $end, $size]);
+                foreach ($rows as $row) {
+                    $cursor = $row->int('document_id');
+                    yield $cursor => $this->candidate($row, $policy);
+                }
+                $limit -= count($rows);
+                if (count($rows) < $size) {
+                    break;
+                }
             }
         }
     }
@@ -70,8 +99,7 @@ final readonly class BlobRetentionRepository
                 [$candidate->documentId, $candidate->sourceDocumentId]);
             LedgerRow::all('SELECT id FROM prc_document_versions WHERE id IN (?,?) ORDER BY id FOR UPDATE',
                 [$candidate->versionId, $candidate->sourceVersionId]);
-            LedgerRow::all('SELECT id FROM prc_document_blobs WHERE id IN (?,?,?) ORDER BY id FOR UPDATE',
-                [$blob->id->value, $candidate->representation->id->value, $candidate->archive?->id->value]);
+            RetentionStorageSnapshot::lock($blob->id, $candidate->representation->id, $candidate->archive?->id);
             $row = LedgerRow::one($this->selection($policy).' AND d.id=?', [Config::string('documents.retention.platform'), $candidate->documentId]);
             if ($row === null || $this->candidate($row, $policy, lock: true) != $candidate) {
                 return null;
@@ -223,6 +251,8 @@ final readonly class BlobRetentionRepository
     private function selection(BlobRetentionPolicy $policy): string
     {
         $tasks = SchemaTables::table('tasks');
+        $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
+        $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
         $closure = $policy->mode !== RetentionMode::AfterProcessing ? <<<'SQL'
             (SELECT CASE WHEN e.new_value=p.status THEN e.occurred_at END
              FROM prc_events e WHERE e.procurement_id=p.id AND e.field='status' AND e.event_type='status_changed'
@@ -253,7 +283,8 @@ final readonly class BlobRetentionRepository
                    jsonb_build_array(d.head_generation,v.analysis_generation,d.acquisition_cycle_seq,
                        src.head_generation,src.acquisition_cycle_seq,src.source_document_key,src.source_key_version,
                        prior.id,prior.expected_head_generation,prior.access_policy_hash,src.access_descriptor,
-                       src.access_descriptor_version,sb.deletion_generation,v.normalized_entry_path,a.representation_id,rb.deletion_generation)::text AS binding,
+                       src.access_descriptor_version,sb.deletion_generation,v.normalized_entry_path,a.representation_id,rb.deletion_generation,
+                       {$storageRevision},sb.xmin::text,sb.ctid::text,ss.xmin::text,ss.ctid::text)::text AS binding,
                    (SELECT jsonb_agg(jsonb_build_object(
                        'id',h.id, 'current',h.id=a.id, 'active',x.superseded_at IS NULL,
                        'type',x.document_type, 'projection',x.result, 'source',h.screening_result,
@@ -271,6 +302,8 @@ final readonly class BlobRetentionRepository
             JOIN prc_document_blobs sb ON sb.id=sv.blob_id AND sb.content_hash=sv.content_hash AND sb.size_bytes=sv.size_bytes
                 AND sb.disk=sv.disk AND sb.object_key=sv.storage_path AND sb.verified_at IS NOT NULL
                 AND sb.deletion_marked_at IS NULL AND sb.evicted_at IS NULL
+            JOIN prc_storage_reservations ss ON ss.id=sb.id AND ss.status='transferred'
+                AND ss.disk=sb.disk AND ss.object_key=sb.object_key AND ss.domain_id=sb.storage_domain_id AND ss.repair_attempt_id IS NULL
             JOIN prc_operation_intents prior ON prior.subject_kind='prc_documents' AND prior.subject_id=src.id::text
                 AND prior.stage='download' AND prior.state='terminal' AND prior.cycle_seq=src.acquisition_cycle_seq
                 AND prior.expected_head_generation IN (src.head_generation-1,src.head_generation)
@@ -288,16 +321,19 @@ final readonly class BlobRetentionRepository
             JOIN prc_document_blobs rb ON rb.id=rep.blob_id AND rb.content_hash=rep.content_hash
                 AND rb.disk=rep.disk AND rb.object_key=rep.storage_path AND rb.size_bytes=rep.size_bytes
                 AND rb.size_bytes>0 AND rb.deletion_marked_at IS NULL AND rb.evicted_at IS NULL
+            LEFT JOIN prc_storage_reservations rs ON rs.id=rb.id
             JOIN prc_document_blobs b ON b.id=v.blob_id AND b.content_hash=v.content_hash AND b.size_bytes=v.size_bytes
                 AND b.disk=v.disk AND b.object_key=v.storage_path
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
+              AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
+                  AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND a.screening_disposition IN ('ignore','retain','extract','review')
               AND (a.screening_disposition<>'extract' OR EXISTS (
                   SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id))
               AND (a.publication_status<>'published' OR EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id))
-              AND NOT EXISTS (SELECT FROM prc_estimates e WHERE e.raw_result_disk=b.disk AND e.raw_result_ref=b.object_key)
+              AND {$noAnalysisReferences}
               AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                   AND i.subject_id=src.id::text AND i.stage='download' AND i.id<>prior.id AND i.cycle_seq>=prior.cycle_seq)
               AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.intent_id=prior.id AND
@@ -325,8 +361,6 @@ final readonly class BlobRetentionRepository
                       AND d.archive_depth=1 AND src.archive_depth=0 AND src.status='expanded'
                       AND lower(sv.extension) IN ('zip','rar','7z') AND b.id<>sb.id
                       AND EXISTS (SELECT FROM prc_procurement_documents m WHERE m.document_id=src.id AND m.procurement_id=p.id AND m.removed_at IS NULL)
-                      AND EXISTS (SELECT FROM prc_storage_reservations ss WHERE ss.id=sb.id AND ss.status='transferred'
-                          AND ss.disk=sb.disk AND ss.object_key=sb.object_key AND ss.domain_id=sb.storage_domain_id AND ss.repair_attempt_id IS NULL)
                       AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.stage='prepare' AND w.document_version_id=sv.id
                           AND w.state='failed_item' AND NOT EXISTS (SELECT FROM prc_process_work retry
                               WHERE retry.work_identity->'manual_retry'->>'retry_of_work_id'=w.id::text))
@@ -338,10 +372,7 @@ final readonly class BlobRetentionRepository
               AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.content_hash=v.content_hash AND other.id<>v.id)
               AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE (other.blob_id=b.id AND other.id<>v.id) OR other.parent_version_id=v.id)
               AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id)
-              AND (b.disk,b.object_key) NOT IN (SELECT c.output_ref->>'disk',c.output_ref->>'key' FROM prc_analysis_chunks c
-                  WHERE c.output_ref->>'disk' IS NOT NULL AND c.output_ref->>'key' IS NOT NULL)
-              AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id OR f.sha256=encode(b.content_hash,'hex')
-                  OR (f.disk=b.disk AND f.storage_path=b.object_key))
+              AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id OR f.sha256=encode(b.content_hash,'hex'))
               AND NOT EXISTS (SELECT FROM prc_ai_analyses x WHERE x.document_version_id=v.id AND (
                   (x.step<>'screening' AND a.screening_disposition<>'extract') OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'
                   OR NOT EXISTS (SELECT FROM prc_analysis_runs h WHERE h.id=x.analysis_run_id AND h.document_version_id=v.id)))

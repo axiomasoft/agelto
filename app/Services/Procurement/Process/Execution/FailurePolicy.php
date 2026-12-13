@@ -5,48 +5,68 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Execution;
 
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 
 final class FailurePolicy
 {
-    /** Ожидание чужого ресурса или асинхронного результата не расходует бюджет документа. */
+    /** Ожидание ресурса или асинхронного результата не расходует и не пополняет бюджет. */
     public static function counted(DeferralReason $reason): bool
     {
-        return in_array($reason, [
+        return match ($reason) {
             DeferralReason::AttemptsExhausted, DeferralReason::DependencyUnavailable,
             DeferralReason::StorageUnavailable, DeferralReason::ConverterUnavailable,
             DeferralReason::ProviderUnavailable, DeferralReason::ProviderUploadUnavailable,
-            DeferralReason::SliceExhausted, DeferralReason::ItemRetry,
-        ], true);
+            DeferralReason::SliceExhausted, DeferralReason::ItemRetry => true,
+            DeferralReason::ProxyWait, DeferralReason::NoRoute, DeferralReason::TargetCooldown,
+            DeferralReason::RateLimit, DeferralReason::CapacityWait, DeferralReason::StatusRefreshBudget,
+            DeferralReason::ProviderBudget, DeferralReason::WaitingRemoteJob, DeferralReason::WaitingReference,
+            DeferralReason::LeaseRecovery, DeferralReason::HandlerFault => false,
+        };
+    }
+
+    public static function blockedErrorCode(BlockedReason $reason, bool $handlerHealthy): ?string
+    {
+        return match ($reason) {
+            BlockedReason::Paused => null,
+            // HandlerHold означает и непригодную страницу. Пропускаем запись сбоя
+            // только при подтверждённой блокировке исполняемой версии обработчика.
+            BlockedReason::HandlerHold => $handlerHealthy ? $reason->value : null,
+            default => $reason->value,
+        };
     }
 
     public static function tier(WorkState $state, ?string $reason, string $code): ?string
     {
         if ($state === WorkState::FailedItem) {
-            return $code === 'invalid_input' ? 'structural' : 'auto_retry_exhausted';
+            return $code === ItemFailureReason::InvalidInput->value ? 'structural' : 'auto_retry_exhausted';
         }
         if ($state !== WorkState::Blocked) {
             return null;
         }
 
-        return match ($reason) {
-            'handler_fault_limit', 'deferral_limit' => 'auto_retry_exhausted',
-            'converter_policy_incompatible' => 'resource_limit',
-            'document_quality', 'ai_response_invalid', 'model_refusal', 'model_response_incomplete',
-            'unsupported_provider_outcome', 'extraction_incomplete', 'semantic_review_required',
-            'chunk_conflict', 'invalid_recipe_configuration', 'preparation_recipe_mismatch' => 'structural',
-            default => null,
+        return match (BlockedReason::tryFrom($reason ?? '')) {
+            BlockedReason::HandlerFaultLimit, BlockedReason::DeferralLimit => 'auto_retry_exhausted',
+            BlockedReason::ConverterPolicyIncompatible => 'resource_limit',
+            BlockedReason::DocumentQuality, BlockedReason::AiResponseInvalid,
+            BlockedReason::ModelRefusal, BlockedReason::ModelResponseIncomplete,
+            BlockedReason::UnsupportedProviderOutcome, BlockedReason::ExtractionIncomplete,
+            BlockedReason::SemanticReviewRequired, BlockedReason::ChunkConflict,
+            BlockedReason::InvalidRecipeConfiguration, BlockedReason::PreparationRecipeMismatch => 'structural',
+            BlockedReason::Paused, BlockedReason::HandlerHold, BlockedReason::HandlerNotActivated,
+            BlockedReason::ProviderResultUnknown, BlockedReason::PolicyReview, null => null,
         };
     }
 
     public static function action(string $code, ?string $tier): string
     {
         return match (true) {
-            $code === 'provider_result_unknown' => 'Сверить квитанцию и оплату до повтора',
+            $code === BlockedReason::ProviderResultUnknown->value => 'Сверить квитанцию и оплату до повтора',
             $tier === 'resource_limit' => 'Проверить размер файла, лимит памяти и минимальный фрагмент',
             $tier === 'structural' => 'Проверить исходник, схему ответа и рецепт до повтора',
             $tier === 'auto_retry_exhausted' => 'Устранить причину и повторить вручную',
-            $code === 'lease_recovery' => 'Проверить завершение воркера и журнал памяти',
+            $code === DeferralReason::LeaseRecovery->value => 'Проверить завершение воркера и журнал памяти',
             default => 'Проверить доступность зависимости и срок следующей попытки',
         };
     }

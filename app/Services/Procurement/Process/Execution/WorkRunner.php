@@ -154,6 +154,13 @@ final readonly class WorkRunner
             return $this->finishFault($context, $fault);
         }
 
+        // Обработчик может вернуть Partial с прежней позицией, когда ему не хватило
+        // среза на следующий запрос. Немедленная выдача в ready зациклила бы попытки.
+        $baseline = $lease->checkpoint->stageProgress ?? $this->registry->initialProgress($lease->stage);
+        if ($outcome instanceof StagePartial && $outcome->checkpoint == $baseline) {
+            $outcome = $this->sliceOutcome($lease, $context);
+        }
+
         return $this->finalize($context->lease(), fn () => $this->finalizer->finish($context->lease(), $outcome));
     }
 
@@ -213,8 +220,9 @@ final readonly class WorkRunner
         $current = $context->lease();
         $checkpoint = $current->checkpoint;
         // A renewal or a changed provider recovery directive alone cannot advance the stage.
+        $baseline = $initial->checkpoint->stageProgress ?? $this->registry->initialProgress($initial->stage);
         if ($checkpoint !== null && $current->checkpointSeq > $initial->checkpointSeq
-            && $checkpoint->stageProgress != $initial->checkpoint?->stageProgress) {
+            && $checkpoint->stageProgress != $baseline) {
             return new StagePartial($checkpoint->stageProgress, new MissingParts(['remaining_work']));
         }
 

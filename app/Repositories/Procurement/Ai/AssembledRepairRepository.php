@@ -90,8 +90,13 @@ final readonly class AssembledRepairRepository
     {
         $this->payload($input);
         if (LedgerRow::one(
-            "SELECT 1 FROM prc_process_work w JOIN prc_analysis_llm_requests l ON l.work_id=w.id
-             WHERE l.analysis_run_id=? AND w.input_payload->>'repair_key'=? LIMIT 1",
+            "SELECT 1 FROM prc_process_work w
+             JOIN prc_analysis_llm_requests l ON l.work_id=w.id
+             LEFT JOIN llm_provider_calls c ON c.physical_call_id=l.physical_call_id
+             WHERE l.analysis_run_id=? AND w.input_payload->>'repair_key'=?
+               AND (COALESCE(c.outcome, 'unknown') NOT IN ('not_sent', 'known_retryable_nonbillable', 'known_nonbillable_cache_miss')
+                    OR COALESCE(c.cost_actual, 0) > 0)
+             LIMIT 1",
             [$input->analysisRunId->value, $input->repairKey?->hex],
         ) !== null) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);

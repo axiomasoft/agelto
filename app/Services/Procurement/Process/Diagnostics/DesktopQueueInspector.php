@@ -122,10 +122,13 @@ final readonly class DesktopQueueInspector
         ];
     }
 
-    /** @return array<string, string> */
-    public function findings(): array
+    /**
+     * @param  DesktopQueueReport|null  $report
+     * @return array<string, string>
+     */
+    public function findings(?array $report = null): array
     {
-        $report = $this->inspect();
+        $report ??= $this->inspect();
         $findings = [];
 
         if ($report['terminal_owner_active'] > 0) {

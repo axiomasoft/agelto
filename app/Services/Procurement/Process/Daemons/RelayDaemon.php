@@ -7,19 +7,15 @@ namespace App\Services\Procurement\Process\Daemons;
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
 use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
-use App\Repositories\Procurement\Process\Authority\IncidentRepository;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\WorkWakePublisher;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
-use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Closure;
 
 /**
@@ -34,19 +30,15 @@ use Closure;
  */
 final class RelayDaemon implements ProcessDaemon
 {
-    /** Quarantined сообщение повторно рассматривается раз в час (после выкладки поддержки схемы). */
-    private const int QUARANTINE_RETRY_SECONDS = 3600;
-
     /** Подряд идущие ticks с redis_publish_failed; сбрасывается ticks без ошибки. */
     private int $publishFailures = 0;
 
     public function __construct(
         private readonly OutboxRepository $outbox,
-        private readonly IncidentRepository $incidents,
+        private readonly OutboxDelivery $delivery,
         private readonly ProcessPayloadCodec $codec,
         private readonly StageQueueMap $routes,
         private readonly WorkWakePublisher $publisher,
-        private readonly ProcessTransaction $transaction,
         private readonly DaemonPolicy $policy,
     ) {}
 
@@ -57,53 +49,62 @@ final class RelayDaemon implements ProcessDaemon
 
     public function tick(?Closure $heartbeat = null): DaemonTick
     {
-        $token = ProcessUuid::random();
-        /** @var list<ClaimedOutboxMessage> $messages */
-        $messages = $this->transaction->run(fn (): array => $this->outbox->claim(OutboxKind::WorkWake, $token, $this->policy->relayBatch, $this->policy->relayClaimSeconds));
+        $boundary = new DaemonTransactionBoundary;
+        $messages = $this->delivery->claim(OutboxKind::WorkWake);
         $published = 0;
-        $error = null;
         foreach ($messages as $index => $message) {
-            $heartbeat?->__invoke();
-            $wake = $this->decode($message);
-            if (is_string($wake)) {
-                try {
-                    $this->quarantine($message, $wake);
-                } catch (\Throwable $failure) {
-                    $this->release(array_slice($messages, $index), 'relay_quarantine_failed');
+            try {
+                DaemonStopRequested::checkpoint($heartbeat);
+                $wake = $this->decode($message);
+                if (is_string($wake)) {
+                    $this->delivery->reject($message, $wake);
+                    $boundary->assertClean();
 
-                    throw $failure;
+                    continue;
                 }
+            } catch (\Throwable $failure) {
+                $boundary->restore();
+                $code = $failure instanceof DaemonStopRequested ? 'relay_stopped' : 'relay_quarantine_failed';
+                $this->delivery->release($this->kind(), array_slice($messages, $index), $code);
 
-                continue;
+                throw $failure;
             }
             try {
                 $this->publisher->publish($wake);
+            } catch (\PDOException|\LogicException $failure) {
+                // Выбор очереди может обращаться к БД до отправки в Redis.
+                $boundary->restore();
+                $this->delivery->release($this->kind(), array_slice($messages, $index), 'relay_route_failed');
+
+                throw $failure;
             } catch (\Throwable $failure) {
-                // Publish не состоялся: сообщение остаётся в outbox, остаток batch не держим claim-ом.
+                $leaked = $boundary->restore();
                 ProcessLog::daemonError('relay', 'redis_publish_failed', $failure, ['message_id' => $message->messageId->value]);
-                $this->release(array_slice($messages, $index), 'redis_publish_failed');
+                $this->delivery->release($this->kind(), array_slice($messages, $index), 'redis_publish_failed');
+                if ($leaked) {
+                    throw new \LogicException('Daemon operation changed the transaction level.', previous: $failure);
+                }
                 $this->publishFailures++;
 
                 return new DaemonTick($published, 'redis_publish_failed');
             }
-            // Mark после publish: false означает takeover claim — duplicate допустим, mark чужого запрещён.
             try {
+                $boundary->assertClean();
                 if ($this->outbox->markPublished($message)) {
                     $published++;
                 }
+                $boundary->assertClean();
             } catch (\Throwable $failure) {
-                $this->release(array_slice($messages, $index + 1), 'relay_mark_failed');
+                // У текущего сообщения исход подтверждения неизвестен. Остаток не отправляли.
+                $boundary->restore();
+                $this->delivery->release($this->kind(), array_slice($messages, $index + 1), 'relay_mark_failed');
 
                 throw $failure;
             }
         }
-        // Redis publish в этом тике не падал: сбрасываем счётчик backoff независимо от quarantined-сообщений.
         $this->publishFailures = 0;
-        if ($this->outbox->quarantinedCount(OutboxKind::WorkWake) > 0) {
-            $error = 'outbox_quarantined';
-        }
 
-        return new DaemonTick($published, $error);
+        return $this->delivery->completed(OutboxKind::WorkWake, $published);
     }
 
     public function delayMs(DaemonTick $last): int
@@ -119,56 +120,27 @@ final class RelayDaemon implements ProcessDaemon
     /** @return WorkWake|string wake либо quarantine-код сообщения, которое нельзя исполнить */
     private function decode(ClaimedOutboxMessage $message): WorkWake|string
     {
-        if ($message->payload->schemaVersion !== 1) {
-            return OutboxRepository::QUARANTINE_PREFIX.'schema_unsupported';
+        $error = $this->delivery->envelopeError($message);
+        if ($error !== null) {
+            return $error;
         }
         try {
             $wake = $this->codec->decodeWorkWake($message->payload);
         } catch (\InvalidArgumentException) {
-            return OutboxRepository::QUARANTINE_PREFIX.'payload_invalid';
+            return 'payload_invalid';
         }
         if (! $wake->envelope()->supported()) {
-            return OutboxRepository::QUARANTINE_PREFIX.'schema_unsupported';
+            return 'schema_unsupported';
+        }
+        if ($wake->messageId->value !== $message->messageId->value) {
+            return 'payload_invalid';
         }
         try {
             $this->routes->forStage($wake->stage);
         } catch (\LogicException) {
-            return OutboxRepository::QUARANTINE_PREFIX.'route_missing';
+            return 'route_missing';
         }
 
         return $wake;
-    }
-
-    private function quarantine(ClaimedOutboxMessage $message, string $code): void
-    {
-        $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
-        ProcessLog::quarantined($code, ['message_id' => $message->messageId->value]);
-        $this->transaction->run(function () use ($message, $code, $ids): void {
-            if (! $this->outbox->quarantine($message, $code, self::QUARANTINE_RETRY_SECONDS)) {
-                return;
-            }
-            $this->incidents->open(
-                fingerprint: ContentHash::of('outbox-quarantine:v1:work_wake:'.$code),
-                scopeKey: 'outbox:work_wake',
-                kind: 'outbox_quarantine',
-                evidence: ['code' => $code, 'message_id' => $message->messageId->value],
-                incidentId: $ids[0],
-                eventId: $ids[1],
-                projectionMessageId: $ids[2],
-            );
-        });
-    }
-
-    /** @param list<ClaimedOutboxMessage> $messages */
-    private function release(array $messages, string $code): void
-    {
-        try {
-            $this->outbox->releaseClaims($messages, $code);
-        } catch (\PDOException $exception) {
-            // Claim истечёт сам; transient DB здесь не должна маскировать исходную причину publish.
-            if (! DatabaseFailureClassifier::isTransient($exception)) {
-                throw $exception;
-            }
-        }
     }
 }

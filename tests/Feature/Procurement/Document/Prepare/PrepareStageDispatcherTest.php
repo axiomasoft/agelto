@@ -1470,3 +1470,15 @@ test('PdfPrepareStrategy ограничивает ресурсные сбои To
     'multi-page memory_limit' => [16, -15, 'memory_limit'],
     'single-page SIGKILL (-9)' => [1, -9, null],
 ]);
+
+test('WordPrepareStrategy не переводит документ в unprocessable при SIGKILL или page_timeout из PdfTextExtractor', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+    $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
+    $tools->configure(key: 'pdftotext_bin', code: 'import sys; sys.exit(137)');
+
+    [$fWord] = seedDispatcherFixture('{\rtf1\ansi Договор}', 'contract-oom.rtf', 'rtf', 'application/rtf');
+    $outcome = app(PrepareHandler::class)->execute($fWord->input, $fWord->context());
+    expect($outcome)->toBeInstanceOf(StageBlocked::class)
+        ->and($outcome->reason)->toBe(BlockedReason::ConverterPolicyIncompatible);
+});

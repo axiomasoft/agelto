@@ -14,22 +14,6 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 
 final readonly class ProbeHealthRepository
 {
-    public function unclaimedDemand(TenantKey $tenant, X\OperationCorrelation $operation, X\Uuid $physicalAttempt): mixed
-    {
-        $tables = PackageSchema::tables();
-
-        return DB::table($tables['demands'].' as demand')
-            ->where('demand.tenant_key', $tenant->value)
-            ->where('demand.operation_id', $operation->operationId->value)
-            ->where('demand.physical_attempt_id', $physicalAttempt->value)
-            ->whereIn('demand.state', ['active', 'admitted'])
-            ->whereNotExists(function (Builder $query) use ($tables): void {
-                $query->selectRaw('1')->from($tables['permits'].' as permit')
-                    ->whereColumn('permit.demand_id', 'demand.id');
-            })
-            ->value('demand.id');
-    }
-
     private function probeHealth(Builder $health, bool $target = false): string
     {
         $initialAvailability = $target ? "WHEN state = 'closed' AND availability = 'unknown' THEN 'unknown'" : '';

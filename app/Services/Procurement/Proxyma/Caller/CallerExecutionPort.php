@@ -14,7 +14,6 @@ use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -26,6 +25,7 @@ use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Repositories\Procurement\Proxy\ProbeHealthRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Network\UrlPolicy;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
@@ -44,7 +44,6 @@ use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Routing\RouteSelector;
 use Proxyma\Application\Routing\StrategyRegistry;
 use Proxyma\Configuration\ProxymaOptions;
-use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Contracts\Execution\FiniteExecutionPort;
 use Proxyma\Contracts\Execution\PhysicalTransport;
@@ -62,6 +61,8 @@ use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 /** Process owner и target mapping для одного immutable physical operation. */
 final readonly class CallerExecutionPort implements FiniteExecutionPort
 {
+    private CallerWorkBudget $work;
+
     /**
      * @param  (\Closure(?X\ResponseDescriptor): void)|null  $onDeliveredResponse
      * @param  resource|null  $bodyStream
@@ -71,7 +72,9 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         private ?\Closure $onDeliveredResponse = null, private mixed $bodyStream = null,
         private CallerOwnershipRepository $records = new CallerOwnershipRepository,
         private ProbeHealthRepository $health = new ProbeHealthRepository,
-    ) {}
+    ) {
+        $this->work = new CallerWorkBudget($context);
+    }
 
     public function now(): \DateTimeImmutable
     {
@@ -80,9 +83,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
 
     public function canStart(X\Duration $required): bool
     {
-        $this->context->tick();
-
-        return $this->context->canStart(new Duration($required->milliseconds));
+        return $this->work->canStart($required);
     }
 
     public function redirectTarget(X\Uuid $from, X\SafeUrl $destination): ?X\Uuid
@@ -184,12 +185,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $total = min($callerTimeouts->totalTimeoutMs, $effective->timeouts->totalTimeoutMs);
         $cleanup = max($callerTimeouts->cleanupMarginMs, $effective->timeouts->cleanupMarginMs);
         if ($settings->panel === 'agelto.provider' && $settings->slot === 'llm') {
-            // Proxyma admits a send only when transfer and cleanup both fit before the ticket expires.
-            $usable = app(QueueLimits::class)->ticketTtlMs - $cleanup - 1_000;
-            if ($usable < 1) {
-                throw new AdmissionRejected('reservation_deadline');
-            }
-            $total = min($total, $usable);
+            $total = ProviderAdmissionPolicy::transferMs(app(QueueLimits::class), $total, $cleanup, 'reservation_deadline');
         }
         $timeouts = new X\RequestTimeoutPolicy(
             min($total, $callerTimeouts->connectTimeoutMs, $effective->timeouts->connectTimeoutMs),
@@ -241,7 +237,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         app(OperationCommands::class)->create($operation, $profile, $targetId, $timeouts, is_string($parent) ? new X\Uuid($parent) : null);
         app(AdapterSendGuard::class)->prepare($plan);
         if ($probeRoute !== null) {
-            $this->prepareProbe(plan: $plan, context: $context, request: $request, operation: $operation,
+            $this->prepareProbe(plan: $plan, request: $request, operation: $operation,
                 profile: $profile, effective: $effective, route: $probeRoute);
         }
         $cancelled = static function () use ($context): bool {
@@ -268,8 +264,8 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         }
         $result = app()->makeWith(OutboundExecutor::class, $executorParams)
             ->executeAttempt($request, $packageContext, $routes, $attempt, $redirects);
-        if ($result instanceof X\ExecutionDeferred) {
-            $this->cancelDeferredDemand($tenant, $operation, new X\Uuid($plan->physicalRequestId->value));
+        if ($result instanceof X\ExecutionDeferred || $result instanceof X\ExecutionBlocked) {
+            $this->cancelUnclaimedDemand($operation);
         }
         if ($result instanceof X\PhysicalExecutionResult) {
             $this->budget->wire($result->result->wireBytes);
@@ -280,14 +276,19 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         return $result;
     }
 
-    private function cancelDeferredDemand(TenantKey $tenant, X\OperationCorrelation $operation, X\Uuid $physicalAttempt): void
+    private function cancelUnclaimedDemand(X\OperationCorrelation $operation): void
     {
-        $demand = $this->health->unclaimedDemand($tenant, $operation, $physicalAttempt);
-        if (! is_string($demand)) {
-            return;
+        try {
+            $demand = $this->records->unclaimedDemand($operation);
+            if ($demand !== null) {
+                app(DemandQueue::class)->cancel($operation->owner->tenantKey, $operation->operationId, $demand);
+            }
+        } catch (\Throwable $failure) {
+            // Сбой очистки не подменяет исход admission. Пакет закроет билет по TTL.
+            ProcessLog::deliveryWarning('proxyma_demand_cleanup_failed', [
+                'operation_id' => $operation->operationId->value, 'exception' => $failure::class,
+            ]);
         }
-
-        app(DemandQueue::class)->cancel($tenant, $operation->operationId, new X\Uuid($demand));
     }
 
     private function probeRoute(CandidateSnapshot $snapshot, X\Uuid $target, EffectivePolicy $policy, bool $allowBootstrap): ?Route
@@ -334,7 +335,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
     }
 
     /** Unlocked candidate read. ProbeCoordinator rechecks the selected route and health under locks. */
-    private function prepareProbe(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
+    private function prepareProbe(OutboundRequestPlan $plan,
         X\OutboundRequest $request, X\OperationCorrelation $operation, X\Uuid $profile, EffectivePolicy $effective, Route $route): void
     {
         $wire = new X\WireRequest($request->operationId, new X\Uuid($plan->physicalRequestId->value), $request->targetId,
@@ -342,20 +343,9 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             $request->headers, $request->body, $request->idempotency, X\DemandPurpose::Probe, trafficClass: $request->trafficKey,
             responseProfile: $request->responseProfile);
         $selection = new X\RouteSelection($route->id, $route->kind, $profile, $route->endpointId, $route->credentialVersion, $route->egress, $route->independenceGroup);
-        $work = new class($context) implements WorkBudget
-        {
-            public function __construct(private ExecutionContext|OutboundExecutionContext $context) {}
-
-            public function canStart(X\Duration $required): bool
-            {
-                $this->context->tick();
-
-                return $this->context->canStart(new Duration($required->milliseconds));
-            }
-        };
         // Consumer exception: начальный unknown становится due probe; PostgreSQL остаётся authority времени.
         $this->health->prepareUnknownHealth($request->targetId, $route);
-        $input = app(ReservationService::class)->prepare($wire, $operation, $selection, $effective, $work);
+        $input = app(ReservationService::class)->prepare($wire, $operation, $selection, $effective, $this->work);
         app(ProbeCoordinator::class)->claim($input, min(300, $plan->profile->totalSeconds + 30));
     }
 

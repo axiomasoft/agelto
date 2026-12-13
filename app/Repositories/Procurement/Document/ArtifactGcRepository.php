@@ -19,6 +19,14 @@ use Illuminate\Support\Facades\DB;
 /** Deletion and cleanup lifecycle for unreferenced blobs and upload reservations. No object I/O here. */
 final readonly class ArtifactGcRepository
 {
+    /** b — объект на диске. При незаполненном диске ссылка по ключу остаётся действующей. */
+    public const string NO_ANALYSIS_REFERENCES_SQL = <<<'SQL'
+        NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.storage_path=b.object_key AND (f.disk=b.disk OR f.disk IS NULL))
+        AND NOT EXISTS (SELECT FROM prc_estimates e WHERE e.raw_result_ref=b.object_key
+            AND (e.raw_result_disk=b.disk OR e.raw_result_disk IS NULL))
+        AND NOT EXISTS (SELECT FROM prc_analysis_chunks c WHERE c.output_ref->>'disk'=b.disk AND c.output_ref->>'key'=b.object_key)
+        SQL;
+
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}
 
     public function markDeletion(BlobReference $blob, int $graceSeconds): ?BlobDeletion
@@ -232,6 +240,6 @@ final readonly class ArtifactGcRepository
                         )
                     )
               )
-              AND NOT EXISTS (SELECT 1 FROM prc_analysis_chunks c WHERE c.output_ref->>'disk' = b.disk AND c.output_ref->>'key' = b.object_key)";
+              AND ".self::NO_ANALYSIS_REFERENCES_SQL;
     }
 }

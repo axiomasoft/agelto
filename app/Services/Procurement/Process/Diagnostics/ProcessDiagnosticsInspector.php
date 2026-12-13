@@ -20,15 +20,26 @@ final readonly class ProcessDiagnosticsInspector
         private PipelineDiagnosticsInspector $pipeline,
         private ProcessLedgerInspector $ledger,
         private StageQueueInspector $stageQueues,
-        private ?RedisMemoryInspector $redisMemory = null,
-        private ?PlatformCertificateCheck $certificates = null,
-        private ?DesktopQueueInspector $desktopQueues = null,
+        private RedisMemoryInspector $redisMemory,
+        private PlatformCertificateCheck $certificates,
+        private DesktopQueueInspector $desktopQueues,
     ) {}
 
     /**
      * @return array<string, string>
      */
     public function inspectAll(): array
+    {
+        return $this->report()['findings'];
+    }
+
+    /**
+     * Предупреждения и подробности основаны на одних и тех же выборках.
+     * При ошибке вместо пустой очереди отдаём null и причину в findings.
+     *
+     * @return array{findings: array<string,string>, stage_queues: StageQueueReport|null, desktop_queue: DesktopQueueReport|null}
+     */
+    public function report(): array
     {
         $checks = [
             'stuck_screening' => fn (): array => $this->stuckAnalyses(step: AnalysisStep::Screening, configKey: 'analysis_stuck_minutes', findingKey: 'stuck_screening'),
@@ -47,8 +58,6 @@ final readonly class ProcessDiagnosticsInspector
             'stale_outbox' => $this->staleOutbox(...),
             'handler_holds' => $this->handlerHolds(...),
             'daemon_health' => $this->daemonHealth(...),
-            'stage_queues' => $this->stageQueueCoverage(...),
-            'desktop_queue' => $this->desktopQueueFindings(...),
             'redis_memory' => $this->redisMemory(...),
             'ca_cert_expiring' => $this->caCertificates(...),
         ];
@@ -58,27 +67,47 @@ final readonly class ProcessDiagnosticsInspector
             try {
                 $findings = [...$findings, ...$check()];
             } catch (\Throwable $e) {
-                ProcessLog::daemonError('diagnostics', 'diagnostic_check_failed', $e, ['check' => $key]);
-                $exceptionClass = $e::class;
-                $safeMessage = Str::limit(SecretRedactor::text($e->getMessage()), 160);
-                $findings[$key] = "Ошибка выполнения диагностической проверки ({$key}): {$exceptionClass} — {$safeMessage}";
+                $findings[$key] = self::checkFailure($key, $e);
             }
         }
 
-        return $findings;
+        $stages = $desktop = null;
+        try {
+            $snapshot = $this->stageQueues->snapshot();
+            $stages = $snapshot['queues'];
+            $findings += $snapshot['findings'];
+        } catch (\Throwable $e) {
+            $findings['stage_queues'] = self::checkFailure('stage_queues', $e);
+        }
+        try {
+            $desktop = $this->desktopQueues->inspect();
+            $findings += $this->desktopQueues->findings($desktop);
+        } catch (\Throwable $e) {
+            $desktop = null;
+            $findings['desktop_queue'] = self::checkFailure('desktop_queue', $e);
+        }
+
+        return ['findings' => $findings, 'stage_queues' => $stages, 'desktop_queue' => $desktop];
+    }
+
+    private static function checkFailure(string $key, \Throwable $exception): string
+    {
+        ProcessLog::daemonError('diagnostics', 'diagnostic_check_failed', $exception, ['check' => $key]);
+        $safeMessage = Str::limit(SecretRedactor::text($exception->getMessage()), 160);
+
+        return "Ошибка выполнения диагностической проверки ({$key}): ".$exception::class.' — '.$safeMessage;
     }
 
     /** @return array<string, string> */
     public function caCertificates(): array
     {
-        $checker = $this->certificates ?? app(PlatformCertificateCheck::class);
         $findings = [];
 
         foreach (array_keys(config()->array('platforms.definitions', [])) as $platformCode) {
             if (! is_string($platformCode) || $platformCode === '') {
                 continue;
             }
-            foreach ($checker->inspect($platformCode) as $status) {
+            foreach ($this->certificates->inspect($platformCode) as $status) {
                 if (! $status->expiringSoon && ! $status->expired) {
                     continue;
                 }
@@ -200,7 +229,7 @@ final readonly class ProcessDiagnosticsInspector
     /** @return array<string, string> */
     public function redisMemory(): array
     {
-        return ($this->redisMemory ?? app(RedisMemoryInspector::class))->redisMemoryUsage();
+        return $this->redisMemory->redisMemoryUsage();
     }
 
     /** @return StageQueueReport */
@@ -212,12 +241,12 @@ final readonly class ProcessDiagnosticsInspector
     /** @return array<string, string> */
     public function desktopQueueFindings(): array
     {
-        return ($this->desktopQueues ?? app(DesktopQueueInspector::class))->findings();
+        return $this->desktopQueues->findings();
     }
 
     /** @return DesktopQueueReport */
     public function inspectDesktopQueue(): array
     {
-        return ($this->desktopQueues ?? app(DesktopQueueInspector::class))->inspect();
+        return $this->desktopQueues->inspect();
     }
 }

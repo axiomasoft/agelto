@@ -27,12 +27,17 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\StagePayloadCodec;
 
 /** Closed schema, explicit scalar types, bounded lists. No reflection or arbitrary hydration. */
 final readonly class PrepareStageCodec implements StagePayloadCodec
 {
+    private const int MAX_LIST_ITEMS = 10_000;
+
+    private const int MAX_PAYLOAD_BYTES = 2_097_152;
+
     public function stage(): StageCode
     {
         return StageCode::Prepare;
@@ -60,6 +65,8 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
     {
         if ($result instanceof PreparedDocument) {
+            self::checkListSize(count($result->expandedChildDocumentIds));
+
             return $this->encode([
                 'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
                 'manifest' => $this->progress($result->manifest),
@@ -80,6 +87,8 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             return $this->encode(['variant' => 'restored_archive_member', 'parent_version_id' => $result->parentVersionId]);
         }
         if ($result instanceof ExpandedArchiveResult) {
+            self::checkListSize(count($result->expandedChildDocumentIds));
+
             return $this->encode([
                 'variant' => 'expanded_archive',
                 'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
@@ -280,6 +289,9 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
     /** @return array<string,mixed> */
     private function progress(PrepareOcrCheckpoint $c): array
     {
+        self::checkListSize(count($c->pending));
+        self::checkListSize(count($c->batches));
+
         $data = ['source' => $c->sourceHash?->hex, 'recipe' => $c->recipeHash?->hex, 'pages' => $c->originalPages, 'limit' => $c->pageLimit, 'next' => $c->nextBatchSize,
             'pending' => array_map(fn (PrepareRange $r): array => [$r->start, $r->end, $r->failures], $c->pending),
             'batches' => array_map(fn (PreparedBatch $b): array => ['artifact' => $this->artifact($b->artifact), 'pages' => $this->pages($b->pages)], $c->batches),
@@ -355,6 +367,8 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
      */
     private function pages(array $pages): array
     {
+        self::checkListSize(count($pages));
+
         return array_map(fn (PreparePage $p): array => [$p->page, $p->status->value, $p->evidence], $pages);
     }
 
@@ -396,7 +410,7 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
     private function list(PayloadReader $r, string $key): array
     {
         $v = get_object_vars($r->object)[$key] ?? null;
-        if (! is_array($v) || ! array_is_list($v) || count($v) > 10000) {
+        if (! is_array($v) || ! array_is_list($v) || count($v) > self::MAX_LIST_ITEMS) {
             throw new \InvalidArgumentException('Invalid bounded list.');
         }
 
@@ -406,12 +420,24 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
     /** @param array<string,mixed> $d */
     private function encode(array $d): VersionedPayload
     {
-        return new VersionedPayload(json_encode($d, JSON_THROW_ON_ERROR), 1);
+        $json = json_encode($d, JSON_THROW_ON_ERROR);
+        if (strlen($json) > self::MAX_PAYLOAD_BYTES) {
+            throw new PreparePayloadLimitExceeded('Preparation payload exceeds byte limit.');
+        }
+
+        return new VersionedPayload($json, 1);
+    }
+
+    private static function checkListSize(int $count): void
+    {
+        if ($count > self::MAX_LIST_ITEMS) {
+            throw new PreparePayloadLimitExceeded('Preparation list exceeds item limit.');
+        }
     }
 
     private function reader(VersionedPayload $p): PayloadReader
     {
-        if ($p->schemaVersion !== 1 || $p->json === null || strlen($p->json) > 2097152) {
+        if ($p->schemaVersion !== 1 || $p->json === null || strlen($p->json) > self::MAX_PAYLOAD_BYTES) {
             throw new \InvalidArgumentException('Unsupported preparation schema.');
         }
 

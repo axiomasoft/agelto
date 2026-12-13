@@ -747,87 +747,128 @@ final class AnalysisRequestRepository
     }
 
     /**
-     * Settled cumulative cost (USD, scale 8) for primary (non-repair) calls of a document version.
-     * Returns null when no priced primary call has settled yet.
+     * Попытки и обе суммы используют один и тот же список физических вызовов ремонта.
+     * Проверку допуска перед отправкой повторяет authorizeAndReserveRepair под блокировкой.
+     *
+     * @return array{attempts: int, primary_cost_usd: ?string, cumulative_cost_usd: numeric-string}
      */
+    public function documentRepairBudget(int $documentVersionId): array
+    {
+        $state = $this->docRepairState($documentVersionId);
+
+        return [
+            'attempts' => $state['attempts'],
+            'primary_cost_usd' => $this->primaryCostExcludingRepairs($documentVersionId, $state['physical_call_ids']),
+            'cumulative_cost_usd' => $this->repairCostFromState($state),
+        ];
+    }
+
     public function settledPrimaryCostUsd(int $documentVersionId): ?string
     {
-        $repairCallIds = $this->docRepairState($documentVersionId)['physical_call_ids'];
-        /** @var list<\stdClass> $rows */
-        $rows = DB::select(
-            'SELECT DISTINCT c.physical_call_id::text AS physical_call_id,
-                    COALESCE(c.cost_actual, b.settled_amount)::text AS settled_cost
-             FROM llm_provider_calls c
-             JOIN prc_analysis_llm_requests l ON l.physical_call_id = c.physical_call_id
-             JOIN prc_analysis_runs r ON r.id = l.analysis_run_id
+        return $this->primaryCostExcludingRepairs($documentVersionId, $this->docRepairState($documentVersionId)['physical_call_ids']);
+    }
+
+    /** @param list<string> $repairCallIds */
+    private function primaryCostExcludingRepairs(int $documentVersionId, array $repairCallIds): ?string
+    {
+        $exclude = $repairCallIds === [] ? '' : ' AND c.physical_call_id::text NOT IN ('.LedgerRow::placeholders(count($repairCallIds)).')';
+
+        // По одной связи и одному резерву на physical_call_id (UNIQUE). SUM без строк
+        // даёт NULL, оплаченный ноль сохраняется. Как в bcadd, масштаб ограничиваем до сложения.
+        return LedgerRow::one(
+            "SELECT sum(trunc(NULLIF(COALESCE(c.cost_actual, b.settled_amount), 'NaN'::numeric), 8))::text AS settled_cost
+             FROM prc_analysis_runs r
+             JOIN prc_analysis_llm_requests l ON l.analysis_run_id = r.id
+             JOIN llm_provider_calls c ON c.physical_call_id = l.physical_call_id
              LEFT JOIN llm_budget_reservations b ON b.operation_id = c.physical_call_id
-             WHERE r.document_version_id = ?
-               AND (c.cost_actual IS NOT NULL OR b.settled_amount IS NOT NULL)',
-            [$documentVersionId],
-        );
-
-        $sum = '0.00000000';
-        $counted = 0;
-        foreach ($rows as $row) {
-            $callId = is_string($row->physical_call_id ?? null) ? $row->physical_call_id : '';
-            if (in_array($callId, $repairCallIds, true)) {
-                continue;
-            }
-            $settledCost = is_string($row->settled_cost ?? null) && is_numeric($row->settled_cost)
-                ? $row->settled_cost
-                : null;
-            if ($settledCost === null) {
-                continue;
-            }
-            $sum = bcadd($sum, $settledCost, 8);
-            $counted++;
-        }
-
-        return $counted > 0 ? $sum : null;
+             WHERE r.document_version_id = ?".$exclude,
+            [$documentVersionId, ...$repairCallIds],
+        )?->nullableString('settled_cost');
     }
 
     /** @return numeric-string */
     public function cumulativeRepairCostUsd(int $documentVersionId): string
     {
-        $state = $this->docRepairState($documentVersionId);
-        $sum = '0.00000000';
-        $resolvedIds = [];
+        return $this->repairCostFromState($this->docRepairState($documentVersionId));
+    }
 
-        if ($state['physical_call_ids'] !== []) {
-            $placeholders = implode(',', array_fill(0, count($state['physical_call_ids']), '?'));
-            /** @var list<\stdClass> $rows */
-            $rows = DB::select(
-                "SELECT c.physical_call_id::text AS physical_call_id,
-                        COALESCE(c.cost_actual, b.settled_amount, b.upper_bound)::text AS cost
-                 FROM llm_provider_calls c
-                 LEFT JOIN llm_budget_reservations b ON b.operation_id = c.physical_call_id
-                 WHERE c.physical_call_id::text IN ({$placeholders})",
-                $state['physical_call_ids'],
-            );
-            foreach ($rows as $row) {
-                $callId = is_string($row->physical_call_id ?? null) ? $row->physical_call_id : '';
-                if ($callId !== '') {
-                    $resolvedIds[$callId] = true;
-                }
-                if (is_string($row->cost ?? null) && is_numeric($row->cost)) {
-                    $sum = bcadd($sum, $row->cost, 8);
-                }
+    /**
+     * @param  array{physical_call_ids: list<string>, reserved_cost_usd: numeric-string, reserved_by_key_cost_usd: numeric-string, ...}  $state
+     * @return numeric-string
+     */
+    private function repairCostFromState(array $state): string
+    {
+        $ids = [];
+        foreach ($state['physical_call_ids'] as $id) {
+            try {
+                $ids[] = (new ProcessUuid($id))->value;
+            } catch (\InvalidArgumentException) {
+                // Нестандартный идентификатор не совпадал с UUID::text. Резерв остаётся в силе.
+                continue;
             }
         }
-
-        if ($resolvedIds === []) {
+        if ($ids === []) {
+            return $state['reserved_cost_usd'];
+        }
+        $placeholders = LedgerRow::placeholders(count($ids));
+        $ledger = LedgerRow::one(
+            "SELECT count(*) AS known,
+                    sum(trunc(NULLIF(COALESCE(c.cost_actual, b.settled_amount, b.upper_bound), 'NaN'::numeric), 8))::text AS cost
+             FROM llm_provider_calls c
+             LEFT JOIN llm_budget_reservations b ON b.operation_id = c.physical_call_id
+             WHERE c.physical_call_id IN ({$placeholders})",
+            $ids,
+        );
+        if ($ledger === null || $ledger->int('known') === 0) {
             return $state['reserved_cost_usd'];
         }
 
-        // Add any pre-reserved amounts whose physical calls are not yet in the ledger.
-        $unresolvedCost = $state['reserved_by_key_cost_usd'];
+        $sum = $ledger->nullableString('cost');
+        $sum = is_numeric($sum) ? $sum : '0.00000000';
+        $reserved = $state['reserved_by_key_cost_usd'];
 
-        return bccomp($sum, $unresolvedCost, 8) >= 0 ? $sum : $unresolvedCost;
+        return bccomp($sum, $reserved, 8) >= 0 ? $sum : $reserved;
     }
 
     public function documentRepairAttempts(int $documentVersionId): int
     {
         return $this->docRepairState($documentVersionId)['attempts'];
+    }
+
+    public function hasConsumedPrimaryGeneration(ProcessUuid $runId, ContentHash $recipeHash, ContentHash $inputHash): bool
+    {
+        return LedgerRow::one(
+            "SELECT 1 AS ok
+             FROM prc_analysis_llm_requests l
+             JOIN llm_provider_calls c ON c.physical_call_id = l.physical_call_id
+             WHERE l.analysis_run_id = ?
+               AND l.consumed_at IS NOT NULL
+               AND c.recipe_hash = decode(?, 'hex')
+               AND c.purpose = 'generate'
+               AND c.input_hash = decode(?, 'hex')
+               AND c.outcome = 'success'
+             LIMIT 1",
+            [$runId->value, $recipeHash->hex, $inputHash->hex],
+        ) !== null;
+    }
+
+    public function completedCallIdForRemoteJob(ProcessUuid $runId, WorkId $workId, string $remoteJobId): ?string
+    {
+        return LedgerRow::one(
+            "SELECT l.physical_call_id::text AS physical_call_id
+             FROM prc_analysis_llm_requests l
+             JOIN llm_provider_calls c ON c.physical_call_id = l.physical_call_id
+             JOIN llm_async_operations a ON a.physical_call_id = l.physical_call_id
+             WHERE l.analysis_run_id = ?
+               AND l.work_id = ?
+               AND a.remote_job_id = ?
+               AND a.remote_status = 'completed'
+               AND c.receipt_state = 'verified'
+               AND c.outcome = 'success'
+             ORDER BY l.created_at DESC
+             LIMIT 1",
+            [$runId->value, $workId->value->value, $remoteJobId],
+        )?->nullableString('physical_call_id');
     }
 
     /**
@@ -844,15 +885,19 @@ final class AnalysisRequestRepository
         int $maxReasks = 1,
         ?string $physicalCallId = null,
         string $budgetFraction = self::BUDGET_FRACTION,
+        bool $resolvePrimaryCost = false,
     ): array {
-        $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId, $budgetFraction): array {
+        $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId, $budgetFraction, $resolvePrimaryCost): array {
             if (DB::connection()->getDriverName() === 'pgsql') {
                 DB::statement('SELECT pg_advisory_xact_lock(?)', [7_100_000_000 + $documentVersionId]);
             }
 
             $state = $this->docRepairState($documentVersionId);
+            if ($resolvePrimaryCost && $primaryCostUsd === null) {
+                $primaryCostUsd = $this->primaryCostExcludingRepairs($documentVersionId, $state['physical_call_ids']);
+            }
             $effectiveLimit = min(1, max(0, $maxReasks));
-            $cumulative = $this->cumulativeRepairCostUsd($documentVersionId);
+            $cumulative = $this->repairCostFromState($state);
 
             $replay = $repairKey !== '' && in_array($repairKey, $state['reserved_keys'], true);
             if ($effectiveLimit === 0 || (! $replay && $state['attempts'] >= $effectiveLimit)) {

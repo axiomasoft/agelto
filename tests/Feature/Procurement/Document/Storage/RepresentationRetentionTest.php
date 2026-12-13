@@ -2,17 +2,25 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Storage\BlobReference;
+use App\Dto\Procurement\Document\Storage\DocumentRevision;
 use App\Enums\Procurement\Document\CoverageUnit;
+use App\Models\Procurement\Ai\Fixture;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\RepresentationRetentionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\Retention\DocumentRepresentationEviction;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -21,63 +29,199 @@ use Tests\Support\ProcessCore\StoredDocumentFixtures;
 
 pest()->group('document-storage-and-references');
 
-test('TTL освобождает только заменённое представление без ссылок и сохраняет неизменяемый снимок', function (): void {
+beforeEach(function (): void {
     StoredDocumentFixtures::reset();
-    config(['documents.disk' => 'local', 'documents.retention.representations_enabled' => false, 'documents.retention.representation_days' => 7]);
-    $doc = DocumentStorageFixtures::document();
-    $domain = DocumentStorageFixtures::domain();
-    $version = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload('source', $domain));
-    $create = function (string $content, int $age) use ($domain, $version): array {
+    config(['documents.disk' => 'local', 'documents.retention.representations_enabled' => true, 'documents.retention.representation_days' => 7]);
+});
+
+final readonly class RepresentationRetentionFixture
+{
+    public Document $doc;
+
+    public DocumentRevision $version;
+
+    public int $old;
+
+    public BlobReference $blob;
+
+    public int $current;
+
+    public BlobReference $live;
+
+    public AnalysisRunSnapshot $run;
+
+    public function __construct(bool $degraded = false)
+    {
+        $this->doc = DocumentStorageFixtures::document();
+        $domain = DocumentStorageFixtures::domain();
+        $this->version = DocumentStorageFixtures::observe(new DocumentHead($this->doc->id, 1, null), DocumentStorageFixtures::upload('source', $domain));
+        [$this->old, $this->blob] = $this->create('old', 14);
+        [$this->current, $this->live] = $this->create('new', 10, $degraded);
+        $this->run = AiFixtures::pinScreening($this->current);
+    }
+
+    public function publish(): void
+    {
+        DB::table('prc_analysis_runs')->where('id', $this->run->id->value)->update([
+            'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ac',32),'hex')"),
+        ]);
+        DB::table('prc_document_versions')->where('id', $this->version->id)->update(['published_analysis_run_id' => $this->run->id->value]);
+        Estimate::factory()->create(['analysis_id' => null, 'analysis_run_id' => $this->run->id->value, 'document_version_id' => $this->version->id,
+            'procurement_id' => $this->doc->procurement_id, 'platform_id' => $this->doc->platform_id, 'created_at' => now()->subDays(8)]);
+    }
+
+    /** @return array{int, BlobReference} */
+    private function create(string $content, int $age, bool $degraded = false): array
+    {
+        $domain = $this->version->blob->domainId;
         $upload = DocumentStorageFixtures::upload($content, $domain);
 
-        return DB::transaction(function () use ($domain, $version, $upload, $age): array {
+        return DB::transaction(function () use ($domain, $upload, $age, $degraded): array {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
             $blob = app(ArtifactRepository::class)->acquireLocked($upload);
             $coverage = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], []);
+            $manifest = json_decode($coverage->json(), true, flags: JSON_THROW_ON_ERROR);
+            if ($degraded) {
+                $manifest['quality_label'] = 'degraded';
+            }
             $id = DB::table('prc_document_representations')->insertGetId([
-                'document_version_id' => $version->id, 'kind' => 'text', 'blob_id' => $blob->id->value,
+                'document_version_id' => $this->version->id, 'kind' => 'text', 'blob_id' => $blob->id->value,
                 'preparation_recipe_hash' => DB::raw("decode(repeat('ab', 31) || lpad(to_hex({$age}),2,'0'), 'hex')"),
                 'content_hash' => DB::raw("decode('{$blob->hash->hex}', 'hex')"),
-                'range_key' => 'complete', 'tool_version' => 'test/1', 'coverage_manifest' => $coverage->json(),
+                'range_key' => 'complete', 'tool_version' => 'test/1', 'coverage_manifest' => json_encode($manifest, JSON_THROW_ON_ERROR),
                 'coverage_manifest_schema_version' => 1, 'disk' => $blob->disk, 'storage_path' => $blob->objectKey,
                 'size_bytes' => $blob->sizeBytes, 'mime' => 'text/plain', 'generated_at' => now()->subDays($age),
             ]);
 
             return [$id, $blob];
         });
-    };
-    [$old, $blob] = $create('old', 14);
-    [$current, $live] = $create('new', 10);
-    $run = AiFixtures::pinScreening($current);
+    }
+}
+
+test('TTL освобождает только заменённое представление без ссылок и сохраняет неизменяемый снимок', function (): void {
+    config(['documents.retention.representations_enabled' => false]);
+    $f = new RepresentationRetentionFixture;
     $repo = app(RepresentationRetentionRepository::class);
+    $eviction = app(DocumentRepresentationEviction::class);
     expect($repo->candidates(7, 5))->toBe([]);
-    DB::table('prc_analysis_runs')->where('id', $run->id->value)->update([
-        'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ac',32),'hex')"),
-    ]);
-    DB::table('prc_document_versions')->where('id', $version->id)->update(['published_analysis_run_id' => $run->id->value]);
-    Estimate::factory()->create(['analysis_id' => null, 'analysis_run_id' => $run->id->value, 'document_version_id' => $version->id,
-        'procurement_id' => $doc->procurement_id, 'platform_id' => $doc->platform_id, 'created_at' => now()->subDays(8)]);
+    $f->publish();
     $this->artisan('documents:representations:gc')->expectsOutputToContain('eligible=1 archived=0')->assertSuccessful();
     $this->artisan('documents:representations:gc --apply')->assertFailed();
     $candidate = $repo->candidates(7, 5)[0];
     expect($repo->candidates(9, 5))->toBe([])
-        ->and(fn () => DB::transaction(fn () => DB::table('prc_document_representations')->where('id', $old)->delete()))->toThrow(QueryException::class);
+        ->and(fn () => $eviction->retire($candidate, 7))->toThrow(LogicException::class)
+        ->and(fn () => DB::transaction(fn () => DB::table('prc_document_representations')->where('id', $f->old)->delete()))->toThrow(QueryException::class);
     config(['documents.retention.representations_enabled' => true]);
-    DB::table('prc_documents')->where('id', $doc->id)->update(['retention_pinned_at' => now()]);
-    expect($repo->retire($candidate, 7))->toBeFalse();
-    DB::table('prc_documents')->where('id', $doc->id)->update(['retention_pinned_at' => null]);
-    Storage::disk($live->disk)->put($live->objectKey, 'bad');
+    DB::table('prc_documents')->where('id', $f->doc->id)->update(['retention_pinned_at' => now()]);
+    expect($eviction->retire($candidate, 7))->toBeFalse();
+    DB::table('prc_documents')->where('id', $f->doc->id)->update(['retention_pinned_at' => null]);
+    Storage::disk($f->live->disk)->put($f->live->objectKey, 'bad');
     $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=0 failed=1')->assertFailed();
-    $this->assertDatabaseHas('prc_document_representations', ['id' => $old]);
-    Storage::disk($live->disk)->put($live->objectKey, 'new');
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+    Storage::disk($f->live->disk)->put($f->live->objectKey, 'new');
     $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=1')->assertSuccessful();
-    expect($repo->retire($candidate, 7))->toBeFalse()
-        ->and(DB::table('prc_document_representation_retirements')->where('id', $old)->value('snapshot->blob_id'))->toBe($blob->id->value);
-    $this->assertDatabaseHas('prc_document_representations', ['id' => $current]);
-    DB::table('prc_document_blobs')->where('id', $blob->id->value)->update(['verified_at' => now()->subHour()]);
-    $mark = app(ArtifactGcRepository::class)->markDeletion($blob, 900);
+    expect($eviction->retire($candidate, 7))->toBeFalse()
+        ->and(DB::table('prc_document_representation_retirements')->where('id', $f->old)->value('snapshot->blob_id'))->toBe($f->blob->id->value);
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->current]);
+    DB::table('prc_document_blobs')->where('id', $f->blob->id->value)->update(['verified_at' => now()->subHour()]);
+    $mark = app(ArtifactGcRepository::class)->markDeletion($f->blob, 900);
     expect($mark)->not->toBeNull();
     expect(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue();
-    Storage::disk($blob->disk)->assertMissing($blob->objectKey);
-    Storage::disk($live->disk)->assertExists($live->objectKey);
+    Storage::disk($f->blob->disk)->assertMissing($f->blob->objectKey);
+    Storage::disk($f->live->disk)->assertExists($f->live->objectKey);
 });
+
+test('партия продолжает обход после повреждённой замены и возвращается к ней после ремонта', function (): void {
+    $first = new RepresentationRetentionFixture;
+    $first->publish();
+    $next = new RepresentationRetentionFixture;
+    $next->publish();
+    Storage::disk($first->live->disk)->put($first->live->objectKey, 'bad');
+    $this->artisan('documents:representations:gc --apply --limit=1')->expectsOutputToContain('archived=0 failed=1')->assertFailed();
+    $key = 'documents.retention.representations.cursor.7';
+    expect((int) Cache::get($key))->toBe($first->old);
+    Cache::put($key, (string) $first->old, now()->addDay());
+    $this->artisan('documents:representations:gc --limit=2')->expectsOutputToContain('eligible=2 archived=0')->assertSuccessful();
+    $this->artisan('documents:representations:gc --apply --limit=1')->expectsOutputToContain('archived=1 failed=0')->assertSuccessful();
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $first->old]);
+    $this->assertDatabaseHas('prc_document_representation_retirements', ['id' => $next->old]);
+    Storage::disk($first->live->disk)->put($first->live->objectKey, 'new');
+    $this->artisan('documents:representations:gc --apply --limit=1')->expectsOutputToContain('archived=1 failed=0')->assertSuccessful();
+    $this->assertDatabaseHas('prc_document_representation_retirements', ['id' => $first->old]);
+});
+
+test('устаревшее поколение, ремонт и сниженное качество замены не разрешают архивацию', function (): void {
+    $degraded = new RepresentationRetentionFixture(degraded: true);
+    $degraded->publish();
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $repo = app(RepresentationRetentionRepository::class);
+    $candidates = $repo->candidates(7, 5);
+    expect($candidates)->toHaveCount(1)->and($candidates[0]->id)->toBe($f->old);
+    expect(app(ArtifactRepairRepository::class)->beginRepair($f->live))->toBeTrue();
+    expect(app(DocumentRepresentationEviction::class)->retire($candidates[0], 7))->toBeFalse()
+        ->and($repo->candidates(7, 5))->toBe([]);
+    app(ArtifactRepairRepository::class)->finishRepair($f->live);
+    expect($repo->candidates(7, 5))->toHaveCount(1);
+    DB::table('prc_document_versions')->where('id', $f->version->id)->increment('analysis_generation');
+    expect(app(DocumentRepresentationEviction::class)->retire($candidates[0], 7))->toBeFalse()
+        ->and($repo->candidates(7, 5))->toBe([]);
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+});
+
+test('завершившийся ремонт с неполной записью отменяет прежнюю проверку замены', function (): void {
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $repo = app(RepresentationRetentionRepository::class);
+    $candidate = $repo->candidates(7, 1)[0];
+    $repairs = app(ArtifactRepairRepository::class);
+    expect($repairs->beginRepair($f->live))->toBeTrue();
+    Storage::disk($f->live->disk)->put($f->live->objectKey, 'n');
+    $repairs->finishRepair($f->live);
+
+    $fresh = $repo->candidates(7, 1)[0];
+    expect($fresh->replacementGeneration)->toBe($candidate->replacementGeneration)
+        ->and($fresh->storageRevision)->not->toBe($candidate->storageRevision)
+        ->and($repo->retireVerified($candidate, 7))->toBeFalse();
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=0 failed=1')->assertFailed();
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+    $this->assertDatabaseMissing('prc_document_representation_retirements', ['id' => $f->old]);
+});
+
+test('обновления объекта и резерва различимы даже внутри одной транзакции', function (bool $reservation): void {
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $repo = app(RepresentationRetentionRepository::class);
+    DB::transaction(function () use ($f, $repo, $reservation): void {
+        $table = $reservation ? 'prc_storage_reservations' : 'prc_document_blobs';
+        $row = DB::table($table)->where('id', $f->live->id->value);
+        $sameValue = $reservation ? ['status' => 'transferred'] : ['deletion_generation' => 0];
+        $row->update($sameValue);
+        $candidate = $repo->candidates(7, 1)[0];
+        $row->update($sameValue);
+        expect($repo->retireVerified($candidate, 7))->toBeFalse();
+    });
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=1 failed=0')->assertSuccessful();
+})->with(['объект' => false, 'резерв' => true]);
+
+test('физическая очистка повторно проверяет ссылки на эталон и сырой результат после архивации', function (string $reference): void {
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=1')->assertSuccessful();
+    DB::table('prc_document_blobs')->where('id', $f->blob->id->value)->update(['verified_at' => now()->subHour()]);
+    $repo = app(ArtifactGcRepository::class);
+    $ticket = $repo->markDeletion($f->blob, 900);
+    expect($ticket)->not->toBeNull();
+    if ($reference === 'fixture') {
+        Fixture::factory()->create(['disk' => $f->blob->disk, 'storage_path' => $f->blob->objectKey, 'sha256' => $f->blob->hash->hex]);
+    } else {
+        DB::table('prc_estimates')->where('analysis_run_id', $f->run->id->value)
+            ->update(['raw_result_disk' => null, 'raw_result_ref' => $f->blob->objectKey]);
+    }
+    expect($repo->unreferencedCandidates())->toBe([])
+        ->and($repo->markDeletion($f->blob, 900))->toBeNull()
+        ->and(app(ArtifactGarbageCollector::class)->deleteMarked($ticket))->toBeFalse();
+    Storage::disk($f->blob->disk)->assertExists($f->blob->objectKey);
+    $this->assertDatabaseHas('prc_document_blobs', ['id' => $f->blob->id->value]);
+})->with(['fixture', 'estimate']);

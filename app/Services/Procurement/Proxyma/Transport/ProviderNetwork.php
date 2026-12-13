@@ -7,8 +7,15 @@ namespace App\Services\Procurement\Proxyma\Transport;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Primitives\Duration as WorkDuration;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Proxy\TargetMappingRepository;
+use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
+use App\Services\Procurement\Proxyma\Caller\CallerWorkBudget;
+use App\Services\Procurement\Proxyma\Caller\ProviderAdmissionPolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use App\Support\Time\Monotonic;
@@ -20,8 +27,8 @@ use Proxyma\Application\Execution\ProxyResolver;
 use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Routing\RouteSelector;
-use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Contracts\Catalog\CatalogQueries;
+use Proxyma\Contracts\Execution\AttemptProofQueries;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
@@ -62,6 +69,7 @@ final readonly class ProviderNetwork
         private ProxyResolver $proxies, private SecretResolver $secrets, private TlsTrustPolicy $tls,
         private WireSealer $sealer, private OperationCommands $operations,
         private ReservationService $reservations, private DemandQueue $demands,
+        private AttemptProofQueries $attempts,
         private TargetMappingRepository $mappings = new TargetMappingRepository,
     ) {}
 
@@ -83,31 +91,21 @@ final readonly class ProviderNetwork
             $context->lease()->leaseUntil, $plan->physicalRequestId->value);
         $limits = app(QueueLimits::class);
         $cleanup = $policy->timeouts->cleanupMarginMs;
-        // Proxyma admits a send only when transfer and cleanup both fit before the ticket expires.
-        $usable = $limits->ticketTtlMs - $cleanup - 1_000;
-        if ($usable < 1) {
-            throw new AdmissionRejected('provider_timeout_unfit');
-        }
-        $totalMs = min($policy->timeouts->totalTimeoutMs, $plan->profile->totalSeconds * 1000, $usable);
+        $totalMs = ProviderAdmissionPolicy::transferMs($limits,
+            min($policy->timeouts->totalTimeoutMs, $plan->profile->totalSeconds * 1000), $cleanup, 'provider_timeout_unfit');
         $timeouts = new RequestTimeoutPolicy(
             min($totalMs, $policy->timeouts->connectTimeoutMs, $plan->profile->connectSeconds * 1000),
             min($totalMs, $policy->timeouts->readTimeoutMs, $plan->profile->lowSpeedSeconds * 1000),
             $totalMs,
             $cleanup,
         );
-        $work = new class($context) implements WorkBudget
-        {
-            public function __construct(private ExecutionContext $context) {}
-
-            public function canStart(Duration $required): bool
-            {
-                $this->context->tick();
-
-                return $this->context->canStart(new \App\Dto\Procurement\Process\Primitives\Duration($required->milliseconds));
-            }
-        };
-        $packageContext = new PackageContext($operation, $subjects, new Duration($timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs),
-            Monotonic::nanoseconds() + ($timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs) * 1_000_000);
+        $work = new CallerWorkBudget($context);
+        $requiredMs = $timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs;
+        if (! $context->canStart(new WorkDuration($requiredMs))) {
+            throw SliceExhausted::forWork($context->lease()->workId->value->value);
+        }
+        $packageContext = new PackageContext($operation, $subjects, new Duration($requiredMs),
+            Monotonic::nanoseconds() + $requiredMs * 1_000_000);
         $request = new WireRequest($operation->operationId, new Uuid($plan->physicalRequestId->value), $target->id,
             $policy->effectiveRevision, $provider->method, new SafeUrl($provider->endpoint), $timeouts, $operation->deadlineAt,
             new PreparedHeaders($provider->preparedHeaders($apiKey, $plan->physicalRequestId->value)),
@@ -146,69 +144,133 @@ final readonly class ProviderNetwork
         if ($ticket instanceof DemandWait) {
             throw new ReservationDeferred($ticket);
         }
-        $requiredMs = $timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs;
         $ticketSlackMs = max(0, $limits->ticketTtlMs - $requiredMs);
-        // Reserve post-claim headroom for ClaimSend + transport setup so AuthorizedWireRequest::consume never expires after commit.
+        // Оставляем время на ClaimSend и начало передачи после фиксации транзакции.
         $dispatchReserveMs = min(2_000, max(500, intdiv($ticketSlackMs, 2)));
         $ticketReserveDeadlineNs = $ticketIssuedNs + max(0, $ticketSlackMs - $dispatchReserveMs) * 1_000_000;
         $reserveDeadlineNs = min($waitDeadlineNs, $ticketReserveDeadlineNs);
 
         $permit = null;
-        $lastWait = null;
         try {
-            $permit = $this->reserveWithinWait($ticket, $input, null);
-            while ($permit instanceof DemandWait && ! in_array($permit->reason, ['capacity_wait', 'fifo_predecessor_wait'], true) && Monotonic::nanoseconds() < $reserveDeadlineNs) {
-                $lastWait = $permit;
-                usleep(100_000);
-                $revalidate();
-                if (Monotonic::nanoseconds() >= $reserveDeadlineNs) {
-                    break;
-                }
-                $permit = $this->reserveWithinWait($ticket, $input, $lastWait);
-            }
-            if ($permit instanceof DemandWait) {
-                throw new ReservationDeferred($permit);
-            }
-            $db = $this->owners->connection();
-            $now = DatabaseClock::now($db);
-            while ($permit->slotAt > $now && Monotonic::nanoseconds() < $reserveDeadlineNs) {
-                usleep(100_000);
-                $revalidate();
-                $now = DatabaseClock::now($db);
-            }
+            $permit = $this->reserveWithinWait($ticket, $input, $context, $reserveDeadlineNs, $requiredMs, $dispatchReserveMs, $revalidate);
+            $now = $this->await($context, $permit, $permit->expiresAt, $reserveDeadlineNs, $requiredMs, $dispatchReserveMs, $revalidate);
             $remainingMs = intdiv(DatabaseClock::micros($permit->expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs;
-            if ($permit->slotAt > $now || $remainingMs < $dispatchReserveMs) {
-                try {
-                    $this->reservations->cancel($tenant, $operation->operationId, $permit->permitId);
-                } catch (\Throwable) {
-                    // Best-effort permit cancel; TTL expiry also prevents late claim.
-                }
-                $retryAt = $permit->slotAt > $now ? $permit->slotAt : $now->modify('+1 second');
-                throw new ReservationDeferred(new DemandWait('rate_wait', new RetryAt($retryAt)));
+            if ($remainingMs < $dispatchReserveMs) {
+                throw new ReservationDeferred(new DemandWait('rate_wait', new RetryAt($now->modify('+1 second'))));
             }
-        } finally {
-            if (! $permit instanceof ScheduledPermit) {
-                try {
-                    $this->demands->cancel($tenant, $operation->operationId, $ticket->demandId);
-                } catch (\Throwable) {
-                    // Best-effort cleanup of an unreserved demand must not mask the caller's rejection or interruption.
-                }
-            }
-        }
+            $nowNs = Monotonic::nanoseconds();
+            $claimDeadlineNs = min(
+                $reserveDeadlineNs,
+                $nowNs + max(0, $remainingMs - $dispatchReserveMs) * 1_000_000,
+                $nowNs + $context->waitBudgetFor(new WorkDuration($requiredMs))->nanos(),
+            );
 
-        return new PreparedProviderNetwork($input, $permit, $wire, $reserveDeadlineNs);
+            return new PreparedProviderNetwork($input, $permit, $wire, $claimDeadlineNs);
+        } catch (\Throwable $failure) {
+            // До возврата PreparedProviderNetwork владелец очистки здесь, после него — send gate.
+            $this->cancelUnclaimed($permit ?? $ticket);
+
+            throw $failure;
+        }
     }
 
-    private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ?DemandWait $lastWait): ScheduledPermit|DemandWait
+    public function cancelUnclaimed(DemandTicket|ScheduledPermit $reservation): void
     {
         try {
-            return $this->reservations->reserve($ticket, $input);
-        } catch (AdmissionRejected $denied) {
-            if ($lastWait !== null && in_array($denied->reason, ['reservation_deadline', 'demand_terminal'], true)) {
-                throw new ReservationDeferred($lastWait);
+            $tenant = TenantKey::system();
+            if ($reservation instanceof DemandTicket) {
+                $this->demands->cancel($tenant, $reservation->operationId, $reservation->demandId);
+            } elseif ($this->attempts->isPermitReservedUnclaimed($tenant, $reservation->permitId)) {
+                $this->reservations->cancel($tenant, $reservation->ticket->operationId, $reservation->permitId);
             }
-
-            throw $denied;
+        } catch (\Throwable $cleanupFailure) {
+            if (DatabaseFailureClassifier::isTransient($cleanupFailure)) {
+                ProcessLog::dependencyUnavailable(Dependency::Database, $cleanupFailure);
+            } else {
+                ProcessLog::deliveryWarning('provider_reservation_cancel_failed', [
+                    'exception' => $cleanupFailure::class,
+                    'reason' => $cleanupFailure instanceof AdmissionRejected ? $cleanupFailure->reason : $cleanupFailure->getMessage(),
+                ]);
+            }
         }
+    }
+
+    /** @param \Closure(): void $revalidate */
+    private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ExecutionContext $context,
+        int $deadlineNs, int $requiredMs, int $dispatchReserveMs, \Closure $revalidate): ScheduledPermit
+    {
+        $lastWait = null;
+        while (true) {
+            try {
+                $result = $this->reservations->reserve($ticket, $input);
+            } catch (AdmissionRejected $denied) {
+                if ($lastWait !== null && in_array($denied->reason, ['reservation_deadline', 'demand_terminal'], true)) {
+                    throw new ReservationDeferred($lastWait);
+                }
+
+                throw $denied;
+            }
+            if ($result instanceof ScheduledPermit) {
+                return $result;
+            }
+            if (! ProviderAdmissionPolicy::canWaitInline($result)) {
+                throw new ReservationDeferred($result);
+            }
+            $this->await($context, $result, $ticket->expiresAt, $deadlineNs, $requiredMs, $dispatchReserveMs, $revalidate);
+            $lastWait = $result;
+        }
+    }
+
+    /** @param \Closure(): void $revalidate */
+    private function await(
+        ExecutionContext $context,
+        DemandWait|ScheduledPermit $reservation,
+        \DateTimeImmutable $expiresAt,
+        int $deadlineNs,
+        int $requiredMs,
+        int $dispatchReserveMs,
+        \Closure $revalidate,
+    ): \DateTimeImmutable {
+        $db = $this->owners->connection();
+        $now = DatabaseClock::now($db);
+        // Прошедший slotAt допускает немедленный claim. Повторный reserve требует паузы.
+        if ($reservation instanceof DemandWait && ! $reservation->retryAt->isAfter($now)) {
+            throw new ReservationDeferred(ProviderAdmissionPolicy::futureWait($reservation, $now));
+        }
+        $wait = $reservation instanceof ScheduledPermit
+            ? new DemandWait('rate_wait', new RetryAt($reservation->slotAt))
+            : $reservation;
+        $needed = new WorkDuration($requiredMs);
+        while ($wait->retryAt->isAfter($now)) {
+            $nowNs = Monotonic::nanoseconds();
+            if (! $context->canStart($needed)) {
+                throw SliceExhausted::forWork($context->lease()->workId->value->value);
+            }
+            $expiryMs = intdiv(DatabaseClock::micros($expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs - $dispatchReserveMs;
+            $reservationDeadlineNs = min($deadlineNs, $nowNs + max(0, $expiryMs) * 1_000_000);
+            $sliceDeadlineNs = $nowNs + $context->waitBudgetFor($needed)->nanos();
+            $effectiveDeadlineNs = min($reservationDeadlineNs, $sliceDeadlineNs);
+            $delayUs = DatabaseClock::micros($wait->retryAt->value) - DatabaseClock::micros($now);
+            if ($delayUs >= intdiv($effectiveDeadlineNs - $nowNs, 1_000)) {
+                if ($sliceDeadlineNs < $reservationDeadlineNs) {
+                    throw SliceExhausted::forWork($context->lease()->workId->value->value);
+                }
+
+                throw new ReservationDeferred($wait);
+            }
+            usleep(min(500_000, $delayUs));
+            $context->tick();
+            $revalidate();
+            $now = DatabaseClock::now($db);
+        }
+        if (! $context->canStart($needed)) {
+            throw SliceExhausted::forWork($context->lease()->workId->value->value);
+        }
+        $expiryMs = intdiv(DatabaseClock::micros($expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs - $dispatchReserveMs;
+        if (Monotonic::nanoseconds() >= $deadlineNs || $expiryMs < 0) {
+            throw new ReservationDeferred(ProviderAdmissionPolicy::futureWait($wait, $now));
+        }
+
+        return $now;
     }
 }

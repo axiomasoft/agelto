@@ -6,9 +6,8 @@ namespace App\Repositories\Procurement\Estimate\Review;
 
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Models\Procurement\Estimate\Estimate;
-use Illuminate\Database\Query\Builder;
+use App\Repositories\Procurement\Process\Work\FailedItemRetryQuery;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 final readonly class RetrySelectionRepository
 {
@@ -17,14 +16,8 @@ final readonly class RetrySelectionRepository
      */
     public function unretriedFailures(array $stages): Collection
     {
-        return DB::table('prc_process_work as w')
+        return FailedItemRetryQuery::unretried()
             ->whereIn('w.stage', $stages)
-            ->where('w.state', 'failed_item')
-            ->whereNotExists(static function (Builder $query): void {
-                $query->select(DB::raw('1'))
-                    ->from('prc_process_work as s')
-                    ->whereRaw("s.work_identity->'manual_retry'->>'retry_of_work_id' = w.id::text");
-            })
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(50)

@@ -22,6 +22,9 @@ test('лимит тиков политики необязателен и при�
 });
 
 test('цикл очищает ошибки libxml и циклический мусор после каждого тика и выходит по лимиту', function (): void {
+    $connection = Mockery::mock();
+    $connection->shouldReceive('transactionLevel')->andReturn(0);
+    DB::shouldReceive('connection')->andReturn($connection);
     DB::shouldReceive('delete')->twice()->andReturn(1);
     DB::shouldReceive('insert')->once()->andReturn(true);
     DB::shouldReceive('update')->once()->andReturn(1);
@@ -112,6 +115,9 @@ test('цикл очищает ошибки libxml и циклический му
 });
 
 test('сигнал остановки сохраняет приоритет при достижении лимита тиков', function (): void {
+    $connection = Mockery::mock();
+    $connection->shouldReceive('transactionLevel')->andReturn(0);
+    DB::shouldReceive('connection')->andReturn($connection);
     DB::shouldReceive('delete')->twice()->andReturn(1);
     DB::shouldReceive('insert')->once()->andReturn(true);
 

@@ -17,7 +17,6 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
-use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -30,6 +29,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
+use App\Services\Procurement\Proxyma\Caller\ProviderAdmissionPolicy;
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
@@ -52,7 +52,6 @@ use ControLlm\ProxymaBridge\Transport\ProxymaPreparedTransport;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Admission\AuthorityLocker;
 use Proxyma\Application\Admission\ClaimSend;
-use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Contracts\Execution\AttemptProofQueries;
@@ -129,6 +128,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => ProviderSendDenial::Paused,
                 'account_cooldown' => ProviderSendDenial::TargetCooldown,
                 'account_unknown_hold', 'account_exposure_hold' => ProviderSendDenial::PolicyReview,
+                'pricing_or_reservation_expired' => ProviderSendDenial::Financial,
                 'authorization_revoked', 'financial_reservation_not_active', 'consumer_operation_drift' => ProviderSendDenial::Revoked,
                 default => ProviderSendDenial::Configuration,
             });
@@ -151,9 +151,6 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $waitDeadlineNs = Monotonic::nanoseconds() + $this->policy->maxInlineWaitSeconds * 1_000_000_000;
         $this->revalidate($operation, $wireRequest);
         $this->context->tick();
-        if (! $this->context->canStart(Duration::seconds($this->profile->totalSeconds))) {
-            throw new OperationDenied('full_timeout_does_not_fit');
-        }
         $plan = new OutboundRequestPlan(new ProcessUuid($operation->physicalCallId), $this->target, $wireRequest->method,
             new SafeUrl($wireRequest->endpoint), $this->profile, TrafficClass::Provider,
             $wireRequest->method === 'GET' ? IdempotencyClass::ReadOnly : IdempotencyClass::AmbiguousWrite,
@@ -199,14 +196,19 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $scope->assertSame(DB::connection());
         $locks = app(AuthorityLocker::class);
         $owners = app(ProcessOwnerAuthority::class);
+        $network = app(ProviderNetwork::class);
         $prepared = null;
         $authorized = false;
         try {
             $claims = app(ClaimSend::class);
-            $prepared = app(ProviderNetwork::class)->prepare($plan, $wire, $this->context, $this->apiKey,
+            $prepared = $network->prepare($plan, $wire, $this->context, $this->apiKey,
                 $waitDeadlineNs, fn () => $this->revalidate($operation, $wire));
+            $requiredDuration = new Duration($prepared->input->request->timeouts->totalTimeoutMs + $prepared->input->request->timeouts->cleanupMarginMs);
             do {
                 $this->context->tick();
+                if (! $this->context->canStart($requiredDuration)) {
+                    throw SliceExhausted::forWork($this->context->lease()->workId->value->value);
+                }
                 $claims->prepare($prepared->permit, $prepared->input, $prepared->wire);
                 try {
                     $candidate = $this->transactions->run(fn () => $coordinator->locked(DB::connection(), function ($tx) use (
@@ -225,12 +227,15 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                     break;
                 } catch (AdmissionRejected $denied) {
                     if ($denied->reason !== 'send_budget_unavailable'
-                        || Monotonic::nanoseconds() >= min($waitDeadlineNs, $prepared->claimDeadlineNs)) {
+                        || Monotonic::nanoseconds() + 100_000_000 >= $prepared->claimDeadlineNs) {
                         throw $denied;
                     }
-                    // Financial mutation has rolled back. Wait outside SQL, bounded by the original monotonic deadline.
-                    $this->revalidate($operation, $wire);
+                    // Финансовая запись откатилась. Повтор разрешён только после проверки вне транзакции.
                     usleep(100_000);
+                    $this->revalidate($operation, $wire);
+                    if (Monotonic::nanoseconds() >= $prepared->claimDeadlineNs) {
+                        throw $denied;
+                    }
                 }
             } while (true);
             $authorized = true;
@@ -246,17 +251,17 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                         // Авторизованный POST остаётся unknown: отмена transfer не доказывает отсутствие remote effect.
                         return true;
                     }
-                }]), app(RuntimeCaller::class), $plan, $this->context, allowPausedOwner: true), function () use ($prepared): bool {
+                }]), app(RuntimeCaller::class), $plan, $this->context, allowPausedOwner: true), function () use ($requiredDuration): bool {
                     $this->context->tick();
 
-                    return $this->context->canStart(new Duration($prepared->input->request->timeouts->totalTimeoutMs));
+                    return $this->context->canStart($requiredDuration);
                 }, app(ProxymaDispatchProofVerifier::class), TenantKey::system()), null);
         } catch (JointProviderSendRejected $denied) {
             return $denied->result instanceof SendClaimResult ? $denied->result : new SendClaimResult(null, ProviderSendDenial::RateLimit);
         } catch (ReservationDeferred $deferred) {
             $this->revoke($operation);
 
-            return new SendClaimResult(null, self::waitDenial($deferred->wait->reason), $deferred->wait->retryAt->value);
+            return ProviderAdmissionPolicy::deferred($deferred->wait, $this->context->dbNow()->value);
         } catch (AdmissionRejected|AuthorizationDenied|\DomainException|\InvalidArgumentException $denied) {
             $this->revoke($operation);
             $denial = self::admissionDenial($denied instanceof AdmissionRejected ? $denied->reason : '');
@@ -270,25 +275,9 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             return new SendClaimResult(null, $denial);
         } finally {
             if ($prepared !== null && ! $authorized) {
-                try {
-                    if (app(AttemptProofQueries::class)->isPermitReservedUnclaimed(TenantKey::system(), $prepared->permit->permitId)) {
-                        app(ReservationService::class)->cancel(TenantKey::system(), $prepared->input->operation->operationId, $prepared->permit->permitId);
-                    }
-                } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable(Dependency::Database, $cleanupFailure);
-                }
+                $network->cancelUnclaimed($prepared->permit);
             }
         }
-    }
-
-    private static function waitDenial(string $reason): ProviderSendDenial
-    {
-        return match ($reason) {
-            'capacity_wait', 'fifo_predecessor_wait' => ProviderSendDenial::CapacityWait,
-            'quota_window_wait', 'quota_exhausted' => ProviderSendDenial::Financial,
-            'slice_exhausted', 'work_budget_exhausted' => ProviderSendDenial::SliceExhausted,
-            default => ProviderSendDenial::RateLimit,
-        };
     }
 
     private static function admissionDenial(string $reason): ProviderSendDenial
@@ -348,12 +337,22 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
 
     private function revoke(AuthorizedProviderOperation $operation): void
     {
-        $this->transactions->run(function () use ($operation): void {
-            $call = $this->requests->get($operation->physicalCallId);
-            if ($call->authorization == $operation && ! $call->claimed) {
-                $this->requests->interruptLocked($call);
+        try {
+            $this->transactions->run(function () use ($operation): void {
+                $call = $this->requests->get($operation->physicalCallId);
+                if ($call->authorization == $operation && ! $call->claimed) {
+                    $this->requests->interruptLocked($call);
+                }
+            });
+        } catch (OperationDenied $denied) {
+            if ($denied->getMessage() !== 'invalid_reservation_state') {
+                throw $denied;
             }
-        });
+            ProcessLog::deliveryWarning('provider_send_revoke_reservation_inactive', [
+                'physical_call_id' => $operation->physicalCallId,
+                'reason' => $denied->getMessage(),
+            ]);
+        }
     }
 
     public function recordTransportOutcome(string $physicalCallId, ProviderTransportOutcome $outcome): void

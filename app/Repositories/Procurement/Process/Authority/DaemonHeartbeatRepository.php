@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Process\Authority;
 
+use App\Dto\Procurement\Process\Governance\DaemonHeartbeat;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
@@ -49,24 +50,44 @@ final readonly class DaemonHeartbeatRepository
         DB::delete('DELETE FROM prc_process_daemon_heartbeats WHERE instance_id = ?', [$instance->value]);
     }
 
-    /**
-     * Healthy — есть живой instance без текущей ошибки; Degraded — живые instances есть, но все с
-     * ошибкой; Down — ни одного instance со свежим last_tick_at. Сравнение с интервалом только в SQL:
-     * PHP время в решении не участвует.
-     */
     public function health(DaemonKind $kind, int $liveSeconds): DaemonHealth
     {
-        $row = LedgerRow::one(
-            'SELECT count(*) AS live, count(*) FILTER (WHERE last_error_code IS NULL) AS clean
-             FROM prc_process_daemon_heartbeats
-             WHERE daemon = ? AND last_tick_at >= clock_timestamp() - make_interval(secs => ?)',
-            [$kind->value, $liveSeconds],
-        ) ?? throw new \LogicException('Aggregate query always returns a row.');
+        return $this->snapshot($liveSeconds)[$kind->value]->health ?? DaemonHealth::Down;
+    }
 
-        return match (true) {
-            $row->int('live') === 0 => DaemonHealth::Down,
-            $row->int('clean') === 0 => DaemonHealth::Degraded,
-            default => DaemonHealth::Healthy,
-        };
+    /**
+     * Общий момент отсечения для всех ролей. Последний экземпляр нужен для диагностики,
+     * но работоспособность роли определяется по всем живым экземплярам.
+     *
+     * @return array<string, DaemonHeartbeat> по имени роли, отсутствующие строки означают Down
+     */
+    public function snapshot(int $liveSeconds): array
+    {
+        $rows = LedgerRow::all(<<<'SQL'
+            WITH cutoff AS MATERIALIZED (SELECT clock_timestamp() - make_interval(secs => ?) AS since)
+            SELECT DISTINCT ON (daemon) daemon, instance_id, host, pid, last_tick_at, last_error_code,
+                   last_tick_at >= since AS live,
+                   bool_or(last_tick_at >= since AND last_error_code IS NULL) OVER (PARTITION BY daemon) AS healthy
+            FROM prc_process_daemon_heartbeats CROSS JOIN cutoff
+            ORDER BY daemon, (last_tick_at >= since AND last_error_code IS NULL) DESC, last_tick_at DESC, instance_id
+            SQL, [$liveSeconds]);
+
+        $observed = [];
+        foreach ($rows as $row) {
+            $observed[$row->string('daemon')] = new DaemonHeartbeat(
+                health: match (true) {
+                    $row->bool('healthy') => DaemonHealth::Healthy,
+                    $row->bool('live') => DaemonHealth::Degraded,
+                    default => DaemonHealth::Down,
+                },
+                instanceId: $row->string('instance_id'),
+                host: $row->string('host'),
+                pid: $row->int('pid'),
+                lastTickAt: $row->string('last_tick_at'),
+                lastErrorCode: $row->nullableString('last_error_code'),
+            );
+        }
+
+        return $observed;
     }
 }

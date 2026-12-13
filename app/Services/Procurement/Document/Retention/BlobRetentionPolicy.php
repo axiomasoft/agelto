@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Document;
+namespace App\Services\Procurement\Document\Retention;
 
 use App\Enums\Procurement\Document\RetentionMode;
 use Carbon\CarbonImmutable;

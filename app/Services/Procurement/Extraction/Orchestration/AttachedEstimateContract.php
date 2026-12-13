@@ -72,6 +72,8 @@ use Illuminate\Support\Facades\File;
  */
 final class AttachedEstimateContract
 {
+    public const string ANALYZER_VERSION = 'attached-estimate/1';
+
     public const string COVERAGE_NOTE = 'Полнота покрытия не подтверждена независимым манифестом';
 
     private static ?CanonicalSchemaValidator $sharedValidator = null;

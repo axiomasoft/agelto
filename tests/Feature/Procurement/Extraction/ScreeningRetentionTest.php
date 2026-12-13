@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;

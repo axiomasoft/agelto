@@ -27,6 +27,7 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
+use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
@@ -239,7 +240,7 @@ final readonly class PrepareHandler implements StageHandler
             return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (ArchiveValidationException|ArchivePasswordProtectedException|ArchiveUnsupportedException) {
             return new StageBlocked(BlockedReason::DocumentQuality);
-        } catch (ToolCleanupUnconfirmed $failure) {
+        } catch (ToolCleanupUnconfirmed|PreparePayloadLimitExceeded $failure) {
             ProcessLog::deliveryWarning('prepare_blocked', [
                 'stage' => 'prepare',
                 'document_version_id' => $input->documentVersionId,

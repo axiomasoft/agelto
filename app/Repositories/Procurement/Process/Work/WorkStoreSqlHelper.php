@@ -361,16 +361,22 @@ final readonly class WorkStoreSqlHelper
         StageCheckpoint $progress,
         int $expectedSeq,
     ): CheckpointResult {
-        $merged = self::mergeProgress($this->lockedCheckpoint($work), $progress);
+        $current = $this->lockedCheckpoint($work);
+        $merged = self::mergeProgress($current, $progress);
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($merged);
+        // Повторная запись того же прогресса тоже увеличивает checkpoint_seq и продлевает аренду.
+        $baseline = $current->stageProgress ?? $this->registry->initialProgress($lease->stage);
+        $advanced = $baseline != $progress;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET checkpoint = ?::jsonb, checkpoint_schema_version = ?, checkpoint_seq = checkpoint_seq + 1,
+                 consecutive_deferrals = CASE WHEN ?::boolean THEN 0 ELSE consecutive_deferrals END,
                  lease_until = clock_timestamp() + make_interval(secs => ?), heartbeat_at = clock_timestamp(), updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running'
                AND lease_until > clock_timestamp() AND checkpoint_seq = ?
              RETURNING checkpoint_seq, lease_until::text AS lease_until",
-            [$payload->json, $payload->schemaVersion, $this->policy->leaseSeconds($lease->stage), $lease->workId->value->value, $lease->generation, $lease->token->value, $expectedSeq],
+            [$payload->json, $payload->schemaVersion, $advanced, $this->policy->leaseSeconds($lease->stage),
+                $lease->workId->value->value, $lease->generation, $lease->token->value, $expectedSeq],
         );
         if ($row === null) {
             return CheckpointResult::refused(CheckpointStatus::LostOwnership);

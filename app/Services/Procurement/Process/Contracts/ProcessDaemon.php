@@ -18,7 +18,7 @@ interface ProcessDaemon
 {
     public function kind(): DaemonKind;
 
-    /** @param (Closure(): void)|null $heartbeat Проверяет интервал между частями долгого tick. */
+    /** @param (Closure(bool=): void)|null $heartbeat Аргумент true разрешает остановку между завершёнными операциями. */
     public function tick(?Closure $heartbeat = null): DaemonTick;
 
     /** Пауза до следующего tick в миллисекундах; 0 — работа есть, drain без sleep. */

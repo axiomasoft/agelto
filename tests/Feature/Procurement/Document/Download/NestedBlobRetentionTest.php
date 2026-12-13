@@ -31,15 +31,16 @@ use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\PartitionCoverage;
-use App\Services\Procurement\Document\ArchiveMemberVerification;
-use App\Services\Procurement\Document\BlobRetentionPolicy;
-use App\Services\Procurement\Document\DocumentBlobEviction;
+use App\Services\Procurement\Document\Retention\ArchiveMemberVerification;
+use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\PipelineTemporaryFile;
@@ -245,6 +246,22 @@ test('изменения источника и общие ссылки отме�
         ->and($repo->forScreening($f->version->id, $policy))->toBeNull();
     $f->assertRetained();
 })->with(['replace', 'depth_limit', 'pin', 'removed', 'nested', 'expired', 'host', 'shared']);
+
+test('завершившийся ремонт архива требует новой проверки извлечения вложения', function (): void {
+    $f = new NestedRetentionFixture('ignore');
+    $repo = app(BlobRetentionRepository::class);
+    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+    $item = $repo->forScreening($f->version->id, $policy);
+    expect($item?->archive)->toEqual($f->archive->blob);
+    $repairs = app(ArtifactRepairRepository::class);
+    expect($repairs->beginRepair($f->archive->blob))->toBeTrue();
+    $repairs->finishRepair($f->archive->blob);
+    $fresh = $repo->forScreening($f->version->id, $policy);
+    expect($fresh?->archive)->toEqual($f->archive->blob)
+        ->and($fresh->snapshotHash)->not->toBe($item->snapshotHash)
+        ->and($repo->claim($item, $policy))->toBeNull();
+    $f->assertRetained();
+});
 
 test('отказ пробного восстановления защищает вложение даже при верном SHA-256 самого архива', function (string $scenario): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);

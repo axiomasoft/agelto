@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Services\Procurement\Document\RepresentationEstimateSignals;
+use App\Services\Procurement\Document\Retention\RepresentationEstimateSignals;
 
 test('текстовые признаки сметы учитывают каждую границу байтов UTF-8', function (string $title): void {
     for ($i = 1; $i < strlen($title); $i++) {

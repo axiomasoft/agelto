@@ -12,7 +12,6 @@ use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Ai\Analysis;
-use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Estimate\Review\EstimateReviewRepository;
@@ -64,58 +63,26 @@ final readonly class BulkMarkEstimatesReviewedAction
             }
 
             $reviewed = 0;
-            $skipped = 0;
-            /** @var array<int, int> $touchedAnalysisIds */
-            $touchedAnalysisIds = [];
+            /** @var array<int, Analysis> $analyses */
+            $analyses = [];
 
             if ($estimateIds !== []) {
                 sort($estimateIds);
 
-                // Acquire version and parent analysis locks in the established review order
-                // (DocumentVersion -> Analysis -> Estimate) before updating siblings or approving gold.
-                $lockedRows = $this->records->lockForReview($estimateIds);
-
-                $lockedMap = $lockedRows->keyBy('id');
-
-                foreach ($estimateIds as $estimateId) {
-                    /** @var Estimate|null $locked */
-                    $locked = $lockedMap->get($estimateId);
-                    if ($locked === null) {
-                        $skipped++;
-
-                        continue;
-                    }
-
-                    if ($locked->getAttribute('verified_at') === null) {
-                        $this->records->verify($locked->id, $actor->id);
-                        $reviewed++;
-                    } else {
-                        $skipped++;
-                    }
-
-                    if ($locked->analysis_id !== null) {
-                        $touchedAnalysisIds[$locked->analysis_id] = $locked->analysis_id;
-                    }
+                $owners = $this->records->lockForReview($estimateIds);
+                $reviewed = $this->records->verifyLocked(array_keys($owners), $actor->id);
+                foreach ($owners as $analysis) {
+                    $analyses[$analysis->id] = $analysis;
                 }
 
-                ksort($touchedAnalysisIds);
-
-                // Only approve parent Analysis when ALL of its estimates are verified (never certifying unselected siblings).
-                foreach ($touchedAnalysisIds as $analysisId) {
-                    $hasUnverifiedSiblings = $this->records->hasUnverifiedSiblings($analysisId);
-                    if ($hasUnverifiedSiblings) {
-                        continue;
-                    }
-
-                    $analysis = $this->records->lockAnalysis($analysisId);
-                    if (
-                        $analysis !== null
-                        && $analysis->review_status === ReviewStatus::Unreviewed
-                    ) {
+                ksort($analyses);
+                foreach ($analyses as $analysis) {
+                    if ($analysis->review_status === ReviewStatus::Unreviewed && ! $this->records->hasUnverifiedSiblings($analysis)) {
                         $this->reviewAnalysis->approve($analysis->id, $actor->id);
                     }
                 }
             }
+            $skipped = count($estimateIds) - $reviewed;
 
             $this->runs->storeRun(
                 id: $runId,

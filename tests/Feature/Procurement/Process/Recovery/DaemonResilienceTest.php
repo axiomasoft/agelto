@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -118,14 +119,12 @@ test('во время долгого тика сверки heartbeat обнов�
     $daemon = new ReconcileDaemon($policy);
     $updates = 0;
     $observed = [];
-    $started = false;
     DB::listen(static function (QueryExecuted $query) use (&$updates): void {
         if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')) {
             $updates++;
         }
     });
-    $slow = static function () use ($clock, $policy, $instance, $heartbeats, &$updates, &$observed, &$started): void {
-        $started = true;
+    $slow = static function () use ($clock, $policy, $instance, $heartbeats, &$updates, &$observed): void {
         DB::table('prc_process_daemon_heartbeats')->where('instance_id', $instance->value)->update([
             'last_tick_at' => DB::raw("clock_timestamp() - interval '1 hour'"),
         ]);
@@ -155,8 +154,8 @@ test('во время долгого тика сверки heartbeat обнов�
     }
 
     $loop = new DaemonLoop(clock: $clock, heartbeats: $heartbeats, policy: $policy, memoryUsage: static fn (): int => 0);
-    expect($loop->run(daemon: $daemon, instance: $instance, shouldStop: static function () use (&$started): bool {
-        return $started;
+    expect($loop->run(daemon: $daemon, instance: $instance, shouldStop: static function () use (&$observed): bool {
+        return count($observed) >= 3;
     }))->toBe(DaemonLoop::STOP_SIGNAL)
         ->and($observed)->toBe([[DaemonHealth::Down, 0], [DaemonHealth::Healthy, 1], [DaemonHealth::Healthy, 1]])
         ->and($updates)->toBe(1);
@@ -298,4 +297,89 @@ test('после отката локального конфликта следу
 
     $failure->errorInfo = ['08006'];
     expect(fn () => $daemon->tick())->toThrow(PDOException::class, 'fixture contention');
+});
+
+test('проектор при остановке освобождает хвост без потери карантина и подтверждённого события', function (): void {
+    $outbox = app(OutboxRepository::class);
+    $first = LedgerFixtures::uuid();
+    $pending = LedgerFixtures::uuid();
+    $outbox->enqueueProjection($first, LedgerFixtures::uuid());
+    $outbox->enqueueProjection($pending, LedgerFixtures::uuid());
+    $firstRow = DB::table('prc_process_outbox')->where('message_id', $first->value);
+    $firstRow->update(['available_at' => DB::raw("clock_timestamp() - interval '1 minute'")]);
+    $pendingRow = DB::table('prc_process_outbox')->where('message_id', $pending->value);
+    $pendingRow->update(['last_error_code' => 'quarantined_projection_payload_invalid']);
+    $heartbeat = static function (bool $interruptible = false) use ($firstRow): void {
+        if ($interruptible && $firstRow->value('published_at') !== null) {
+            throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL);
+        }
+    };
+    $projector = app(ProjectorDaemon::class);
+
+    expect(fn () => $projector->tick($heartbeat))->toThrow(DaemonStopRequested::class);
+    $row = (clone $pendingRow)->sole();
+    expect([$row->published_at, $row->claim_token, $row->claim_until, $row->last_error_code])->toBe([null, null, null, 'quarantined_projection_payload_invalid'])
+        ->and($outbox->quarantinedCount(OutboxKind::Projection))->toBe(1)
+        ->and($projector->tick()->processed)->toBe(1)
+        ->and($outbox->quarantinedCount(OutboxKind::Projection))->toBe(0);
+});
+
+test('остановка между двумя ошибками feeder сохраняет первый карантин и освобождает остальные сообщения', function (): void {
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $outbox = app(OutboxRepository::class);
+    $outbox->enqueueFeederWake(LedgerFixtures::uuid(), 'absent.first');
+    $outbox->enqueueFeederWake(LedgerFixtures::uuid(), 'absent.second');
+    $heartbeat = static function (bool $interruptible = false) use ($outbox): void {
+        if ($interruptible && $outbox->hasQuarantined(OutboxKind::FeederWake)) {
+            throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL);
+        }
+    };
+    $daemon = app(FeederDaemon::class);
+
+    expect(fn () => $daemon->tick($heartbeat))->toThrow(DaemonStopRequested::class)
+        ->and($outbox->quarantinedCount(OutboxKind::FeederWake))->toBe(1)
+        ->and(DB::table('prc_process_outbox')->where('kind', 'feeder_wake')->where('last_error_code', 'feed_stopped')
+            ->whereNull('claim_token')->whereNull('published_at')->count())->toBe(1)
+        ->and($daemon->tick()->errorCode)->toBe('outbox_quarantined')
+        ->and($outbox->quarantinedCount(OutboxKind::FeederWake))->toBe(2);
+});
+
+test('отсрочка на время пересчёта сохраняет карантин до повторного применения проекции', function (): void {
+    ['work' => $work] = ProjectionFixtures::workInRun();
+    $projector = app(ProjectorDaemon::class);
+    $projector->tick();
+    $event = ProjectionFixtures::transition($work, 'running', null, 'admitted');
+    $message = DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$event->value);
+    $message->update(['last_error_code' => 'quarantined_projection_catalog_mismatch']);
+    $state = DB::table('prc_process_projection_states')->where('projector_key', 'work_transitions');
+    $state->update(['mode' => 'maintenance', 'maintenance_token' => LedgerFixtures::uuid()->value, 'maintenance_started_at' => DB::raw('clock_timestamp()')]);
+
+    expect($projector->tick()->errorCode)->toBe('outbox_quarantined')
+        ->and((clone $message)->value('last_error_code'))->toBe('quarantined_projection_catalog_mismatch');
+    $state->update(['mode' => 'active', 'maintenance_token' => null, 'maintenance_started_at' => null]);
+    $message->update(['available_at' => DB::raw('clock_timestamp()')]);
+    expect($projector->tick()->errorCode)->toBeNull();
+    $published = $message->sole();
+    expect($published->published_at)->not->toBeNull()
+        ->and($published->last_error_code)->toBeNull();
+});
+
+test('сверка проверяет сигнал остановки между категориями', function (): void {
+    $daemon = new ReconcileDaemon(app(DaemonPolicy::class));
+    $first = Mockery::mock(ReconcileCategory::class);
+    $first->shouldReceive('name')->andReturn('first');
+    $first->shouldReceive('reconcile')->once()->andReturn(1);
+    $next = Mockery::mock(ReconcileCategory::class);
+    $next->shouldReceive('name')->andReturn('next');
+    $next->shouldNotReceive('reconcile');
+    $daemon->register($first);
+    $daemon->register($next);
+    $polls = 0;
+    $heartbeat = static function (bool $interruptible = false) use (&$polls): void {
+        if ($interruptible && ++$polls === 2) {
+            throw new DaemonStopRequested(DaemonLoop::STOP_SIGNAL);
+        }
+    };
+
+    expect(fn () => $daemon->tick($heartbeat))->toThrow(DaemonStopRequested::class);
 });
