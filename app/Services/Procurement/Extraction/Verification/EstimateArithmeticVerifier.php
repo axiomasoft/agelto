@@ -73,12 +73,10 @@ final readonly class EstimateArithmeticVerifier
     public const array BANNED_NR_COEFFS_209_PR = ['1.03', '1.15'];
 
     /** @var numeric-string */
-    private const string VOR_QUANTITY_TOLERANCE = '0.0001';
+    private const string QUANTITY_TOLERANCE = '0.0001';
 
     /** @var numeric-string */
     private const string REVERSE_BIM_MIN_TOLERANCE = '0.02';
-
-    private const int VOR_NAME_PREFIX_LENGTH = 250;
 
     private const string SEVERE_COMPLETENESS_RATIO = '0.10';
 
@@ -276,9 +274,6 @@ final readonly class EstimateArithmeticVerifier
     public function verify(VerifiableEstimate $estimate, ?VerificationContext $context = null): VerificationResult
     {
         $ctx = $context ?? new VerificationContext;
-        $cfg = $this->resolveConfig($ctx);
-        $aliases = $this->resolveTotalLabelAliases();
-
         $rows = $estimate->rows;
         usort($rows, static fn (VerifiableRow $a, VerifiableRow $b): int => $a->rowIndex <=> $b->rowIndex);
 
@@ -292,7 +287,6 @@ final readonly class EstimateArithmeticVerifier
 
         $passport = $estimate->passport;
         $estimateType = $passport->estimateType;
-        $calcMethod = $passport->calcMethod ?? $this->inferCalcMethod($rows);
         $isVor = $estimateType === EstimateType::BillOfQuantities;
         $isKs3 = $estimateType === EstimateType::SummaryCertificate;
         $isKs2 = $estimateType === EstimateType::Act;
@@ -315,8 +309,6 @@ final readonly class EstimateArithmeticVerifier
             );
         }
 
-        $wholeRubleMode = $cfg['legacy_whole_ruble_mode'] || $this->detectWholeRubleMode($rows);
-
         // Monotonicity of synthetic row_index (for EstimateValidator bridge).
         if ($ctx->checkRowIndexMonotonicity) {
             $this->checkRowIndexMonotonicity($rows, $diagnostics, $anomalousRowIndexes, $rowReasons, $rowNotes, $notes);
@@ -332,7 +324,10 @@ final readonly class EstimateArithmeticVerifier
 
         // VOR (BillOfQuantities): strictly NO PRICES mode — skip Levels 1–3 money checks, run Level 4 VOR checks.
         if ($isVor) {
-            $this->verifyVorLevel4($estimate, $rows, $ctx, $diagnostics, $anomalousRowIndexes, $notes);
+            $vor = new VorVerifier($this->formulaEvaluator, self::QUANTITY_TOLERANCE);
+            foreach ($vor->diagnostics($estimate, $rows, $ctx->pairedLsr) as $diagnostic) {
+                $this->recordDiagnostic($diagnostics, $notes, $diagnostic);
+            }
 
             return $this->finalizeResult(
                 severeCompleteness: $severeCompleteness,
@@ -353,6 +348,11 @@ final readonly class EstimateArithmeticVerifier
                 metadata: $metadata,
             );
         }
+
+        $cfg = $this->resolveConfig($ctx);
+        $aliases = $this->resolveTotalLabelAliases();
+        $calcMethod = $passport->calcMethod ?? $this->inferCalcMethod($rows);
+        $wholeRubleMode = $cfg['legacy_whole_ruble_mode'] || $this->detectWholeRubleMode($rows);
 
         // Level 1: Row & resource arithmetic, unit multipliers, BIM vs RIM, 6 exception classes.
         $nrSpHits = ['integer' => 0, 'two_decimals' => 0, 'unrounded' => 0];
@@ -1265,7 +1265,7 @@ final readonly class EstimateArithmeticVerifier
             if ($rowQty !== null && $resNorm !== null && $resQty !== null) {
                 $kQ = EstimateBcMath::multiplyCoefficients($resQtyFactors);
                 $expectedQr = EstimateBcMath::roundQuantity(EstimateBcMath::mul(EstimateBcMath::mul($rowQty, $resNorm), $kQ));
-                if (! EstimateBcMath::withinTolerance($expectedQr, $resQty, self::VOR_QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION)) {
+                if (! EstimateBcMath::withinTolerance($expectedQr, $resQty, self::QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION)) {
                     $msg = "Расход ресурса «{$res->name}» (row_index={$row->rowIndex}): Q_r={$expectedQr} ≠ {$resQty}.";
                     $this->recordDiagnostic(
                         diagnostics: $diagnostics,
@@ -3244,289 +3244,6 @@ final readonly class EstimateArithmeticVerifier
     }
 
     /**
-     * Уровень 4 (ВОР): режим «только объёмы» (NO PRICES), безопасный вычислитель `QuantityFormula`
-     * и кросс-сверка ВОР ↔ ЛСР по нормализованным единицам и 250-символьному префиксу имени.
-     *
-     * @param  list<VerifiableRow>  $rows
-     * @param  list<VerificationDiagnostic>  $diagnostics
-     * @param  list<int>  $anomalousRowIndexes
-     * @param  list<string>  $notes
-     */
-    private function verifyVorLevel4(
-        VerifiableEstimate $estimate,
-        array $rows,
-        VerificationContext $ctx,
-        array &$diagnostics,
-        array &$anomalousRowIndexes,
-        array &$notes,
-    ): void {
-        if ($estimate->totalAmount !== null && EstimateBcMath::parse($estimate->totalAmount) !== null) {
-            $this->recordDiagnostic(
-                diagnostics: $diagnostics,
-                notes: $notes,
-                diagnostic: new VerificationDiagnostic(
-                    code: 'vor_unexpected_price',
-                    level: 4,
-                    severity: 'warning',
-                    message: "ВОР не должен содержать итоговую стоимость (total_amount={$estimate->totalAmount}).",
-                    actual: $estimate->totalAmount,
-                    nonReaskable: true,
-                ),
-            );
-        }
-
-        // Inspect EVERY footer total node in VOR (NO PRICES invariant).
-        foreach ($estimate->totals as $totalNode) {
-            if ($totalNode->value !== null && EstimateBcMath::parse($totalNode->value) !== null) {
-                $this->recordDiagnostic(
-                    diagnostics: $diagnostics,
-                    notes: $notes,
-                    diagnostic: new VerificationDiagnostic(
-                        code: 'vor_unexpected_price',
-                        level: 4,
-                        severity: 'warning',
-                        message: "ВОР (концевик «{$totalNode->label}») не должен содержать стоимостную сумму ({$totalNode->value}).",
-                        actual: $totalNode->value,
-                        nonReaskable: true,
-                    ),
-                );
-            }
-        }
-
-        // Index paired LSR items by 250-char normalized name prefix for VOR <-> LSR cross-check.
-        /** @var array<string, list<array{qty: numeric-string, base_unit: string, multiplier: numeric-string, row_index: int}>> $lsrByPrefix */
-        $lsrByPrefix = [];
-        if ($ctx->pairedLsr !== null) {
-            foreach ($ctx->pairedLsr->rows as $lsrRow) {
-                if ($lsrRow->rowType !== RowType::Item || $lsrRow->quantity === null) {
-                    continue;
-                }
-                $lsrQty = EstimateBcMath::parse($lsrRow->quantity);
-                if ($lsrQty === null) {
-                    continue;
-                }
-                $norm = UnitNormalizer::normalize($lsrRow->unit);
-                $prefix = $this->normalizeVorPrefix($lsrRow->name);
-                $lsrByPrefix[$prefix][] = [
-                    'qty' => $lsrQty,
-                    'base_unit' => UnitNormalizer::canonicalBase($norm['unit_base']),
-                    'multiplier' => $norm['unit_multiplier'],
-                    'row_index' => $lsrRow->rowIndex,
-                ];
-            }
-        }
-
-        foreach ($rows as $row) {
-            // NO PRICES invariant in VOR across ALL row types, monetary fields, and nested resources.
-            foreach ([
-                'unitPriceBase', 'unitPriceCurr', 'totalPriceBase', 'totalPriceCurr',
-                'ozpBase', 'ozpCurr', 'emBase', 'emCurr', 'zpmBase', 'zpmCurr',
-                'matBase', 'matCurr', 'directCostsCurr', 'fotCurr', 'nrAmount', 'spAmount',
-                'ks3SinceStart', 'ks3SinceYearStart', 'ks3ReportingPeriod',
-            ] as $priceField) {
-                $rawPrice = $row->{$priceField};
-                if ($rawPrice !== null && EstimateBcMath::parse($rawPrice) !== null) {
-                    $this->recordDiagnostic(
-                        diagnostics: $diagnostics,
-                        notes: $notes,
-                        diagnostic: new VerificationDiagnostic(
-                            code: 'vor_unexpected_price',
-                            level: 4,
-                            severity: 'warning',
-                            message: "ВОР (row_index={$row->rowIndex}) содержит ненулевое ценовое поле {$priceField}={$rawPrice}.",
-                            rowIndex: $row->rowIndex,
-                            actual: $rawPrice,
-                            nonReaskable: true,
-                        ),
-                    );
-                }
-            }
-            foreach (['equipmentTransportCost', 'equipmentZsrCost'] as $addonField) {
-                $rawAddon = $row->{$addonField};
-                $parsedAddon = $rawAddon !== null ? EstimateBcMath::parse($rawAddon) : null;
-                if ($parsedAddon !== null && bccomp($parsedAddon, '0', 4) !== 0) {
-                    $this->recordDiagnostic(
-                        diagnostics: $diagnostics,
-                        notes: $notes,
-                        diagnostic: new VerificationDiagnostic(
-                            code: 'vor_unexpected_price',
-                            level: 4,
-                            severity: 'warning',
-                            message: "ВОР (row_index={$row->rowIndex}) содержит ненулевое ценовое поле {$addonField}={$rawAddon}.",
-                            rowIndex: $row->rowIndex,
-                            actual: $rawAddon,
-                            nonReaskable: true,
-                        ),
-                    );
-                }
-            }
-            foreach ($row->resources as $res) {
-                foreach (['priceBase', 'priceCurr', 'totalCurr'] as $resPriceField) {
-                    $rawResPrice = $res->{$resPriceField};
-                    if ($rawResPrice !== null && EstimateBcMath::parse($rawResPrice) !== null) {
-                        $this->recordDiagnostic(
-                            diagnostics: $diagnostics,
-                            notes: $notes,
-                            diagnostic: new VerificationDiagnostic(
-                                code: 'vor_unexpected_price',
-                                level: 4,
-                                severity: 'warning',
-                                message: "ВОР (row_index={$row->rowIndex}, ресурс «{$res->name}») содержит цену {$resPriceField}={$rawResPrice}.",
-                                rowIndex: $row->rowIndex,
-                                actual: $rawResPrice,
-                                nonReaskable: true,
-                            ),
-                        );
-                    }
-                }
-                foreach (['transportCost', 'zsrCost'] as $resAddonField) {
-                    $rawResAddon = $res->{$resAddonField};
-                    $parsedResAddon = $rawResAddon !== null ? EstimateBcMath::parse($rawResAddon) : null;
-                    if ($parsedResAddon !== null && bccomp($parsedResAddon, '0', 4) !== 0) {
-                        $this->recordDiagnostic(
-                            diagnostics: $diagnostics,
-                            notes: $notes,
-                            diagnostic: new VerificationDiagnostic(
-                                code: 'vor_unexpected_price',
-                                level: 4,
-                                severity: 'warning',
-                                message: "ВОР (row_index={$row->rowIndex}, ресурс «{$res->name}») содержит стоимость {$resAddonField}={$rawResAddon}.",
-                                rowIndex: $row->rowIndex,
-                                actual: $rawResAddon,
-                                nonReaskable: true,
-                            ),
-                        );
-                    }
-                }
-            }
-
-            if ($row->rowType !== RowType::Item) {
-                continue;
-            }
-
-            $qty = EstimateBcMath::parse($row->quantity);
-
-            // Safe BCMath QuantityFormula evaluation (strictly zero dynamic code execution!).
-            if ($row->vorFormula !== null && trim($row->vorFormula) !== '') {
-                $eval = $this->formulaEvaluator->evaluate($row->vorFormula);
-                if (! $eval->valid || $eval->value === null) {
-                    $this->recordDiagnostic(
-                        diagnostics: $diagnostics,
-                        notes: $notes,
-                        diagnostic: new VerificationDiagnostic(
-                            code: 'vor_formula_invalid',
-                            level: 4,
-                            severity: 'warning',
-                            message: "Некорректная формула ВОР (row_index={$row->rowIndex}): {$eval->errorMessage}",
-                            rowIndex: $row->rowIndex,
-                            nonReaskable: true,
-                            context: ['formula' => $row->vorFormula, 'error_code' => $eval->errorCode],
-                        ),
-                    );
-                } elseif ($qty !== null) {
-                    $qtyRounded7 = EstimateBcMath::roundQuantity($qty);
-                    if (! EstimateBcMath::withinTolerance($eval->value, $qtyRounded7, self::VOR_QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION)) {
-                        $this->recordDiagnostic(
-                            diagnostics: $diagnostics,
-                            notes: $notes,
-                            diagnostic: new VerificationDiagnostic(
-                                code: 'vor_formula_mismatch',
-                                level: 4,
-                                severity: 'warning',
-                                message: "Формула ВОР (row_index={$row->rowIndex}): расчёт «{$row->vorFormula}» = {$eval->value} ≠ объёму {$qtyRounded7}.",
-                                rowIndex: $row->rowIndex,
-                                expected: $eval->value,
-                                actual: $qtyRounded7,
-                                delta: EstimateBcMath::sub($qtyRounded7, $eval->value, EstimateBcMath::QUANTITY_PRECISION),
-                                nonReaskable: true,
-                                context: ['formula' => $row->vorFormula],
-                            ),
-                        );
-                    }
-                } else {
-                    // Record explicit missing-quantity diagnostic when formula evaluates cleanly but quantity is null.
-                    $this->recordDiagnostic(
-                        diagnostics: $diagnostics,
-                        notes: $notes,
-                        diagnostic: new VerificationDiagnostic(
-                            code: 'vor_missing_quantity',
-                            level: 4,
-                            severity: 'warning',
-                            message: "ВОР (row_index={$row->rowIndex}): указана формула «{$row->vorFormula}» (= {$eval->value}), но количество отсутствует.",
-                            rowIndex: $row->rowIndex,
-                            expected: $eval->value,
-                            actual: null,
-                            nonReaskable: true,
-                            context: ['formula' => $row->vorFormula, 'formula_derived_quantity' => $eval->value],
-                        ),
-                    );
-                }
-            }
-
-            // Cross-document VOR <-> LSR volume check (Q_vor * mult_vor == Q_lsr * mult_lsr, 250-char prefix).
-            if ($ctx->pairedLsr !== null && $qty !== null) {
-                $prefix = $this->normalizeVorPrefix($row->name);
-                $candidates = $lsrByPrefix[$prefix] ?? [];
-                if ($candidates !== []) {
-                    $vorUnit = UnitNormalizer::normalize($row->unit);
-                    $vorBase = UnitNormalizer::canonicalBase($vorUnit['unit_base']);
-                    $vorScaled = EstimateBcMath::roundQuantity(EstimateBcMath::mul($qty, $vorUnit['unit_multiplier']));
-
-                    $matchedLsr = false;
-                    $bestLsrScaled = null;
-                    $incompatibleLsrBase = null;
-                    foreach ($candidates as $cand) {
-                        if ($cand['base_unit'] !== '' && $vorBase !== '' && $cand['base_unit'] !== $vorBase) {
-                            $incompatibleLsrBase ??= $cand['base_unit'];
-
-                            continue;
-                        }
-                        $lsrScaled = EstimateBcMath::roundQuantity(EstimateBcMath::mul($cand['qty'], $cand['multiplier']));
-                        $bestLsrScaled ??= $lsrScaled;
-                        if (EstimateBcMath::withinTolerance($vorScaled, $lsrScaled, self::VOR_QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION)) {
-                            $matchedLsr = true;
-                            break;
-                        }
-                    }
-
-                    if (! $matchedLsr && $bestLsrScaled !== null) {
-                        $this->recordDiagnostic(
-                            diagnostics: $diagnostics,
-                            notes: $notes,
-                            diagnostic: new VerificationDiagnostic(
-                                code: 'vor_lsr_volume_mismatch',
-                                level: 4,
-                                severity: 'warning',
-                                message: "Сверка ВОР↔ЛСР (row_index={$row->rowIndex}): объём ВОР ({$vorScaled} {$vorBase}) ≠ объёму ЛСР ({$bestLsrScaled} {$vorBase}).",
-                                rowIndex: $row->rowIndex,
-                                expected: $bestLsrScaled,
-                                actual: $vorScaled,
-                                delta: EstimateBcMath::sub($vorScaled, $bestLsrScaled, EstimateBcMath::QUANTITY_PRECISION),
-                                nonReaskable: true,
-                            ),
-                        );
-                    } elseif (! $matchedLsr && $incompatibleLsrBase !== null) {
-                        $this->recordDiagnostic(
-                            diagnostics: $diagnostics,
-                            notes: $notes,
-                            diagnostic: new VerificationDiagnostic(
-                                code: 'vor_lsr_unit_mismatch',
-                                level: 4,
-                                severity: 'warning',
-                                message: "Сверка ВОР↔ЛСР (row_index={$row->rowIndex}): несовместимые единицы измерения «{$vorBase}» (ВОР) и «{$incompatibleLsrBase}» (ЛСР).",
-                                rowIndex: $row->rowIndex,
-                                expected: $incompatibleLsrBase,
-                                actual: $vorBase,
-                                nonReaskable: true,
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /**
      * Уровень 4 (КС-2 ↔ ЛСР): накопленный объём по актам КС-2 `∑ Q_KS2 <= Q_LSR` по `(estimate_position_no, code)`.
      *
      * @param  list<VerifiableRow>  $rows
@@ -3654,7 +3371,7 @@ final readonly class EstimateArithmeticVerifier
             }
             $lsrQty = $lsrVolumes[$key]['qty'];
             $excess = EstimateBcMath::sub($cumQty, $lsrQty, EstimateBcMath::QUANTITY_PRECISION);
-            if (bccomp($excess, self::VOR_QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION) > 0) {
+            if (bccomp($excess, self::QUANTITY_TOLERANCE, EstimateBcMath::QUANTITY_PRECISION) > 0) {
                 $this->recordDiagnostic(
                     diagnostics: $diagnostics,
                     notes: $notes,
@@ -4975,13 +4692,6 @@ final readonly class EstimateArithmeticVerifier
         return ['declared_vat' => $hasAny ? $accum : null];
     }
 
-    private function normalizeVorPrefix(string $name): string
-    {
-        $collapsed = preg_replace('/\s+/u', ' ', mb_strtolower(trim($name))) ?? '';
-
-        return mb_substr($collapsed, 0, self::VOR_NAME_PREFIX_LENGTH);
-    }
-
     private function ks2PositionKey(?string $posNo, ?string $code): ?string
     {
         $p = trim($posNo ?? '');
@@ -5004,7 +4714,7 @@ final readonly class EstimateArithmeticVerifier
             return 'pos:'.$pos;
         }
 
-        return 'name:'.$this->normalizeVorPrefix($row->name);
+        return 'name:'.EstimateRowName::prefix($row->name);
     }
 
     private function ks3SameCalendarYear(VerifiablePassport $prev, VerifiablePassport $curr): bool
