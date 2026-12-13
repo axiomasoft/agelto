@@ -85,6 +85,7 @@ use App\Settings\EstimateParsingSettings;
 use ControLlm\Application\Schema\CanonicalJson;
 use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Database\DatabaseTransactionsManager;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -833,7 +834,12 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     Http::assertNothingSent();
 });
 
-test('Одинаковый текст разных оригиналов не переносит опубликованную смету в другую закупку', function (AnalysisInputMode $mode, bool $legacyCopy): void {
+/** @return array{AnalysisRunSnapshot, AnalysisRunSnapshot} */
+function publishedAnalysisReusePair(
+    string $targetBytes = 'scan-1000',
+    AnalysisInputMode $mode = AnalysisInputMode::WindowedStructured,
+    bool $legacyCopy = false,
+): array {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
     ScreeningRuntimeFixtures::bind();
@@ -845,7 +851,6 @@ test('Одинаковый текст разных оригиналов не п�
     app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
 
     $domain = DocumentStorageFixtures::domain();
-    // У двух сканов одинаковая длина и текстовая шапка. Суммы отличаются только в изображении.
     $text = DocumentStorageFixtures::upload("[page:1]\nЛСР 02-01-01\n", $domain);
     $prepare = function (string $bytes) use ($domain, $text, $recipe, $mode): AnalysisRunSnapshot {
         $procurement = Procurement::factory()->create();
@@ -891,7 +896,13 @@ test('Одинаковый текст разных оригиналов не п�
         // Ранее ошибочно скопированная сумма не должна стать источником для новых версий.
         $publish($prepare('scan-2000'), $donor->id);
     }
-    $target = $prepare('scan-2000');
+
+    return [$donor, $prepare($targetBytes)];
+}
+
+test('Одинаковый текст разных оригиналов не переносит опубликованную смету в другую закупку', function (AnalysisInputMode $mode, bool $legacyCopy): void {
+    // У двух сканов одинаковая длина и текстовая шапка. Суммы отличаются только в изображении.
+    [, $target] = publishedAnalysisReusePair('scan-2000', $mode, $legacyCopy);
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
     $fresh = DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->sole();
     expect($fresh->reused_from_run_id)->toBeNull()
@@ -904,6 +915,220 @@ test('Одинаковый текст разных оригиналов не п�
     'вложенный оригинал' => [AnalysisInputMode::AttachedDocumentDialogue, false],
     'маршрут выбирается после скрининга' => [AnalysisInputMode::WindowedStructured, false],
     'есть старая копия с неверным источником' => [AnalysisInputMode::AttachedDocumentDialogue, true],
+]);
+
+test('Переиспользование связывает ранний подраздел и старые итоги с родителями новой сметы', function (): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $estimateId = DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('id');
+    $section = DB::table('prc_estimate_sections')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 20, 'title' => 'Земляные работы',
+    ]);
+    $subsection = DB::table('prc_estimate_sections')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 1, 'title' => 'Выемка', 'parent_id' => $section,
+    ]);
+    $rates = [
+        'overhead_code' => 'НР-01', 'overhead_rate' => '102.123456', 'overhead_rate_curr' => '108.654321',
+        'profit_code' => 'СП-02', 'profit_rate' => '55.010010', 'profit_rate_curr' => '0.000000',
+    ];
+    $workType = DB::table('prc_estimate_work_types')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 1, 'title' => 'Разработка', ...$rates,
+    ]);
+    DB::table('prc_estimate_work_types')->insert([
+        'estimate_id' => $estimateId, 'position' => 2, 'title' => 'Погрузка',
+    ]);
+    DB::table('prc_estimate_items')->insert([
+        'estimate_id' => $estimateId, 'row_index' => 2, 'section_id' => $subsection, 'work_type_id' => $workType, 'name' => 'Разработка грунта',
+    ]);
+
+    $root = DB::table('prc_estimate_totals')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 4, 'label' => 'Всего', 'amount' => '1000.00',
+    ]);
+    // Существующий ключ совпадает с тем, который обычно генерируется для корня.
+    $childKey = 'node_'.$root;
+    $child = DB::table('prc_estimate_totals')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 2, 'label' => 'Материалы', 'parent_id' => $root,
+        'source_node_id' => $childKey, 'analysis_provenance' => '{"page":7}', 'analysis_provenance_schema_version' => 1,
+    ]);
+    DB::table('prc_estimate_totals')->insert([
+        'estimate_id' => $estimateId, 'position' => 1, 'label' => 'Песок', 'parent_id' => $child,
+        'source_node_id' => null, 'source_parent_node_id' => null,
+    ]);
+    DB::table('prc_estimate_totals')->insert([
+        'estimate_id' => $estimateId, 'position' => 3, 'label' => 'Гравий', 'source_node_id' => '0',
+        'source_parent_node_id' => $childKey,
+    ]);
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
+    $run = DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->sole();
+    expect($run->reused_from_run_id)->toBe($donor->id->value)
+        ->and($run->publication_status)->toBe('published');
+    $clone = DB::table('prc_estimates')->where('analysis_run_id', $run->id)->sole();
+    $sections = DB::table('prc_estimate_sections')->where('estimate_id', $clone->id)->get()->keyBy('position');
+    $item = DB::table('prc_estimate_items')->where('estimate_id', $clone->id)->sole();
+    $workTypes = DB::table('prc_estimate_work_types')->where('estimate_id', $clone->id)->get()->keyBy('position');
+    foreach ($rates as $column => $value) {
+        expect($workTypes[1]->{$column})->toBe($value)->and($workTypes[2]->{$column})->toBeNull();
+    }
+    $totals = DB::table('prc_estimate_totals')->where('estimate_id', $clone->id)->get()->keyBy('position');
+    $provenance = json_decode($totals[2]->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
+    expect($sections[1]->parent_id)->toBe($sections[20]->id)->not->toBe($section)
+        ->and($item->section_id)->toBe($sections[1]->id)
+        ->and($item->work_type_id)->toBe($workTypes[1]->id)
+        ->and($item->analysis_provenance_schema_version)->toBe(1)
+        ->and($totals)->toHaveCount(4)
+        ->and($totals[4]->source_node_id)->not->toBeNull()->not->toBe($childKey)
+        ->and($totals[2]->source_node_id)->toBe($childKey)
+        ->and($totals[2]->parent_id)->toBe($totals[4]->id)
+        ->and($totals[2]->source_parent_node_id)->toBe($totals[4]->source_node_id)
+        ->and($totals[1]->source_parent_node_id)->toBe($childKey)
+        ->and($totals[1]->parent_id)->toBe($totals[2]->id)
+        ->and($totals[3]->source_node_id)->toBe('0')
+        ->and($totals[3]->parent_id)->toBe($totals[2]->id)
+        ->and($provenance['page'])->toBe(7)
+        ->and($provenance['reused_from_run_id'])->toBe($donor->id->value)
+        ->and(DB::table('prc_estimate_totals')->where('id', $root)->soleValue('source_node_id'))->toBeNull()
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+test('Копия вложенной сметы сохраняет версию происхождения и координаты на каждом уровне', function (): void {
+    [$donor, $target] = publishedAnalysisReusePair(mode: AnalysisInputMode::AttachedDocumentDialogue);
+    $estimateId = DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('id');
+    $evidence = static fn (string $location): array => [
+        'analysis_provenance_schema_version' => 2,
+        'analysis_provenance' => CanonicalJson::encode([
+            'analysis_run_id' => $donor->id->value, 'document_version_id' => $donor->documentVersionId,
+            'recipe_hash' => $donor->recipe->hash->hex, 'source_location' => $location, 'slice_index' => 2,
+        ]),
+    ];
+    DB::table('prc_estimates')->where('id', $estimateId)->update($evidence('p2:r1'));
+    $section = DB::table('prc_estimate_sections')->insertGetId([
+        'estimate_id' => $estimateId, 'position' => 1, 'title' => 'Раздел', ...$evidence('p2:r2'),
+    ]);
+    $item = DB::table('prc_estimate_items')->insertGetId([
+        'estimate_id' => $estimateId, 'section_id' => $section, 'row_index' => 2, 'name' => 'Работы', ...$evidence('p2:r3'),
+    ]);
+    DB::table('prc_estimate_resources')->insert([
+        'item_id' => $item, 'resource_type' => 'material', 'name' => 'Песок', ...$evidence('p2:r4'),
+    ]);
+    DB::table('prc_estimate_totals')->insert([
+        'estimate_id' => $estimateId, 'position' => 1, 'label' => 'Всего', 'amount' => '1000.00', ...$evidence('p2:r5'),
+    ]);
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
+    $run = DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->sole();
+    expect($run->reused_from_run_id)->toBe($donor->id->value)
+        ->and($run->input_mode)->toBe(AnalysisInputMode::AttachedDocumentDialogue->value);
+    $copy = DB::table('prc_estimates')->where('analysis_run_id', $run->id)->sole();
+    $itemCopy = DB::table('prc_estimate_items')->where('estimate_id', $copy->id)->sole();
+    foreach ([
+        'p2:r1' => $copy,
+        'p2:r2' => DB::table('prc_estimate_sections')->where('estimate_id', $copy->id)->sole(),
+        'p2:r3' => $itemCopy,
+        'p2:r4' => DB::table('prc_estimate_resources')->where('item_id', $itemCopy->id)->sole(),
+        'p2:r5' => DB::table('prc_estimate_totals')->where('estimate_id', $copy->id)->sole(),
+    ] as $location => $row) {
+        $source = CanonicalJson::decodeAssocObject($row->analysis_provenance);
+        expect($row->analysis_provenance_schema_version)->toBe(2)
+            ->and($source['source_location'])->toBe($location)
+            ->and($source['slice_index'])->toBe(2)
+            ->and($source['reused_from_run_id'])->toBe($donor->id->value)
+            ->and($source['source_document_version_id'])->toBe($donor->documentVersionId);
+    }
+    Http::assertNothingSent();
+});
+
+test('Фидер отказывается от всего переноса при нарушении целостности второй сметы', function (string $fault): void {
+    [$donor, $target] = publishedAnalysisReusePair();
+    $first = DB::table('prc_estimates')->where('analysis_run_id', $donor->id->value)->soleValue('id');
+    $second = DB::table('prc_estimates')->insertGetId([
+        'uuid' => (string) Str::uuid(), 'analysis_run_id' => $donor->id->value, 'document_version_id' => $donor->documentVersionId,
+        'ordinal' => 2, 'validation_status' => 'valid',
+    ]);
+    $section = DB::table('prc_estimate_sections')->insertGetId([
+        'estimate_id' => $first, 'position' => 1, 'title' => 'Чужой раздел',
+    ]);
+    $foreignTotal = DB::table('prc_estimate_totals')->insertGetId([
+        'estimate_id' => $first, 'position' => 1, 'label' => 'Итого по первой смете',
+    ]);
+    $root = DB::table('prc_estimate_totals')->insertGetId([
+        'estimate_id' => $second, 'position' => 1, 'label' => 'Всего', 'source_node_id' => 'total',
+    ]);
+    $child = DB::table('prc_estimate_totals')->insertGetId([
+        'estimate_id' => $second, 'position' => 2, 'label' => 'Материалы', 'source_node_id' => 'materials', 'parent_id' => $root,
+    ]);
+    $changedAfterSelection = false;
+    match ($fault) {
+        'version' => DB::table('prc_estimates')->where('id', $second)->update(['document_version_id' => $target->documentVersionId]),
+        'provenance' => DB::table('prc_estimate_totals')->where('id', $child)->update([
+            'analysis_provenance_schema_version' => 2, 'analysis_provenance' => '"invalid"',
+        ]),
+        'validation', 'late-validation' => DB::listen(static function (QueryExecuted $query) use ($second, $fault, &$changedAfterSelection): void {
+            // Статус может измениться как до чтения заголовков, так и при сборке позиций.
+            $marker = $fault === 'validation' ? 'AS pub_digest_hex' : 'FROM prc_estimate_items WHERE estimate_id = ?';
+            if (! $changedAfterSelection && str_contains($query->sql, $marker)) {
+                $changedAfterSelection = true;
+                DB::table('prc_estimates')->where('id', $second)->update(['validation_status' => 'suspicious']);
+            }
+        }),
+        'section' => DB::table('prc_estimate_sections')->insert([
+            'estimate_id' => $second, 'position' => 2, 'title' => 'Подраздел', 'parent_id' => $section,
+        ]),
+        'item' => DB::table('prc_estimate_items')->insert([
+            'estimate_id' => $second, 'row_index' => 1, 'name' => 'Разработка грунта', 'section_id' => $section,
+        ]),
+        'positions' => DB::table('prc_estimate_sections')->insert([
+            ['estimate_id' => $second, 'position' => 1, 'title' => 'Раздел А'],
+            ['estimate_id' => $second, 'position' => 1, 'title' => 'Раздел Б'],
+        ]),
+        'work-types' => DB::table('prc_estimate_work_types')->insert([
+            ['estimate_id' => $second, 'position' => 1, 'title' => 'Выемка'],
+            ['estimate_id' => $second, 'position' => 2, 'title' => 'Выемка'],
+        ]),
+        'hierarchy' => DB::table('prc_estimate_work_types')->insert([
+            'estimate_id' => $second, 'position' => 2, 'title' => 'Выемка',
+            'parent_id' => DB::table('prc_estimate_work_types')->insertGetId([
+                'estimate_id' => $second, 'position' => 1, 'title' => 'Земляные работы',
+            ]),
+        ]),
+        'rate' => DB::table('prc_estimate_work_types')->insert([
+            'estimate_id' => $second, 'position' => 1, 'title' => 'Выемка', 'overhead_rate' => 'NaN',
+        ]),
+        'total' => DB::table('prc_estimate_totals')->where('id', $child)->update(['parent_id' => $foreignTotal]),
+        'cycle' => DB::table('prc_estimate_totals')->where('id', $root)->update(['parent_id' => $child]),
+        'unknown' => DB::table('prc_estimate_totals')->where('id', $root)->update(['source_parent_node_id' => 'missing']),
+        'blank' => DB::table('prc_estimate_totals')->where('id', $root)->update(['source_parent_node_id' => '   ']),
+        'conflict' => DB::table('prc_estimate_totals')->where('id', $child)->update(['source_parent_node_id' => 'other']),
+    };
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
+    if (in_array($fault, ['validation', 'late-validation'], true)) {
+        expect($changedAfterSelection)->toBeTrue();
+    }
+    $run = DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->sole();
+    expect($run->reused_from_run_id)->toBeNull()
+        ->and($run->publication_status)->toBe('unpublished')
+        ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id)->exists())->toBeFalse()
+        ->and(DB::table('prc_analysis_promotions')->where('document_version_id', $target->documentVersionId)->exists())->toBeFalse()
+        ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+    Http::assertNothingSent();
+})->with([
+    'другая версия документа' => 'version',
+    'повреждённые сведения об источнике итога' => 'provenance',
+    'отмена подтверждения после выбора донора' => 'validation',
+    'отмена проверки после чтения заголовка' => 'late-validation',
+    'родитель подраздела из другой сметы' => 'section',
+    'позиция ссылается на чужой раздел' => 'item',
+    'повтор позиции раздела' => 'positions',
+    'неоднозначное название вида работ' => 'work-types',
+    'вложенный вид работ' => 'hierarchy',
+    'нечисловая ставка накладных расходов' => 'rate',
+    'родитель итога из другой сметы' => 'total',
+    'цикл в итогах' => 'cycle',
+    'неизвестный ключ родителя' => 'unknown',
+    'родитель указан одними пробелами' => 'blank',
+    'ключ противоречит parent_id' => 'conflict',
 ]);
 
 test('AnalysisReuseService проверяет verifier_version, закрывает ручной request при hit и разрешает rerun переиспользованного анализа', function (): void {

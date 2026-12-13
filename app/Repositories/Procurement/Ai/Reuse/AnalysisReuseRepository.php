@@ -7,8 +7,10 @@ namespace App\Repositories\Procurement\Ai\Reuse;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Support\Database\PostgresBulkInserter;
 use Illuminate\Support\Facades\DB;
 
 final readonly class AnalysisReuseRepository
@@ -45,7 +47,8 @@ final readonly class AnalysisReuseRepository
                        )
                        AND NOT EXISTS (
                            SELECT 1 FROM prc_estimates e
-                           WHERE e.analysis_run_id = r.id AND e.validation_status <> 'valid'
+                           WHERE e.analysis_run_id = r.id
+                             AND (e.validation_status <> 'valid' OR e.document_version_id <> donor.id)
                        )
                    )
                )
@@ -76,6 +79,28 @@ final readonly class AnalysisReuseRepository
     public function estimates(string $runId): array
     {
         return LedgerRow::all('SELECT * FROM prc_estimates WHERE analysis_run_id = ? ORDER BY ordinal ASC', [$runId]);
+    }
+
+    /**
+     * Повторная сверка в транзакции получателя после чтения всех позиций.
+     * Не берём блокировки смет чужой закупки перед её собственным порядком блокировок.
+     *
+     * @param  list<int>  $estimateIds  В порядке ordinal, как при чтении заголовков.
+     */
+    public function confirmsPublication(ProcessUuid $runId, int $versionId, ContentHash $digest, array $estimateIds): bool
+    {
+        CallerTransaction::require('Reused analysis source verification');
+
+        return LedgerRow::one(
+            "SELECT r.id FROM prc_analysis_runs r
+             JOIN prc_estimates e ON e.analysis_run_id = r.id
+             WHERE r.id = ? AND r.document_version_id = ? AND r.publication_status = 'published'
+               AND r.publication_digest = decode(?, 'hex') AND r.reused_from_run_id IS NULL
+             GROUP BY r.id
+             HAVING bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
+                AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]",
+            [$runId->value, $versionId, $digest->hex, PostgresBulkInserter::pgIntArray($estimateIds)],
+        ) !== null;
     }
 
     /** @return list<LedgerRow> */

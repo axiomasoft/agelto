@@ -17,6 +17,7 @@ use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -32,6 +33,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
+use App\Services\Procurement\Extraction\Publication\ReusedEstimateLinks;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
@@ -131,6 +133,7 @@ final readonly class AnalysisReuseService
         }
 
         $sourceEstimates = [];
+        $sourceEstimateIds = [];
         $publicationDigest = null;
         if ($disposition === ScreeningDisposition::Extract) {
             $pubHex = $source->nullableString('pub_digest_hex');
@@ -138,13 +141,21 @@ final readonly class AnalysisReuseService
                 return false;
             }
             $publicationDigest = new ContentHash($pubHex);
-            $sourceEstimates = $this->loadCanonicalDocumentsForReuse(
-                sourceRunId: $sourceRunId->value,
-                sourceDocVersionId: $sourceDocVersionId,
-                targetRun: $run,
-                procurementId: $candidate->procurementId,
-                platformId: $candidate->platformId,
-            );
+            $estimateRows = $this->reuse->estimates($sourceRunId->value);
+            $sourceEstimateIds = array_map(static fn (LedgerRow $row): int => $row->int('id'), $estimateRows);
+            try {
+                $sourceEstimates = $this->loadCanonicalDocumentsForReuse(
+                    estimateRows: $estimateRows,
+                    sourceRunId: $sourceRunId->value,
+                    sourceDocVersionId: $sourceDocVersionId,
+                    targetRun: $run,
+                    procurementId: $candidate->procurementId,
+                    platformId: $candidate->platformId,
+                );
+            } catch (\JsonException) {
+                // Нельзя подменять повреждённое происхождение пустым объектом.
+                return false;
+            }
             if ($sourceEstimates === []) {
                 return false;
             }
@@ -155,6 +166,8 @@ final readonly class AnalysisReuseService
             $run,
             $source,
             $sourceRunId,
+            $sourceDocVersionId,
+            $sourceEstimateIds,
             $disposition,
             $screeningMeta,
             $sourceEstimates,
@@ -163,6 +176,12 @@ final readonly class AnalysisReuseService
             $processRunId,
             $actorId,
         ): bool {
+            if ($publicationDigest !== null && ! $this->reuse->confirmsPublication(
+                $sourceRunId, $sourceDocVersionId, $publicationDigest, $sourceEstimateIds,
+            )) {
+                return false;
+            }
+
             $started = $this->analyses->startReusedRunLocked(
                 documentId: $candidate->documentId,
                 run: $run,
@@ -305,30 +324,27 @@ final readonly class AnalysisReuseService
     }
 
     /**
+     * @param  list<LedgerRow>  $estimateRows
      * @return list<CanonicalEstimateDocument>
      */
     private function loadCanonicalDocumentsForReuse(
+        array $estimateRows,
         string $sourceRunId,
         int $sourceDocVersionId,
         AnalysisRunSnapshot $targetRun,
         ?int $procurementId,
         ?int $platformId,
     ): array {
-        $estimateRows = $this->reuse->estimates($sourceRunId);
-        if ($estimateRows === []) {
-            return [];
-        }
-
         $docs = [];
         foreach ($estimateRows as $estRow) {
+            // У версии документа и прогона независимые внешние ключи. Статус мог
+            // измениться после отбора донора, поэтому проверяем и копируем одну строку.
+            if ($estRow->int('document_version_id') !== $sourceDocVersionId
+                || $estRow->string('validation_status') !== EstimateValidationStatus::Valid->value) {
+                return [];
+            }
             $sourceEstimateId = $estRow->int('id');
             $ordinal = $estRow->int('ordinal');
-            $provenanceJson = $this->withReusedProvenance(
-                $estRow->nullableString('analysis_provenance'),
-                $sourceRunId,
-                $sourceDocVersionId,
-                $targetRun->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION,
-            );
 
             $header = [
                 'uuid' => ProcessUuid::derived('reused-estimate:'.$targetRun->id->value.':'.$ordinal)->value,
@@ -364,38 +380,37 @@ final readonly class AnalysisReuseService
                 'total_amount' => $estRow->nullableString('total_amount'),
                 'labor_hours_workers' => $estRow->nullableString('labor_hours_workers'),
                 'labor_hours_machinists' => $estRow->nullableString('labor_hours_machinists'),
-                'analysis_provenance' => $provenanceJson,
-                'analysis_provenance_schema_version' => 1,
+                ...$this->reusedProvenance(
+                    $estRow,
+                    $sourceRunId,
+                    $sourceDocVersionId,
+                    $targetRun->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION,
+                ),
             ];
 
-            // Sections & subsections
+            // Сбой любой связи отменяет перенос всего набора до записи первого документа.
+            $rawSections = $this->reuse->sections($sourceEstimateId);
+            $sectionIdToPosition = ReusedEstimateLinks::sectionPositions($rawSections);
+            $rawTotals = $this->reuse->totals($sourceEstimateId);
+            $totalNodes = ReusedEstimateLinks::totalNodes($rawTotals);
+            if ($sectionIdToPosition === null || $totalNodes === null) {
+                return [];
+            }
+
             $sectionRows = [];
             $subsectionRows = [];
-            $sectionIdToPosition = [];
-            $rawSections = $this->reuse->sections($sourceEstimateId);
             foreach ($rawSections as $sec) {
-                $secId = $sec->int('id');
-                $pos = $sec->int('position');
                 $parentId = $sec->nullableInt('parent_id');
-                $secProv = $this->withReusedProvenance($sec->nullableString('analysis_provenance'), $sourceRunId, $sourceDocVersionId);
+                $section = [
+                    'position' => $sec->int('position'),
+                    'title' => $sec->string('title'),
+                    ...$this->reusedProvenance($sec, $sourceRunId, $sourceDocVersionId),
+                ];
                 if ($parentId === null) {
-                    $sectionRows[] = [
-                        'parent_id' => null,
-                        'position' => $pos,
-                        'title' => $sec->string('title'),
-                        'analysis_provenance' => $secProv,
-                        'analysis_provenance_schema_version' => 1,
-                    ];
+                    $sectionRows[] = ['parent_id' => null, ...$section];
                 } else {
-                    $subsectionRows[] = [
-                        'parent_position' => $sectionIdToPosition[$parentId] ?? null,
-                        'position' => $pos,
-                        'title' => $sec->string('title'),
-                        'analysis_provenance' => $secProv,
-                        'analysis_provenance_schema_version' => 1,
-                    ];
+                    $subsectionRows[] = ['parent_position' => $sectionIdToPosition[$parentId], ...$section];
                 }
-                $sectionIdToPosition[$secId] = $pos;
             }
 
             // Work types
@@ -405,10 +420,26 @@ final readonly class AnalysisReuseService
             foreach ($rawWorkTypes as $wt) {
                 $wtId = $wt->int('id');
                 $title = $wt->string('title');
+                // EstimateWriter связывает позиции с плоским списком видов работ по названию.
+                if ($title === '' || isset($workTypeRows[$title]) || $wt->nullableInt('parent_id') !== null) {
+                    return [];
+                }
+                $rates = [];
+                foreach (['overhead_rate', 'overhead_rate_curr', 'profit_rate', 'profit_rate_curr'] as $column) {
+                    $rate = $wt->nullableString($column);
+                    // PostgreSQL допускает NaN в numeric, пакетная запись требует десятичную строку.
+                    if ($rate !== null && ! is_numeric($rate)) {
+                        return [];
+                    }
+                    $rates[$column] = $rate;
+                }
                 $workTypeIdToTitle[$wtId] = $title;
-                $workTypeRows[] = [
+                $workTypeRows[$title] = [
                     'position' => $wt->int('position'),
                     'title' => $title,
+                    'overhead_code' => $wt->nullableString('overhead_code'),
+                    'profit_code' => $wt->nullableString('profit_code'),
+                    ...$rates,
                 ];
             }
 
@@ -422,12 +453,14 @@ final readonly class AnalysisReuseService
                 $itemIdToRowIndex[$itemId] = $rowIndex;
                 $sectionId = $item->nullableInt('section_id');
                 $wtId = $item->nullableInt('work_type_id');
-                $itemProv = $this->withReusedProvenance($item->nullableString('analysis_provenance'), $sourceRunId, $sourceDocVersionId);
-
+                if (($sectionId !== null && ! isset($sectionIdToPosition[$sectionId]))
+                    || ($wtId !== null && ! isset($workTypeIdToTitle[$wtId]))) {
+                    return [];
+                }
                 $itemRows[] = [
                     'row_index' => $rowIndex,
-                    'section_position' => $sectionId === null ? null : ($sectionIdToPosition[$sectionId] ?? null),
-                    'work_type_name' => $wtId === null ? null : ($workTypeIdToTitle[$wtId] ?? null),
+                    'section_position' => $sectionId === null ? null : $sectionIdToPosition[$sectionId],
+                    'work_type_name' => $wtId === null ? null : $workTypeIdToTitle[$wtId],
                     'columns' => [
                         'code' => $item->nullableString('code'),
                         'name' => $item->string('name'),
@@ -444,8 +477,7 @@ final readonly class AnalysisReuseService
                         'source_position_number' => $item->nullableString('source_position_number'),
                         'attributes' => $item->nullableString('attributes'),
                         'quality' => $item->nullableString('quality'),
-                        'analysis_provenance' => $itemProv,
-                        'analysis_provenance_schema_version' => 1,
+                        ...$this->reusedProvenance($item, $sourceRunId, $sourceDocVersionId),
                     ],
                 ];
             }
@@ -456,9 +488,8 @@ final readonly class AnalysisReuseService
             foreach ($rawResources as $res) {
                 $itemId = $res->int('item_id');
                 if (! isset($itemIdToRowIndex[$itemId])) {
-                    continue;
+                    return [];
                 }
-                $resProv = $this->withReusedProvenance($res->nullableString('analysis_provenance'), $sourceRunId, $sourceDocVersionId);
                 $resourceRows[] = [
                     'row_index' => $itemIdToRowIndex[$itemId],
                     'resource_type' => $res->string('resource_type'),
@@ -475,16 +506,13 @@ final readonly class AnalysisReuseService
                     'is_deductible' => $res->bool('is_deductible'),
                     'transport_cost' => $res->nullableString('transport_cost'),
                     'zsr_cost' => $res->nullableString('zsr_cost'),
-                    'analysis_provenance' => $resProv,
-                    'analysis_provenance_schema_version' => 1,
+                    ...$this->reusedProvenance($res, $sourceRunId, $sourceDocVersionId),
                 ];
             }
 
             // Totals
             $totalRows = [];
-            $rawTotals = $this->reuse->totals($sourceEstimateId);
             foreach ($rawTotals as $tot) {
-                $totProv = $this->withReusedProvenance($tot->nullableString('analysis_provenance'), $sourceRunId, $sourceDocVersionId);
                 $totalRows[] = [
                     'position' => $tot->int('position'),
                     'label' => $tot->string('label'),
@@ -492,10 +520,8 @@ final readonly class AnalysisReuseService
                     'rate' => $tot->nullableString('rate'),
                     'amount' => $tot->nullableString('amount'),
                     'chapter_number' => $tot->nullableInt('chapter_number'),
-                    'source_node_id' => $tot->nullableString('source_node_id') ?? ('node_'.$tot->int('id')),
-                    'source_parent_node_id' => $tot->nullableString('source_parent_node_id'),
-                    'analysis_provenance' => $totProv,
-                    'analysis_provenance_schema_version' => 1,
+                    ...$totalNodes[$tot->int('id')],
+                    ...$this->reusedProvenance($tot, $sourceRunId, $sourceDocVersionId),
                 ];
             }
 
@@ -503,7 +529,7 @@ final readonly class AnalysisReuseService
                 header: $header,
                 sections: $sectionRows,
                 subsections: $subsectionRows,
-                workTypes: $workTypeRows,
+                workTypes: array_values($workTypeRows),
                 items: $itemRows,
                 resources: $resourceRows,
                 totals: $totalRows,
@@ -514,18 +540,11 @@ final readonly class AnalysisReuseService
         return $docs;
     }
 
-    private function withReusedProvenance(?string $existingJson, string $sourceRunId, int $sourceDocVersionId, ?string $verifierVersion = null): string
+    /** @return array{analysis_provenance:string,analysis_provenance_schema_version:int} */
+    private function reusedProvenance(LedgerRow $source, string $sourceRunId, int $sourceDocVersionId, ?string $verifierVersion = null): array
     {
-        $base = [];
-        if ($existingJson !== null && $existingJson !== '') {
-            try {
-                $decoded = json_decode($existingJson, associative: true, flags: JSON_THROW_ON_ERROR);
-                if (is_array($decoded)) {
-                    $base = $decoded;
-                }
-            } catch (\JsonException) {
-            }
-        }
+        $existingJson = $source->nullableString('analysis_provenance');
+        $base = $existingJson === null ? [] : get_object_vars(CanonicalJson::decodeObject($existingJson));
 
         $base['provenance_kind'] = self::PROVENANCE_KIND;
         $base['reused_from_run_id'] = $sourceRunId;
@@ -534,6 +553,9 @@ final readonly class AnalysisReuseService
             $base['verifier_version'] = $verifierVersion;
         }
 
-        return CanonicalJson::encode($base);
+        return [
+            'analysis_provenance' => CanonicalJson::encode($base),
+            'analysis_provenance_schema_version' => $source->nullableInt('analysis_provenance_schema_version') ?? 1,
+        ];
     }
 }

@@ -62,9 +62,13 @@ final readonly class EstimateMaterializationRepository
      */
     private function insertWorkTypes(array $workTypeRows): array
     {
+        $columns = [
+            'estimate_id' => 'int8', 'position' => 'int4', 'title' => 'text',
+            'overhead_code' => 'text', 'overhead_rate' => 'numeric', 'overhead_rate_curr' => 'numeric',
+            'profit_code' => 'text', 'profit_rate' => 'numeric', 'profit_rate_curr' => 'numeric',
+        ];
         $workTypes = [];
-        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_work_types', ['estimate_id' => 'int8', 'position' => 'int4', 'title' => 'text'],
-            $workTypeRows, 'title, id') as $inserted) {
+        foreach (PostgresBulkInserter::bulkInsert('prc_estimate_work_types', $columns, $workTypeRows, 'title, id') as $inserted) {
             $workTypes[$this->returnedString($inserted, 'title')] = $this->returnedInt($inserted, 'id');
         }
 

@@ -62,11 +62,12 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     // Счётчик — канарейка периметра ядра (после выноса ControLlm остаётся host-периметр).
-    expect($classes)->toHaveCount(109)
+    expect($classes)->toHaveCount(110)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\SupportsAnalysisPipeline')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\AnalysisStageRouter')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\EstimateExtractionHandler')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Publication\EstimatePublicationHandler')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Publication\ReusedEstimateLinks')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Verification\EstimateRowName')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Verification\LsrQuantityIndex')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Verification\VorVerifier')
