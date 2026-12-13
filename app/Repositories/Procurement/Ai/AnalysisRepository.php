@@ -22,6 +22,7 @@ use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Repositories\Procurement\Ai\Execution\PreparedAnalysisQuery;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
@@ -46,155 +47,82 @@ final class AnalysisRepository
 
     /**
      * @param  list<int>  $excludeVersionIds
-     * @return list<PreparedAnalysisCandidate> Latest complete text for each unplanned current version.
+     * @return list<PreparedAnalysisCandidate>
      */
-    public function preparedBacklog(array $excludeVersionIds = [], int $limit = 50): array
+    public function preparedBacklog(array $excludeVersionIds = [], int $limit = PreparedAnalysisQuery::PAGE_SIZE): array
     {
-        return $this->preparedCandidates(excludeVersionIds: $excludeVersionIds, limit: $limit);
+        return $this->preparedQuery()->fetch(excludeVersionIds: $excludeVersionIds, limit: $limit);
+    }
+
+    /** @return \Generator<int,non-empty-list<PreparedAnalysisCandidate>> */
+    public function preparedPages(int $maxPages): \Generator
+    {
+        // Один снимок словаря на проход. Изменения настроек учитываются при следующей сверке.
+        $query = $this->preparedQuery();
+        $after = null;
+        for ($page = 0; $page < $maxPages; $page++) {
+            $candidates = $query->fetch(after: $after);
+            if ($candidates === []) {
+                return;
+            }
+
+            yield $candidates;
+
+            if (count($candidates) < PreparedAnalysisQuery::PAGE_SIZE) {
+                return;
+            }
+            $after = $candidates[array_key_last($candidates)];
+        }
     }
 
     public function preparedCandidate(int $versionId): ?PreparedAnalysisCandidate
     {
-        return $this->preparedCandidates($versionId)[0] ?? null;
+        return $this->preparedQuery()->fetch(versionId: $versionId)[0] ?? null;
     }
 
     /** Same snapshot as preparedCandidate(), but also for a version that already has an analysis run. */
     public function rerunCandidate(int $versionId): ?PreparedAnalysisCandidate
     {
-        return $this->preparedCandidates($versionId, includeAnalyzed: true)[0] ?? null;
+        return $this->preparedQuery()->fetch(versionId: $versionId, includeAnalyzed: true)[0] ?? null;
     }
 
-    /**
-     * @param  list<int>  $excludeVersionIds
-     * @return list<PreparedAnalysisCandidate>
-     */
-    private function preparedCandidates(?int $versionId = null, bool $includeAnalyzed = false, array $excludeVersionIds = [], int $limit = 50): array
+    private function preparedQuery(): PreparedAnalysisQuery
     {
         $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
-        [$highTokens, $lowTokens] = $scorer->priorityTokens();
-        $highTokensJson = json_encode($highTokens, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        $lowTokensJson = json_encode($lowTokens, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
-        $dedupFilter = $versionId === null
-            ? "AND d.status <> 'deduplicated_sibling' AND d.deduplicated_by_document_id IS NULL"
-            : '';
-        $analyzedFilter = $includeAnalyzed ? '' : 'AND v.current_analysis_run_id IS NULL AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL';
-        $versionFilter = $versionId === null
-            ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
-                AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
-            : 'AND v.id=?';
-        $excludeFilter = '';
-        $bindings = [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX];
-        if ($versionId === null && $excludeVersionIds !== []) {
-            $excludeFilter = 'AND NOT (v.id = ANY(?::bigint[]))';
-            $bindings[] = '{'.implode(',', array_map(static fn (int $id): string => (string) $id, array_values(array_unique($excludeVersionIds)))).'}';
-        }
-        $bindings[] = $highTokensJson;
-        $bindings[] = $lowTokensJson;
-        $bindings[] = max(1, min($limit, 50));
-        $rows = LedgerRow::all(
-            "WITH candidates AS (
-                SELECT d.id AS document_id, d.head_generation, d.platform_id, d.procurement_id,
-                    d.title AS document_title, d.extension AS document_extension,
-                    v.id AS version_id, v.analysis_generation,
-                    r.id AS representation_id, r.kind AS representation_kind,
-                    encode(r.content_hash,'hex') AS hash,
-                    encode(r.preparation_recipe_hash,'hex') AS preparation_hash,
-                    b.disk AS file_disk, b.object_key AS file_key,
-                    COALESCE(
-                        NULLIF(LOWER(LTRIM(TRIM(COALESCE(d.extension, '')), '.')), ''),
-                        CASE WHEN position('.' IN TRIM(d.title)) > 0
-                             THEN LOWER(REGEXP_REPLACE(TRIM(d.title), '^.*\.', ''))
-                             ELSE '' END
-                    ) AS resolved_ext,
-                    lower(trim(d.title)) AS normalized_title,
-                    CASE WHEN (r.meta->>'ocr_page_ratio') ~ '^-?[0-9]+(\.[0-9]+)?$'
-                         THEN (r.meta->>'ocr_page_ratio')::double precision > 0.5
-                         ELSE false END AS is_scanned_pdf
-                FROM prc_documents d
-                JOIN prc_document_versions v ON v.id=d.current_version_id
-                JOIN prc_document_blobs b ON b.id=v.blob_id
-                JOIN prc_document_representations r ON r.document_version_id=v.id
-                WHERE d.removed_at IS NULL {$analyzedFilter} AND r.range_key='complete' AND r.kind IN ('structured_xml','text_grid','text')
-                  AND r.coverage_manifest_schema_version=1
-                  AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete')='boolean' THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
-                  AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('structured_xml','text_grid','text') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)
-                  {$dedupFilter}
-                  {$versionFilter}
-                  {$excludeFilter}
-             )
-             SELECT c.*,
-                    CASE
-                        WHEN c.representation_kind = 'structured_xml' OR c.resolved_ext IN ('gge','xml','gsfx','arps') THEN 10
-                        WHEN c.resolved_ext IN ('docx','doc','rtf') THEN 80
-                        WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?::jsonb) AS tok(val) WHERE tok.val <> '' AND strpos(c.normalized_title, tok.val) > 0) THEN
-                            CASE
-                                WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 20
-                                WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 28
-                                ELSE 24
-                            END
-                        WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?::jsonb) AS tok(val) WHERE tok.val <> '' AND strpos(c.normalized_title, tok.val) > 0) THEN 80
-                        WHEN strpos(c.normalized_title, 'техническое задание') > 0
-                          OR strpos(c.normalized_title, 'техзадание') > 0
-                          OR strpos(c.normalized_title, 'тех. задание') > 0
-                          OR strpos(c.normalized_title, 'тех задание') > 0
-                          OR c.normalized_title ~ '(^|[[:space:]._\(\[-])(тз|tz)($|[[:space:]._\)\]-])' THEN
-                            CASE
-                                WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 33
-                                WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 37
-                                ELSE 35
-                            END
-                        WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 50
-                        WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 58
-                        ELSE 54
-                    END AS priority_score
-             FROM candidates c
-             ORDER BY priority_score ASC, c.version_id ASC
-             LIMIT ?",
-            $bindings,
+        return new PreparedAnalysisQuery(...$scorer->priorityRules());
+    }
+
+    /** Оба пути берут блокировки в порядке документ → версия и оригинал. */
+    private function lockPreparedSource(int $documentId, AnalysisRunSnapshot $run, bool $manual): bool
+    {
+        $document = LedgerRow::one(
+            'SELECT current_version_id,head_generation,status,deduplicated_by_document_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
+            [$documentId],
         );
+        if ($document === null
+            || $document->nullableInt('current_version_id') !== $run->documentVersionId
+            || $document->int('head_generation') !== $run->expectedDocumentHeadGeneration
+            || (! $manual && ($document->string('status') === DocumentStatus::DeduplicatedSibling->value
+                || $document->nullableInt('deduplicated_by_document_id') !== null
+                || $this->requests->hasPending($documentId)))) {
+            return false;
+        }
 
-        return array_map(static fn (LedgerRow $row): PreparedAnalysisCandidate => new PreparedAnalysisCandidate(
-            documentId: $row->int('document_id'),
-            documentVersionId: $row->int('version_id'),
-            representationId: $row->int('representation_id'),
-            representationHash: new ContentHash($row->string('hash')),
-            preparationHash: new ContentHash($row->string('preparation_hash')),
-            documentHeadGeneration: $row->int('head_generation'),
-            analysisGeneration: $row->int('analysis_generation'),
-            platformId: $row->nullableInt('platform_id'),
-            procurementId: $row->nullableInt('procurement_id'),
-            fileDisk: $row->string('file_disk'),
-            fileKey: $row->string('file_key'),
-            representationKind: $row->string('representation_kind'),
-            documentTitle: $row->string('document_title'),
-            documentExtension: $row->nullableString('document_extension'),
-        ), $rows);
+        return LedgerRow::one(
+            'SELECT v.id FROM prc_document_versions v
+                JOIN prc_document_blobs b ON b.id=v.blob_id
+                WHERE v.id=? AND v.document_id=? AND v.current_analysis_run_id IS NULL AND v.analysis_generation=?
+                  AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL FOR UPDATE OF v,b',
+            [$run->documentVersionId, $documentId, $run->expectedAnalysisGeneration - 1],
+        ) !== null;
     }
 
     /** Serialize competing backlog producers in Document → Version order before creating the run. */
     public function startPreparedRunLocked(int $documentId, AnalysisRunSnapshot $run, bool $manual = false): bool
     {
         CallerTransaction::require('Prepared analysis planning');
-        $document = LedgerRow::one(
-            'SELECT current_version_id,head_generation,status,deduplicated_by_document_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
-            [$documentId],
-        );
-        $version = LedgerRow::one(
-            'SELECT v.document_id,v.analysis_generation,v.current_analysis_run_id FROM prc_document_versions v
-                JOIN prc_document_blobs b ON b.id=v.blob_id
-                WHERE v.id=? AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL FOR UPDATE OF v,b',
-            [$run->documentVersionId],
-        );
-        if ($version === null || $document === null
-            || (! $manual && ($this->requests->hasPending($documentId)
-                || $document->string('status') === DocumentStatus::DeduplicatedSibling->value
-                || $document->nullableInt('deduplicated_by_document_id') !== null))
-            || $version->int('document_id') !== $documentId
-            || $version->nullableString('current_analysis_run_id') !== null
-            || $version->int('analysis_generation') + 1 !== $run->expectedAnalysisGeneration
-            || $document->nullableInt('current_version_id') !== $run->documentVersionId
-            || $document->int('head_generation') !== $run->expectedDocumentHeadGeneration) {
+        if (! $this->lockPreparedSource($documentId, $run, $manual)) {
             return false;
         }
         $this->storeRunLocked($run);
@@ -217,25 +145,7 @@ final class AnalysisRepository
         bool $manual = false,
     ): bool {
         CallerTransaction::require('Reused analysis planning');
-        $document = LedgerRow::one(
-            'SELECT current_version_id,head_generation,status,deduplicated_by_document_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
-            [$documentId],
-        );
-        $version = LedgerRow::one(
-            'SELECT v.document_id,v.analysis_generation,v.current_analysis_run_id FROM prc_document_versions v
-                JOIN prc_document_blobs b ON b.id=v.blob_id
-                WHERE v.id=? AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL FOR UPDATE OF v,b',
-            [$run->documentVersionId],
-        );
-        if ($version === null || $document === null
-            || (! $manual && ($this->requests->hasPending($documentId)
-                || $document->string('status') === DocumentStatus::DeduplicatedSibling->value
-                || $document->nullableInt('deduplicated_by_document_id') !== null))
-            || $version->int('document_id') !== $documentId
-            || $version->nullableString('current_analysis_run_id') !== null
-            || $version->int('analysis_generation') + 1 !== $run->expectedAnalysisGeneration
-            || $document->nullableInt('current_version_id') !== $run->documentVersionId
-            || $document->int('head_generation') !== $run->expectedDocumentHeadGeneration) {
+        if (! $this->lockPreparedSource($documentId, $run, $manual)) {
             return false;
         }
         if ($run->runRole !== AnalysisRunRole::Default) {
@@ -404,25 +314,7 @@ final class AnalysisRepository
     /** @return array{representation_id: int, representation_hash: ContentHash, preparation_hash: ContentHash}|null */
     public function currentPreparedRepresentation(int $versionId): ?array
     {
-        $row = LedgerRow::one(
-            "SELECT r.id AS representation_id, encode(r.content_hash, 'hex') AS hash, encode(r.preparation_recipe_hash, 'hex') AS preparation_hash
-             FROM prc_document_representations r
-             WHERE r.document_version_id = ?
-               AND r.range_key = 'complete'
-               AND r.kind IN ('structured_xml', 'text_grid', 'text')
-               AND r.coverage_manifest_schema_version = 1
-               AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete') = 'boolean'
-                        THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
-             ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, r.id DESC
-             LIMIT 1",
-            [$versionId],
-        );
-
-        return $row === null ? null : [
-            'representation_id' => $row->int('representation_id'),
-            'representation_hash' => new ContentHash($row->string('hash')),
-            'preparation_hash' => new ContentHash($row->string('preparation_hash')),
-        ];
+        return PreparedAnalysisQuery::currentRepresentation($versionId);
     }
 
     public function sealSourceLocked(AnalysisRunSnapshot $run, PageSourceManifest $source): void

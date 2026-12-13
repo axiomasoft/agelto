@@ -47,9 +47,9 @@ final class ProcessLog
     }
 
     /** @param array<string, mixed> $context */
-    public static function deliveryWarning(string $event, array $context = []): void
+    public static function deliveryWarning(string $event, array $context = [], ?\Throwable $failure = null): void
     {
-        self::write('warning', 'process.'.$event, ['event' => $event, ...$context]);
+        self::write('warning', 'process.'.$event, ['event' => $event, ...$context, ...($failure === null ? [] : self::failure($failure))]);
     }
 
     /** @param array<string, int|string> $context */

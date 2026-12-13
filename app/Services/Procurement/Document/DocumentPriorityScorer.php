@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
-use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Llm\ParsingDictionaryRepository;
-use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 
 /**
  * Deterministic queue priority scorer for `prc_process_work.priority` (smaller = higher priority).
@@ -47,6 +45,10 @@ final readonly class DocumentPriorityScorer
         'расчет стоимости', 'сводный', 'локальн',
     ];
 
+    // Сокращения в именах файлов могут соседствовать с цифрами и подчёркиванием.
+    // Вхождения внутри слов «договор», «пример», «квалификация» не описывают тип документа.
+    private const array ABBREVIATIONS = ['вор', 'рим', 'бим', 'кац', 'лср'];
+
     /** @var list<string> */
     private const array DEFAULT_LOW_TOKENS = [
         'контракт', 'договор', 'протокол', 'извещение', 'инструкция',
@@ -58,24 +60,21 @@ final readonly class DocumentPriorityScorer
         'техническое задание', 'техзадание', 'тех. задание', 'тех задание',
     ];
 
-    public function __construct(private ?ParsingDictionaryRepository $dictionaries = null, private DocumentAccessReadRepository $reads = new DocumentAccessReadRepository) {}
+    public function __construct(private ?ParsingDictionaryRepository $dictionaries = null) {}
 
-    /** @return array{0: list<string>, 1: list<string>} */
-    public function priorityTokens(): array
+    /** @return array{highTokens:list<string>, lowTokens:list<string>, abbreviationPattern:?string} */
+    public function priorityRules(): array
     {
-        return $this->loadPriorityTokens();
-    }
+        [$high, $low] = $this->priorityTokens();
+        // В выражение попадают только известные литералы. Значения из словаря ищем как подстроки.
+        $abbreviations = array_intersect(self::ABBREVIATIONS, $high);
 
-    public function scoreCandidate(PreparedAnalysisCandidate $candidate): int
-    {
-        $ocrRatio = $this->loadOcrRatio($candidate->representationId);
-
-        return $this->score(
-            representationKind: $candidate->representationKind,
-            extension: $candidate->documentExtension,
-            title: $candidate->documentTitle,
-            ocrPageRatio: $ocrRatio,
-        );
+        return [
+            'highTokens' => array_values(array_diff($high, $abbreviations)),
+            'lowTokens' => $low,
+            'abbreviationPattern' => $abbreviations === [] ? null
+                : '(^|[^[:alpha:]])('.implode('|', $abbreviations).')([^[:alpha:]]|$)',
+        ];
     }
 
     public function score(
@@ -85,7 +84,8 @@ final readonly class DocumentPriorityScorer
         ?float $ocrPageRatio = null,
         ?string $documentKind = null,
     ): int {
-        $ext = strtolower(ltrim(trim((string) ($extension ?: pathinfo($title, PATHINFO_EXTENSION))), '.'));
+        $explicit = ltrim(trim((string) $extension), '.');
+        $ext = strtolower($explicit === '' ? pathinfo(trim($title), PATHINFO_EXTENSION) : $explicit);
 
         if ($representationKind === RepresentationKind::StructuredXml->value
             || in_array($ext, ['gge', 'xml', 'gsfx', 'arps'], true)) {
@@ -97,26 +97,23 @@ final readonly class DocumentPriorityScorer
         }
 
         $haystack = mb_strtolower(trim($title.' '.($documentKind ?? '')), 'UTF-8');
-        [$highTokens, $lowTokens] = $this->loadPriorityTokens();
+        $tokens = $this->priorityRules();
 
         $isSpreadsheet = $representationKind === RepresentationKind::TextGrid->value
             || in_array($ext, ['xlsx', 'xls', 'ods'], true);
         $isScannedPdf = $ext === 'pdf' && $ocrPageRatio !== null && $ocrPageRatio > 0.5;
 
-        foreach ($highTokens as $token) {
-            if ($token !== '' && str_contains($haystack, $token)) {
-                if ($isSpreadsheet) {
-                    return self::PRIORITY_HIGH_ESTIMATE_SPREADSHEET;
-                }
-
-                return $isScannedPdf ? self::PRIORITY_HIGH_ESTIMATE_SCANNED_PDF : self::PRIORITY_HIGH_ESTIMATE_DIGITAL_PDF;
+        $contains = static fn (string $token): bool => str_contains($haystack, $token);
+        if (array_any($tokens['highTokens'], $contains)
+            || ($tokens['abbreviationPattern'] !== null && preg_match('/'.$tokens['abbreviationPattern'].'/u', $haystack) === 1)) {
+            if ($isSpreadsheet) {
+                return self::PRIORITY_HIGH_ESTIMATE_SPREADSHEET;
             }
+
+            return $isScannedPdf ? self::PRIORITY_HIGH_ESTIMATE_SCANNED_PDF : self::PRIORITY_HIGH_ESTIMATE_DIGITAL_PDF;
         }
-
-        foreach ($lowTokens as $token) {
-            if ($token !== '' && str_contains($haystack, $token)) {
-                return self::PRIORITY_LOW_NON_ESTIMATE;
-            }
+        if (array_any($tokens['lowTokens'], $contains)) {
+            return self::PRIORITY_LOW_NON_ESTIMATE;
         }
 
         if ($this->matchesTzCue($haystack)) {
@@ -146,7 +143,7 @@ final readonly class DocumentPriorityScorer
     }
 
     /** @return array{0: list<string>, 1: list<string>} */
-    private function loadPriorityTokens(): array
+    public function priorityTokens(): array
     {
         try {
             $repo = $this->dictionaries ?? app(ParsingDictionaryRepository::class);
@@ -178,17 +175,5 @@ final readonly class DocumentPriorityScorer
         }
 
         return $normalized;
-    }
-
-    private function loadOcrRatio(int $representationId): ?float
-    {
-        try {
-            $row = $this->reads->ocrRatio($representationId);
-            $raw = $row?->nullableString('ocr_page_ratio');
-
-            return $raw !== null && is_numeric($raw) ? (float) $raw : null;
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

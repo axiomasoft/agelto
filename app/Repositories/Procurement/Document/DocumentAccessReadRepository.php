@@ -83,14 +83,6 @@ final readonly class DocumentAccessReadRepository
         return $this->permitsDownload($workId, $documentId, allowAutomatic: false);
     }
 
-    public function ocrRatio(int $representationId): ?LedgerRow
-    {
-        return LedgerRow::one(
-            "SELECT meta->>'ocr_page_ratio' AS ocr_page_ratio FROM prc_document_representations WHERE id = ?",
-            [$representationId],
-        );
-    }
-
     public function descriptor(DownloadInput $input): ?LedgerRow
     {
         return LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,d.access_descriptor_version,

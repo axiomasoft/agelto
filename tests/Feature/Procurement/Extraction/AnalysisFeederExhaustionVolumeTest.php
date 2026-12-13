@@ -22,27 +22,9 @@ use Tests\Support\ProcessCore\PageRuntimeFixtures;
 pest()->group('analysis-execution', 'observability');
 
 test('за час с тысячей готовых документов и выключенными аккаунтами фидер пишет менее мегабайта', function (): void {
-    [$run, $documentId] = PageRuntimeFixtures::prepared();
+    PageRuntimeFixtures::preparedBacklog(1000);
     LlmAccount::query()->update(['status' => 'disabled']);
 
-    // Reuse two canonical fixture blobs. Each pending document has its own version and complete representation.
-    DB::transaction(function () use ($documentId, $run): void {
-        DB::insert("INSERT INTO prc_documents (uuid,platform_id,title,status,head_generation)
-            SELECT gen_random_uuid(),d.platform_id,'backlog-'||n,'prepared',2
-            FROM prc_documents d CROSS JOIN generate_series(1,999) n WHERE d.id=?", [$documentId]);
-        DB::insert('INSERT INTO prc_document_versions
-            (document_id, revision_no, blob_id, first_seen_at, content_hash, size_bytes, filename, extension, mime, storage_path, disk, downloaded_at)
-            SELECT d.id,1,v.blob_id,v.first_seen_at,v.content_hash,v.size_bytes,v.filename,v.extension,v.mime,v.storage_path,v.disk,v.downloaded_at
-            FROM prc_documents d CROSS JOIN prc_document_versions v WHERE d.id<>? AND v.id=?', [$documentId, $run->documentVersionId]);
-        DB::update('UPDATE prc_documents d SET current_version_id=v.id FROM prc_document_versions v WHERE v.document_id=d.id AND d.id<>?', [$documentId]);
-        DB::insert('INSERT INTO prc_document_representations
-            (document_version_id,kind,blob_id,preparation_recipe_hash,content_hash,range_key,tool_version,coverage_manifest,
-                coverage_manifest_schema_version,storage_path,disk,size_bytes,mime,generated_at)
-            SELECT v.id,r.kind,r.blob_id,r.preparation_recipe_hash,r.content_hash,r.range_key,r.tool_version,r.coverage_manifest,
-                r.coverage_manifest_schema_version,r.storage_path,r.disk,r.size_bytes,r.mime,r.generated_at
-            FROM prc_document_versions v CROSS JOIN prc_document_representations r WHERE v.id<>? AND r.id=?',
-            [$run->documentVersionId, $run->representationId]);
-    });
     expect(DB::table('prc_document_versions')->whereNull('current_analysis_run_id')->count())->toBe(1000)
         ->and(DB::table('prc_document_representations')->count())->toBe(1000);
 

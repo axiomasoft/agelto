@@ -15,7 +15,10 @@ use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Models\Llm\ParsingDictionaryEntry;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -36,6 +39,7 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('document-processing', 'analysis-execution');
@@ -82,7 +86,7 @@ test('DocumentPriorityScorer ранжирует native XML > XLSX/ODS > digital 
         ->and($docxFile)->toBe(80);
 });
 
-test('AnalysisRepository::preparedCandidates() и AnalysisFeeder выбирают structured_xml > text_grid > text и передают priority в prc_process_work', function (): void {
+test('репозиторий и планировщик выбирают structured_xml > text_grid > text и передают priority в prc_process_work', function (): void {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
     ScreeningRuntimeFixtures::bind();
@@ -200,4 +204,87 @@ test('AnalysisRepository::preparedBacklog() оценивает приорите�
     expect($backlog)->toHaveCount(50)
         ->and($backlog[0]->documentId)->toBe($highDoc->id)
         ->and($backlog[0]->documentTitle)->toBe('ЛСР_02-01-01_главная.pdf');
+});
+
+test('снимок всех классов приоритета совпадает с правилами оценщика для валидных метаданных', function (): void {
+    $cases = [
+        ['Файл', RepresentationKind::StructuredXml, null, 10],
+        ['ЛСР.xlsx', RepresentationKind::TextGrid, null, 20],
+        ['ЛСР.ODS', RepresentationKind::Text, null, 20, ' . '],
+        ['Смета.pdf', RepresentationKind::Text, 0.5, 24],
+        ['Договор_ВОР2.pdf', RepresentationKind::Text, 0.1, 24],
+        ['ВОР.PDF', RepresentationKind::Text, '5.01e-1', 28],
+        ['[ТЗ]_объект.ods', RepresentationKind::TextGrid, null, 33],
+        ['tz-объект.pdf', RepresentationKind::Text, null, 35],
+        ['Техзадание.pdf', RepresentationKind::Text, 1, 37],
+        ['Приложение', RepresentationKind::TextGrid, null, 50],
+        ['Приложение.pdf', RepresentationKind::Text, null, 54],
+        ['Пример.pdf', RepresentationKind::Text, null, 54],
+        ['Квалификация.pdf', RepresentationKind::Text, null, 54],
+        ['Приложение.PDF', RepresentationKind::Text, 0.501, 58],
+        ['Договор.pdf', RepresentationKind::Text, 0.8, 80],
+        ['Смета.DOCX', RepresentationKind::Text, null, 80],
+    ];
+    $expected = [];
+    $scorer = app(DocumentPriorityScorer::class);
+    foreach ($cases as $case) {
+        [$title, $kind, $ratio, $priority] = $case;
+        $extension = $case[4] ?? null;
+        $document = Document::factory()->create(['title' => $title, 'extension' => $extension]);
+        $version = DocumentVersion::factory()->create(['document_id' => $document->id]);
+        DocumentRepresentation::factory()->create([
+            'document_version_id' => $version->id, 'kind' => $kind, 'coverage_manifest' => '{"complete":true}',
+            'meta' => ['ocr_page_ratio' => $ratio],
+        ]);
+        $expected[$version->id] = $priority;
+        expect($scorer->score($kind->value, $extension, $title, $ratio === null ? null : (float) $ratio))->toBe($priority);
+    }
+
+    $repository = app(AnalysisRepository::class);
+    $candidates = $repository->preparedBacklog();
+    expect(array_column($candidates, 'priority', 'documentVersionId'))->toBe($expected)
+        ->and(array_column($repository->preparedBacklog([array_key_first($expected)], 3), 'priority'))->toBe([20, 20, 24]);
+});
+
+test('словарь фиксируется до конца прохода и его произвольные значения ищутся буквально', function (): void {
+    [, $first] = PageRuntimeFixtures::preparedBacklog(51);
+    DB::table('prc_documents')->update(['title' => 'Приложение.pdf', 'extension' => 'pdf']);
+    DB::table('prc_documents')->where('id', $first)->update(['title' => 'Акт_.*.pdf']);
+    $entry = ParsingDictionaryEntry::query()->where('canonical_key', 'high_priority_estimate')->sole();
+    $original = $entry->aliases;
+    try {
+        $entry->update(['aliases' => ['.*']]);
+        $scorer = app(DocumentPriorityScorer::class);
+        $repository = app(AnalysisRepository::class);
+        $pages = $repository->preparedPages(2);
+        $page = $pages->current();
+        expect($scorer->score('text', 'pdf', 'Акт_.*.pdf'))->toBe(24)
+            ->and($scorer->score('text', 'pdf', 'Приложение.pdf'))->toBe(54)
+            ->and($page[0]->priority)->toBe(24)
+            ->and($page[49]->priority)->toBe(54);
+
+        $entry->update(['aliases' => ['Приложение']]);
+        $pages->next();
+        $next = $repository->preparedBacklog(limit: 1)[0];
+        expect(array_column($pages->current(), 'priority'))->toBe([54])
+            ->and($next->priority)->toBe(24)
+            ->and($next->documentTitle)->toBe('Приложение.pdf');
+    } finally {
+        $entry->update(['aliases' => $original]);
+    }
+});
+
+test('повреждённое значение доли OCR не прерывает выбор остальных документов', function (): void {
+    $document = Document::factory()->create(['title' => 'Приложение.pdf', 'extension' => 'pdf']);
+    $version = DocumentVersion::factory()->create(['document_id' => $document->id]);
+    DocumentRepresentation::factory()->create([
+        'document_version_id' => $version->id, 'kind' => RepresentationKind::Text,
+        'coverage_manifest' => '{"complete":true}', 'meta' => ['ocr_page_ratio' => str_repeat('9', 400)],
+    ]);
+    $other = DocumentVersion::factory()->create();
+    DocumentRepresentation::factory()->create([
+        'document_version_id' => $other->id, 'kind' => RepresentationKind::StructuredXml, 'coverage_manifest' => '{"complete":true}',
+    ]);
+    expect(array_column(app(AnalysisRepository::class)->preparedBacklog(), 'priority', 'documentVersionId'))
+        ->toBe([$other->id => 10, $version->id => 54]);
 });

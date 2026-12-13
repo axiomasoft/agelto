@@ -25,6 +25,7 @@ final class AnalysisFeederBackoff
 
     public function __construct(private readonly ProcessClock $clock) {}
 
+    /** @phpstan-impure Учитывает текущее время и отказы с момента последнего вызова. */
     public function paused(): bool
     {
         return $this->clock->monotonicNs() < $this->resumeAtNs;

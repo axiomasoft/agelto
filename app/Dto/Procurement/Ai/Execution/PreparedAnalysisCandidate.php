@@ -24,5 +24,7 @@ final readonly class PreparedAnalysisCandidate
         public string $representationKind = 'text',
         public string $documentTitle = '',
         public ?string $documentExtension = null,
+        public int $priority = 100,
+        public ?string $platformCode = null,
     ) {}
 }

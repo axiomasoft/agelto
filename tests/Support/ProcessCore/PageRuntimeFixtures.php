@@ -42,8 +42,11 @@ use Illuminate\Support\Facades\DB;
 
 final class PageRuntimeFixtures
 {
-    /** @return array{AnalysisRunSnapshot,int,string} */
-    public static function prepared(?PinnedLlmContext $context = null, ?CoverageStrategy $coverageStrategy = null, ?string $analyzerVersion = null): array
+    /**
+     * @param  array<string,mixed>  $meta
+     * @return array{AnalysisRunSnapshot,int,string}
+     */
+    public static function prepared(?PinnedLlmContext $context = null, ?CoverageStrategy $coverageStrategy = null, ?string $analyzerVersion = null, array $meta = []): array
     {
         $period = FinancialFixtures::reset();
         AiFixtures::storageDomains();
@@ -66,15 +69,41 @@ final class PageRuntimeFixtures
         $coverage = new RepresentationCoverage(CoverageUnit::Page, 4, [new DocumentRange(0, 4)], [],
             array_map(static fn (int $page): PreparePage => new PreparePage($page, PageTextStatus::NativeText), range(1, 4)), 'complete');
         $source = (new AnalysisRepresentation)->source($text, ContentHash::of($text), $coverage->json());
-        $rep = app(ProcessTransaction::class)->run(function () use ($domain, $version, $upload, $recipe, $coverage): int {
+        $rep = app(ProcessTransaction::class)->run(function () use ($domain, $version, $upload, $recipe, $coverage, $meta): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
             return app(DocumentRepresentationRepository::class)->storeLocked($version->head, $upload, $recipe->preparationHash,
-                RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $coverage);
+                RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $coverage, $meta);
         });
         $run = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $version->id, $rep, $upload->hash, $recipe, 1, $version->head->generation, 2, 'fixture', source: $source);
 
         return [$run, $document->id, $period];
+    }
+
+    /** @return array{AnalysisRunSnapshot,int,string} */
+    public static function preparedBacklog(int $count): array
+    {
+        [$run, $documentId, $period] = self::prepared();
+        // Reuse two canonical fixture blobs. Each pending document has its own version and complete representation.
+        DB::transaction(function () use ($documentId, $run, $count): void {
+            DB::insert("INSERT INTO prc_documents (uuid,platform_id,title,status,head_generation)
+                SELECT gen_random_uuid(),d.platform_id,'backlog-'||n,'prepared',2
+                FROM prc_documents d CROSS JOIN generate_series(1,?::int) n WHERE d.id=?", [$count - 1, $documentId]);
+            DB::insert('INSERT INTO prc_document_versions
+                (document_id, revision_no, blob_id, first_seen_at, content_hash, size_bytes, filename, extension, mime, storage_path, disk, downloaded_at)
+                SELECT d.id,1,v.blob_id,v.first_seen_at,v.content_hash,v.size_bytes,v.filename,v.extension,v.mime,v.storage_path,v.disk,v.downloaded_at
+                FROM prc_documents d CROSS JOIN prc_document_versions v WHERE d.id<>? AND v.id=?', [$documentId, $run->documentVersionId]);
+            DB::update('UPDATE prc_documents d SET current_version_id=v.id FROM prc_document_versions v WHERE v.document_id=d.id AND d.id<>?', [$documentId]);
+            DB::insert('INSERT INTO prc_document_representations
+                (document_version_id,kind,blob_id,preparation_recipe_hash,content_hash,range_key,tool_version,coverage_manifest,
+                    coverage_manifest_schema_version,storage_path,disk,size_bytes,mime,generated_at)
+                SELECT v.id,r.kind,r.blob_id,r.preparation_recipe_hash,r.content_hash,r.range_key,r.tool_version,r.coverage_manifest,
+                    r.coverage_manifest_schema_version,r.storage_path,r.disk,r.size_bytes,r.mime,r.generated_at
+                FROM prc_document_versions v CROSS JOIN prc_document_representations r WHERE v.id<>? AND r.id=?',
+                [$run->documentVersionId, $run->representationId]);
+        });
+
+        return [$run, $documentId, $period];
     }
 
     /** @return array{WorkId,ExecutionLease,AnalysisRunSnapshot,string} */

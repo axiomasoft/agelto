@@ -163,25 +163,24 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
 
     private function startAnalysis(LedgerRow $request, ProcessUuid $id, int $versionId, ?string $previousRun): bool
     {
-        if ($previousRun === null && $this->analyses->preparedCandidate($versionId) === null) {
-            if ($this->documents->preparationEnded($versionId)) {
-                $this->fail($id, 'document_preparation_unavailable');
-
-                return true;
+        $candidate = $previousRun === null ? $this->analyses->preparedCandidate($versionId) : null;
+        if ($previousRun === null && $candidate === null) {
+            if (! $this->documents->preparationEnded($versionId)) {
+                return false;
             }
+            $this->fail($id, 'document_preparation_unavailable');
 
-            // DocumentFeeder also schedules missing preparation and owns recovery for this stage.
-            return false;
+            return true;
         }
         if ($previousRun !== null && $this->analysisRuns->activeDefault($versionId) !== null) {
             return false;
         }
-        $context = PinnedLlmContext::restore($request->string('llm'));
+
         $actor = $request->int('requested_by');
-        $forceFresh = $request->bool('force_fresh');
         try {
-            if ($previousRun === null) {
-                $this->firstAnalysis->launchPrepared($versionId, $context, $actor, requestId: $id, forceFresh: $forceFresh);
+            $context = self::restoreContext($request);
+            if ($candidate !== null) {
+                $this->firstAnalysis->launchPreparedCandidate($candidate, $context, $actor, $id, $request->bool('force_fresh'));
             } else {
                 $this->reruns->runFromRun(new ProcessUuid($previousRun), $context,
                     commandId: new ProcessUuid($request->string('command_id')), actorId: $actor, requestQueued: true);
@@ -196,6 +195,15 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         }
 
         return true;
+    }
+
+    private static function restoreContext(LedgerRow $request): PinnedLlmContext
+    {
+        try {
+            return PinnedLlmContext::restore($request->nullableString('llm') ?? '');
+        } catch (\JsonException $failure) {
+            throw new InvalidArgumentException('Некорректный снимок модели в заявке.', previous: $failure);
+        }
     }
 
     private function fail(ProcessUuid $id, string $reason): void
