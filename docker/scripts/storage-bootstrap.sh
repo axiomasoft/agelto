@@ -71,7 +71,9 @@ prepare_config() {
 # while a failed substitution inside an argument list would not.
 connect_admin() {
     root_password=$(read_secret "$ROOT_PASSWORD_FILE")
-    mc_step "connecting as the storage root user" alias set "$ADMIN_ALIAS" "$AWS_ENDPOINT" \
+    # "--": secrets are base64url (secrets-init.sh) and may start with "-"; without it mcli
+    # parses such a credential as an unknown flag and the bootstrap fails (~1 run in 30).
+    mc_step "connecting as the storage root user" alias set -- "$ADMIN_ALIAS" "$AWS_ENDPOINT" \
         "${MINIO_ROOT_USER:-agelto}" "$root_password"
 }
 
@@ -127,7 +129,8 @@ ensure_policy() {
 
 ensure_app_user() {
     app_secret=$(read_secret "$AWS_SECRET_ACCESS_KEY_FILE")
-    mc_step "creating the application user" admin user add "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" "$app_secret"
+    # "--" for the same reason as connect_admin: a generated secret may start with "-".
+    mc_step "creating the application user" admin user add -- "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" "$app_secret"
 }
 
 # The user can already have other policies. Compare direct policy names from mc's
@@ -150,7 +153,8 @@ ensure_policy_attached() {
 }
 
 verify_app_access() {
-    mc_step "connecting as the application user" alias set "$APP_ALIAS" "$AWS_ENDPOINT" \
+    # "--" for the same reason as connect_admin: a generated secret may start with "-".
+    mc_step "connecting as the application user" alias set -- "$APP_ALIAS" "$AWS_ENDPOINT" \
         "$AWS_ACCESS_KEY_ID" "$app_secret"
     for bucket in "$AWS_BUCKET" "$estimates_bucket"; do
         mc_step "listing bucket $bucket with the application credentials" ls "$APP_ALIAS/$bucket"
