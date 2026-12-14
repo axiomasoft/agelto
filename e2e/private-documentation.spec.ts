@@ -21,8 +21,12 @@ function mermaidDocumentationPaths(): string[] {
 
 test('загружает закрытую документацию без browser или cache bypass', async ({ browser, page }) => {
     // This scenario visits every Mermaid page, verifies representative asset bytes and
-    // tests revocation in a second browser context; CI can exceed the default 30 seconds.
-    test.setTimeout(120_000);
+    // tests revocation in a second browser context. Every private page and asset is served
+    // through the authenticated no-store route, so a CI navigation costs ~1.3-1.8 s and the
+    // run grows with the docs: a fixed 120 s left no margin at 53 Mermaid pages (83-93 s green,
+    // >120 s on slower runners). The budget is fixed setup plus a per-page allowance.
+    const mermaidPaths = mermaidDocumentationPaths();
+    test.setTimeout(60_000 + mermaidPaths.length * 2_500);
     const failures: string[] = [];
     const documentationResponses: string[] = [];
     const composeProject = process.env.E2E_COMPOSE_PROJECT;
@@ -91,7 +95,7 @@ test('загружает закрытую документацию без browse
     expect(refreshedResponse?.status(), 'refreshed Mermaid page response').toBe(200);
     await expect(page.locator('.documentation-diagram img').first()).toBeVisible();
 
-    for (const directUrl of mermaidDocumentationPaths()) {
+    for (const directUrl of mermaidPaths) {
         const diagramResponse = await page.goto(directUrl);
 
         expect(diagramResponse?.status(), `Mermaid documentation response: ${directUrl}`).toBe(200);
