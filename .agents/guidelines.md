@@ -1,53 +1,48 @@
 # Agelto — Гайдлайны для AI-агентов
 
-## 1. Общая дисциплина
+## 1. Дисциплина, тесты и безопасность
 
-- Все ответы и документация — на русском языке, кратко и по делу.
-- Не сбрасывать dev/shared БД (`migrate:fresh`), не вызывать платные LLM API и не ослаблять проверки/тесты без явного подтверждения пользователя.
-- Никогда не коммитить секреты: `resources/proxies/list.json`, `~/.config/agelto/*.pem`, `public/desktop-extension/*.crx`.
-- Тесты запускать через изолированный контур (`docs/dev/runbooks/process-test-rig.md`): `make core-quality`, `make core-test-file TEST_FILE=...`.
+- Отвечай на русском, кратко. Опирайся только на проверенные факты из кода и стенда.
+- Не сбрасывай dev/shared БД (`migrate:fresh`), не вызывай платные LLM API и не ослабляй проверки/тесты без подтверждения.
+- Не коммить секреты: `resources/proxies/list.json`, `~/.config/agelto/*.pem`, `public/browsehub-extension/*.crx`.
+- Тесты и качество ([стенд Process Core](../docs/dev/runbooks/process-test-rig.md)): `make core-quality`, `make core-test-file TEST_FILE=...`, `make core-manifest-sync` (обязателен после правки промптов в `resources/**/ai/prompts/` и SHA-256 в `tests/Fixtures/ProcessCore/runtime-inputs.json`).
 
-## 2. Архитектура (кратко)
+## 2. Архитектура и команды
 
-- **5 доменов в `app/**`**: `Procurement` (`prc_*`), `Reference` (`ref_*`), `Organization` (`org_*`), `Llm` (`llm_*`), `Platforms/<Code>` (без source-specific веток и имён вроде `anubis` в общем коде — в общем ядре и `desktop-worker` используйте нейтральные `antibot`/`challenge`).
-- **Per-platform транспорт**: каждая площадка настраивает транспорт независимо (`desktop_browser` / `http` / `api`). Для ЕИС листинг (`listing_csv`), карточки/статусы (`detail_part`) и документы (`document`) работают через `prc_desktop_download_tasks` + RAM Session-Broker (`docs/dev/eis/_index.md`).
-- **Process Core**: 8 стадий (`listing`, `detail`, `status_refresh`, `download`, `prepare`, `screening`, `extraction`, `publication`), 4 демона (`relay`, `reconcile`, `feed`, `project`). Никаких HTTP/S3 вызовов внутри транзакций БД; дедлайны — через `clock_timestamp()`.
-- **Парсинг документов, AgentHub и честный учёт LLM:**
-  - Для CLI-агентов AgentHub (`agy`, `grok`, `codex`, `claude`) используется Rust-тулкит `tools/doc-kit` (`agelto-doc-kit`: `inspect`, `excel-dump`, `pdf-extract`, `prepare-reference`, `validate-estimate`); при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` компактный координатный дамп прикладывается вторым вложением (`role: reference`).
-  - Для подписок (`subscription_quota`) не считайте и не выводите денежные суммы — только `— (подписка)` и фактические токены/вызовы; для Direct API источником правды по расходу является биллинг API провайдера, а зависшие `unknown`-резервы освобождаются через `php artisan llm:reservations:reconcile`.
-  - При изменении канонических промптов в `resources/**/ai/prompts/` обязательно обновляйте SHA-256 пины в `tests/Fixtures/ProcessCore/runtime-inputs.json` и синхронизируйте манифест (`make core-manifest-sync`).
-- **Сеть и TLS**: весь исходящий трафик идёт через `OutboundExecutor` + Proxyma (`ProxyResolver`). `SourceTlsTrust` — единственный источник TLS-доверия (`verify => false` запрещён).
+- **5 доменов в `app/**`**: `Procurement` (`prc_*`), `Reference` (`ref_*`), `Organization` (`org_*`), `Llm` (`llm_*`), `Platforms/<Code>` (в общем коде и общей документации — только нейтральные `antibot`/`challenge`).
+- **Process Core и транспорт**: 8 стадий, 4 демона (`relay`, `reconcile`, `feed`, `project`); без HTTP/S3 внутри транзакций БД, дедлайны через `clock_timestamp()`. Для ЕИС транспорт настроен через BrowseHub v1 (`bh_tasks`, `bh_profile_bindings`, `/api/browsehub/v1`, `namespace=eis`, RAM Session-Broker). Сеть — `OutboundExecutor` + Proxyma (`SourceTlsTrust`, `verify => false` запрещён).
+- **Актуальные команды Artisan** (в dev: `docker exec agelto_dev-app-1 php artisan ...`):
+  - `platform:sync-catalog` — синхронизация каталога площадок, целей и бюджетов;
+  - `process:control` — паузы/отмена/повтор/карантин (`pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident`);
+  - `llm:agenthub:sync`, `llm:agenthub:register-webhook` — синхронизация целей и квот AgentHub;
+  - `llm:reservations:reconcile` — освобождение зависших `unknown`-резервов.
+- **AgentHub и учёт LLM**:
+  - Нативный хостовый режим: `execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`.
+  - Для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используется Rust-тулкит `tools/estimates-kit` (`agelto-estimates-kit`, fallback `tools/doc-kit`) и `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` (вложение `role: reference`).
+  - Для `subscription_quota` не считай и не выводи USD — только `— (подписка)`, вызовы и токены; для `metered_api` источник правды — биллинг API провайдера.
 
-## 3. Desktop-worker и профили браузера (ОБЯЗАТЕЛЬНО)
+## 3. BrowseHub-worker и профили браузера (ОБЯЗАТЕЛЬНО)
 
-- **Никогда не запускайте браузеры дочерними процессами агента (`profile-open`).** Владельцем процессов браузера всегда является `agelto-desktop-worker daemon` (предпочтительно как `systemd --user` сервис `agelto-desktop-worker.service`).
-- Управление профилями — только через короткие идемпотентные команды:
-  - Локально: `agelto-desktop-worker profile-start <имя>|--all`, `profile-stop <имя>|--all`, `profiles`, `sessions`, `doctor`.
-  - При обновлении системного `.crx` требуется поднять `version` и перезапустить активные профили **дважды** (delayed update Chromium).
-  - Через PHP/сервер: `php artisan desktop:workstation start-profiles|stop-profiles|release-profiles --workstation=<UUID> [--profile=<имя>]`.
-- Перед запуском любого парсинга обязательно выполнить `agelto-desktop-worker doctor` и убедиться, что `sync_agent_running: true`, `managed_policy_valid: true`, `profile_native_hosts_ok: true`, `extension_versions_ok: true`.
-- Если `sync_agent_running: false` (например, после перезагрузки ПК):
-  1. Если установлен `systemd --user` сервис `agelto-desktop-worker.service` — запусти его (`systemctl --user start agelto-desktop-worker.service`).
-  2. Иначе (локальный dev-стенд без `systemd`): **самостоятельно запусти `daemon` в фоне**, подгрузив `~/.config/agelto/desktop-worker.env`:
-     ```sh
-     set -a && source ~/.config/agelto/desktop-worker.env && set +a
-     setsid tools/desktop-worker/target/release/agelto-desktop-worker daemon --interval-ms 2000 --max-open-profiles 10 >/tmp/agelto-daemon.log 2>&1 < /dev/null &
-     ```
-     (Если `~/.config/agelto/desktop-worker.env` отсутствует — попроси токен или зарегистрируй станцию через `php artisan desktop:workstation register`).
+- **Никогда не запускай браузеры дочерними процессами агента (`profile-open`).** Владельцем процессов является `browsehub-worker daemon` (`systemd --user` сервис или фон через `setsid`).
+- **Управление профилями:**
+  - Локально: `browsehub-worker profile-start <имя>|--all`, `profile-stop <имя>|--all`, `profiles`, `sessions`, `doctor`.
+  - Через PHP/сервер: `php artisan browsehub:workstation status|start-profiles|stop-profiles|release-profiles|bind --workstation=<UUID> [--profile=<имя>] [--namespace=eis]`.
+- **Локальный запуск и MV3 `.crx`:**
+  - Перед парсингом проверь `browsehub-worker doctor` (`sync_agent_running`, `managed_policy_valid`, `profile_native_hosts_ok`, `extension_versions_ok`).
+  - При `sync_agent_running: false` запусти `daemon` с `BROWSEHUB_SYNC_URL`, `BROWSEHUB_SYNC_TOKEN`, `BROWSEHUB_TRUSTED_CA_PEM=docker/php/certs/russian-trusted-ca.pem`, `--driver yandex_mv3`:
+    ```sh
+    setsid browsehub-worker daemon --driver yandex_mv3 --interval-ms 3000 --max-open-profiles 10 >/tmp/browsehub-daemon.log 2>&1 < /dev/null &
+    ```
+  - Установка локального `.crx` (managed-политика `browsehub-extension.json`, native host `org.axiomasoft.browsehub`): `install-yandex-policy.sh --extension-id <ID> --dev-unpacked --crx public/browsehub-extension/browsehub-extension.crx`. При обновлении версии `.crx` перезапусти активные профили **дважды** (delayed update).
 
-## 4. Запуск и тихий мониторинг парсинга ЕИС
+## 4. Тихий мониторинг парсинга ЕИС
 
-- Опирайтесь на ранбук [docs/dev/runbooks/archive-run.md](../docs/dev/runbooks/archive-run.md).
-- Платный ИИ локально **не включать**: держать `documents` (или `documents:stage:screening` + `documents:stage:extraction`) на паузе, если пользователь не просил анализ смет.
-- **Тихий мониторинг без траты контекста:**
-  - Запустив прогон (`php artisan process:run ...`), проверяйте прогресс периодически (таймером `schedule` раз в 2–5 минут, никогда не в `sleep`-цикле и без частых опросов).
-  - На каждой проверке делайте ровно 1–2 компактных вызова (`php artisan process:status --platform=eis` и `agelto-desktop-worker profiles`).
-  - Не выводите простыни логов — пишите пользователю только при смене этапа, завершении прогона или при ошибке/деградации (с указанием конкретной причины).
+- Опирайся на [ранбук запуска](../docs/dev/runbooks/archive-run.md); платный ИИ держи на паузе (`documents` или `documents:stage:screening` + `documents:stage:extraction`), если не запрошен разбор смет.
+- Прогресс проверяй таймером `schedule` раз в 2–5 минут (без `sleep`-циклов) 1–2 командами: `php artisan process:status --platform=eis` и `browsehub-worker profiles`. Пиши пользователю только при смене этапа, завершении или сбое.
 
 ## 5. Ключевые ссылки
 
-- Сбор закупок и стадии: `docs/dev/crawling-pipeline.md`, `docs/dev/runbooks/archive-run.md`
-- ЕИС (`zakupki.gov.ru`), периметр и Session-Broker: `docs/dev/eis/_index.md`, `docs/dev/eis/pitfalls-and-runbook.md`
-- Выбор и поднятие RU VDS прокси (гайд по хостерам + скрипты): `docs/dev/eis/vds-providers-guide.md`, `scripts/setup-ru-vds-proxy.sh`, `scripts/proxy-preflight.py`
-- Desktop-worker и API супервизора: `docs/dev/desktop-worker.md`, `tools/desktop-worker/README.md`
-- Управление паузами и восстановлением: `docs/dev/runbooks/process-controls.md`, `docs/dev/runbooks/process-recovery.md`
+- Контур ЕИС и RU VDS: [docs/dev/eis/_index.md](../docs/dev/eis/_index.md), [docs/dev/eis/vds-providers-guide.md](../docs/dev/eis/vds-providers-guide.md)
+- BrowseHub и воркер: [docs/dev/desktop-worker.md](../docs/dev/desktop-worker.md), [docs/dev/eis/browser-and-session-broker.md](../docs/dev/eis/browser-and-session-broker.md)
+- LLM и AgentHub: [docs/dev/llm-catalog.md](../docs/dev/llm-catalog.md)
+- Паузы и восстановление: [docs/dev/runbooks/process-controls.md](../docs/dev/runbooks/process-controls.md), [docs/dev/runbooks/process-recovery.md](../docs/dev/runbooks/process-recovery.md)

@@ -125,7 +125,7 @@ status: living
 - [Статический анализ](static-analysis.md)
 - [Модель деплоя](process/deploy.md) — инженерное объяснение immutable release; пошаговый production-сценарий находится в [книге оператора](../operators/production/deployment.md).
 - [Тестирование](process/testing.md)
-- [Runbooks](/dev/runbooks/)
+- [Runbooks](runbooks/_index.md)
 
 ## Архитектурные решения 0001–0005
 

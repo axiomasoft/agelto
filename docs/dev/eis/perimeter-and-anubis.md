@@ -38,9 +38,9 @@ sequenceDiagram
     participant E as Varnish + бэкенд ЕИС
 
     C->>A: GET /epz/order/... (без валидной JWT-cookie)
-    A-->>C: HTTP 200 HTML «Проверяем, что вы не робот»<br/>#anubis_challenge {algorithm: "fast", difficulty: 5}<br/>Set-Cookie: techaro.lol-anubis-cookie-verification-<suffix>
-    Note over C: Web Worker подбирает nonce:<br/>SHA-256(randomData || nonce) начинается с 5 нулей
-    C->>A: GET /.within.website/x/cmd/anubis/api/pass-challenge<br/>(с обязательной cookie-verification!)
+    A-->>C: HTTP 200 HTML #anubis_challenge (difficulty 5) + cookie-verification
+    Note over C: Web Worker подбирает nonce (SHA-256 с 5 нулями)
+    C->>A: GET /.within.website/x/cmd/anubis/api/pass-challenge (+ cookie-verification)
     A-->>C: 302 Redirect + Set-Cookie: techaro.lol-anubis-auth-<suffix> (JWT)
     Note over A: В JWT зашит хэш X-Real-IP клиента
     C->>A: Повторные запросы с того же IPv4 + JWT-cookie
@@ -75,7 +75,7 @@ sequenceDiagram
 1. **Строгий sticky IPv4:** JWT-кука Anubis привязана к `X-Real-IP`. Смена IP (ротация прокси, переключение IPv4 ↔ IPv6 через Happy Eyeballs, миграция QUIC/UDP) мгновенно аннулирует куку.
 2. **Мьютекс на получение сессии (`Single-Flight Lock`):** проверочная кука `*-cookie-verification-*` одна на весь домен. Если открыть две вкладки в одном профиле до получения JWT, вторая вкладка перезапишет проверочную куку первой и сломает `pass-challenge`.
 3. **Браузерные заголовки (`botPolicies.yaml`):** Anubis снижает вес подозрительности для клиентов с согласованным `User-Agent`, `Sec-Ch-Ua*`, `Sec-Fetch-Site`, `Accept-Language: ru-RU` и `Accept-Encoding: gzip, deflate, br, zstd`.
-4. **Детектор подмены ответа:** при истечении JWT или рестарте инстанса Anubis сервер возвращает `HTTP 200` с HTML-страницей челленджа вместо ожидаемого CSV/XML/бинарного файла. В Agelto это уже отлавливают `EisChallengeDetector` и 8 KiB Anubis guard в `agelto-desktop-worker`.
+4. **Детектор подмены ответа:** при истечении JWT или рестарте инстанса Anubis сервер возвращает `HTTP 200` с HTML-страницей челленджа вместо ожидаемого CSV/XML/бинарного файла. В Agelto это уже отлавливают `EisChallengeDetector` и 8 KiB Anubis guard в `browsehub-worker`.
 
 ## 4. Кэш Varnish и слой WAF (NGENIX)
 

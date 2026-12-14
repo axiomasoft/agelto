@@ -62,7 +62,7 @@ make bootstrap MODE=prod-build ENV_FILE=.env.production IMAGE_TAG=<immutable-tag
 в локальный registry с последующим чистым pull, прежде чем тег можно передать в production.
 
 Проверка живости: `make dev:ps`, `curl http://localhost:8080/up` (healthcheck-эндпоинт, тот же, что
-слушает Docker `healthcheck` — см. [`docker/index.md`](docker/index.md)).
+слушает Docker `healthcheck` — см. [`docs/dev/docker/index.md`](docker/index.md)).
 
 ## `.env`: ключевые группы
 
@@ -98,7 +98,7 @@ make test:parallel PROCESSES=4           # isolation proof; 2..16 processes
 - Пайплайн своей задачи — [`document-pipeline.md`](document-pipeline.md),
   [`llm-providers.md`](llm-providers.md), [`crawling-pipeline.md`](crawling-pipeline.md).
 - [`commands.md`](commands.md) — шпаргалка команд одним листом.
-- [`docker/index.md`](docker/index.md) — устройство контейнерного стека подробнее.
+- [`docs/dev/docker/index.md`](docker/index.md) — устройство контейнерного стека подробнее.
 # Local secrets
 
 Перед запуском Compose выполните `make secrets:init`. Он создаёт игнорируемые файлы

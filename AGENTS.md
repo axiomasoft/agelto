@@ -1,12 +1,12 @@
 # Agelto — Инструкция для агентов
 
-Перед работой обязательно прочитай [.agents/guidelines.md](.agents/guidelines.md) — там зафиксированы обязательные правила по архитектуре, тестам, управлению профилями браузера (`agelto-desktop-worker`) и тихому мониторингу парсинга.
+Перед работой прочитай [.agents/guidelines.md](.agents/guidelines.md) — правила по архитектуре, тестам, `browsehub-worker`, AgentHub и мониторингу парсинга.
 
 ## Быстрые правила
 
-- **Язык:** русский, ответы краткие, без лишней воды.
-- **Браузерные профили:** не запускай `profile-open` в процессе агента — используй `agelto-desktop-worker profile-start|--all`, `profile-stop`, `profiles`, `sessions`, `doctor` или `php artisan desktop:workstation start-profiles`.
-- **ЕИС и RU VDS прокси:** за деталями по периметру ЕИС, per-platform транспорту (`desktop_browser` + Session-Broker) и поднятию VDS-прокси обращайся к `docs/dev/eis/_index.md` и `docs/dev/eis/vds-providers-guide.md`; в общем коде используй нейтральное `antibot`/`challenge` (без упоминания `anubis`).
-- **Парсинг ЕИС:** следуй `docs/dev/runbooks/archive-run.md`, держи платный ИИ на паузе, мониторинг веди тихо и редко (через таймер, без спама в контекст).
-- **Анализ документов и AgentHub:** для `agy`/`grok`/`codex`/`claude` используй `tools/doc-kit` (`agelto-doc-kit`) и `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true`; для подписок учитывай только вызовы и токены (`— (подписка)`), зависшие `unknown`-резервы чисти через `php artisan llm:reservations:reconcile`.
-- **Безопасность:** не сбрасывай dev БД без подтверждения, не коммить `resources/proxies/list.json` и `.pem`/`.crx`.
+- **Язык и стиль:** русский, кратко, только проверенные факты. В общем коде и общей документации используй нейтральные термины `antibot`/`challenge`.
+- **Браузер и BrowseHub v1:** никогда не запускай `profile-open` в процессе агента — используй `browsehub-worker profile-start|--all`, `profile-stop`, `profiles`, `sessions`, `doctor` и `php artisan browsehub:workstation`. Локальный демон: `browsehub-worker daemon --driver yandex_mv3` (`BROWSEHUB_TRUSTED_CA_PEM`, `namespace=eis`, `--dev-unpacked` при установке локального `.crx`).
+- **ЕИС и RU VDS прокси:** архитектура ЕИС (`bh_tasks`, `bh_profile_bindings`, Session-Broker) и поднятие VDS — в [docs/dev/eis/_index.md](docs/dev/eis/_index.md) и [docs/dev/eis/vds-providers-guide.md](docs/dev/eis/vds-providers-guide.md).
+- **Парсинг ЕИС:** следуй [docs/dev/runbooks/archive-run.md](docs/dev/runbooks/archive-run.md), держи платный ИИ на паузе, мониторинг веди тихо по таймеру.
+- **Анализ документов и AgentHub:** нативный хостовый режим (`execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`); для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используй `tools/estimates-kit` (`agelto-estimates-kit`) и `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true`; для подписок выводи только вызовы и токены (`— (подписка)` без USD); зависшие `unknown`-резервы чисти через `php artisan llm:reservations:reconcile`.
+- **Проверки и безопасность:** изолированные тесты через `make core-quality` / `make core-test-file TEST_FILE=...`; не сбрасывай dev БД без подтверждения, не коммить `resources/proxies/list.json` и `.pem`/`.crx`.

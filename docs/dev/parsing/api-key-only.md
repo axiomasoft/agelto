@@ -94,7 +94,7 @@ php artisan process:sync-analysis --profile=openai-estimates \
 задачи карточек и вложений из одной очереди. Сервер выдаёт профилю одну активную аренду.
 Разные профили могут работать одновременно. На каждом отдельном профиле файлы и карточки
 занимают очередь в порядке создания. Для такой координации оба процесса должны использовать
-`agelto-desktop-worker`.
+`browsehub-worker`.
 
 Скачанный файл попадает во временное хранилище. После загрузки конвейер учитывает исходный файл
 по хешу в объектном хранилище, распаковывает и подготавливает материалы в изолированном
@@ -109,12 +109,12 @@ php artisan process:sync-analysis --profile=openai-estimates \
 
 ```mermaid
 flowchart LR
-    A[Сохранение аккаунта<br/>в панели] --> P[provisionDirectApi]
-    M[Сохранение модели<br/>в панели] --> P
+    A["Сохранение аккаунта\nв панели"] --> P[provisionDirectApi]
+    M["Сохранение модели\nв панели"] --> P
     S[process:sync-analysis] --> P
     D[LlmCatalogSeeder] --> P
-    P --> T[(llm_execution_targets<br/>аккаунт × активная модель)]
-    T --> R[SmartTargetResolver<br/>политики по приоритету]
+    P --> T[("llm_execution_targets\nаккаунт × активная модель")]
+    T --> R["SmartTargetResolver\nполитики по приоритету"]
     R --> W[Автоматический разбор]
 ```
 

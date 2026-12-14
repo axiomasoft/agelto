@@ -6,7 +6,7 @@ status: living
 
 # Troubleshooting (dev)
 
-Проблемы вне Docker-инфраструктуры (для контейнерных сбоев — [`docker/troubleshooting.md`](docker/troubleshooting.md)).
+Проблемы вне Docker-инфраструктуры (для контейнерных сбоев — [`docs/dev/docker/troubleshooting.md`](docker/troubleshooting.md)).
 
 ## Тест падает на «не та БД»
 
@@ -41,7 +41,7 @@ reconciler и feeder запускают явно — приёмы описаны
 `composer require`/`composer update --lock`, `pint --dirty` авто-фикс, `vendor:publish`,
 `guard:filament:generate` — надёжнее запускать С ХОСТА (не из контейнера) при проблемах с
 bind-mount-правами (`www-data` внутри контейнера не ремаппится под хостовой uid — см.
-[`docker/troubleshooting.md`](docker/troubleshooting.md)).
+[`docs/dev/docker/troubleshooting.md`](docker/troubleshooting.md)).
 
 ## `.env`/`.env.example` не читаются агентом
 

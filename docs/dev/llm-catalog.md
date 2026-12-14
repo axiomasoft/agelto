@@ -153,6 +153,20 @@ sequenceDiagram
     Work->>DB: результат принят только при совпадении result_sha256
 ```
 
+### Контур AgentHub (`host` и `isolated`)
+
+```mermaid
+flowchart LR
+    AG["Agelto\n(AttachedDocumentExtractionHandler)"] -->|"tools/estimates-kit\nrole: reference"| REF["agelto_reference.txt\n(при AGENTHUB_ATTACH_REFERENCE_BUNDLE=true)"]
+    AG -->|"ProviderSendGate"| PM["Proxyma\n(маршрут agenthub)"]
+    PM -->|"AGENTHUB_BASE_URL\nhttp://172.20.0.1:8095"| AH["AgentHub Server\n(config/agenthub.host.toml)"]
+    AH -->|"execution_mode = host"| HOST["Хостовый CLI\n(agy)"]
+    AH -->|"execution_mode = isolated\n(bwrap sandbox)"| ISO["Изолированные CLI\n(codex / grok / claude / gemini)"]
+    HOST -.->|"POST /api/agenthub/v1/webhook\n+ result_sha256"| AG
+    ISO -.->|"POST /api/agenthub/v1/webhook\n+ result_sha256"| AG
+```
+
+- **Нативный хостовый режим:** в локальном стенде AgentHub запускается на хосте с конфигом `config/agenthub.host.toml` (`execution_mode = "host"` для `agy`, `bind_addr = "0.0.0.0:8095"`), а приложение из Docker подключается по `AGENTHUB_BASE_URL=http://172.20.0.1:8095`.
 - **Каталог.** `llm:agenthub:sync` раз в минуту обновляет цели и снимки квот. Каталог проверяется
   по схеме `resources/ai/schemas/agenthub_catalog.v1.schema.json`; противоречивый или нарушающий
   политику безопасности каталог отвергается целиком или по отдельным целям с предупреждением.
@@ -168,11 +182,11 @@ sequenceDiagram
   и зарегистрирован для `agenthub`, `agy`, `grok`, `codex`, `claude`. При отказе терминального чека
   `AgentHubAsyncGeneration` разбирает `attempts[].error_code` / `error_code` через строгий
   `ProviderErrorCode`, а при переключении цели сохраняет `AttachedEstimateContract::snapshot()`.
-- **Pre-extracted `reference`-пакет (`tools/doc-kit`) и Compact Wire Format.** При
+- **Pre-extracted `reference`-пакет (`tools/estimates-kit`) и Compact Wire Format.** При
   `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и наличии собранного Rust-бинарника
-  `tools/doc-kit/target/release/agelto-doc-kit` обработчик `AttachedDocumentExtractionHandler`
-  собирает компактный координатный дамп (`agelto_reference.txt`) и прикладывает его вторым
-  вложением (`role: "reference"`) к задаче AgentHub (поддерживается до 32 вложений).
+  `tools/estimates-kit/target/release/agelto-estimates-kit` (или fallback `tools/doc-kit/target/release/agelto-doc-kit`)
+  обработчик `AttachedDocumentExtractionHandler` собирает компактный координатный дамп
+  (`agelto_reference.txt`) и прикладывает его вторым вложением (`role: "reference"`) к задаче AgentHub (поддерживается до 32 вложений).
   Ответы в компактном формате (`agelto_compact_estimate_result.v3.schema.json`) детерминированно
   разворачиваются в каноническую модель через `WireToCanonicalHydrator`.
 - **Первый запуск.** Подготовьте цель и бюджетный период командой
@@ -200,7 +214,7 @@ sequenceDiagram
   (`OPENAI_ADMIN_KEY`), применяет защитные лимиты: расчётный остаток аккаунта (пополнения минус учтённые расходы) при
   нуле ставит аккаунт на паузу, при низком остатке шлёт алерт. Пороги — `low_balance_warn_usd`, `low_balance_critical_usd`, `billing_reconcile_drift_warn_pct`,
   `unknown_exposure_cap_usd`.
-- Ручная сверка с выгрузкой биллинга — `ai:cost-reconcile`, отчёт расходов — `ai:cost-report`
+- Ручная сверка с выгрузкой биллинга — `llm:cost-reconcile`, отчёт расходов — `llm:cost-report`
   ([runbook](runbooks/billing-reconcile.md)).
 - Пополнение вносится на странице «Управление парсингом смет» действием «Зафиксировать
   пополнение» (идемпотентно по `submission_id`).

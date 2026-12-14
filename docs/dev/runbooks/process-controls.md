@@ -84,6 +84,14 @@ admin audit, provenance, dedup) — политика `RetentionService`; FK rece
 
 ## Операторские команды
 
+```mermaid
+flowchart LR
+    OP["Оператор (UI / CLI process:control)"] -->|"pause / resume + reason + expected control_version"| GW["ProcessOperatorCommands\n(RBAC + CAS version fence)"]
+    GW -->|"одна транзакция"| SC["prc_control_scopes\n(mode, control_version++)"]
+    GW -->|"одна транзакция"| TR["prc_process_transitions\n(details.reason, immutable audit)"]
+    SC -->|"gate при выдаче"| FD["Admission / ProcessFeeder\n(pause блокирует новые отправки,\nresume возвращает работу)"]
+```
+
 UI и CLI вызывают один шлюз
 `ProcessOperatorCommands`: RBAC по `ProcessControlPermission`, обязательный `reason`, actor из `User`,
 optimistic version, audit transition с actor/before/after/reason. Прямых записей из Filament/Pulse нет
@@ -109,7 +117,7 @@ holds он не трогает. Повтор `commandId` возвращает `D
 Команда сохраняет UUID work, связь с запуском, поколение и историю попыток. Обычный admission при следующей
 доставке заново проверяет controls, состояние адаптера, маршруты и бюджеты.
 
-CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-failed-item|release-reviewed-listing|ack-incident} {target} --user= --reason= --expected=`
+CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident} {target} --user= --reason= --expected=`
 (код 0 — settled, 1 — отказ без записей, 2 — аргументы или права). UI, группа «Сбор и обработка»: «Паузы обработки» (пауза и возобновление), «Сбои» («Принять»), «Запуски»
 («Отменить запуск», учёт обязательной работы, полнота обнаружения) и «Очередь задач» (почему работа ждёт,
 следующая попытка, число попыток; «Отменить», «Повторить задачу», «Повторить после исправления» — последнее

@@ -51,9 +51,9 @@ python3 scripts/proxy-preflight.py "socks5://agelto:<PASS>@<VDS_IP>:1080"
 # (eis.audit, default, eis-listing, eis-detail, eis-download) и привязать к ws-local.
 
 # Шаг 4. Запустить профиль браузера через демон (НЕ profile-open!) и проверить синхронизацию:
-./tools/desktop-worker/target/release/agelto-desktop-worker profile-start vds-<provider>
-./tools/desktop-worker/target/release/agelto-desktop-worker profiles
-docker exec agelto_dev-app-1 php artisan desktop:workstation status
+browsehub-worker profile-start vds-<provider>
+browsehub-worker profiles
+docker exec agelto_dev-app-1 php artisan browsehub:workstation status
 ```
 
 ### Восстановление доступа после смены IP рабочей станции
@@ -70,7 +70,7 @@ docker exec agelto_dev-app-1 php artisan desktop:workstation status
    ufw status
    ```
 
-2. Если текущий IPv4 рабочей станции отсутствует среди разрешённых, добавьте его на этом VDS. Правило применяется сразу, без перезапуска 3proxy, профилей или desktop-worker.
+2. Если текущий IPv4 рабочей станции отсутствует среди разрешённых, добавьте его на этом VDS. Правило применяется сразу, без перезапуска 3proxy, профилей или `browsehub-worker`.
 
    ```bash
    ufw allow from "${client_ip:?}" to any port 1080 proto tcp

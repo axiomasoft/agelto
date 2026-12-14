@@ -37,28 +37,28 @@ status: living
 | :--- | :--- | :--- | :--- | :--- |
 | `listing` (основной) | `/epz/order/orderCsvSettings/download.html` | CSV (`Windows-1251`) | **`desktop_browser`** или `http` | До 500 строк на страницу, до 12 страниц на блок, бинарное дробление по цене. При активном Anubis использовать `EIS_LISTING_TRANSPORT=desktop_browser` |
 | `listing` (альтернатива) | `/epz/order/extendedsearch/rss` | XML (RSS) | `http` (или `desktop_browser`) | Переключается `EIS_LISTING_SOURCE_MODE=rss` (`EisRssListingParser`). **Закрыт за Anubis (`d=5`)** (проверено 09.12.2026) |
-| `detail` (основной) | `/epz/order/notice/{proc}/view/{common-info\|documents\|event-journal\|supplier-results}.html?regNumber=...` | HTML | **`desktop_browser`** или `http` | 4 вкладки + контрольное перечитывание + `StatusSource::refresh()` (`EisDetailSource`). При `EIS_DETAIL_TRANSPORT=desktop_browser` идёт через `prc_desktop_download_tasks` (`task_kind = 'detail_part'`) |
+| `detail` (основной) | `/epz/order/notice/{proc}/view/{common-info\|documents\|event-journal\|supplier-results}.html?regNumber=...` | HTML | **`desktop_browser`** или `http` | 4 вкладки + контрольное перечитывание + `StatusSource::refresh()` (`EisDetailSource`). При `EIS_DETAIL_TRANSPORT=desktop_browser` идёт через `bh_tasks` (`task_kind = 'detail_part'`) |
 | `detail` (альтернатива 44-ФЗ) | `/epz/order/notice/printForm/viewXml.html?regNumber=...` | XML (`<ns2:export>`) | **`desktop_browser`** или `http` | Переключается `EIS_DETAIL_SOURCE_MODE=xml_with_html_fallback` / `xml` (`EisXmlNoticeParser`). Также автоматически использует `EIS_DETAIL_TRANSPORT=desktop_browser` |
 | Справочник ОКПД2 | `/epz/api/nsi/okpd2/children.html?parentId=...` | JSON / HTML | Серверный HTTP (`Okpd2NodeSynchronizer`) | **Закрыт за Anubis (`d=5`)** |
 | Организации 223-ФЗ | `/organization/view223/info.html?agencyId=...` | JSON | — | Готовый JSON карточки заказчика |
-| Вложения 44-ФЗ | `/44fz/filestore/public/1.0/download/{priz\|rgk2\|btk\|rpec}/file.html?uid=<32-hex>` | Binary (до 256+ МиБ) | **`prc_desktop_download_tasks`** (`Session-Broker` + MV3) | Требует валидной куки Anubis с того же IP, согласованного `User-Agent` и `Referer` |
-| Вложения 223-ФЗ / общие | `/223/purchase/public/download/download.html?id=...` и `/epz/main/public/download/downloadDocument.html?id=...` | Binary | `prc_desktop_download_tasks` | Часть документов 223-ФЗ размещена на внешних ЭТП (`rts-tender.ru`, `roseltorg.ru`, `sberbank-ast.ru`, `223.etp-ets.ru`), где нужен отдельный Cookie Jar |
+| Вложения 44-ФЗ | `/44fz/filestore/public/1.0/download/{priz\|rgk2\|btk\|rpec}/file.html?uid=<32-hex>` | Binary (до 256+ МиБ) | **`bh_tasks`** (`Session-Broker` + MV3) | Требует валидной куки Anubis с того же IP, согласованного `User-Agent` и `Referer` |
+| Вложения 223-ФЗ / общие | `/223/purchase/public/download/download.html?id=...` и `/epz/main/public/download/downloadDocument.html?id=...` | Binary | `bh_tasks` | Часть документов 223-ФЗ размещена на внешних ЭТП (`rts-tender.ru`, `roseltorg.ru`, `sberbank-ast.ru`, `223.etp-ets.ru`), где нужен отдельный Cookie Jar |
 
 ## 3. Браузерный транспорт листинга и карточек (`DesktopBrowserListingTransport`)
 
-Чтобы первичный листинг (`orderCsvSettings/download.html`), вкладки карточек (`common-info`, `documents`, `event-journal`, `supplier-results`, `viewXml.html`) и обновление статусов проходили через периметр Anubis так же надёжно, как скачивание вложений, в Agelto реализован единый асинхронный браузерный транспорт `App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport` поверх очереди `prc_desktop_download_tasks` (миграции `2026_12_09_100001` и `2026_12_09_100002`, типы задач `listing_csv`, `detail_part` и `document`).
+Чтобы первичный листинг (`orderCsvSettings/download.html`), вкладки карточек (`common-info`, `documents`, `event-journal`, `supplier-results`, `viewXml.html`) и обновление статусов проходили через периметр Anubis так же надёжно, как скачивание вложений, в Agelto реализован единый асинхронный браузерный транспорт `App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport` поверх очереди BrowseHub v1 (`bh_tasks`, типы задач `listing_csv`, `detail_part` и `document`).
 
 Принцип per-platform маршрутизации: каждая площадка в своей политике сама выбирает транспорт (`desktop_browser`, прямой `http` через прокси или в будущем официальный `api`). Для ЕИС на рабочем стенде оба транспорта (`EIS_LISTING_TRANSPORT` и `EIS_DETAIL_TRANSPORT`) переводятся в `desktop_browser`, полностью исключая прямые серверные HTTP-запросы к `zakupki.gov.ru`.
 
 ### Как проходит одна задача (`listing_csv` или `detail_part`)
 1. **`EisListingSource::fetch()` / `EisDetailSource::executePlan()`** при `*_transport = desktop_browser` вместо серверного HTTP вызывает `DesktopBrowserListingTransport::fetch(...)`.
-2. **Постановка в очередь:** проверяется наличие активного профиля рабочей станции в целевом пуле (`DesktopWorkstationSyncService::hasEligibleDownloadProfile`). Если живого профиля нет — работа откладывается с `NetworkDeferralReason::NoRoute`. Иначе создаётся задача в `prc_desktop_download_tasks` (`task_kind = 'listing_csv'` или `'detail_part'`, `document_id = NULL`), а работа Process Core освобождает воркер с `TransportDeferred(WaitingRemoteJob)`.
-3. **Забор и скачивание на рабочей станции (`agelto-desktop-worker`):**
-   - `DesktopDownloadController::next()` выдаёт задачу по `claimableRouteProfileContext` с полем `task_kind`.
-   - Воркер выставляет флаг `allow_html = (task_kind == "detail_part")` и пробрасывает его в **RAM Session-Broker**, локальный loopback **`ingest`** и **MV3 `offscreen.js` (`v1.2.2`)**: для `detail_part` валидный HTML карточки пропускается, а страницы `#anubis_challenge` и техработ отсекаются как и раньше.
-   - В режиме `AGELTO_SESSION_BROKER_MODE=auto` задача скачивается напрямую через RAM Session-Broker без открытия вкладки, а при отсутствии сессии или Anubis автоматически уходит в fallback на MV3-браузер.
-4. **Проверка и пробуждение Process Core (`DesktopDownloadController::upload()`):**
-   - Сервер проверяет потоковый `SHA-256`, `max_bytes`, запрещает пустой файл (`empty_payload`), бинарные `\0` для текстовых задач и страницы Anubis/техработ (при `task_kind = 'detail_part'` валидный HTML/XML разрешён). Сохраняет `charset` из `X-Http-Content-Type`, пишет blob в `BlobStore` и будит `prc_process_work` через `markUploadedAndWakeWork()`.
+2. **Постановка в очередь:** проверяется наличие активного профиля рабочей станции в целевом пуле (`AgeltoBrowseHubTasks` / `bh_profile_bindings`, `namespace=eis`). Если живого профиля нет — работа откладывается с `NetworkDeferralReason::NoRoute`. Иначе создаётся задача в `bh_tasks` (`task_kind = 'listing_csv'` или `'detail_part'`), а работа Process Core освобождает воркер с `TransportDeferred(WaitingRemoteJob)`.
+3. **Забор и скачивание на рабочей станции (`browsehub-worker`):**
+   - Сервер BrowseHub v1 (`/api/browsehub/v1/tasks/next`) выдаёт задачу по `claimableRouteProfileContext` с полем `task_kind`.
+   - Воркер выставляет флаг `allow_html = (task_kind == "detail_part")` и пробрасывает его в **RAM Session-Broker**, локальный loopback и **MV3 `offscreen.js`**: для `detail_part` валидный HTML карточки пропускается, а страницы `#anubis_challenge` и техработ отсекаются как и раньше.
+   - В режиме `BROWSEHUB_SESSION_BROKER_MODE=auto` задача скачивается напрямую через RAM Session-Broker без открытия вкладки, а при отсутствии сессии или Anubis автоматически уходит в fallback на MV3-браузер.
+4. **Проверка и пробуждение Process Core:**
+   - Сервер проверяет потоковый `SHA-256`, `max_bytes`, запрещает пустой файл (`empty_payload`), бинарные `\0` для текстовых задач и страницы Anubis/техработ (при `task_kind = 'detail_part'` валидный HTML/XML разрешён). Сохраняет `charset` из `X-Http-Content-Type`, пишет blob в `BlobStore` и будит `prc_process_work`.
 5. **Потребление и многовкладочные карточки (`detail_part`):**
    - Для `detail_part` после успешного чтения и декодирования blob задача переводится в статус `consumed` (`markTaskConsumed`), освобождая слот `work_id` в уникальном индексе — благодаря этому `DetailHandler` последовательно скачивает все 4 вкладки карточки и контрольное перечитывание `common-info` на одном `work_id` без гонок.
    - При Varnish 0-byte, WAF/Anubis или ошибке парсинга вызывается `desktopTransport->reject()` (переводит задачу из `uploaded`/`consumed` в `failed`), и следующая попытка ставит новую задачу (до лимита `max_attempts`).
@@ -77,7 +77,7 @@ status: living
 | `EIS_LISTING_SOURCE_MODE` | `csv` \| `rss` | `csv` | `csv` | Формат первичного листинга: табличный CSV (до 500/блок) или запасной RSS-фид |
 | `EIS_DETAIL_SOURCE_MODE` | `html` \| `xml_with_html_fallback` \| `xml` | `html` | `html` (или `xml_with_html_fallback`) | Источник карточки 44-ФЗ: 4 HTML-вкладки или печатная XML-форма `viewXml.html` |
 | `EIS_VARNISH_EMPTY_RETRY_SECONDS` | `1..60` | `4` | `4` | Пауза перед повтором при 0-байтном `HTTP 200` от холодного кэша Varnish |
-| `AGELTO_SESSION_BROKER_MODE` *(env демона)* | `auto` \| `broker_only` \| `browser_only` | `auto` | **`auto`** | Режим `agelto-desktop-worker`: прямой HTTP с RAM-куками + авто-fallback в браузер (`auto`), только брокер или только браузер |
+| `BROWSEHUB_SESSION_BROKER_MODE` *(env демона)* | `auto` \| `broker_only` \| `browser_only` | `auto` | **`auto`** | Режим `browsehub-worker`: прямой HTTP с RAM-куками + авто-fallback в браузер (`auto`), только брокер или только браузер |
 
 ## 5. Важные ловушки данных ЕИС
 
