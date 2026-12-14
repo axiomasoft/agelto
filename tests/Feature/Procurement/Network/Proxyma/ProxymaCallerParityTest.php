@@ -41,6 +41,8 @@ use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures;
 use Tests\Support\ProcessCore\RawEvidenceFixtures;
 
+pest()->group('transport-and-work-budget');
+
 beforeEach(function (): void {
     ProxymaFixtures::clean();
     $this->raw = new RawEvidenceFixtures;

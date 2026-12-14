@@ -15,6 +15,16 @@ use Proxyma\Tests\Support\QuotaFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group(
+    'execution-deadlines',
+    'network-admission-probes',
+    'network-route-policy',
+    'outbound-http-safety',
+    'response-bounds',
+    'response-decoding',
+    'transport-and-work-budget',
+);
+
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'PhysicalFixtures'] as $file) {
     require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/'.$file.'.php';
 }

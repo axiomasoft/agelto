@@ -32,11 +32,12 @@
                 "T46",
                 "T48"
             ],
-            "sha256": "c4c66d262e1052b51d09799aefd09dd31c34585ed99517735b9ed147e412236a",
+            "sha256": "0bfd58076243895c8ebbacb948d5efefa56b83c85d2bf51bb1c0c0df32bf0263",
             "original_path": "tests/Fixtures/ProcessCore/acceptance-report-v1.json",
             "original_sha256": "e9cc93686f6b58cbbc5d2df8902d916ac16abb7e844edd878ad2baaff7c1c5f7",
-            "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained.",
-            "before_polish_sha256": "bda928911bb50086f1d8a15133c858d08994f2b66e9130cdfe728a4c18ed3a00"
+            "current_change_reason": "Current test layout: retired network replay archives replaced by groups declared in the replacement tests, bindings to deleted tests dropped, case inventories re-captured from executed JUnit.",
+            "before_polish_sha256": "bda928911bb50086f1d8a15133c858d08994f2b66e9130cdfe728a4c18ed3a00",
+            "before_current_structure_sha256": "c4c66d262e1052b51d09799aefd09dd31c34585ed99517735b9ed147e412236a"
         },
         {
             "adapter_version": "acceptance-runtime/1",

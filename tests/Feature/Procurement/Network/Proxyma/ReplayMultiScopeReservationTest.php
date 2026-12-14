@@ -32,6 +32,8 @@ use Proxyma\Tests\Support\DemandFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group('bounded-network-demand', 'provider-send-fencing', 'quota-fair-queue', 'status-capacity-quota');
+
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/SelectionFixtures.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtures.php';

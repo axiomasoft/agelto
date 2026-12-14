@@ -29,6 +29,8 @@ use Proxyma\Tests\Support\RecoveryFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group('network-demand-recovery');
+
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'RecoveryFixtures'] as $file) {
     require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/'.$file.'.php';
 }

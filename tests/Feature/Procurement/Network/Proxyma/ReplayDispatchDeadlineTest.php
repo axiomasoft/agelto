@@ -21,6 +21,18 @@ use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group(
+    'execution-deadlines',
+    'network-admission-probes',
+    'network-route-policy',
+    'outbound-http-safety',
+    'provider-send-fencing',
+    'quota-fair-queue',
+    'response-bounds',
+    'response-decoding',
+    'transport-and-work-budget',
+);
+
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'PhysicalFixtures'] as $file) {
     require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/'.$file.'.php';
 }

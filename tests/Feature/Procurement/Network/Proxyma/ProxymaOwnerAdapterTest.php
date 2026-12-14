@@ -35,6 +35,8 @@ use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures as P;
 
+pest()->group('network-route-policy');
+
 beforeEach(fn () => P::clean());
 afterEach(fn () => P::clean());
 

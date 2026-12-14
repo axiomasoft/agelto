@@ -203,135 +203,62 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/CallerWireTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
-        "group": "transport-and-work-budget",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T04": [
@@ -341,135 +268,64 @@
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
+        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
-      },
-      {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/RouteHealthTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T05": [
@@ -496,44 +352,32 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
         "group": "network-admission-probes",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T06": [
@@ -570,23 +414,17 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php",
         "group": "work-controls-and-fences",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "work-controls-and-fences",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "work-controls-and-fences",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php",
@@ -1304,11 +1142,6 @@
         "file": "tests/Feature/Procurement/Process/Projection/RunReducerTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
-      },
-      {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-        "group": "acquisition-operations",
-        "target": "core-test-regression"
       }
     ],
     "T18": [
@@ -1416,58 +1249,42 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "outbound-http-safety",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T22": [
@@ -1646,65 +1463,37 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
-        "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
-        "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "quota-fair-queue",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T24": [
@@ -1733,58 +1522,42 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "execution-deadlines",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T26": [
@@ -1835,53 +1608,39 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "response-bounds",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "response-bounds",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "response-bounds",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "response-bounds",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "response-bounds",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T29": [
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "group": "route-health",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "group": "route-health",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HealthReducerTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T30": [
@@ -1952,26 +1711,15 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "legacy-ownership-cutover",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "legacy-ownership-cutover",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
-        "group": "legacy-ownership-cutover",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
-      },
-      {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression"
       },
@@ -1979,19 +1727,9 @@
         "file": "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression"
-      },
-      {
-        "file": "tests/Unit/Architecture/LegacyOwnershipAbsenceTest.php",
-        "group": "legacy-ownership-cutover",
-        "target": "core-test-regression"
       }
     ],
     "T33": [
-      {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-        "group": "platform-dependency-boundary",
-        "target": "core-test-regression"
-      },
       {
         "file": "tests/Unit/Architecture/PlatformsDomainLayoutTest.php",
         "group": "platform-dependency-boundary",
@@ -2007,44 +1745,22 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
         "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
-        "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
-        "group": "bounded-network-demand",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Integration/Procurement/E2e/HorizonPipelineTest.php",
@@ -2111,37 +1827,27 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "group": "provider-send-fencing",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "provider-send-fencing",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "group": "provider-send-fencing",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "provider-send-fencing",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "group": "provider-send-fencing",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
@@ -2153,44 +1859,24 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
         "group": "status-capacity-quota",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "group": "status-capacity-quota",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T37": [
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
         "group": "network-demand-recovery",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php"
-      },
-      {
-        "file": "tests/Feature/ProcessCore/Network/LegacyBridgeSchemaTest.php",
-        "group": "network-demand-recovery",
         "target": "core-test-regression"
-      },
-      {
-        "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
-        "group": "network-demand-recovery",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
         "group": "network-demand-recovery",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php"
+        "target": "core-test-regression"
       }
     ],
     "T38": [
@@ -2233,11 +1919,6 @@
       }
     ],
     "T40": [
-      {
-        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php",
-        "group": "unknown-status-mapping",
-        "target": "core-test-regression"
-      },
       {
         "file": "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php",
         "group": "unknown-status-mapping",
@@ -2360,58 +2041,42 @@
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpTransportTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php",
         "group": "response-decoding",
-        "target": "core-test-regression",
-        "group_mode": "contract_replay",
-        "replaces": "tests/Feature/ProcessCore/Network/HttpPolicyTest.php"
+        "target": "core-test-regression"
       },
       {
         "file": "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php",
@@ -2706,28 +2371,28 @@
       "names_sha256": "ea19ebe479faf71c94949681e9b8e5c88289e34d50c997acaf631d6fec46406d"
     },
     "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php": {
-      "count": 10,
-      "names_sha256": "61238f9f6a682f2f3eca23add3ee77bdd4b170d9d6c910614464944e4c7e658c"
+      "count": 14,
+      "names_sha256": "a177f60b47273b21c995f1ca4636dbbe691dddbdc023368808ae2504af6e8a46"
     },
     "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php": {
-      "count": 2,
-      "names_sha256": "10132d0d0345c150cd5a2589945fd1cc4d25cdcd8fa416e70beb4a1f917a4f1e"
+      "count": 3,
+      "names_sha256": "30122be17cd47fce46d50d8528f130f5ba36e94e3c9134ae4611fbda79d34944"
     },
     "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php": {
       "count": 8,
       "names_sha256": "c79c0ba08a0a41a2febb9c8a167ec2d4fadf965ca067df58b809f9d48d23bba7"
     },
     "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php": {
-      "count": 4,
-      "names_sha256": "ee63badfa45b30a6e39607905820f37e09a9f368bcb40d616f310bb5196a0906"
+      "count": 6,
+      "names_sha256": "42ef98a37e49e50e39d48ceedcac4e0f6b0c184ba5f938e9322538809b5e828b"
     },
     "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php": {
       "count": 9,
       "names_sha256": "c5d2bc9f008423ca1a4e013b658088b4b3ffb68d7055c14a5ba2cfb1932d82cb"
     },
     "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php": {
-      "count": 1,
-      "names_sha256": "64e1a0a721b5bcfceadefedd97703e326aa9047bfab0708f43bdba93ef3ca923"
+      "count": 4,
+      "names_sha256": "88082b51313ab02feae1cf0c47ba28ed0127149a5c61b00a103904aa2dec84d8"
     },
     "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php": {
       "count": 1,
@@ -2742,16 +2407,16 @@
       "names_sha256": "99161faf661d6045d1f4b9cf701319a822019376ab097ee2d721489dada65193"
     },
     "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php": {
-      "count": 3,
-      "names_sha256": "9c4d31922eaca8f0231aa7c6921c68fe7c48776fdfad82ea9f2ed3fa68097e6e"
+      "count": 4,
+      "names_sha256": "dba6c482f6f13f9c75ef135c5426f9c99aa84fb9baaf943ebaf9aa11dc8320a4"
     },
     "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php": {
-      "count": 3,
-      "names_sha256": "72951f88093fc41e270b1bb5d0c6f1c0f4b701337ffc16467887770768cc4f0c"
+      "count": 1,
+      "names_sha256": "e01c2820dca14924ce6bee283ace9b8bb41e265b3549d545149d1e73f841ec70"
     },
     "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php": {
-      "count": 3,
-      "names_sha256": "026f1086f21aaafbd3d9439412666eaa764e4df58b712bb29985ef1e6431de42"
+      "count": 5,
+      "names_sha256": "4df8765df31209278be4cc6460165f02b48d4ddc19f1d675594845daac8e2d31"
     },
     "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php": {
       "count": 6,
@@ -2762,8 +2427,8 @@
       "names_sha256": "e9b72b104b2a677f3a914e0344d0325f4d148bd7c2b4419810271a79ffaad606"
     },
     "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php": {
-      "count": 11,
-      "names_sha256": "0a8715542b36d748bcf37cc86fe9b58db736a560aee41afdba81771277e2ffa2"
+      "count": 19,
+      "names_sha256": "ea38bcb101feece28aa93385768691b1f751fe2754b55a8505d3bd11cb13ef2a"
     },
     "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php": {
       "count": 2,
@@ -2787,7 +2452,7 @@
     },
     "tests/Feature/Procurement/Acquisition/Details/UnmappedStatusTest.php": {
       "count": 2,
-      "names_sha256": "990a395ce65b98cdbb0266e0b71118bb9d8bb2999fe079b2fc98c68332a3a5ec"
+      "names_sha256": "36061db9aecec9036c457057c546ea8bae3a75f1f79548a8e0153f0a8994ccdb"
     },
     "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php": {
       "count": 10,
@@ -2802,8 +2467,8 @@
       "names_sha256": "358636229d7d42c84db52ff811d2460b3070f06dfc85262adfe0795293cb457a"
     },
     "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php": {
-      "count": 20,
-      "names_sha256": "718e3e8110ed85b6946f1728965ad49a3db9ea43df9be984c754dd684f4b3605"
+      "count": 24,
+      "names_sha256": "86aafb35303431720a36d79d88168955c93a4fb1368ceb4456388328d5b71d32"
     },
     "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php": {
       "count": 9,
@@ -2814,12 +2479,12 @@
       "names_sha256": "54a3458ef80896c70e79d0de5e36a2cf3c201372e42006b9a23544e739d058b5"
     },
     "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
-      "count": 6,
-      "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
+      "count": 8,
+      "names_sha256": "177ec79dc95f6afc12ff43095e5936883f0a9eee5544c5af349e03bb613ad919"
     },
     "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
-      "count": 3,
-      "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
+      "count": 7,
+      "names_sha256": "849f8ccc5b3e6b9b40f68df93173f45b524a9f2a3c88fc98c60d69eb4778eeaf"
     },
     "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php": {
       "count": 3,
@@ -2834,32 +2499,32 @@
       "names_sha256": "dcd313a645a4b159bcb0e4bae84b2cc8f882603cfbcc21ee5684d5e2c6a19b4e"
     },
     "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php": {
-      "count": 6,
-      "names_sha256": "cafbaeca19cea15460057889505d33105b406b67d716d5b6dca5ed24adf394fc"
+      "count": 7,
+      "names_sha256": "5a34a88dc622a04751a120674b2903aabaf69e7adb854ea87837ff42fe8ff52f"
     },
     "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php": {
-      "count": 18,
-      "names_sha256": "8606122c85cb18bdd05c89cc4f73df2a6a161d97d055c9c34036113435ea54d4"
+      "count": 22,
+      "names_sha256": "2a0d393138f24164dc74a73a76aa4f779c2619f8e1fc006738c94e2f33d09296"
     },
     "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php": {
-      "count": 5,
-      "names_sha256": "4066c2f3e981d527e03c6ad151f0fa69469f83d1f653a8b498881aa3019de42c"
+      "count": 7,
+      "names_sha256": "7de3df68280c1191597ae218c3c6d223d9d2181beefc116884c960fd06c9b2f8"
     },
     "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php": {
       "count": 18,
       "names_sha256": "82b4e3eb656897835bbc21ee8d6b2bb4a37083cb8c46208acb7923f3d0b44abf"
     },
     "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php": {
-      "count": 27,
-      "names_sha256": "37beb74626cf3f35f6d9f0358d0236390cda65dfc0271db6455bf18add0962cc"
+      "count": 32,
+      "names_sha256": "9dca53ce7ed998d8b6e06c3d21879e1beb14063f522ed25a24a3dd4e82b0a237"
     },
     "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php": {
       "count": 41,
-      "names_sha256": "6a6ad041affb4d027d15dffe33a6e601633de85ec67c25b82d6f33e5046503f4"
+      "names_sha256": "f84d6806dce75650a5d0d8b4eb6456f0cb860f20eb242d5049ff6e8e9f4693f6"
     },
     "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php": {
       "count": 11,
-      "names_sha256": "163efda187d845d68e09175e1ee47e7f5d1456a222ce53bb4372d3ded2f76fb4"
+      "names_sha256": "9a2b21578616223406138710ad0ec727084559bb53625be430e3dbc680fa8c07"
     },
     "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php": {
       "count": 2,
@@ -2870,20 +2535,20 @@
       "names_sha256": "bbc875997260df71f173c769fbd582e7c81884a30f85fab3c5a3b80205b16160"
     },
     "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php": {
-      "count": 17,
-      "names_sha256": "bf3b8f0228f0a99fdd7c5f75773be49b0cc8abe03738934fec2138ce00b00f79"
+      "count": 33,
+      "names_sha256": "71875c12f9771bba55a4fac9143e042ec6ebf4c19e320b95b790933c4ffb9a4e"
     },
     "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php": {
-      "count": 14,
-      "names_sha256": "c30b24d9e5444b58674950227f8c40a476d6675f60cbd17c63b1d2f715c27d74"
+      "count": 22,
+      "names_sha256": "7bded1d352c6c0999ffa52680494c4d6b577ff76ac71f9b2748d9aaa1e0b68b1"
     },
     "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php": {
-      "count": 2,
-      "names_sha256": "11010ed702788aca6e622ee13f9309a4d333bdb08bd185e3da00bca7a227977d"
+      "count": 3,
+      "names_sha256": "5eb1443688197bc5d14f1093d76173e17e754653e635d20057e5da680e6eefb1"
     },
     "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php": {
-      "count": 10,
-      "names_sha256": "6778ce40f9fba31ee329fe94436aa0b1eaf33d205b326f7afbc138d50439a346"
+      "count": 13,
+      "names_sha256": "e90555a4f3a16789ac3f7fd08d53d9ba7bbacc4e0226f8c93809c40980f61325"
     },
     "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php": {
       "count": 8,
@@ -2898,8 +2563,8 @@
       "names_sha256": "c2bba0a4bd1da9dc5d42dfd50e0d986b3dfb816e2ea359f2a933b6dede91f94a"
     },
     "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php": {
-      "count": 9,
-      "names_sha256": "fa7c33ff5e48a3d70b49802ac45d726270cf71503751c2678a4974a55d3290c6"
+      "count": 11,
+      "names_sha256": "14386719179c2f70258c153f7b7f51fd0d52170206221a0fb2101466c8d8a2ef"
     },
     "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php": {
       "count": 13,
@@ -2907,7 +2572,7 @@
     },
     "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php": {
       "count": 9,
-      "names_sha256": "9a347c67ce973c7ec44fd286362637f20c4d50776e4b98c408024d65a59b92a8"
+      "names_sha256": "53895081c64dd593ed9074a4b53bcfb9c9679e3402e187752fd128bf3875086a"
     },
     "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
       "count": 22,
@@ -2923,7 +2588,7 @@
     },
     "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php": {
       "count": 5,
-      "names_sha256": "601026d638ee488dca8964d0e79985221014ae45a52304c82d795e949f35235e"
+      "names_sha256": "2e4aed67433bd75a82ae1e72f962f2529b808e142eac0a515bbbdaf4606dd64f"
     },
     "tests/Feature/Procurement/Extraction/PageCoverageTest.php": {
       "count": 5,
@@ -2939,7 +2604,7 @@
     },
     "tests/Feature/Llm/Assets/AssetLifecycleTest.php": {
       "count": 24,
-      "names_sha256": "b47ad907e701c75365a14a5892f249097da97d19e225959f62f31329ce1e7641"
+      "names_sha256": "4128b8ed4aa97451f4dd0ef966c14ed6838a9d72cd1a1d783eab83fc94dad91f"
     },
     "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
       "count": 4,
@@ -2955,19 +2620,19 @@
     },
     "tests/Feature/Llm/Routing/AiCutoverTest.php": {
       "count": 7,
-      "names_sha256": "cc091127c4ee4cbf087672432b3b4507163f10af8a44fa4bb7cc883a8e3840a0"
+      "names_sha256": "c3f1060112949d60f135ec23657c6b5c241dfc6a8f40fcb9387a2eab7b33e007"
     },
     "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php": {
       "count": 4,
       "names_sha256": "db50c732865e8598e289852c649964f7240be0b50b7de0d22ebfde69142cfb14"
     },
     "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php": {
-      "count": 3,
-      "names_sha256": "6fc4f94b232c8612d18b5c9707d1a8dbb51f92dd3e60653fa97c5e90466c303c"
+      "count": 8,
+      "names_sha256": "d045079ea5f881d6f0625fc5ba845f08964dfdf6954f67afbe0c240339b4fce9"
     },
     "tests/Feature/Llm/Assets/AssetContinuationTest.php": {
       "count": 7,
-      "names_sha256": "ef361b9fee813180f1c1d588b11dc2b269413c3bddf4566130de35c4b36bcb42"
+      "names_sha256": "52bcf4b3059ea538e4416b9e14d80f1ddea1c8be6a7936f888501cd96e40dd4b"
     },
     "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php": {
       "count": 1,
@@ -2983,11 +2648,11 @@
     },
     "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php": {
       "count": 25,
-      "names_sha256": "3a9fc5affc7b65820e563a84d91aaa8acca08bd852127b7eefd5ed13ab83b74a"
+      "names_sha256": "197a2c342f475941afee8936a17d5deb875a5c2e264b7b2ed90471e4ca83a40a"
     },
     "tests/Feature/Llm/Routing/GenerationRoutingTest.php": {
-      "count": 16,
-      "names_sha256": "8e1394f51090d330b8fc57ae33ef03cf75e52a1ea111b0969ab3ecc364a1b6ac"
+      "count": 27,
+      "names_sha256": "46d73531d1bb281d01a56b6bc03e6a59e452cfdfbbb1aa97691e41b708333a0f"
     },
     "tests/Feature/Llm/Assets/OutputStorageTest.php": {
       "count": 7,
@@ -3006,12 +2671,12 @@
       "names_sha256": "1377c3598179cd43baec3d3752b0103b41d0c88196743ecbe93ae43f7f861293"
     },
     "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php": {
-      "count": 12,
-      "names_sha256": "dfc1a0543b7c4991d6db25481a3d6b9b3c0fdc073507b863975d9e3a5fcbfa03"
+      "count": 13,
+      "names_sha256": "161a80c3a972947fc52b1df7e175bc416369037e4d4ec9451965e33e9ae68957"
     },
     "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php": {
-      "count": 9,
-      "names_sha256": "b642c6be41711e95d156b42de2adc4fa7b82fc48f5b07cec5ed98549b9a7df64"
+      "count": 12,
+      "names_sha256": "96c1244f45a0dae1e1d9731ed2b189cd8ccbd3a1dfde7cf0f3d18befec40bbfb"
     },
     "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php": {
       "count": 1,
@@ -3019,15 +2684,15 @@
     },
     "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php": {
       "count": 4,
-      "names_sha256": "9ea36ce3a123a84fcbaedcdd6b08ec0cbb86238615d65a7f95a70c4c12b24240"
+      "names_sha256": "980724f256f4dec203c9e5de62352cac5684a88e9058fcca268ccef7ebd67ff8"
     },
     "tests/Feature/Procurement/Extraction/TaskManifestTest.php": {
       "count": 14,
       "names_sha256": "5ea2ddf1e355acd4c03904b20ef88cb40e98590e7aa2cfaf091e7b36dedd0c9e"
     },
     "tests/Feature/Llm/Accounting/BudgetLedgerTest.php": {
-      "count": 9,
-      "names_sha256": "0782da4bb4f0aa2b58865b5f1ed4d1b52eed165ff382efe8de3434d76794a6e7"
+      "count": 11,
+      "names_sha256": "5adf129f7f49ebf60a8375ed367761240fb2cb88324fbf9ec46dad1f5c291152"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php": {
       "count": 2,
@@ -3046,96 +2711,28 @@
       "names_sha256": "b8cb744b8220293302ec67b51ee170dcceb4b3ca498be8778ccc66cefc6360b1"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php": {
-      "count": 9,
-      "names_sha256": "12fb1c44d44a73f64e397a1358427fec3c15e00d4a895da92d2a39a65f11b9dc"
+      "count": 10,
+      "names_sha256": "03433666dfb3689629c11d19d6fc70a634243dc1df7724ea8c46fe7c31fef93e"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php": {
       "count": 3,
       "names_sha256": "d2c0cbdb4e6907506e4714a17e5a64742deb09f28fd16751d7f5a85e27e7806a"
     },
-    "tests/Feature/ProcessCore/Network/CallerWireTest.php": {
-      "count": 5,
-      "names_sha256": "615b8bc1fcb3c074761364d8072a76555fce2624c3c6e6d971fc9fcaf6978cf0"
-    },
-    "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php": {
-      "count": 3,
-      "names_sha256": "cf3f5c4ae98845ab8bdca78c1640f256217e1cc64d66a84657545efa9c3f0285"
-    },
-    "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
-      "count": 11,
-      "names_sha256": "77a06be0c6f03cb2d6978a211beaad30684eecd4b53b45264655b600c02d808b"
-    },
-    "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
-      "count": 1,
-      "names_sha256": "b513a3f542562fa0665f82dadaa07ef2a7a05b5c72208afbd1f79772cb358d2a"
-    },
-    "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
-      "count": 8,
-      "names_sha256": "ed4e9cdc8ce399d61741506a8e3ce2196dcb0badbf7bc4cf8af790b703edfbeb"
-    },
-    "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
-      "count": 12,
-      "names_sha256": "7a83683a972d482b3ff2f887e91bca51217856d485d1881cbc6f8e4a68004416"
-    },
-    "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
-      "count": 14,
-      "names_sha256": "6e0db079e01cee3228184996af717469d3b9c31a9784ff61d36633c015685f1a"
-    },
-    "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
-      "count": 8,
-      "names_sha256": "354f977f6e3ada7a1215edd55bb1b20356bb4da48ab8efa338fdca6662677449"
-    },
-    "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
-      "count": 5,
-      "names_sha256": "5bdc82ed569ad0cb64cc8b6d26eda20e66fcde3436d906aeb5a198f33375b19b"
-    },
-    "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "764a492f5127f2110a6bfd9a91fbfeff99c9aef7b3840ce714e9cca4d4c65e0e"
-    },
-    "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
-      "count": 23,
-      "names_sha256": "e4b111ea0570e2f89ccd495f6c2058d96d45b2833d13985cd0152e31870a5c7f"
-    },
-    "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
-      "count": 4,
-      "names_sha256": "a5a5cc4a867f637a5dae2ba7b34a26293f36df436cf0d31492f7539e0bf3b124"
-    },
-    "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
-      "count": 26,
-      "names_sha256": "44d72669f30e5f2fb4f3dc5d3d53dc865b3ed1efa91dacbcce55c27bfc96b99b"
-    },
-    "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
-      "count": 3,
-      "names_sha256": "6617fe8bd6bfefc2da58ebcb994fb48096fd9de2ee302043769b63d7b76bc06f"
-    },
-    "tests/Feature/ProcessCore/Network/LegacyBridgeSchemaTest.php": {
-      "count": 4,
-      "names_sha256": "ea9468a16e119572f4b047e4b9d75115a6c41fd8aae9fad5209ee842547eff04"
-    },
-    "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
-      "count": 6,
-      "names_sha256": "3341acd2d1c4c026e58dd4d24b7a0ca78df62c6e75626b365f8d6364c24bc7db"
-    },
     "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php": {
-      "count": 4,
-      "names_sha256": "c37524e26d983ca1ebf2138163c7016a6599407a6f5e756412d7e9b0a0904b58"
+      "count": 6,
+      "names_sha256": "80a92ed62a12538cbd0cdbd9c424d73e306fb1caee9ee33129cc0a9721e76430"
     },
     "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php": {
       "count": 4,
       "names_sha256": "1fc04aa9baad06ca4490e556fb4388a26bcf3af316966e5b2bf2b5df328f8437"
-    },
-    "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
-      "count": 2,
-      "names_sha256": "773e5cb60a9c82f0543b55f1cfde00f844a20237762e522e57ba30302e63271a"
     },
     "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php": {
       "count": 33,
       "names_sha256": "3cbc8004978d59b4681d75875399c15af703cfda4fd6c3277fffd59db3162757"
     },
     "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php": {
-      "count": 5,
-      "names_sha256": "42c99e28c8e5724730d7c4dc3fa05acec29d24edc2a81561f2ab8aa1269fbaba"
+      "count": 6,
+      "names_sha256": "f5ab91b1b46650975611d7f3f8ac3d81483ef23cf65e03f59f9d211d86b3d100"
     },
     "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php": {
       "count": 1,
@@ -3154,8 +2751,8 @@
       "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
     },
     "tests/Feature/Procurement/Process/Projection/RunReducerTest.php": {
-      "count": 25,
-      "names_sha256": "38c1acb67b63f6c326c556340843eb2322b803b4cdcfd5fca484b981b35330d4"
+      "count": 26,
+      "names_sha256": "a50c5d767686c542cec3de97806b82e7786ef7fb4b3e115e90f4313f85af000c"
     },
     "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php": {
       "count": 14,
@@ -3169,10 +2766,6 @@
       "count": 11,
       "names_sha256": "f3ff2ca8a5cc9e7abb6be46a868a7baf950ea0362991adb0f25f7c7c123632df"
     },
-    "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php": {
-      "count": 2,
-      "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
-    },
     "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
       "count": 7,
       "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
@@ -3183,7 +2776,7 @@
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php": {
       "count": 19,
-      "names_sha256": "eadc9f7aa606740c78725439efaecb8e1bd2ec8d148ee971a610825cc0ce7f48"
+      "names_sha256": "ea5d22a28204936af5878b6255ab1e0e825e09ca8029da636d80efcad67102a5"
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php": {
       "count": 13,
@@ -3211,23 +2804,23 @@
     },
     "tests/Feature/Platforms/Contracts/AdapterResultsTest.php": {
       "count": 13,
-      "names_sha256": "8ed7f5f91722fd9173cb17da51da64b394ed911d485466f144a6a72dbc8b55b4"
+      "names_sha256": "debca0638d14782d30cc5dcea622aa11daf814a03dec55cf4e812a7abb406871"
     },
     "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php": {
       "count": 16,
       "names_sha256": "9e56b2a9b9090f5d80ab948959affc2d96451df6d9f4a5f3ecc753719170f9e9"
     },
     "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php": {
-      "count": 24,
-      "names_sha256": "ac129857a4fe0bf57950034e80b9eaa68b709268e8393841a82f3c6a33c6080f"
+      "count": 27,
+      "names_sha256": "8e37dc051661ce93969644846083f9b9e25d247293cf0045135aee94699ac730"
     },
     "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php": {
       "count": 2,
       "names_sha256": "e9d0b2e2b8ba5012821ce52474020e57b229806a40262e1a6a4ed55f08071498"
     },
     "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
-      "count": 3,
-      "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
+      "count": 4,
+      "names_sha256": "07d98d64af5f01568ecb92e721cfadaaa64c64feff82ddfab306d743b14f1290"
     },
     "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php": {
       "count": 5,
@@ -3243,7 +2836,7 @@
     },
     "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php": {
       "count": 3,
-      "names_sha256": "1d35f07c742ad91c6d47df49883b489651f64f65bd9a2355c7787c97a23ec463"
+      "names_sha256": "f7b0bd587fbb0aec8cb27771c044cc685917d036b00326b378cdd1847f290969"
     },
     "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
       "count": 2,
@@ -3254,8 +2847,8 @@
       "names_sha256": "aff3dffa45cc5a063c8e9592b47256c111fafe0b62b97f9501032bf350285549"
     },
     "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
-      "count": 16,
-      "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
+      "count": 22,
+      "names_sha256": "d2252f51a79446d81ce973c9d45dbea47fae6f344c4c69f23b4b45d39747acba"
     },
     "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php": {
       "count": 1,
@@ -3345,10 +2938,6 @@
       "count": 2,
       "names_sha256": "f5180384e27a4f054b1e48f6132b2bb497e112a80451fc6f3b32b03864f43336"
     },
-    "tests/Unit/Architecture/LegacyOwnershipAbsenceTest.php": {
-      "count": 3,
-      "names_sha256": "ad2cc17dae2b86bccfd233016305a2f6ea117d7fa02fbb4196f5eede93616149"
-    },
     "tests/Unit/Architecture/PlatformUiBoundaryTest.php": {
       "count": 2,
       "names_sha256": "07a96538c7afc9cf1660ad7e472448ee0e8918397ebfedbc3d5241fc85cdc5ab"
@@ -3362,40 +2951,24 @@
       "names_sha256": "6bfbd5f58deb858dbe5b4149c04cbdf822e154cb8043e1ea80ccfa2f11a18bb8"
     },
     "tests/Unit/Architecture/ProcessCoreArchTest.php": {
-      "count": 5,
-      "names_sha256": "90ad2c362fa2db0284748dbd07219a49c69b704638887cb842e6fc9bb904b9b9"
+      "count": 6,
+      "names_sha256": "e37ef82adf5d4aeb0dc58bc3e7470b28e30bf6374c3a2c96f045029e2014fa91"
     },
     "tests/Unit/Support/SchemaContractTest.php": {
       "count": 10,
-      "names_sha256": "befd652743f71174338db44b58b052836ad65b866679f0c0eac9a6fe81b12ae5"
+      "names_sha256": "fb33ec612a71a837a221336dfd098bf1f1051058de27651a32c67bfa7146c25e"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
-      "count": 10,
-      "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
+      "count": 13,
+      "names_sha256": "e234f74c511354b42fa3746d076c2db9b9d25dcf1f44dc433e64c3b6780e1253"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
-      "count": 21,
-      "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaDataTransferTest.php": {
-      "count": 11,
-      "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
+      "count": 17,
+      "names_sha256": "c0c46f5286eb890b2c76fc7281f81f0e1066f9d0a02f8fafe151a02cdbf0a439"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
-      "count": 26,
-      "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaPopulatedUpgradeTest.php": {
-      "count": 2,
-      "names_sha256": "8fa4621277acc83f6aa373388d12bdcbc288172986798e4aa3ba9dcd6291b0bb"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaRollbackTest.php": {
-      "count": 4,
-      "names_sha256": "f1bbe54977ae8d15fccb307f8cb393999919bf7f52a10191b192d254483a2f2c"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php": {
-      "count": 23,
-      "names_sha256": "fb0e53f1795a8c83d025a29c889b7947a06580bd88bae5fa192d2047c48ee257"
+      "count": 24,
+      "names_sha256": "5a75c50a78b230720558fa8b1c8eae76d9ae313a2811c08ea206a1b954e32270"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
       "count": 17,
@@ -3426,12 +2999,12 @@
       "names_sha256": "81d86c6a6c1607803d705c836591f453ae6a80eaa4ab2888cc7f649e30546dd4"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
-      "count": 12,
-      "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
+      "count": 13,
+      "names_sha256": "5f29bbcf2e65f31085ce6dd9fa659cc624bbb08d1e5f8b4030e5e89a1eda1c5f"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php": {
-      "count": 33,
-      "names_sha256": "3a890aeacfb9e8d9e202683474ad7e60faacb400d28d3c6d962d6c928dfebdae"
+      "count": 34,
+      "names_sha256": "fc685180a718b9faf330dcd6363dbdf226b2ebae9e7f6485632333134f0a28a0"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": {
       "count": 5,
@@ -3450,8 +3023,8 @@
       "names_sha256": "206240f3e14966043a1882f3ef65f67d0513794724f412cbc1f677060888776c"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php": {
-      "count": 37,
-      "names_sha256": "beceaed6a6d8e8dad557eb3aed27934be6938854ea071b8b2ad99b4f1f84a79d"
+      "count": 39,
+      "names_sha256": "f93a6b3ffac11842e39b1d4806c094c895c3171a4fcb28bfe4db2fe373c4e3e2"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php": {
       "count": 15,
@@ -3462,8 +3035,8 @@
       "names_sha256": "5cb35044845ede1d1cfeafdcaf4a6349b14fce337072a37ea028aaffbaa8c58c"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
-      "count": 14,
-      "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
+      "count": 16,
+      "names_sha256": "437eb686a4778cd67fe4912f93a577242a1b9d0044dda142d5dfa207aa73db37"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php": {
       "count": 6,
@@ -3488,10 +3061,6 @@
     "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php": {
       "count": 14,
       "names_sha256": "8611ab618f58263040229f3ae230ed784476467cb4b8146aab7594e77e27f72f"
-    },
-    "tests/Integration/ProcessCore/Concurrency/ProxymaCutoverTest.php": {
-      "count": 12,
-      "names_sha256": "d2659387ee587ffbaa370935380155129028fb40e798f6b1d7526bb2d4698c6d"
     }
   },
   "gate_cases": {
@@ -3504,17 +3073,13 @@
         "count": 3,
         "names_sha256": "2986b83c308fce1347512f5a6a766c06829d28880e244cb47468175daf9059d0"
       },
-      "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php": {
-        "count": 2,
-        "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
-      },
       "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
         "count": 7,
         "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
       },
       "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
-        "count": 3,
-        "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
+        "count": 4,
+        "names_sha256": "07d98d64af5f01568ecb92e721cfadaaa64c64feff82ddfab306d743b14f1290"
       },
       "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
         "count": 1,
@@ -3527,8 +3092,8 @@
     },
     "V3": {
       "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
-        "count": 3,
-        "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
+        "count": 7,
+        "names_sha256": "849f8ccc5b3e6b9b40f68df93173f45b524a9f2a3c88fc98c60d69eb4778eeaf"
       },
       "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
         "count": 22,
@@ -3555,8 +3120,8 @@
         "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
       },
       "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
-        "count": 16,
-        "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
+        "count": 22,
+        "names_sha256": "d2252f51a79446d81ce973c9d45dbea47fae6f344c4c69f23b4b45d39747acba"
       },
       "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
         "count": 2,
@@ -3599,16 +3164,16 @@
         "names_sha256": "839036c552dd0ba992ded5258a26284acecec4616e937e9297da51c5b11cf76c"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
-        "count": 12,
-        "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
+        "count": 13,
+        "names_sha256": "5f29bbcf2e65f31085ce6dd9fa659cc624bbb08d1e5f8b4030e5e89a1eda1c5f"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": {
         "count": 34,
         "names_sha256": "4f3d78025bda6afcc0ec9c1c2a31353e8ee84067f051460dd7fdc58a83ffe9d6"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
-        "count": 14,
-        "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
+        "count": 16,
+        "names_sha256": "437eb686a4778cd67fe4912f93a577242a1b9d0044dda142d5dfa207aa73db37"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
         "count": 17,
@@ -3722,297 +3287,22 @@
     "T47": "response-decoding",
     "T48": "platform-ui-boundary"
   },
-  "replay_replacements": {
-    "tests/Feature/ProcessCore/Network/CallerWireTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__CallerWireTest.php.txt",
-      "source_sha256": "05110ff9c394666c3a00751ef0d0e56e96957197293c930a9295912a2bee85c0",
-      "original_cases": {
-        "count": 5,
-        "names_sha256": "615b8bc1fcb3c074761364d8072a76555fce2624c3c6e6d971fc9fcaf6978cf0"
-      },
-      "groups": [
-        "transport-and-work-budget"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__LegacyOutboundClientTest.php.txt",
-      "source_sha256": "8156474f3f66095eb2da75fcba5a5ef177dd1173efa8930d5d7983719b6b94b5",
-      "original_cases": {
-        "count": 11,
-        "names_sha256": "77a06be0c6f03cb2d6978a211beaad30684eecd4b53b45264655b600c02d808b"
-      },
-      "groups": [
-        "transport-and-work-budget",
-        "network-route-policy",
-        "legacy-ownership-cutover"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HttpTransportTest.php.txt",
-      "source_sha256": "2ff8102b0ccc77b89c9d23af2400a3ce47cf1c4dfc86db1e5256b1ca73bb47e4",
-      "original_cases": {
-        "count": 12,
-        "names_sha256": "7a83683a972d482b3ff2f887e91bca51217856d485d1881cbc6f8e4a68004416"
-      },
-      "groups": [
-        "transport-and-work-budget",
-        "network-route-policy",
-        "network-admission-probes",
-        "outbound-http-safety",
-        "execution-deadlines",
-        "response-bounds",
-        "response-decoding"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HttpPolicyTest.php.txt",
-      "source_sha256": "91708467ad0be0fb585782a660c7c592360251fc4c8cde5fc961f02e7b91aa02",
-      "original_cases": {
-        "count": 14,
-        "names_sha256": "6e0db079e01cee3228184996af717469d3b9c31a9784ff61d36633c015685f1a"
-      },
-      "groups": [
-        "transport-and-work-budget",
-        "network-route-policy",
-        "outbound-http-safety",
-        "execution-deadlines",
-        "response-decoding"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__RouteHealthTest.php.txt",
-      "source_sha256": "cf988f1d89f48d86aa3db2e55d976e813c96a0563e83c3899b2cb299f036cf06",
-      "original_cases": {
-        "count": 8,
-        "names_sha256": "354f977f6e3ada7a1215edd55bb1b20356bb4da48ab8efa338fdca6662677449"
-      },
-      "groups": [
-        "transport-and-work-budget",
-        "network-route-policy"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__TerminalHttpEvidenceTest.php.txt",
-      "source_sha256": "06f1c4c4fa52f20c7ed6c6534e26eed0e63986e3036f21202b05e533aa3f88c7",
-      "original_cases": {
-        "count": 2,
-        "names_sha256": "773e5cb60a9c82f0543b55f1cfde00f844a20237762e522e57ba30302e63271a"
-      },
-      "groups": [
-        "transport-and-work-budget"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ProviderOwnershipTest.php.txt",
-      "source_sha256": "8429428e664472fc720bda4c646b66698f959b6063cc9ca9ddeb2e5b0d156d0f",
-      "original_cases": {
-        "count": 8,
-        "names_sha256": "ed4e9cdc8ce399d61741506a8e3ce2196dcb0badbf7bc4cf8af790b703edfbeb"
-      },
-      "groups": [
-        "network-route-policy"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HealthReducerTest.php.txt",
-      "source_sha256": "a75956bcb79f85e21abc95eab3cc041fbde009fd44e7b090d06d1e87f0489a8a",
-      "original_cases": {
-        "count": 23,
-        "names_sha256": "e4b111ea0570e2f89ccd495f6c2058d96d45b2833d13985cd0152e31870a5c7f"
-      },
-      "groups": [
-        "network-route-policy",
-        "work-controls-and-fences",
-        "route-health"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ProbeOwnershipTest.php.txt",
-      "source_sha256": "cd20d8e89ce5a397cfc314767d6cd833ead2547617ee1d4be7f4be7b50d78ad0",
-      "original_cases": {
-        "count": 5,
-        "names_sha256": "5bdc82ed569ad0cb64cc8b6d26eda20e66fcde3436d906aeb5a198f33375b19b"
-      },
-      "groups": [
-        "network-admission-probes",
-        "work-controls-and-fences"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__GcraConcurrencyTest.php.txt",
-      "source_sha256": "5541601c2050dd26d3a1e2c474e3378c0f1d58da92722e3f42018c02f04fc1fa",
-      "original_cases": {
-        "count": 2,
-        "names_sha256": "764a492f5127f2110a6bfd9a91fbfeff99c9aef7b3840ce714e9cca4d4c65e0e"
-      },
-      "groups": [
-        "quota-fair-queue",
-        "bounded-network-demand",
-        "provider-send-fencing"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__BoundedFifoDemandTest.php.txt",
-      "source_sha256": "154d0f60414e6bcd36eb022a8058a65b418dc88e69f34e381b9d8d4bfcb858f7",
-      "original_cases": {
-        "count": 4,
-        "names_sha256": "a5a5cc4a867f637a5dae2ba7b34a26293f36df436cf0d31492f7539e0bf3b124"
-      },
-      "groups": [
-        "quota-fair-queue",
-        "bounded-network-demand"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ClaimSendFenceTest.php.txt",
-      "source_sha256": "da6856c9c48e9a3c6ea53342b45dd1a8427b0920805f6fbecd2e3d31ac2ca205",
-      "original_cases": {
-        "count": 26,
-        "names_sha256": "44d72669f30e5f2fb4f3dc5d3d53dc865b3ed1efa91dacbcce55c27bfc96b99b"
-      },
-      "groups": [
-        "quota-fair-queue",
-        "provider-send-fencing"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__StatusCapacityQuotaTest.php.txt",
-      "source_sha256": "f6da508279f6dab2c178ea831b9d7681c985c9346832516dc84530601e0edde6",
-      "original_cases": {
-        "count": 3,
-        "names_sha256": "6617fe8bd6bfefc2da58ebcb994fb48096fd9de2ee302043769b63d7b76bc06f"
-      },
-      "groups": [
-        "status-capacity-quota"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__NetworkReconcileCategoryTest.php.txt",
-      "source_sha256": "f8e86f662b7f85c2be4f2c3228b6f5a5ad5a62e323c9990ed3e12e580e68f6ff",
-      "original_cases": {
-        "count": 1,
-        "names_sha256": "b513a3f542562fa0665f82dadaa07ef2a7a05b5c72208afbd1f79772cb358d2a"
-      },
-      "groups": [
-        "network-demand-recovery"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php"
-      ]
-    },
-    "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__NetworkDemandRecoveryTest.php.txt",
-      "source_sha256": "df4e6c7ce6ca7ce0202d62e16468bb1fd6f78cb2dc8499f1fe3fe1fea045a955",
-      "original_cases": {
-        "count": 6,
-        "names_sha256": "3341acd2d1c4c026e58dd4d24b7a0ca78df62c6e75626b365f8d6364c24bc7db"
-      },
-      "groups": [
-        "network-demand-recovery"
-      ],
-      "files": [
-        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
-        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php"
-      ]
-    }
-  },
   "integration_cases": {
     "tests/Feature/Procurement/Network/Proxyma/DownloadSendAccountingTest.php": {
       "count": 7,
-      "names_sha256": "835007b00cc40af45e49920a89716a3e6fed8d1f9bee038f7c62d2bbf0d21dc7"
+      "names_sha256": "a6a5b0399de3a32b89b0138a824783df7b312a8502d8c09ab8e9b70681a0362f"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
-      "count": 10,
-      "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
+      "count": 13,
+      "names_sha256": "e234f74c511354b42fa3746d076c2db9b9d25dcf1f44dc433e64c3b6780e1253"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
-      "count": 21,
-      "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaDataTransferTest.php": {
-      "count": 11,
-      "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
+      "count": 17,
+      "names_sha256": "c0c46f5286eb890b2c76fc7281f81f0e1066f9d0a02f8fafe151a02cdbf0a439"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
-      "count": 26,
-      "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaPopulatedUpgradeTest.php": {
-      "count": 2,
-      "names_sha256": "8fa4621277acc83f6aa373388d12bdcbc288172986798e4aa3ba9dcd6291b0bb"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaRollbackTest.php": {
-      "count": 4,
-      "names_sha256": "f1bbe54977ae8d15fccb307f8cb393999919bf7f52a10191b192d254483a2f2c"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php": {
-      "count": 23,
-      "names_sha256": "fb0e53f1795a8c83d025a29c889b7947a06580bd88bae5fa192d2047c48ee257"
-    },
-    "tests/Integration/ProcessCore/Concurrency/ProxymaCutoverTest.php": {
-      "count": 12,
-      "names_sha256": "d2659387ee587ffbaa370935380155129028fb40e798f6b1d7526bb2d4698c6d"
+      "count": 24,
+      "names_sha256": "5a75c50a78b230720558fa8b1c8eae76d9ae313a2811c08ea206a1b954e32270"
     },
     "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
       "count": 29,
@@ -4031,12 +3321,12 @@
       "names_sha256": "5acc2ec88fbc2331e839fad91df2f576d5efb15789ac9c4ce94dd6613b971e45"
     },
     "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
-      "count": 6,
-      "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
+      "count": 8,
+      "names_sha256": "177ec79dc95f6afc12ff43095e5936883f0a9eee5544c5af349e03bb613ad919"
     },
     "tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php": {
-      "count": 19,
-      "names_sha256": "f92ffde646875bf655ec75c0270c29056fa597ea3c662c47acb3e5e378552090"
+      "count": 11,
+      "names_sha256": "72dcf39dc04b18f86d3e3b0f1ca1f4b8d1d977d6fbf95b43935617a6a6697aa9"
     }
   },
   "installed_proxyma": true

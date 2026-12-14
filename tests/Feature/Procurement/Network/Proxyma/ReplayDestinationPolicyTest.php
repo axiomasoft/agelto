@@ -23,6 +23,17 @@ use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Http\DnsResolver;
 
+pest()->group(
+    'execution-deadlines',
+    'legacy-ownership-cutover',
+    'network-admission-probes',
+    'network-route-policy',
+    'outbound-http-safety',
+    'response-bounds',
+    'response-decoding',
+    'transport-and-work-budget',
+);
+
 function destinationFixture(Closure $resolver, array $allow = [], array $ports = [80, 443]): array
 {
     $pdo = Mockery::mock(PDO::class);

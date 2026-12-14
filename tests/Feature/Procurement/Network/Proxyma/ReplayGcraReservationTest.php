@@ -16,6 +16,8 @@ use Symfony\Component\Process\Process;
 use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group('bounded-network-demand', 'provider-send-fencing', 'quota-fair-queue');
+
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/SelectionFixtures.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtures.php';

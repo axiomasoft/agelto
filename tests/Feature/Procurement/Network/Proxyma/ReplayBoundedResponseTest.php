@@ -6,6 +6,16 @@ use Proxyma\Application\Execution\ResponseDecoder;
 use Proxyma\Domain\Execution\ResponseProfile;
 use Proxyma\Infrastructure\Http\ResponseReader;
 
+pest()->group(
+    'execution-deadlines',
+    'network-admission-probes',
+    'network-route-policy',
+    'outbound-http-safety',
+    'response-bounds',
+    'response-decoding',
+    'transport-and-work-budget',
+);
+
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';
 
 test('ограничивает wire и распакованное тело независимо', function (): void {

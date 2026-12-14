@@ -26,6 +26,8 @@ use Proxyma\Tests\Support\DemandFixtures;
 use Proxyma\Tests\Support\FixtureWorkBudget;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group('bounded-network-demand', 'network-demand-recovery', 'quota-fair-queue');
+
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtures.php';
 

@@ -19,6 +19,16 @@ use Proxyma\Tests\Support\DemandFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
+pest()->group(
+    'execution-deadlines',
+    'network-admission-probes',
+    'network-route-policy',
+    'outbound-http-safety',
+    'response-bounds',
+    'response-decoding',
+    'transport-and-work-budget',
+);
+
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/SelectionFixtures.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtures.php';
