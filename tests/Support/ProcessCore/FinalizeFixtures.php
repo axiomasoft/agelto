@@ -196,10 +196,7 @@ final class FinalizeFixtures
         try {
             $result = $operation();
             DB::selectOne('SELECT pg_advisory_lock(?)', [self::SIGNAL]);
-            self::await(static fn (): bool => (LedgerRow::one(
-                "SELECT count(*) AS waiting FROM pg_stat_activity
-                 WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
-            )?->int('waiting') ?? 0) > 0);
+            self::await(static fn (): bool => self::lockWaiters() > 0);
             DB::commit();
         } catch (\Throwable $exception) {
             DB::rollBack();
@@ -227,6 +224,24 @@ final class FinalizeFixtures
         )?->int('held') ?? 0) > 0);
 
         return $operation();
+    }
+
+    /**
+     * Число других backends текущей БД, ждущих heavyweight lock. Вызывается внутри открытой tx holder:
+     * PostgreSQL снимает список backends pg_stat_activity один раз на транзакцию, поэтому waiter,
+     * подключившийся после первого опроса (медленный старт PHP под нагрузкой), без сброса snapshot
+     * не виден никогда и barrier истекает. pg_stat_clear_snapshot() перечитывает список на каждом опросе.
+     */
+    public static function lockWaiters(string $waitEvent = ''): int
+    {
+        DB::selectOne('SELECT pg_stat_clear_snapshot()');
+
+        return LedgerRow::one(
+            "SELECT count(*) AS waiting FROM pg_stat_activity
+             WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+               AND (? = '' OR wait_event = ?)",
+            [$waitEvent, $waitEvent],
+        )?->int('waiting') ?? 0;
     }
 
     /** @param \Closure(): bool $condition */
