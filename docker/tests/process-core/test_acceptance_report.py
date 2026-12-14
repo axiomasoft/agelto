@@ -62,7 +62,7 @@ class EvidenceFixture:
                 result["manifests"] = measured
             elif validation == "V7":
                 result["quality"] = {k: 0 for k in ("pint", "phpstan", "architecture", "schema-docs", "schema-tests",
-                                                    "docs-integrity", "composer-audit")}
+                                                    "docs-integrity", "composer-audit", "fixture-manifest")}
             else:
                 self.save_cases(folder, result, self.cases)
                 if validation in {"V2", "V3", "V4", "V5"}:

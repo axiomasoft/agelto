@@ -195,10 +195,12 @@ final class FinalizeFixtures
         DB::beginTransaction();
         try {
             $result = $operation();
-            DB::selectOne('SELECT pg_advisory_lock(?)', [self::SIGNAL]);
+            DB::selectOne('SELECT pg_advisory_xact_lock(?)', [self::SIGNAL]);
             self::await(static fn (): bool => (LedgerRow::one(
                 "SELECT count(*) AS waiting FROM pg_stat_activity
-                 WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
+                 WHERE datname = current_database()
+                   AND pid <> pg_backend_pid()
+                   AND (wait_event_type = 'Lock' OR pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
             )?->int('waiting') ?? 0) > 0);
             DB::commit();
         } catch (\Throwable $exception) {
@@ -206,7 +208,6 @@ final class FinalizeFixtures
 
             throw $exception;
         }
-        DB::selectOne('SELECT pg_advisory_unlock(?)', [self::SIGNAL]);
 
         return $result;
     }
@@ -222,7 +223,13 @@ final class FinalizeFixtures
     public static function afterHolder(\Closure $operation): mixed
     {
         self::await(static fn (): bool => (LedgerRow::one(
-            "SELECT count(*) AS held FROM pg_locks WHERE locktype = 'advisory' AND objid = ? AND granted",
+            "SELECT count(*) AS held FROM pg_locks
+             WHERE locktype = 'advisory'
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+               AND classid = 0
+               AND objid = ?
+               AND objsubid = 1
+               AND granted",
             [self::SIGNAL],
         )?->int('held') ?? 0) > 0);
 

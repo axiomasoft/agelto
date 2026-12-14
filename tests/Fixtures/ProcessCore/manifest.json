@@ -32,7 +32,7 @@
                 "T46",
                 "T48"
             ],
-            "sha256": "c4c66d262e1052b51d09799aefd09dd31c34585ed99517735b9ed147e412236a",
+            "sha256": "35fb8662ce5de4cb46fba7d75acc11154aeb7a4dc29ab7bebf38d08787fbc840",
             "original_path": "tests/Fixtures/ProcessCore/acceptance-report-v1.json",
             "original_sha256": "e9cc93686f6b58cbbc5d2df8902d916ac16abb7e844edd878ad2baaff7c1c5f7",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained.",

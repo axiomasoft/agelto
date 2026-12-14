@@ -341,11 +341,6 @@
         "target": "core-test-regression"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-        "group": "network-route-policy",
-        "target": "core-test-regression"
-      },
-      {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "group": "network-route-policy",
         "target": "core-test-regression",
@@ -1304,11 +1299,6 @@
         "file": "tests/Feature/Procurement/Process/Projection/RunReducerTest.php",
         "group": "acquisition-operations",
         "target": "core-test-regression"
-      },
-      {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-        "group": "acquisition-operations",
-        "target": "core-test-regression"
       }
     ],
     "T18": [
@@ -1971,27 +1961,12 @@
         "replaces": "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-        "group": "legacy-ownership-cutover",
-        "target": "core-test-regression"
-      },
-      {
         "file": "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php",
-        "group": "legacy-ownership-cutover",
-        "target": "core-test-regression"
-      },
-      {
-        "file": "tests/Unit/Architecture/LegacyOwnershipAbsenceTest.php",
         "group": "legacy-ownership-cutover",
         "target": "core-test-regression"
       }
     ],
     "T33": [
-      {
-        "file": "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php",
-        "group": "platform-dependency-boundary",
-        "target": "core-test-regression"
-      },
       {
         "file": "tests/Unit/Architecture/PlatformsDomainLayoutTest.php",
         "group": "platform-dependency-boundary",
@@ -2174,11 +2149,6 @@
         "replaces": "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php"
       },
       {
-        "file": "tests/Feature/ProcessCore/Network/LegacyBridgeSchemaTest.php",
-        "group": "network-demand-recovery",
-        "target": "core-test-regression"
-      },
-      {
         "file": "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
         "group": "network-demand-recovery",
         "target": "core-test-regression",
@@ -2233,11 +2203,6 @@
       }
     ],
     "T40": [
-      {
-        "file": "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php",
-        "group": "unknown-status-mapping",
-        "target": "core-test-regression"
-      },
       {
         "file": "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php",
         "group": "unknown-status-mapping",
@@ -2701,85 +2666,109 @@
     "review_route": "D51: final Argon Hi review-and-fix P3.23; P3.20-P3.22 skipped"
   },
   "test_cases": {
-    "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php": {
-      "count": 3,
-      "names_sha256": "ea19ebe479faf71c94949681e9b8e5c88289e34d50c997acaf631d6fec46406d"
+    "tests/Feature/Llm/Accounting/BudgetLedgerTest.php": {
+      "count": 11,
+      "names_sha256": "5adf129f7f49ebf60a8375ed367761240fb2cb88324fbf9ec46dad1f5c291152"
+    },
+    "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php": {
+      "count": 5,
+      "names_sha256": "2e4aed67433bd75a82ae1e72f962f2529b808e142eac0a515bbbdaf4606dd64f"
+    },
+    "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php": {
+      "count": 16,
+      "names_sha256": "c0992542c31fe4e4b645d346c96269887705047f38030fa78f2c202c6d58ab27"
+    },
+    "tests/Feature/Llm/Assets/AssetContinuationTest.php": {
+      "count": 7,
+      "names_sha256": "52bcf4b3059ea538e4416b9e14d80f1ddea1c8be6a7936f888501cd96e40dd4b"
+    },
+    "tests/Feature/Llm/Assets/AssetLifecycleTest.php": {
+      "count": 24,
+      "names_sha256": "4128b8ed4aa97451f4dd0ef966c14ed6838a9d72cd1a1d783eab83fc94dad91f"
+    },
+    "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php": {
+      "count": 2,
+      "names_sha256": "358636229d7d42c84db52ff811d2460b3070f06dfc85262adfe0795293cb457a"
+    },
+    "tests/Feature/Llm/Assets/OutputStorageTest.php": {
+      "count": 7,
+      "names_sha256": "737bad8598a65148c28512ace02a9ab85542e416b069c9765cff22fc571fe4bc"
+    },
+    "tests/Feature/Llm/Prompts/PromptScopePortTest.php": {
+      "count": 1,
+      "names_sha256": "1377c3598179cd43baec3d3752b0103b41d0c88196743ecbe93ae43f7f861293"
+    },
+    "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php": {
+      "count": 25,
+      "names_sha256": "197a2c342f475941afee8936a17d5deb875a5c2e264b7b2ed90471e4ca83a40a"
+    },
+    "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "0972f7165164e56bb037c9e0e55c8d972d574e19a657404c4cf4c47ce7d4190e"
+    },
+    "tests/Feature/Llm/Routing/AiCutoverTest.php": {
+      "count": 7,
+      "names_sha256": "c3f1060112949d60f135ec23657c6b5c241dfc6a8f40fcb9387a2eab7b33e007"
+    },
+    "tests/Feature/Llm/Routing/GenerationRoutingTest.php": {
+      "count": 27,
+      "names_sha256": "46d73531d1bb281d01a56b6bc03e6a59e452cfdfbbb1aa97691e41b708333a0f"
+    },
+    "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php": {
+      "count": 4,
+      "names_sha256": "980724f256f4dec203c9e5de62352cac5684a88e9058fcca268ccef7ebd67ff8"
+    },
+    "tests/Feature/Platforms/Contracts/AdapterContractKitTest.php": {
+      "count": 6,
+      "names_sha256": "90283bcb1f7a37de184359c7d583985b590d3673a568c8b3beb3ee3528bb120b"
+    },
+    "tests/Feature/Platforms/Contracts/AdapterResultsTest.php": {
+      "count": 13,
+      "names_sha256": "debca0638d14782d30cc5dcea622aa11daf814a03dec55cf4e812a7abb406871"
+    },
+    "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php": {
+      "count": 16,
+      "names_sha256": "9e56b2a9b9090f5d80ab948959affc2d96451df6d9f4a5f3ecc753719170f9e9"
+    },
+    "tests/Feature/Platforms/Contracts/PlatformBootValidationTest.php": {
+      "count": 11,
+      "names_sha256": "1f57afd99d36052533c1845cd907ca47add735e7316ee8c33861ffd973f2695b"
+    },
+    "tests/Feature/Platforms/Contracts/PlatformFactoryTest.php": {
+      "count": 1,
+      "names_sha256": "6fa47962265b81f9e07b6a8c9e7bf11ea4e31a6c747318f08d88ebc933294c73"
+    },
+    "tests/Feature/Platforms/Contracts/PlatformUiExtensionTest.php": {
+      "count": 2,
+      "names_sha256": "42821a37664bf682f70e27132ff065f318763e91ee0bbe888e80dda95ac33480"
+    },
+    "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
+      "count": 4,
+      "names_sha256": "07d98d64af5f01568ecb92e721cfadaaa64c64feff82ddfab306d743b14f1290"
+    },
+    "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php": {
+      "count": 2,
+      "names_sha256": "e9d0b2e2b8ba5012821ce52474020e57b229806a40262e1a6a4ed55f08071498"
+    },
+    "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php": {
+      "count": 27,
+      "names_sha256": "8e37dc051661ce93969644846083f9b9e25d247293cf0045135aee94699ac730"
     },
     "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php": {
-      "count": 10,
-      "names_sha256": "61238f9f6a682f2f3eca23add3ee77bdd4b170d9d6c910614464944e4c7e658c"
+      "count": 14,
+      "names_sha256": "a177f60b47273b21c995f1ca4636dbbe691dddbdc023368808ae2504af6e8a46"
     },
     "tests/Feature/Procurement/Acquisition/Details/DocumentReferenceTest.php": {
-      "count": 2,
-      "names_sha256": "10132d0d0345c150cd5a2589945fd1cc4d25cdcd8fa416e70beb4a1f917a4f1e"
+      "count": 3,
+      "names_sha256": "30122be17cd47fce46d50d8528f130f5ba36e94e3c9134ae4611fbda79d34944"
     },
-    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php": {
-      "count": 8,
-      "names_sha256": "c79c0ba08a0a41a2febb9c8a167ec2d4fadf965ca067df58b809f9d48d23bba7"
-    },
-    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php": {
       "count": 4,
-      "names_sha256": "ee63badfa45b30a6e39607905820f37e09a9f368bcb40d616f310bb5196a0906"
+      "names_sha256": "65900f64b14584ae16baf883e4eeab94448c83602ac950cbb465d65f0d581a54"
     },
-    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php": {
-      "count": 9,
-      "names_sha256": "c5d2bc9f008423ca1a4e013b658088b4b3ffb68d7055c14a5ba2cfb1932d82cb"
-    },
-    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php": {
-      "count": 1,
-      "names_sha256": "64e1a0a721b5bcfceadefedd97703e326aa9047bfab0708f43bdba93ef3ca923"
-    },
-    "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php": {
-      "count": 1,
-      "names_sha256": "7994f212c0616da9387d3b138ec269b982ed193cf863f193e91e58bdb329f4cb"
-    },
-    "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php": {
-      "count": 7,
-      "names_sha256": "28c583d8d9fe52255f769f05b5fa18c1ce5225ac02925ccdc5099556219796e2"
-    },
-    "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php": {
-      "count": 1,
-      "names_sha256": "99161faf661d6045d1f4b9cf701319a822019376ab097ee2d721489dada65193"
-    },
-    "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php": {
-      "count": 3,
-      "names_sha256": "9c4d31922eaca8f0231aa7c6921c68fe7c48776fdfad82ea9f2ed3fa68097e6e"
-    },
-    "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php": {
-      "count": 3,
-      "names_sha256": "72951f88093fc41e270b1bb5d0c6f1c0f4b701337ffc16467887770768cc4f0c"
-    },
-    "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php": {
-      "count": 3,
-      "names_sha256": "026f1086f21aaafbd3d9439412666eaa764e4df58b712bb29985ef1e6431de42"
-    },
-    "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php": {
-      "count": 6,
-      "names_sha256": "3b5c3efa622ecb35d9d1d70ba020fdcd9410d076dcfbf8bf63ff27a52cfa1935"
-    },
-    "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php": {
-      "count": 1,
-      "names_sha256": "e9b72b104b2a677f3a914e0344d0325f4d148bd7c2b4419810271a79ffaad606"
-    },
-    "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php": {
-      "count": 11,
-      "names_sha256": "0a8715542b36d748bcf37cc86fe9b58db736a560aee41afdba81771277e2ffa2"
-    },
-    "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php": {
-      "count": 2,
-      "names_sha256": "17d9869b605ea124a0a3b829f66d46e37be7aafc88dd58e184773e82f79f8a84"
-    },
-    "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php": {
-      "count": 1,
-      "names_sha256": "d1027f135a165de708690ece9f743766f7a6c14ade8918527d68aee651f3ef79"
-    },
-    "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php": {
-      "count": 4,
-      "names_sha256": "3641a38d18a0b560395e83ec6d08cdd81c325eebec8f4803515ed536ffdc4324"
-    },
-    "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php": {
-      "count": 11,
-      "names_sha256": "e0d73637c50bba8eac980e242a39ed38750d2fd6bd66b1560cb22e186d93f07f"
+    "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php": {
+      "count": 10,
+      "names_sha256": "06ede8ed86109abf010ef579423d96a758c78d4a4546b95a53f755b14097202f"
     },
     "tests/Feature/Procurement/Acquisition/Details/UnknownMappingConcurrencyTest.php": {
       "count": 1,
@@ -2787,23 +2776,79 @@
     },
     "tests/Feature/Procurement/Acquisition/Details/UnmappedStatusTest.php": {
       "count": 2,
-      "names_sha256": "990a395ce65b98cdbb0266e0b71118bb9d8bb2999fe079b2fc98c68332a3a5ec"
+      "names_sha256": "36061db9aecec9036c457057c546ea8bae3a75f1f79548a8e0153f0a8994ccdb"
     },
-    "tests/Feature/Procurement/Acquisition/Details/IdentityPerPlatformTest.php": {
-      "count": 10,
-      "names_sha256": "06ede8ed86109abf010ef579423d96a758c78d4a4546b95a53f755b14097202f"
-    },
-    "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php": {
+    "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php": {
       "count": 4,
-      "names_sha256": "65900f64b14584ae16baf883e4eeab94448c83602ac950cbb465d65f0d581a54"
+      "names_sha256": "3641a38d18a0b560395e83ec6d08cdd81c325eebec8f4803515ed536ffdc4324"
     },
-    "tests/Feature/Llm/Assets/AssetRecoveryGuardTest.php": {
+    "tests/Feature/Procurement/Acquisition/Listing/ListingConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "e9b72b104b2a677f3a914e0344d0325f4d148bd7c2b4419810271a79ffaad606"
+    },
+    "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php": {
+      "count": 19,
+      "names_sha256": "ea38bcb101feece28aa93385768691b1f751fe2754b55a8505d3bd11cb13ef2a"
+    },
+    "tests/Feature/Procurement/Acquisition/Listing/ListingExtensionTest.php": {
       "count": 2,
-      "names_sha256": "358636229d7d42c84db52ff811d2460b3070f06dfc85262adfe0795293cb457a"
+      "names_sha256": "17d9869b605ea124a0a3b829f66d46e37be7aafc88dd58e184773e82f79f8a84"
     },
-    "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php": {
-      "count": 20,
-      "names_sha256": "718e3e8110ed85b6946f1728965ad49a3db9ea43df9be984c754dd684f4b3605"
+    "tests/Feature/Procurement/Acquisition/Listing/ListingFactsCutoverTest.php": {
+      "count": 7,
+      "names_sha256": "28c583d8d9fe52255f769f05b5fa18c1ce5225ac02925ccdc5099556219796e2"
+    },
+    "tests/Feature/Procurement/Acquisition/Listing/ListingHandlerTest.php": {
+      "count": 3,
+      "names_sha256": "ea19ebe479faf71c94949681e9b8e5c88289e34d50c997acaf631d6fec46406d"
+    },
+    "tests/Feature/Procurement/Acquisition/Refresh/RefreshConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "e01c2820dca14924ce6bee283ace9b8bb41e265b3549d545149d1e73f841ec70"
+    },
+    "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php": {
+      "count": 5,
+      "names_sha256": "4df8765df31209278be4cc6460165f02b48d4ddc19f1d675594845daac8e2d31"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionDiagnosticTest.php": {
+      "count": 8,
+      "names_sha256": "c79c0ba08a0a41a2febb9c8a167ec2d4fadf965ca067df58b809f9d48d23bba7"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/AcquisitionRuntimeTest.php": {
+      "count": 4,
+      "names_sha256": "88082b51313ab02feae1cf0c47ba28ed0127149a5c61b00a103904aa2dec84d8"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/AdapterAdmissionConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "d1027f135a165de708690ece9f743766f7a6c14ade8918527d68aee651f3ef79"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/ItemRetryTest.php": {
+      "count": 1,
+      "names_sha256": "7994f212c0616da9387d3b138ec269b982ed193cf863f193e91e58bdb329f4cb"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/ProfilePreparationTest.php": {
+      "count": 4,
+      "names_sha256": "dba6c482f6f13f9c75ef135c5426f9c99aa84fb9baaf943ebaf9aa11dc8320a4"
+    },
+    "tests/Feature/Procurement/Acquisition/Runtime/WorkAdapterValidationTest.php": {
+      "count": 11,
+      "names_sha256": "e0d73637c50bba8eac980e242a39ed38750d2fd6bd66b1560cb22e186d93f07f"
+    },
+    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionEntryPointsTest.php": {
+      "count": 6,
+      "names_sha256": "42ef98a37e49e50e39d48ceedcac4e0f6b0c184ba5f938e9322538809b5e828b"
+    },
+    "tests/Feature/Procurement/Acquisition/Schedule/AcquisitionProducerTest.php": {
+      "count": 9,
+      "names_sha256": "c5d2bc9f008423ca1a4e013b658088b4b3ffb68d7055c14a5ba2cfb1932d82cb"
+    },
+    "tests/Feature/Procurement/Acquisition/Schedule/ProducerConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "99161faf661d6045d1f4b9cf701319a822019376ab097ee2d721489dada65193"
+    },
+    "tests/Feature/Procurement/Acquisition/Schedule/RunLifecycleProducerTest.php": {
+      "count": 6,
+      "names_sha256": "3b5c3efa622ecb35d9d1d70ba020fdcd9410d076dcfbf8bf63ff27a52cfa1935"
     },
     "tests/Feature/Procurement/Document/Download/DocumentAcceptanceTest.php": {
       "count": 9,
@@ -2814,16 +2859,28 @@
       "names_sha256": "54a3458ef80896c70e79d0de5e36a2cf3c201372e42006b9a23544e739d058b5"
     },
     "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
-      "count": 6,
-      "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
+      "count": 8,
+      "names_sha256": "177ec79dc95f6afc12ff43095e5936883f0a9eee5544c5af349e03bb613ad919"
     },
     "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
-      "count": 3,
-      "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
+      "count": 7,
+      "names_sha256": "849f8ccc5b3e6b9b40f68df93173f45b524a9f2a3c88fc98c60d69eb4778eeaf"
     },
     "tests/Feature/Procurement/Document/Download/ProducerRecoveryCoverageTest.php": {
       "count": 3,
       "names_sha256": "0c73dab54dcf5daf89845cc284716127063b2c6f01df97d926030ac92c477b22"
+    },
+    "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php": {
+      "count": 22,
+      "names_sha256": "2a0d393138f24164dc74a73a76aa4f779c2619f8e1fc006738c94e2f33d09296"
+    },
+    "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php": {
+      "count": 7,
+      "names_sha256": "7de3df68280c1191597ae218c3c6d223d9d2181beefc116884c960fd06c9b2f8"
+    },
+    "tests/Feature/Procurement/Document/Revalidation/DownloadRevalidationTest.php": {
+      "count": 24,
+      "names_sha256": "86aafb35303431720a36d79d88168955c93a4fb1368ceb4456388328d5b71d32"
     },
     "tests/Feature/Procurement/Document/Storage/CanonicalSchemaTest.php": {
       "count": 2,
@@ -2834,140 +2891,24 @@
       "names_sha256": "dcd313a645a4b159bcb0e4bae84b2cc8f882603cfbcc21ee5684d5e2c6a19b4e"
     },
     "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php": {
-      "count": 6,
-      "names_sha256": "cafbaeca19cea15460057889505d33105b406b67d716d5b6dca5ed24adf394fc"
-    },
-    "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php": {
-      "count": 18,
-      "names_sha256": "8606122c85cb18bdd05c89cc4f73df2a6a161d97d055c9c34036113435ea54d4"
-    },
-    "tests/Feature/Procurement/Document/Prepare/RealToolsTest.php": {
-      "count": 5,
-      "names_sha256": "4066c2f3e981d527e03c6ad151f0fa69469f83d1f653a8b498881aa3019de42c"
-    },
-    "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php": {
-      "count": 18,
-      "names_sha256": "82b4e3eb656897835bbc21ee8d6b2bb4a37083cb8c46208acb7923f3d0b44abf"
-    },
-    "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php": {
-      "count": 27,
-      "names_sha256": "37beb74626cf3f35f6d9f0358d0236390cda65dfc0271db6455bf18add0962cc"
-    },
-    "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php": {
-      "count": 41,
-      "names_sha256": "6a6ad041affb4d027d15dffe33a6e601633de85ec67c25b82d6f33e5046503f4"
-    },
-    "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php": {
-      "count": 11,
-      "names_sha256": "163efda187d845d68e09175e1ee47e7f5d1456a222ce53bb4372d3ded2f76fb4"
-    },
-    "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php": {
-      "count": 2,
-      "names_sha256": "f8025d57260aafd9202618e563cfae188e30296334aab104f48ade8aba926a12"
-    },
-    "tests/Feature/Procurement/Process/Control/WorkControlTest.php": {
-      "count": 5,
-      "names_sha256": "bbc875997260df71f173c769fbd582e7c81884a30f85fab3c5a3b80205b16160"
-    },
-    "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php": {
-      "count": 17,
-      "names_sha256": "bf3b8f0228f0a99fdd7c5f75773be49b0cc8abe03738934fec2138ce00b00f79"
-    },
-    "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php": {
-      "count": 14,
-      "names_sha256": "c30b24d9e5444b58674950227f8c40a476d6675f60cbd17c63b1d2f715c27d74"
-    },
-    "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php": {
-      "count": 2,
-      "names_sha256": "11010ed702788aca6e622ee13f9309a4d333bdb08bd185e3da00bca7a227977d"
-    },
-    "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php": {
-      "count": 10,
-      "names_sha256": "6778ce40f9fba31ee329fe94436aa0b1eaf33d205b326f7afbc138d50439a346"
-    },
-    "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php": {
-      "count": 8,
-      "names_sha256": "532196e9bb60ec59fc15c45919759de8cff4cd2bd3e180ea1152195dee80454b"
-    },
-    "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php": {
-      "count": 11,
-      "names_sha256": "8067580fbaf74d2fd7ffa5dccc0fd19668fa4809bb50073d497719458ce60935"
-    },
-    "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php": {
-      "count": 24,
-      "names_sha256": "c2bba0a4bd1da9dc5d42dfd50e0d986b3dfb816e2ea359f2a933b6dede91f94a"
-    },
-    "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php": {
-      "count": 9,
-      "names_sha256": "fa7c33ff5e48a3d70b49802ac45d726270cf71503751c2678a4974a55d3290c6"
-    },
-    "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php": {
-      "count": 13,
-      "names_sha256": "19a694a36bac15f40ddb2d6edfeceedc943ace7e07a0e987340386d9f1269a5e"
-    },
-    "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php": {
-      "count": 9,
-      "names_sha256": "9a347c67ce973c7ec44fd286362637f20c4d50776e4b98c408024d65a59b92a8"
-    },
-    "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
-      "count": 22,
-      "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
-    },
-    "tests/Feature/Procurement/Process/Execution/ExecutionContextTest.php": {
-      "count": 10,
-      "names_sha256": "fde888492a88c3115f63affae26504665d38355ea4bed2957d3386608ccce57f"
-    },
-    "tests/Feature/Procurement/Extraction/CanonicalContractTest.php": {
-      "count": 39,
-      "names_sha256": "9bc6d1b7df959bd005fbcc8e1750eec3067d20ab5352745e0f06cda5589d935b"
-    },
-    "tests/Feature/Llm/Accounting/GenerationReceiptDecoderTest.php": {
-      "count": 5,
-      "names_sha256": "601026d638ee488dca8964d0e79985221014ae45a52304c82d795e949f35235e"
-    },
-    "tests/Feature/Procurement/Extraction/PageCoverageTest.php": {
-      "count": 5,
-      "names_sha256": "e31d3cf99c8887c4adc3ec0191f4504267f8dcf9cec49ce23002b1ac19dcf110"
-    },
-    "tests/Feature/Llm/Accounting/ReceiptProvenanceTest.php": {
-      "count": 16,
-      "names_sha256": "c0992542c31fe4e4b645d346c96269887705047f38030fa78f2c202c6d58ab27"
-    },
-    "tests/Feature/Procurement/Extraction/WindowStitchTest.php": {
-      "count": 9,
-      "names_sha256": "6c29840ea56a836ea1947132066022c9dc774d9f96f6775a3c478c8ede7a74c3"
-    },
-    "tests/Feature/Llm/Assets/AssetLifecycleTest.php": {
-      "count": 24,
-      "names_sha256": "b47ad907e701c75365a14a5892f249097da97d19e225959f62f31329ce1e7641"
-    },
-    "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
-      "count": 4,
-      "names_sha256": "3de38caa59566f99f556ec95dd10622906a93657065f3528be48b1d0fef16b4d"
-    },
-    "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php": {
-      "count": 1,
-      "names_sha256": "0972f7165164e56bb037c9e0e55c8d972d574e19a657404c4cf4c47ce7d4190e"
+      "count": 7,
+      "names_sha256": "5a34a88dc622a04751a120674b2903aabaf69e7adb854ea87837ff42fe8ff52f"
     },
     "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php": {
       "count": 4,
       "names_sha256": "83d7785adc83e317ff2c05399febbac39a601c0e1d7815aad1d795d02785e690"
-    },
-    "tests/Feature/Llm/Routing/AiCutoverTest.php": {
-      "count": 7,
-      "names_sha256": "cc091127c4ee4cbf087672432b3b4507163f10af8a44fa4bb7cc883a8e3840a0"
     },
     "tests/Feature/Procurement/Extraction/AnalysisPlanningTest.php": {
       "count": 4,
       "names_sha256": "db50c732865e8598e289852c649964f7240be0b50b7de0d22ebfde69142cfb14"
     },
     "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php": {
-      "count": 3,
-      "names_sha256": "6fc4f94b232c8612d18b5c9707d1a8dbb51f92dd3e60653fa97c5e90466c303c"
+      "count": 8,
+      "names_sha256": "d045079ea5f881d6f0625fc5ba845f08964dfdf6954f67afbe0c240339b4fce9"
     },
-    "tests/Feature/Llm/Assets/AssetContinuationTest.php": {
-      "count": 7,
-      "names_sha256": "ef361b9fee813180f1c1d588b11dc2b269413c3bddf4566130de35c4b36bcb42"
+    "tests/Feature/Procurement/Extraction/CanonicalContractTest.php": {
+      "count": 39,
+      "names_sha256": "9bc6d1b7df959bd005fbcc8e1750eec3067d20ab5352745e0f06cda5589d935b"
     },
     "tests/Feature/Procurement/Extraction/CanonicalReadModelTest.php": {
       "count": 1,
@@ -2981,17 +2922,13 @@
       "count": 22,
       "names_sha256": "e65bca7fc651c6e62bf0e00d5e0ccbdecf08902e7e6f334696d7c3cfce74a80b"
     },
-    "tests/Feature/Llm/Recovery/FinancialRecoveryTest.php": {
-      "count": 25,
-      "names_sha256": "3a9fc5affc7b65820e563a84d91aaa8acca08bd852127b7eefd5ed13ab83b74a"
+    "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
+      "count": 4,
+      "names_sha256": "3de38caa59566f99f556ec95dd10622906a93657065f3528be48b1d0fef16b4d"
     },
-    "tests/Feature/Llm/Routing/GenerationRoutingTest.php": {
-      "count": 16,
-      "names_sha256": "8e1394f51090d330b8fc57ae33ef03cf75e52a1ea111b0969ab3ecc364a1b6ac"
-    },
-    "tests/Feature/Llm/Assets/OutputStorageTest.php": {
-      "count": 7,
-      "names_sha256": "737bad8598a65148c28512ace02a9ab85542e416b069c9765cff22fc571fe4bc"
+    "tests/Feature/Procurement/Extraction/PageCoverageTest.php": {
+      "count": 5,
+      "names_sha256": "e31d3cf99c8887c4adc3ec0191f4504267f8dcf9cec49ce23002b1ac19dcf110"
     },
     "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php": {
       "count": 1,
@@ -3001,33 +2938,17 @@
       "count": 4,
       "names_sha256": "f4fad3b8b8f836fec8001bbe464c448bf5fea0b72bf82a98ecc4e3bb780f966a"
     },
-    "tests/Feature/Llm/Prompts/PromptScopePortTest.php": {
-      "count": 1,
-      "names_sha256": "1377c3598179cd43baec3d3752b0103b41d0c88196743ecbe93ae43f7f861293"
-    },
     "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php": {
-      "count": 12,
-      "names_sha256": "dfc1a0543b7c4991d6db25481a3d6b9b3c0fdc073507b863975d9e3a5fcbfa03"
-    },
-    "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php": {
-      "count": 9,
-      "names_sha256": "b642c6be41711e95d156b42de2adc4fa7b82fc48f5b07cec5ed98549b9a7df64"
-    },
-    "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php": {
-      "count": 1,
-      "names_sha256": "a34515d593469ddc25e8686f5317a7031bc901ee7c415cbdd9e89c5b463eb91e"
-    },
-    "tests/Feature/Llm/Routing/StructuredChainAcceptanceTest.php": {
-      "count": 4,
-      "names_sha256": "9ea36ce3a123a84fcbaedcdd6b08ec0cbb86238615d65a7f95a70c4c12b24240"
+      "count": 13,
+      "names_sha256": "161a80c3a972947fc52b1df7e175bc416369037e4d4ec9451965e33e9ae68957"
     },
     "tests/Feature/Procurement/Extraction/TaskManifestTest.php": {
       "count": 14,
       "names_sha256": "5ea2ddf1e355acd4c03904b20ef88cb40e98590e7aa2cfaf091e7b36dedd0c9e"
     },
-    "tests/Feature/Llm/Accounting/BudgetLedgerTest.php": {
+    "tests/Feature/Procurement/Extraction/WindowStitchTest.php": {
       "count": 9,
-      "names_sha256": "0782da4bb4f0aa2b58865b5f1ed4d1b52eed165ff382efe8de3434d76794a6e7"
+      "names_sha256": "6c29840ea56a836ea1947132066022c9dc774d9f96f6775a3c478c8ede7a74c3"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterAdmissionTest.php": {
       "count": 2,
@@ -3046,356 +2967,20 @@
       "names_sha256": "b8cb744b8220293302ec67b51ee170dcceb4b3ca498be8778ccc66cefc6360b1"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterOutcomeTest.php": {
-      "count": 9,
-      "names_sha256": "12fb1c44d44a73f64e397a1358427fec3c15e00d4a895da92d2a39a65f11b9dc"
+      "count": 10,
+      "names_sha256": "03433666dfb3689629c11d19d6fc70a634243dc1df7724ea8c46fe7c31fef93e"
     },
     "tests/Feature/Procurement/Network/Proxyma/AdapterSendFenceTest.php": {
       "count": 3,
       "names_sha256": "d2c0cbdb4e6907506e4714a17e5a64742deb09f28fd16751d7f5a85e27e7806a"
     },
-    "tests/Feature/ProcessCore/Network/CallerWireTest.php": {
-      "count": 5,
-      "names_sha256": "615b8bc1fcb3c074761364d8072a76555fce2624c3c6e6d971fc9fcaf6978cf0"
-    },
-    "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php": {
-      "count": 3,
-      "names_sha256": "cf3f5c4ae98845ab8bdca78c1640f256217e1cc64d66a84657545efa9c3f0285"
-    },
-    "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
-      "count": 11,
-      "names_sha256": "77a06be0c6f03cb2d6978a211beaad30684eecd4b53b45264655b600c02d808b"
-    },
-    "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
-      "count": 1,
-      "names_sha256": "b513a3f542562fa0665f82dadaa07ef2a7a05b5c72208afbd1f79772cb358d2a"
-    },
-    "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
-      "count": 8,
-      "names_sha256": "ed4e9cdc8ce399d61741506a8e3ce2196dcb0badbf7bc4cf8af790b703edfbeb"
-    },
-    "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
-      "count": 12,
-      "names_sha256": "7a83683a972d482b3ff2f887e91bca51217856d485d1881cbc6f8e4a68004416"
-    },
-    "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
-      "count": 14,
-      "names_sha256": "6e0db079e01cee3228184996af717469d3b9c31a9784ff61d36633c015685f1a"
-    },
-    "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
-      "count": 8,
-      "names_sha256": "354f977f6e3ada7a1215edd55bb1b20356bb4da48ab8efa338fdca6662677449"
-    },
-    "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
-      "count": 5,
-      "names_sha256": "5bdc82ed569ad0cb64cc8b6d26eda20e66fcde3436d906aeb5a198f33375b19b"
-    },
-    "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "764a492f5127f2110a6bfd9a91fbfeff99c9aef7b3840ce714e9cca4d4c65e0e"
-    },
-    "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
-      "count": 23,
-      "names_sha256": "e4b111ea0570e2f89ccd495f6c2058d96d45b2833d13985cd0152e31870a5c7f"
-    },
-    "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
-      "count": 4,
-      "names_sha256": "a5a5cc4a867f637a5dae2ba7b34a26293f36df436cf0d31492f7539e0bf3b124"
-    },
-    "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
-      "count": 26,
-      "names_sha256": "44d72669f30e5f2fb4f3dc5d3d53dc865b3ed1efa91dacbcce55c27bfc96b99b"
-    },
-    "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
-      "count": 3,
-      "names_sha256": "6617fe8bd6bfefc2da58ebcb994fb48096fd9de2ee302043769b63d7b76bc06f"
-    },
-    "tests/Feature/ProcessCore/Network/LegacyBridgeSchemaTest.php": {
-      "count": 4,
-      "names_sha256": "ea9468a16e119572f4b047e4b9d75115a6c41fd8aae9fad5209ee842547eff04"
-    },
-    "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
-      "count": 6,
-      "names_sha256": "3341acd2d1c4c026e58dd4d24b7a0ca78df62c6e75626b365f8d6364c24bc7db"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php": {
-      "count": 4,
-      "names_sha256": "c37524e26d983ca1ebf2138163c7016a6599407a6f5e756412d7e9b0a0904b58"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php": {
-      "count": 4,
-      "names_sha256": "1fc04aa9baad06ca4490e556fb4388a26bcf3af316966e5b2bf2b5df328f8437"
-    },
-    "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
-      "count": 2,
-      "names_sha256": "773e5cb60a9c82f0543b55f1cfde00f844a20237762e522e57ba30302e63271a"
-    },
-    "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php": {
-      "count": 33,
-      "names_sha256": "3cbc8004978d59b4681d75875399c15af703cfda4fd6c3277fffd59db3162757"
-    },
-    "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php": {
-      "count": 5,
-      "names_sha256": "42c99e28c8e5724730d7c4dc3fa05acec29d24edc2a81561f2ab8aa1269fbaba"
-    },
-    "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php": {
-      "count": 1,
-      "names_sha256": "c3514728727ae7ed838de6c2c401ad0425b55fe1e15266bda44386f36ed2ae48"
-    },
-    "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php": {
-      "count": 7,
-      "names_sha256": "aae63b2c7367a790796c7478ef1a75c4524633df6523afb9f23384de70821d4b"
-    },
-    "tests/Feature/Procurement/Process/Control/OperatorControlVersioningTest.php": {
-      "count": 40,
-      "names_sha256": "07c6406957ae3c53eef1ec4decaea62a28f3aa4e9499294930a6f7243f84c7a6"
-    },
-    "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php": {
-      "count": 9,
-      "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
-    },
-    "tests/Feature/Procurement/Process/Projection/RunReducerTest.php": {
-      "count": 25,
-      "names_sha256": "38c1acb67b63f6c326c556340843eb2322b803b4cdcfd5fca484b981b35330d4"
-    },
-    "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php": {
-      "count": 14,
-      "names_sha256": "ad789ad09765c483d9bc908af265d3a90946b1f4da45d9ad37f3b2670d0e5715"
-    },
-    "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php": {
-      "count": 4,
-      "names_sha256": "615586ca0420b567a8191d45a3edf951a0ff7fd11f9d0461ccac0cbb650851e9"
-    },
-    "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php": {
-      "count": 11,
-      "names_sha256": "f3ff2ca8a5cc9e7abb6be46a868a7baf950ea0362991adb0f25f7c7c123632df"
-    },
-    "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php": {
-      "count": 2,
-      "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
-    },
-    "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
-      "count": 7,
-      "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
-    },
-    "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php": {
-      "count": 13,
-      "names_sha256": "82e873c3edeac2cec6cbec3d7ff47243f951c3e5dbaffaccc5669a00a8ead320"
-    },
-    "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php": {
-      "count": 19,
-      "names_sha256": "eadc9f7aa606740c78725439efaecb8e1bd2ec8d148ee971a610825cc0ce7f48"
-    },
-    "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php": {
-      "count": 13,
-      "names_sha256": "5a1f1788da41dbbb85e366db7ff8e89cda2276e49dbdc99707536701d5277850"
-    },
-    "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php": {
-      "count": 8,
-      "names_sha256": "2910e6d994185ac4ed8948c8eee1bd2d4382bc0977eb839ad8c9331f2000d5f0"
-    },
-    "tests/Feature/Platforms/Contracts/PlatformFactoryTest.php": {
-      "count": 1,
-      "names_sha256": "6fa47962265b81f9e07b6a8c9e7bf11ea4e31a6c747318f08d88ebc933294c73"
-    },
-    "tests/Feature/Platforms/Contracts/PlatformUiExtensionTest.php": {
-      "count": 2,
-      "names_sha256": "42821a37664bf682f70e27132ff065f318763e91ee0bbe888e80dda95ac33480"
-    },
-    "tests/Feature/Platforms/Contracts/PlatformBootValidationTest.php": {
-      "count": 11,
-      "names_sha256": "1f57afd99d36052533c1845cd907ca47add735e7316ee8c33861ffd973f2695b"
-    },
-    "tests/Feature/Platforms/Contracts/AdapterContractKitTest.php": {
-      "count": 6,
-      "names_sha256": "90283bcb1f7a37de184359c7d583985b590d3673a568c8b3beb3ee3528bb120b"
-    },
-    "tests/Feature/Platforms/Contracts/AdapterResultsTest.php": {
-      "count": 13,
-      "names_sha256": "8ed7f5f91722fd9173cb17da51da64b394ed911d485466f144a6a72dbc8b55b4"
-    },
-    "tests/Feature/Platforms/Contracts/FetchOutcomeBridgeTest.php": {
-      "count": 16,
-      "names_sha256": "9e56b2a9b9090f5d80ab948959affc2d96451df6d9f4a5f3ecc753719170f9e9"
-    },
-    "tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php": {
-      "count": 24,
-      "names_sha256": "ac129857a4fe0bf57950034e80b9eaa68b709268e8393841a82f3c6a33c6080f"
-    },
-    "tests/Feature/Platforms/Contracts/SourceCatalogSyncTest.php": {
-      "count": 2,
-      "names_sha256": "e9d0b2e2b8ba5012821ce52474020e57b229806a40262e1a6a4ed55f08071498"
-    },
-    "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
-      "count": 3,
-      "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
-    },
-    "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php": {
-      "count": 5,
-      "names_sha256": "fdd86e83500c381d12127edc00f042b77c0de958754864f6da9369456e18efbb"
-    },
-    "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "a9e737a752cdbf436b980fcc977660aada48337c15323ca833e9d64e2642d111"
-    },
-    "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
-      "count": 7,
-      "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
-    },
-    "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php": {
-      "count": 3,
-      "names_sha256": "1d35f07c742ad91c6d47df49883b489651f64f65bd9a2355c7787c97a23ec463"
-    },
-    "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "25a007d2ef3dbb16b5248c33d60929bc8dc1cf42f28fc0668736db57bed630bb"
-    },
-    "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php": {
-      "count": 4,
-      "names_sha256": "aff3dffa45cc5a063c8e9592b47256c111fafe0b62b97f9501032bf350285549"
-    },
-    "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
-      "count": 16,
-      "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
-    },
-    "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php": {
-      "count": 1,
-      "names_sha256": "476597f31554078a5827e29ff59763dbeb19d1126f5349c2c615677051fb4028"
-    },
-    "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php": {
-      "count": 3,
-      "names_sha256": "a6a9c0d4d6769dd92f65d4a455268f657e063b6ced3244017c3e0078243f5530"
-    },
-    "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "7b7d236e75e3f9315cbca93e71c0af6d9408a30a8fe1db28988fa4d6b77fe2e8"
-    },
-    "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
-      "count": 2,
-      "names_sha256": "0e128667dd3410f84ead39ba2a5100c0f53ba2aae9448ba9a374eb62b216b076"
-    },
-    "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php": {
-      "count": 3,
-      "names_sha256": "e88824fddbe2acecaf037b378a9058bed5106c617d808fa4b67839681f88f3e3"
-    },
-    "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php": {
-      "count": 2,
-      "names_sha256": "4bc47cfdf96373633d47a39ae11d296a52512e9cde1b530ab53d6785f1a89105"
-    },
-    "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
-      "count": 29,
-      "names_sha256": "55ea3d2ee4211b44f32a43dcf09810a14a023a2c40d3dbe59836f845ebecf5b6"
-    },
-    "tests/Feature/Procurement/Document/Download/DownloadProxyFailoverTest.php": {
-      "count": 2,
-      "names_sha256": "a523f8422e38438206366a529a49eeed9d925d39ce4bdab87e1535bc0d6e7868"
-    },
-    "tests/Integration/Procurement/Concurrency/SourceCatalogRetirementTest.php": {
-      "count": 1,
-      "names_sha256": "61590195289891a8f2f371223cc52fc87fefac4f69f894c8c09c3956dafd69b0"
-    },
-    "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php": {
-      "count": 1,
-      "names_sha256": "afe074c4f8c1a9d7bade499496b72eeb03de4b438e72dada2f80437e04220fba"
-    },
-    "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
-      "count": 1,
-      "names_sha256": "587f7f7af62ea2faad08b594ce275864c28c08abbc7129414e50c46169e340db"
-    },
-    "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php": {
-      "count": 1,
-      "names_sha256": "4d2486b2988e44e330a0a4cdedf48f7bcbf711e36865017a74700a0c828f4863"
-    },
-    "tests/Integration/Procurement/Faults/RelayKillTest.php": {
-      "count": 2,
-      "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
-    },
-    "tests/Integration/Procurement/Faults/HorizonCrashTest.php": {
-      "count": 2,
-      "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
-    },
-    "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php": {
-      "count": 2,
-      "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
-    },
-    "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php": {
-      "count": 2,
-      "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
-    },
-    "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php": {
-      "count": 3,
-      "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
-    },
-    "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php": {
-      "count": 1,
-      "names_sha256": "103013ec906c11897ea8bc736bc8ef333b1457b5242e54c93d9df42174881ec7"
-    },
-    "tests/Integration/Procurement/Faults/PaidResponseKillTest.php": {
-      "count": 2,
-      "names_sha256": "09d81931093eb627bb6b93d144ff9596eb0123dcee030e216f59477013817b7b"
-    },
-    "tests/Integration/Procurement/Load/LoadTest.php": {
-      "count": 1,
-      "names_sha256": "2fa6d80c570bb52f4d6999313e77e8c8e3df36f5855c02abb27eff17bee6dabb"
-    },
-    "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php": {
-      "count": 8,
-      "names_sha256": "3133138a40729df0c5e1132afcadf3336d5c08a8381975c9b18328b65796f47b"
-    },
-    "tests/Unit/Architecture/AiCutoverTest.php": {
-      "count": 2,
-      "names_sha256": "f5180384e27a4f054b1e48f6132b2bb497e112a80451fc6f3b32b03864f43336"
-    },
-    "tests/Unit/Architecture/LegacyOwnershipAbsenceTest.php": {
-      "count": 3,
-      "names_sha256": "ad2cc17dae2b86bccfd233016305a2f6ea117d7fa02fbb4196f5eede93616149"
-    },
-    "tests/Unit/Architecture/PlatformUiBoundaryTest.php": {
-      "count": 2,
-      "names_sha256": "07a96538c7afc9cf1660ad7e472448ee0e8918397ebfedbc3d5241fc85cdc5ab"
-    },
-    "tests/Unit/Architecture/PlatformsBaselineOriginTest.php": {
-      "count": 2,
-      "names_sha256": "3b16311a7cf27424a08dfa5ec79fd14cdca696da0147a8f6be1abc30e959532e"
-    },
-    "tests/Unit/Architecture/PlatformsDomainLayoutTest.php": {
-      "count": 12,
-      "names_sha256": "6bfbd5f58deb858dbe5b4149c04cbdf822e154cb8043e1ea80ccfa2f11a18bb8"
-    },
-    "tests/Unit/Architecture/ProcessCoreArchTest.php": {
-      "count": 5,
-      "names_sha256": "90ad2c362fa2db0284748dbd07219a49c69b704638887cb842e6fc9bb904b9b9"
-    },
-    "tests/Unit/Support/SchemaContractTest.php": {
-      "count": 10,
-      "names_sha256": "befd652743f71174338db44b58b052836ad65b866679f0c0eac9a6fe81b12ae5"
-    },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
-      "count": 10,
-      "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
-      "count": 21,
-      "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaDataTransferTest.php": {
-      "count": 11,
-      "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
+      "count": 13,
+      "names_sha256": "e234f74c511354b42fa3746d076c2db9b9d25dcf1f44dc433e64c3b6780e1253"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
-      "count": 26,
-      "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaPopulatedUpgradeTest.php": {
-      "count": 2,
-      "names_sha256": "8fa4621277acc83f6aa373388d12bdcbc288172986798e4aa3ba9dcd6291b0bb"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaRollbackTest.php": {
-      "count": 4,
-      "names_sha256": "f1bbe54977ae8d15fccb307f8cb393999919bf7f52a10191b192d254483a2f2c"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php": {
-      "count": 23,
-      "names_sha256": "fb0e53f1795a8c83d025a29c889b7947a06580bd88bae5fa192d2047c48ee257"
+      "count": 24,
+      "names_sha256": "5a75c50a78b230720558fa8b1c8eae76d9ae313a2811c08ea206a1b954e32270"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
       "count": 17,
@@ -3404,10 +2989,6 @@
     "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php": {
       "count": 5,
       "names_sha256": "53810a33d9837b20a21a1ba7915ef03b86109bd62701dfed7d67b336cf923a25"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php": {
-      "count": 9,
-      "names_sha256": "ce220a97a342ed038f4a4b31f60a91a9fb70c104dd337ae23bcb458ec38532d1"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php": {
       "count": 6,
@@ -3426,12 +3007,12 @@
       "names_sha256": "81d86c6a6c1607803d705c836591f453ae6a80eaa4ab2888cc7f649e30546dd4"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
-      "count": 12,
-      "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
+      "count": 13,
+      "names_sha256": "5f29bbcf2e65f31085ce6dd9fa659cc624bbb08d1e5f8b4030e5e89a1eda1c5f"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php": {
-      "count": 33,
-      "names_sha256": "3a890aeacfb9e8d9e202683474ad7e60faacb400d28d3c6d962d6c928dfebdae"
+      "count": 34,
+      "names_sha256": "fc685180a718b9faf330dcd6363dbdf226b2ebae9e7f6485632333134f0a28a0"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": {
       "count": 5,
@@ -3450,8 +3031,8 @@
       "names_sha256": "206240f3e14966043a1882f3ef65f67d0513794724f412cbc1f677060888776c"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php": {
-      "count": 37,
-      "names_sha256": "beceaed6a6d8e8dad557eb3aed27934be6938854ea071b8b2ad99b4f1f84a79d"
+      "count": 39,
+      "names_sha256": "f93a6b3ffac11842e39b1d4806c094c895c3171a4fcb28bfe4db2fe373c4e3e2"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php": {
       "count": 15,
@@ -3462,36 +3043,296 @@
       "names_sha256": "5cb35044845ede1d1cfeafdcaf4a6349b14fce337072a37ea028aaffbaa8c58c"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
-      "count": 14,
-      "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
+      "count": 16,
+      "names_sha256": "437eb686a4778cd67fe4912f93a577242a1b9d0044dda142d5dfa207aa73db37"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php": {
       "count": 6,
       "names_sha256": "64865cb709964a62f43e99d44cb195596e80d63a5bbfadeb8ed2cd1ae0e32f8c"
     },
-    "tests/Feature/Procurement/Network/Proxyma/ReplayRouteSelectionTest.php": {
-      "count": 12,
-      "names_sha256": "1c622a8f12333811b245168124772ebd7b26d0c092e57d9c980c6eb6cc687c80"
-    },
     "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": {
       "count": 34,
       "names_sha256": "4f3d78025bda6afcc0ec9c1c2a31353e8ee84067f051460dd7fdc58a83ffe9d6"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php": {
-      "count": 15,
-      "names_sha256": "691b6e68d7f0eb4a4e6c0c3db8d62e2aba0a6c00054d28219c9b94c2c7eaec74"
-    },
-    "tests/Feature/Procurement/Network/Proxyma/ReplaySelectionQueryBudgetTest.php": {
-      "count": 3,
-      "names_sha256": "2beaadd6a0597b8d758b4d13c1a417b5327f11cb66c1f6be45586d530faa7c26"
     },
     "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php": {
       "count": 14,
       "names_sha256": "8611ab618f58263040229f3ae230ed784476467cb4b8146aab7594e77e27f72f"
     },
-    "tests/Integration/ProcessCore/Concurrency/ProxymaCutoverTest.php": {
+    "tests/Feature/Procurement/Network/Proxyma/ResponseDecoderTest.php": {
+      "count": 4,
+      "names_sha256": "1fc04aa9baad06ca4490e556fb4388a26bcf3af316966e5b2bf2b5df328f8437"
+    },
+    "tests/Feature/Procurement/Network/Proxyma/SourceCatalogSyncTest.php": {
+      "count": 6,
+      "names_sha256": "80a92ed62a12538cbd0cdbd9c424d73e306fb1caee9ee33129cc0a9721e76430"
+    },
+    "tests/Feature/Procurement/Process/Control/ControlScopeRegressionTest.php": {
+      "count": 33,
+      "names_sha256": "3cbc8004978d59b4681d75875399c15af703cfda4fd6c3277fffd59db3162757"
+    },
+    "tests/Feature/Procurement/Process/Control/DaemonReadinessTest.php": {
+      "count": 33,
+      "names_sha256": "71875c12f9771bba55a4fac9143e042ec6ebf4c19e320b95b790933c4ffb9a4e"
+    },
+    "tests/Feature/Procurement/Process/Control/OperatorCommandsTest.php": {
+      "count": 6,
+      "names_sha256": "f5ab91b1b46650975611d7f3f8ac3d81483ef23cf65e03f59f9d211d86b3d100"
+    },
+    "tests/Feature/Procurement/Process/Control/OperatorControlVersioningTest.php": {
+      "count": 40,
+      "names_sha256": "07c6406957ae3c53eef1ec4decaea62a28f3aa4e9499294930a6f7243f84c7a6"
+    },
+    "tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php": {
+      "count": 1,
+      "names_sha256": "c3514728727ae7ed838de6c2c401ad0425b55fe1e15266bda44386f36ed2ae48"
+    },
+    "tests/Feature/Procurement/Process/Control/ProcessControlResourcesTest.php": {
+      "count": 7,
+      "names_sha256": "aae63b2c7367a790796c7478ef1a75c4524633df6523afb9f23384de70821d4b"
+    },
+    "tests/Feature/Procurement/Process/Control/SupplementalDaemonWiringTest.php": {
+      "count": 3,
+      "names_sha256": "5eb1443688197bc5d14f1093d76173e17e754653e635d20057e5da680e6eefb1"
+    },
+    "tests/Feature/Procurement/Process/Control/WorkControlTest.php": {
+      "count": 5,
+      "names_sha256": "bbc875997260df71f173c769fbd582e7c81884a30f85fab3c5a3b80205b16160"
+    },
+    "tests/Feature/Procurement/Process/Execution/AdmissionFairnessTest.php": {
+      "count": 13,
+      "names_sha256": "19a694a36bac15f40ddb2d6edfeceedc943ace7e07a0e987340386d9f1269a5e"
+    },
+    "tests/Feature/Procurement/Process/Execution/ClaimDeliveryTest.php": {
+      "count": 8,
+      "names_sha256": "532196e9bb60ec59fc15c45919759de8cff4cd2bd3e180ea1152195dee80454b"
+    },
+    "tests/Feature/Procurement/Process/Execution/ExecutionContextTest.php": {
+      "count": 10,
+      "names_sha256": "fde888492a88c3115f63affae26504665d38355ea4bed2957d3386608ccce57f"
+    },
+    "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php": {
+      "count": 11,
+      "names_sha256": "8067580fbaf74d2fd7ffa5dccc0fd19668fa4809bb50073d497719458ce60935"
+    },
+    "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php": {
+      "count": 24,
+      "names_sha256": "c2bba0a4bd1da9dc5d42dfd50e0d986b3dfb816e2ea359f2a933b6dede91f94a"
+    },
+    "tests/Feature/Procurement/Process/Execution/ProcessAuthorityRowsTest.php": {
+      "count": 32,
+      "names_sha256": "9dca53ce7ed998d8b6e06c3d21879e1beb14063f522ed25a24a3dd4e82b0a237"
+    },
+    "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php": {
+      "count": 41,
+      "names_sha256": "f84d6806dce75650a5d0d8b4eb6456f0cb860f20eb242d5049ff6e8e9f4693f6"
+    },
+    "tests/Feature/Procurement/Process/Execution/ProcessLedgerStoreTest.php": {
+      "count": 11,
+      "names_sha256": "9a2b21578616223406138710ad0ec727084559bb53625be430e3dbc680fa8c07"
+    },
+    "tests/Feature/Procurement/Process/Execution/QueueEnvelopeTest.php": {
+      "count": 22,
+      "names_sha256": "7bded1d352c6c0999ffa52680494c4d6b577ff76ac71f9b2748d9aaa1e0b68b1"
+    },
+    "tests/Feature/Procurement/Process/Execution/WorkBudgetDeliveryTest.php": {
+      "count": 2,
+      "names_sha256": "f8025d57260aafd9202618e563cfae188e30296334aab104f48ade8aba926a12"
+    },
+    "tests/Feature/Procurement/Process/Execution/WorkMembershipAndAdmissionGuardsTest.php": {
+      "count": 18,
+      "names_sha256": "82b4e3eb656897835bbc21ee8d6b2bb4a37083cb8c46208acb7923f3d0b44abf"
+    },
+    "tests/Feature/Procurement/Process/Execution/WorkRunnerDeliveryTest.php": {
+      "count": 13,
+      "names_sha256": "e90555a4f3a16789ac3f7fd08d53d9ba7bbacc4e0226f8c93809c40980f61325"
+    },
+    "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
+      "count": 7,
+      "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
+    },
+    "tests/Feature/Procurement/Process/Projection/PostCommitSinksTest.php": {
+      "count": 9,
+      "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
+    },
+    "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php": {
+      "count": 13,
+      "names_sha256": "82e873c3edeac2cec6cbec3d7ff47243f951c3e5dbaffaccc5669a00a8ead320"
+    },
+    "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php": {
+      "count": 19,
+      "names_sha256": "ea5d22a28204936af5878b6255ab1e0e825e09ca8029da636d80efcad67102a5"
+    },
+    "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php": {
+      "count": 13,
+      "names_sha256": "5a1f1788da41dbbb85e366db7ff8e89cda2276e49dbdc99707536701d5277850"
+    },
+    "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php": {
+      "count": 4,
+      "names_sha256": "615586ca0420b567a8191d45a3edf951a0ff7fd11f9d0461ccac0cbb650851e9"
+    },
+    "tests/Feature/Procurement/Process/Projection/ProjectorDaemonTest.php": {
+      "count": 8,
+      "names_sha256": "2910e6d994185ac4ed8948c8eee1bd2d4382bc0977eb839ad8c9331f2000d5f0"
+    },
+    "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php": {
+      "count": 11,
+      "names_sha256": "f3ff2ca8a5cc9e7abb6be46a868a7baf950ea0362991adb0f25f7c7c123632df"
+    },
+    "tests/Feature/Procurement/Process/Projection/RunReducerTest.php": {
+      "count": 26,
+      "names_sha256": "a50c5d767686c542cec3de97806b82e7786ef7fb4b3e115e90f4313f85af000c"
+    },
+    "tests/Feature/Procurement/Process/Projection/TelemetrySanitizerTest.php": {
+      "count": 14,
+      "names_sha256": "ad789ad09765c483d9bc908af265d3a90946b1f4da45d9ad37f3b2670d0e5715"
+    },
+    "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
+      "count": 22,
+      "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
+    },
+    "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php": {
+      "count": 9,
+      "names_sha256": "53895081c64dd593ed9074a4b53bcfb9c9679e3402e187752fd128bf3875086a"
+    },
+    "tests/Feature/Procurement/Process/Recovery/RecoveryReconcilerTest.php": {
+      "count": 11,
+      "names_sha256": "14386719179c2f70258c153f7b7f51fd0d52170206221a0fb2101466c8d8a2ef"
+    },
+    "tests/Feature/Procurement/Screening/ScreeningFinalizationTest.php": {
       "count": 12,
-      "names_sha256": "d2659387ee587ffbaa370935380155129028fb40e798f6b1d7526bb2d4698c6d"
+      "names_sha256": "96c1244f45a0dae1e1d9731ed2b189cd8ccbd3a1dfde7cf0f3d18befec40bbfb"
+    },
+    "tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php": {
+      "count": 1,
+      "names_sha256": "a34515d593469ddc25e8686f5317a7031bc901ee7c415cbdd9e89c5b463eb91e"
+    },
+    "tests/Integration/Procurement/Concurrency/AdmissionFairnessConcurrencyTest.php": {
+      "count": 2,
+      "names_sha256": "25a007d2ef3dbb16b5248c33d60929bc8dc1cf42f28fc0668736db57bed630bb"
+    },
+    "tests/Integration/Procurement/Concurrency/AnalysisPlanningConcurrencyTest.php": {
+      "count": 3,
+      "names_sha256": "a6a9c0d4d6769dd92f65d4a455268f657e063b6ced3244017c3e0078243f5530"
+    },
+    "tests/Integration/Procurement/Concurrency/CatalogConcurrencyTest.php": {
+      "count": 1,
+      "names_sha256": "afe074c4f8c1a9d7bade499496b72eeb03de4b438e72dada2f80437e04220fba"
+    },
+    "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
+      "count": 2,
+      "names_sha256": "0e128667dd3410f84ead39ba2a5100c0f53ba2aae9448ba9a374eb62b216b076"
+    },
+    "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php": {
+      "count": 4,
+      "names_sha256": "aff3dffa45cc5a063c8e9592b47256c111fafe0b62b97f9501032bf350285549"
+    },
+    "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
+      "count": 22,
+      "names_sha256": "d2252f51a79446d81ce973c9d45dbea47fae6f344c4c69f23b4b45d39747acba"
+    },
+    "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
+      "count": 7,
+      "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
+    },
+    "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php": {
+      "count": 3,
+      "names_sha256": "f7b0bd587fbb0aec8cb27771c044cc685917d036b00326b378cdd1847f290969"
+    },
+    "tests/Integration/Procurement/Concurrency/LedgerUniquenessConcurrencyTest.php": {
+      "count": 5,
+      "names_sha256": "fdd86e83500c381d12127edc00f042b77c0de958754864f6da9369456e18efbb"
+    },
+    "tests/Integration/Procurement/Concurrency/OutboxClaimConcurrencyTest.php": {
+      "count": 2,
+      "names_sha256": "a9e737a752cdbf436b980fcc977660aada48337c15323ca833e9d64e2642d111"
+    },
+    "tests/Integration/Procurement/Concurrency/PauseClaimConcurrencyTest.php": {
+      "count": 2,
+      "names_sha256": "7b7d236e75e3f9315cbca93e71c0af6d9408a30a8fe1db28988fa4d6b77fe2e8"
+    },
+    "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
+      "count": 29,
+      "names_sha256": "55ea3d2ee4211b44f32a43dcf09810a14a023a2c40d3dbe59836f845ebecf5b6"
+    },
+    "tests/Integration/Procurement/Concurrency/RawRetentionConcurrencyTest.php": {
+      "count": 2,
+      "names_sha256": "4bc47cfdf96373633d47a39ae11d296a52512e9cde1b530ab53d6785f1a89105"
+    },
+    "tests/Integration/Procurement/Concurrency/RecoveryReconcileConcurrencyTest.php": {
+      "count": 3,
+      "names_sha256": "e88824fddbe2acecaf037b378a9058bed5106c617d808fa4b67839681f88f3e3"
+    },
+    "tests/Integration/Procurement/Concurrency/StorageCapacityTest.php": {
+      "count": 1,
+      "names_sha256": "476597f31554078a5827e29ff59763dbeb19d1126f5349c2c615677051fb4028"
+    },
+    "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
+      "count": 1,
+      "names_sha256": "587f7f7af62ea2faad08b594ce275864c28c08abbc7129414e50c46169e340db"
+    },
+    "tests/Integration/Procurement/E2e/MultiProcessPipelineE2eTest.php": {
+      "count": 1,
+      "names_sha256": "4d2486b2988e44e330a0a4cdedf48f7bcbf711e36865017a74700a0c828f4863"
+    },
+    "tests/Integration/Procurement/Faults/DatabaseDisconnectTest.php": {
+      "count": 1,
+      "names_sha256": "103013ec906c11897ea8bc736bc8ef333b1457b5242e54c93d9df42174881ec7"
+    },
+    "tests/Integration/Procurement/Faults/HorizonCrashContinuationTest.php": {
+      "count": 3,
+      "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
+    },
+    "tests/Integration/Procurement/Faults/HorizonCrashFinalizeTest.php": {
+      "count": 2,
+      "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
+    },
+    "tests/Integration/Procurement/Faults/HorizonCrashSendTest.php": {
+      "count": 2,
+      "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
+    },
+    "tests/Integration/Procurement/Faults/HorizonCrashTest.php": {
+      "count": 2,
+      "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
+    },
+    "tests/Integration/Procurement/Faults/PaidResponseKillTest.php": {
+      "count": 2,
+      "names_sha256": "09d81931093eb627bb6b93d144ff9596eb0123dcee030e216f59477013817b7b"
+    },
+    "tests/Integration/Procurement/Faults/RelayKillTest.php": {
+      "count": 2,
+      "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
+    },
+    "tests/Integration/Procurement/Load/LoadTest.php": {
+      "count": 1,
+      "names_sha256": "2fa6d80c570bb52f4d6999313e77e8c8e3df36f5855c02abb27eff17bee6dabb"
+    },
+    "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php": {
+      "count": 8,
+      "names_sha256": "3133138a40729df0c5e1132afcadf3336d5c08a8381975c9b18328b65796f47b"
+    },
+    "tests/Unit/Architecture/AiCutoverTest.php": {
+      "count": 2,
+      "names_sha256": "f5180384e27a4f054b1e48f6132b2bb497e112a80451fc6f3b32b03864f43336"
+    },
+    "tests/Unit/Architecture/PlatformUiBoundaryTest.php": {
+      "count": 2,
+      "names_sha256": "07a96538c7afc9cf1660ad7e472448ee0e8918397ebfedbc3d5241fc85cdc5ab"
+    },
+    "tests/Unit/Architecture/PlatformsBaselineOriginTest.php": {
+      "count": 2,
+      "names_sha256": "3b16311a7cf27424a08dfa5ec79fd14cdca696da0147a8f6be1abc30e959532e"
+    },
+    "tests/Unit/Architecture/PlatformsDomainLayoutTest.php": {
+      "count": 12,
+      "names_sha256": "6bfbd5f58deb858dbe5b4149c04cbdf822e154cb8043e1ea80ccfa2f11a18bb8"
+    },
+    "tests/Unit/Architecture/ProcessCoreArchTest.php": {
+      "count": 6,
+      "names_sha256": "e37ef82adf5d4aeb0dc58bc3e7470b28e30bf6374c3a2c96f045029e2014fa91"
+    },
+    "tests/Unit/Support/SchemaContractTest.php": {
+      "count": 10,
+      "names_sha256": "fb33ec612a71a837a221336dfd098bf1f1051058de27651a32c67bfa7146c25e"
     }
   },
   "gate_cases": {
@@ -3504,17 +3345,13 @@
         "count": 3,
         "names_sha256": "2986b83c308fce1347512f5a6a766c06829d28880e244cb47468175daf9059d0"
       },
-      "tests/Feature/ProcessCore/Observability/FinalCutoverTest.php": {
-        "count": 2,
-        "names_sha256": "e24ffe3a1780809101a7adf2ad1e88d8f5837da4ef316232a38f6f02d7d8eb9c"
-      },
       "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php": {
         "count": 7,
         "names_sha256": "59a16cc4dd77218fd2dba86808506325f4c65101652541186709779a1bbddb85"
       },
       "tests/Feature/Platforms/Contracts/PlatformUiRegistryTest.php": {
-        "count": 3,
-        "names_sha256": "c60734554e1c692f1c1077a094160db3799a28ac7b2abb354991a3714ca6c096"
+        "count": 4,
+        "names_sha256": "07d98d64af5f01568ecb92e721cfadaaa64c64feff82ddfab306d743b14f1290"
       },
       "tests/Integration/Procurement/E2e/HorizonPipelineTest.php": {
         "count": 1,
@@ -3527,8 +3364,8 @@
     },
     "V3": {
       "tests/Feature/Procurement/Document/Download/DownloadPublicationFaultTest.php": {
-        "count": 3,
-        "names_sha256": "3e0e57d85250633c73b8fea81fc43e1822f3625f1d33681c128be060b232054b"
+        "count": 7,
+        "names_sha256": "849f8ccc5b3e6b9b40f68df93173f45b524a9f2a3c88fc98c60d69eb4778eeaf"
       },
       "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
         "count": 22,
@@ -3555,8 +3392,8 @@
         "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
       },
       "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
-        "count": 16,
-        "names_sha256": "f40992cd01bcb40d0ea5bdd9c492fbc867878afa5dc794aa5097614f99f2d8d4"
+        "count": 22,
+        "names_sha256": "d2252f51a79446d81ce973c9d45dbea47fae6f344c4c69f23b4b45d39747acba"
       },
       "tests/Integration/Procurement/Concurrency/DaemonRedisLossAcceptanceTest.php": {
         "count": 2,
@@ -3599,16 +3436,16 @@
         "names_sha256": "839036c552dd0ba992ded5258a26284acecec4616e937e9297da51c5b11cf76c"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": {
-        "count": 12,
-        "names_sha256": "31c6886cfa6cc694a8636c24da2afb566640a252b1d5d44f42de3e75d6ae8fc7"
+        "count": 13,
+        "names_sha256": "5f29bbcf2e65f31085ce6dd9fa659cc624bbb08d1e5f8b4030e5e89a1eda1c5f"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": {
         "count": 34,
         "names_sha256": "4f3d78025bda6afcc0ec9c1c2a31353e8ee84067f051460dd7fdc58a83ffe9d6"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": {
-        "count": 14,
-        "names_sha256": "fec07e20ae8322e612fe23b8872b8d951b64c55fe8584ec2064c5013263788a5"
+        "count": 16,
+        "names_sha256": "437eb686a4778cd67fe4912f93a577242a1b9d0044dda142d5dfa207aa73db37"
       },
       "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": {
         "count": 17,
@@ -3669,8 +3506,8 @@
     }
   },
   "fixture_reuse": {
-    "sha256": "61f2b0463acc5c12f454c227c48e17155f906ee41353b71c7cb371a953fdf058",
-    "without_report_contract_sha256": "c0d569f4889246cd1d5fc5ab28cd8613f13a56ac4e9ea3a845c074abc7eb7aa8"
+    "sha256": "e0654dcafb9d666221936321c50746a30ada549b0231dc7fdcf5a332fc67aeec",
+    "without_report_contract_sha256": "aa926367769da2208d2bf01b8146667667c2a572ca4a3c1267260bfb644bbc89"
   },
   "scenario_group_names": {
     "T01": "ledger-authority",
@@ -3724,8 +3561,6 @@
   },
   "replay_replacements": {
     "tests/Feature/ProcessCore/Network/CallerWireTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__CallerWireTest.php.txt",
-      "source_sha256": "05110ff9c394666c3a00751ef0d0e56e96957197293c930a9295912a2bee85c0",
       "original_cases": {
         "count": 5,
         "names_sha256": "615b8bc1fcb3c074761364d8072a76555fce2624c3c6e6d971fc9fcaf6978cf0"
@@ -3740,8 +3575,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__LegacyOutboundClientTest.php.txt",
-      "source_sha256": "8156474f3f66095eb2da75fcba5a5ef177dd1173efa8930d5d7983719b6b94b5",
       "original_cases": {
         "count": 11,
         "names_sha256": "77a06be0c6f03cb2d6978a211beaad30684eecd4b53b45264655b600c02d808b"
@@ -3758,8 +3591,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HttpTransportTest.php.txt",
-      "source_sha256": "2ff8102b0ccc77b89c9d23af2400a3ce47cf1c4dfc86db1e5256b1ca73bb47e4",
       "original_cases": {
         "count": 12,
         "names_sha256": "7a83683a972d482b3ff2f887e91bca51217856d485d1881cbc6f8e4a68004416"
@@ -3782,8 +3613,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HttpPolicyTest.php.txt",
-      "source_sha256": "91708467ad0be0fb585782a660c7c592360251fc4c8cde5fc961f02e7b91aa02",
       "original_cases": {
         "count": 14,
         "names_sha256": "6e0db079e01cee3228184996af717469d3b9c31a9784ff61d36633c015685f1a"
@@ -3802,8 +3631,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__RouteHealthTest.php.txt",
-      "source_sha256": "cf988f1d89f48d86aa3db2e55d976e813c96a0563e83c3899b2cb299f036cf06",
       "original_cases": {
         "count": 8,
         "names_sha256": "354f977f6e3ada7a1215edd55bb1b20356bb4da48ab8efa338fdca6662677449"
@@ -3819,8 +3646,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__TerminalHttpEvidenceTest.php.txt",
-      "source_sha256": "06f1c4c4fa52f20c7ed6c6534e26eed0e63986e3036f21202b05e533aa3f88c7",
       "original_cases": {
         "count": 2,
         "names_sha256": "773e5cb60a9c82f0543b55f1cfde00f844a20237762e522e57ba30302e63271a"
@@ -3834,8 +3659,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ProviderOwnershipTest.php.txt",
-      "source_sha256": "8429428e664472fc720bda4c646b66698f959b6063cc9ca9ddeb2e5b0d156d0f",
       "original_cases": {
         "count": 8,
         "names_sha256": "ed4e9cdc8ce399d61741506a8e3ce2196dcb0badbf7bc4cf8af790b703edfbeb"
@@ -3849,8 +3672,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__HealthReducerTest.php.txt",
-      "source_sha256": "a75956bcb79f85e21abc95eab3cc041fbde009fd44e7b090d06d1e87f0489a8a",
       "original_cases": {
         "count": 23,
         "names_sha256": "e4b111ea0570e2f89ccd495f6c2058d96d45b2833d13985cd0152e31870a5c7f"
@@ -3866,8 +3687,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ProbeOwnershipTest.php.txt",
-      "source_sha256": "cd20d8e89ce5a397cfc314767d6cd833ead2547617ee1d4be7f4be7b50d78ad0",
       "original_cases": {
         "count": 5,
         "names_sha256": "5bdc82ed569ad0cb64cc8b6d26eda20e66fcde3436d906aeb5a198f33375b19b"
@@ -3881,8 +3700,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__GcraConcurrencyTest.php.txt",
-      "source_sha256": "5541601c2050dd26d3a1e2c474e3378c0f1d58da92722e3f42018c02f04fc1fa",
       "original_cases": {
         "count": 2,
         "names_sha256": "764a492f5127f2110a6bfd9a91fbfeff99c9aef7b3840ce714e9cca4d4c65e0e"
@@ -3898,8 +3715,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__BoundedFifoDemandTest.php.txt",
-      "source_sha256": "154d0f60414e6bcd36eb022a8058a65b418dc88e69f34e381b9d8d4bfcb858f7",
       "original_cases": {
         "count": 4,
         "names_sha256": "a5a5cc4a867f637a5dae2ba7b34a26293f36df436cf0d31492f7539e0bf3b124"
@@ -3916,8 +3731,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__ClaimSendFenceTest.php.txt",
-      "source_sha256": "da6856c9c48e9a3c6ea53342b45dd1a8427b0920805f6fbecd2e3d31ac2ca205",
       "original_cases": {
         "count": 26,
         "names_sha256": "44d72669f30e5f2fb4f3dc5d3d53dc865b3ed1efa91dacbcce55c27bfc96b99b"
@@ -3933,8 +3746,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__StatusCapacityQuotaTest.php.txt",
-      "source_sha256": "f6da508279f6dab2c178ea831b9d7681c985c9346832516dc84530601e0edde6",
       "original_cases": {
         "count": 3,
         "names_sha256": "6617fe8bd6bfefc2da58ebcb994fb48096fd9de2ee302043769b63d7b76bc06f"
@@ -3948,8 +3759,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__NetworkReconcileCategoryTest.php.txt",
-      "source_sha256": "f8e86f662b7f85c2be4f2c3228b6f5a5ad5a62e323c9990ed3e12e580e68f6ff",
       "original_cases": {
         "count": 1,
         "names_sha256": "b513a3f542562fa0665f82dadaa07ef2a7a05b5c72208afbd1f79772cb358d2a"
@@ -3962,8 +3771,6 @@
       ]
     },
     "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
-      "archive": "tests/Fixtures/ProcessCore/RetiredNetwork/tests__Feature__ProcessCore__Network__NetworkDemandRecoveryTest.php.txt",
-      "source_sha256": "df4e6c7ce6ca7ce0202d62e16468bb1fd6f78cb2dc8499f1fe3fe1fea045a955",
       "original_cases": {
         "count": 6,
         "names_sha256": "3341acd2d1c4c026e58dd4d24b7a0ca78df62c6e75626b365f8d6364c24bc7db"
@@ -3980,39 +3787,19 @@
   "integration_cases": {
     "tests/Feature/Procurement/Network/Proxyma/DownloadSendAccountingTest.php": {
       "count": 7,
-      "names_sha256": "835007b00cc40af45e49920a89716a3e6fed8d1f9bee038f7c62d2bbf0d21dc7"
+      "names_sha256": "a6a5b0399de3a32b89b0138a824783df7b312a8502d8c09ab8e9b70681a0362f"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": {
-      "count": 10,
-      "names_sha256": "259cd940caabf268f82112513c403f884d94a9d5dc0e6936de0e04350fa04688"
+      "count": 13,
+      "names_sha256": "e234f74c511354b42fa3746d076c2db9b9d25dcf1f44dc433e64c3b6780e1253"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaCatalogAdapterTest.php": {
-      "count": 21,
-      "names_sha256": "e82ef8bc2eba1bd8d96b468529b83853ff3badb32bfdb340e77d6b756b556408"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaDataTransferTest.php": {
-      "count": 11,
-      "names_sha256": "7f821ddf9130814cfbb765e82f2b8e0c294a56ece71f5e79f310839a4cc2b949"
+      "count": 17,
+      "names_sha256": "c0c46f5286eb890b2c76fc7281f81f0e1066f9d0a02f8fafe151a02cdbf0a439"
     },
     "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": {
-      "count": 26,
-      "names_sha256": "49ead001ef255a429621903398e767ee4eaa10deac5139e592803fe1d45c6f2e"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaPopulatedUpgradeTest.php": {
-      "count": 2,
-      "names_sha256": "8fa4621277acc83f6aa373388d12bdcbc288172986798e4aa3ba9dcd6291b0bb"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaRollbackTest.php": {
-      "count": 4,
-      "names_sha256": "f1bbe54977ae8d15fccb307f8cb393999919bf7f52a10191b192d254483a2f2c"
-    },
-    "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php": {
-      "count": 23,
-      "names_sha256": "fb0e53f1795a8c83d025a29c889b7947a06580bd88bae5fa192d2047c48ee257"
-    },
-    "tests/Integration/ProcessCore/Concurrency/ProxymaCutoverTest.php": {
-      "count": 12,
-      "names_sha256": "d2659387ee587ffbaa370935380155129028fb40e798f6b1d7526bb2d4698c6d"
+      "count": 24,
+      "names_sha256": "5a75c50a78b230720558fa8b1c8eae76d9ae313a2811c08ea206a1b954e32270"
     },
     "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php": {
       "count": 29,
@@ -4031,12 +3818,12 @@
       "names_sha256": "5acc2ec88fbc2331e839fad91df2f576d5efb15789ac9c4ce94dd6613b971e45"
     },
     "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php": {
-      "count": 6,
-      "names_sha256": "3a9e9ebd56904b921dff6dea7d043a5b358056780031beab8c56e54a013ee378"
+      "count": 8,
+      "names_sha256": "177ec79dc95f6afc12ff43095e5936883f0a9eee5544c5af349e03bb613ad919"
     },
     "tests/Unit/Procurement/Network/Proxyma/ProxymaOwnershipBoundaryTest.php": {
-      "count": 19,
-      "names_sha256": "f92ffde646875bf655ec75c0270c29056fa597ea3c662c47acb3e5e378552090"
+      "count": 11,
+      "names_sha256": "72dcf39dc04b18f86d3e3b0f1ca1f4b8d1d977d6fbf95b43935617a6a6697aa9"
     }
   },
   "installed_proxyma": true

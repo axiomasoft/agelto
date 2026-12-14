@@ -12,6 +12,7 @@ Thumbs.db
 /public/fonts
 /public/vendor
 /public/desktop-extension/
+/public/browsehub-extension/
 /storage/*.key
 /storage/pail
 /resources/js/actions

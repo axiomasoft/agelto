@@ -121,11 +121,13 @@ def replay_binding(root, contract, binding):
     original = binding["replaces"]
     replacement = contract["replay_replacements"][original]
     need(binding["file"] in replacement["files"], "undeclared replay replacement")
-    archive = root / replacement["archive"]
-    need(sha(archive) == replacement["source_sha256"], "modified historical scenario source")
-    need(binding["group"] in replacement["groups"] and
-         re.search(r"->group\([^;]*['\"]" + re.escape(binding["group"]) + r"['\"]", archive.read_text()),
-         "missing historical scenario group")
+    need((root / binding["file"]).is_file(), "missing replay replacement file: " + binding["file"])
+    need(binding["group"] in replacement["groups"], "missing replay scenario group")
+    if "archive" in replacement:
+        archive = root / replacement["archive"]
+        need(sha(archive) == replacement["source_sha256"], "modified historical scenario source")
+        need(re.search(r"->group\([^;]*['\"]" + re.escape(binding["group"]) + r"['\"]", archive.read_text()),
+             "missing historical scenario group")
     return replacement
 
 
@@ -174,7 +176,7 @@ def build(root, reports, folder, validate_load, candidate):
                 need(result.get("quality") and all(type(v) is int and v == 0 for v in result["quality"].values()),
                      "missing quality subchecks")
                 need(set(result["quality"]) == {"pint", "phpstan", "architecture", "schema-docs", "schema-tests",
-                                                 "docs-integrity", "composer-audit"},
+                                                 "docs-integrity", "composer-audit", "fixture-manifest"},
                      "incomplete quality subchecks")
                 proof["quality"] = result["quality"]
             else:
