@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Support\Telemetry\TraceId;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -17,16 +18,19 @@ use Illuminate\Support\Facades\DB;
 final readonly class RunReadRepository
 {
     /**
-     * Origin run и cohort work для correlation attempt: источник — БД, не Redis payload.
+     * Origin run, cohort и trace_id work для correlation attempt: источник — БД, не Redis payload.
      *
-     * @return array{run_id: ?ProcessUuid, cohort_key: string}|null null — work не найдена
+     * @return array{run_id: ?ProcessUuid, cohort_key: string, trace_id: string}|null null — work не найдена
      */
     public function correlationFor(WorkId $workId): ?array
     {
         $row = LedgerRow::one(
             "SELECT w.origin_run_id,
+                    r.configuration_snapshot->>'trace_id' AS run_trace_id,
                     CASE WHEN p.code IS NOT NULL AND w.cohort_key = ('platform:' || w.platform_id::text) THEN 'platform:' || p.code ELSE w.cohort_key END AS cohort_key
-             FROM prc_process_work w LEFT JOIN prc_platforms p ON p.id = w.platform_id
+             FROM prc_process_work w
+             LEFT JOIN prc_platforms p ON p.id = w.platform_id
+             LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
              WHERE w.id = ?",
             [$workId->value->value],
         );
@@ -34,8 +38,96 @@ final readonly class RunReadRepository
             return null;
         }
         $runId = $row->nullableString('origin_run_id');
+        $originRun = $runId === null ? null : new ProcessUuid($runId);
+        $traceId = TraceId::normalize($row->nullableString('run_trace_id'))
+            ?? ($originRun !== null ? TraceId::fromUuid($originRun) : TraceId::fromUuid($workId->value));
 
-        return ['run_id' => $runId === null ? null : new ProcessUuid($runId), 'cohort_key' => $row->string('cohort_key')];
+        return [
+            'run_id' => $originRun,
+            'cohort_key' => $row->string('cohort_key'),
+            'trace_id' => $traceId,
+        ];
+    }
+
+    /** @return array{work_id: string, trace_id: string}|null */
+    public function traceForWork(string $workId): ?array
+    {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $workId) !== 1) {
+            return null;
+        }
+
+        return $this->extractWorkTrace(LedgerRow::one(
+            "SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id
+             FROM prc_process_work w
+             LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
+             WHERE w.id = ?",
+            [strtolower($workId)],
+        ));
+    }
+
+    /** @return array{work_id: string, trace_id: string}|null */
+    public function latestDetailTraceForProcurement(int $procurementId): ?array
+    {
+        return $this->extractWorkTrace(LedgerRow::one(
+            "SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id
+             FROM prc_process_work w
+             LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
+             WHERE w.stage = 'detail' AND w.procurement_id = ?
+             ORDER BY w.created_at DESC, w.id DESC
+             LIMIT 1",
+            [$procurementId],
+        ));
+    }
+
+    /** @return array{work_id: string, trace_id: string}|null */
+    public function latestPrepareTraceForDocumentVersion(int $documentVersionId): ?array
+    {
+        return $this->extractWorkTrace(LedgerRow::one(
+            "SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id
+             FROM prc_process_work w
+             LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
+             WHERE w.stage = 'prepare' AND w.document_version_id = ?
+             ORDER BY w.created_at DESC, w.id DESC
+             LIMIT 1",
+            [$documentVersionId],
+        ));
+    }
+
+    /** @return array{work_id: string, trace_id: string}|null */
+    public function latestDocumentTraceForDocument(int $documentId): ?array
+    {
+        return $this->extractWorkTrace(LedgerRow::one(
+            "SELECT id, origin_run_id, run_trace_id
+             FROM (
+                 SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id, w.created_at
+                 FROM prc_process_work w
+                 LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
+                 WHERE w.document_id = ?
+                 UNION ALL
+                 SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id, w.created_at
+                 FROM prc_document_versions v
+                 JOIN prc_process_work w ON w.document_version_id = v.id
+                 LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
+                 WHERE v.document_id = ?
+             ) docs
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1",
+            [$documentId, $documentId],
+        ));
+    }
+
+    /** @return array{work_id: string, trace_id: string}|null */
+    private function extractWorkTrace(?LedgerRow $row): ?array
+    {
+        if ($row === null) {
+            return null;
+        }
+        $workId = $row->string('id');
+        $originRunId = $row->nullableString('origin_run_id');
+        $traceId = TraceId::normalize($row->nullableString('run_trace_id'))
+            ?? ($originRunId !== null ? TraceId::fromUuid($originRunId) : TraceId::fromUuid($workId));
+
+        return ['work_id' => $workId, 'trace_id' => $traceId];
     }
 
     /**

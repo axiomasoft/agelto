@@ -24,6 +24,7 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\Execution\CandidateAnalysisRepository;
+use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
@@ -31,6 +32,7 @@ use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Support\Telemetry\TraceId;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
@@ -43,6 +45,7 @@ final readonly class LaunchCandidateAnalysisAction
         private RunStoreRepository $runs, private ProcessTransaction $transactions, private ExecutionTargetRepository $targets,
         private ?AttachedDocumentWorkPlanner $attachedPlanner = null,
         private CandidateAnalysisRepository $candidates = new CandidateAnalysisRepository,
+        private ?RunReadRepository $runReads = null,
     ) {}
 
     public function launch(CandidateLaunchCommand $command): string
@@ -116,8 +119,18 @@ final readonly class LaunchCandidateAnalysisAction
             }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
             $plans = $basisPlans === [] ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
+            $parent = ($this->runReads ?? new RunReadRepository)->latestPrepareTraceForDocumentVersion($versionId);
+            $runConfig = [
+                'pipeline' => 'analysis',
+                'profile' => $command->targetRef,
+                'trace_id' => TraceId::fromUuid($id),
+            ];
+            if ($parent !== null) {
+                $runConfig['source_trace_id'] = $parent['trace_id'];
+                $runConfig['parent_work_id'] = $parent['work_id'];
+            }
             $this->runs->storeRun($id, RunKind::Manual, 'candidate:'.$command->commandId, null,
-                new VersionedPayload(CanonicalJson::encode(['pipeline' => 'analysis', 'profile' => $command->targetRef]), 1),
+                new VersionedPayload(CanonicalJson::encode($runConfig), 1),
                 $command->actorId, ProcessUuid::derived('candidate-created:'.$id->value), ProcessUuid::derived('candidate-projection:'.$id->value));
             $platformId = $document->nullableInt('platform_id');
             $platformCode = $platformId === null

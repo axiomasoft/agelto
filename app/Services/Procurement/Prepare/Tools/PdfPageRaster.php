@@ -156,6 +156,9 @@ final readonly class PdfPageRaster
             $tick();
             $chunk = self::read($stream, min(self::BUFFER_BYTES, $left));
             foreach (count_chars($chunk, 1) as $pixel => $frequency) {
+                if (! array_key_exists($pixel, $histogram)) {
+                    throw new \LogicException("Unexpected byte value {$pixel} in raster histogram.");
+                }
                 $histogram[$pixel] += $frequency;
                 $sum += $pixel * $frequency;
             }

@@ -44,15 +44,21 @@ final readonly class ScanPageReorderer
         }
 
         $sortedPages = $physicalPages;
-        usort($sortedPages, static fn (int $a, int $b): int => ($ranges[$a]['min'] <=> $ranges[$b]['min']) ?: ($a <=> $b));
+        usort($sortedPages, static function (int $a, int $b) use ($ranges): int {
+            $rangeA = $ranges[$a] ?? throw new \LogicException("Missing range for page {$a}.");
+            $rangeB = $ranges[$b] ?? throw new \LogicException("Missing range for page {$b}.");
+
+            return ($rangeA['min'] <=> $rangeB['min']) ?: ($a <=> $b);
+        });
 
         // Проверяем строгую непересекаемость диапазонов после сортировки.
         $prevMax = null;
         foreach ($sortedPages as $pageIndex) {
-            if ($prevMax !== null && $ranges[$pageIndex]['min'] <= $prevMax) {
+            $range = $ranges[$pageIndex] ?? throw new \LogicException("Missing range for page {$pageIndex}.");
+            if ($prevMax !== null && $range['min'] <= $prevMax) {
                 return ['rows' => $rows, 'reordered' => false, 'page_order' => $physicalPages];
             }
-            $prevMax = $ranges[$pageIndex]['max'];
+            $prevMax = $range['max'];
         }
 
         if ($sortedPages === $physicalPages) {

@@ -59,7 +59,8 @@ final readonly class AcquisitionDiagnostic
         if (! $capability instanceof SupportedListingCapability && ! $capability instanceof SupportedDetailCapability) {
             throw new \InvalidArgumentException('Unsupported diagnostic capability.');
         }
-        $endpoint = $definition->endpoints->get($capability->endpoints[0]);
+        $firstEndpoint = $capability->endpoints[0] ?? throw new \LogicException('Missing diagnostic capability endpoint.');
+        $endpoint = $definition->endpoints->get($firstEndpoint);
         $target = $definition->sourceTargets->targets[$endpoint->targetKey] ?? throw new \LogicException('Missing diagnostic target.');
         $contract = $target->adapterContract ?? throw new \LogicException('Missing diagnostic contract.');
         $targetId = $this->catalog->findActiveAdapterTarget(

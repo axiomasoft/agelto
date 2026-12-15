@@ -116,7 +116,8 @@ final readonly class AcquisitionHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::PolicyReview);
         }
-        $endpoint = $definition->endpoints->get($capability->endpoints[0]);
+        $firstEndpoint = $capability->endpoints[0] ?? throw new \LogicException('Missing capability endpoint.');
+        $endpoint = $definition->endpoints->get($firstEndpoint);
         $target = $definition->sourceTargets->targets[$endpoint->targetKey] ?? throw new \LogicException('Missing endpoint target.');
         $contract = $target->adapterContract ?? throw new \LogicException('Acquisition requires an adapter contract.');
         $targetId = $this->catalog->findActiveAdapterTarget(

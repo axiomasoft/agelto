@@ -24,6 +24,12 @@ enum FailureNode: string
     /** Подготовка документа: конвертеры, `agelto-doc-kit`. */
     case Prepare = 'prepare';
 
+    /** Провайдеры LLM, транспорт и валидация ответа модели. */
+    case Llm = 'llm';
+
+    /** Конвейер смет: нативные парсеры, планирование, извлечение, публикация. */
+    case Estimate = 'estimate';
+
     public static function code(ClassifiedFailure $failure): string
     {
         return $failure->node()->value.'.'.$failure->value;

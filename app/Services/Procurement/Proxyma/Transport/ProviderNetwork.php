@@ -9,6 +9,7 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\Duration as WorkDuration;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Proxy\TargetMappingRepository;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
@@ -18,6 +19,7 @@ use App\Services\Procurement\Proxyma\Caller\CallerWorkBudget;
 use App\Services\Procurement\Proxyma\Caller\ProviderAdmissionPolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
+use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use Proxyma\Application\Admission\DemandQueue;
@@ -138,6 +140,15 @@ final readonly class ProviderNetwork
             $this->tls->tlsConfigurationFor($request->url->origin, $target->id), $credential, $proxyTls, $proxy);
         $this->guard->prepare($plan);
         $this->operations->create($operation, $profileId, $target->id, $timeouts, new Uuid($context->lease()->attemptId->value));
+        try {
+            LogChannel::Network->debug('network.outbound_correlated', array_filter([
+                'trace_id' => TraceId::current(),
+                'physical_request_id' => $plan->physicalRequestId->value,
+                'work_id' => $context->lease()->workId->value->value,
+                'attempt_id' => $context->lease()->attemptId->value,
+            ], static fn (?string $value): bool => $value !== null));
+        } catch (\Throwable) {
+        }
         $input = $this->reservations->prepare($wire->request, $operation, $selection, $policy, $work);
         $ticketIssuedNs = Monotonic::nanoseconds();
         $ticket = $this->reservations->enqueue($input, $work);

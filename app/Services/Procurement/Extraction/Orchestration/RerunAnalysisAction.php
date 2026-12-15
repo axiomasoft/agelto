@@ -26,12 +26,15 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Support\Telemetry\TraceId;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Str;
@@ -47,6 +50,7 @@ final readonly class RerunAnalysisAction
         private RunStoreRepository $runs,
         private ProcessTransaction $transactions,
         private ?IntentRepository $intents = null,
+        private ?RunReadRepository $runReads = null,
     ) {}
 
     /**
@@ -216,12 +220,22 @@ final readonly class RerunAnalysisAction
         }
 
         if (! $requestQueued) {
+            $parent = ($this->runReads ?? new RunReadRepository)->latestPrepareTraceForDocumentVersion($run->documentVersionId);
+            $runConfig = [
+                'pipeline' => 'analysis',
+                'manual_reanalysis' => true,
+                'trace_id' => TraceId::fromUuid($run->id),
+            ];
+            if ($parent !== null) {
+                $runConfig['source_trace_id'] = $parent['trace_id'];
+                $runConfig['parent_work_id'] = $parent['work_id'];
+            }
             $this->runs->storeRun(
                 id: $run->id,
                 kind: RunKind::Manual,
                 triggerKey: 'analysis-command:'.$commandId->value,
                 profileId: null,
-                configuration: new VersionedPayload(json: '{"pipeline":"analysis","manual_reanalysis":true}', schemaVersion: 1),
+                configuration: new VersionedPayload(json: CanonicalJson::encode($runConfig), schemaVersion: 1),
                 requestedBy: $actorId,
                 eventId: ProcessUuid::derived('analysis-command-event:'.$commandId->value),
                 projectionMessageId: ProcessUuid::derived('analysis-command-project:'.$commandId->value),

@@ -42,6 +42,46 @@ use RuntimeException;
  * - Hard cap 50,000 rows/sheet + deadline check every 500 rows.
  * - DB dictionary-driven row classification (`spreadsheet_row_patterns`, `estimate_total_labels`,
  *   `estimate_resource_types`) covering all 19 TotalKind 2026 values and 6 ResourceType values.
+ *
+ * @phpstan-type ParsedEstimateItem array{
+ *     sheet: string,
+ *     row: int,
+ *     source_location: string,
+ *     row_type: string,
+ *     section_index: ?int,
+ *     subsection_index: ?int,
+ *     num: string,
+ *     estimate_position_no?: ?string,
+ *     code: string,
+ *     name: string,
+ *     unit: string,
+ *     quantity: ?string,
+ *     unit_price: ?string,
+ *     unit_price_base: ?string,
+ *     unit_price_curr: ?string,
+ *     total_price_base: ?string,
+ *     total_price_curr: ?string,
+ *     amount: ?string,
+ *     index_code: string,
+ *     index_value: ?string,
+ *     cost_coefficients: ?string,
+ *     cost_coefficients_raw?: ?string,
+ *     labor_hours: ?string,
+ *     is_deductible: bool,
+ *     vor_formula: ?string,
+ *     vor_project_link: ?string,
+ *     ks3_amounts: array{since_start: ?string, since_year_start: ?string, reporting_period: ?string}|null,
+ *     mds_breakdown?: array{
+ *         unit_labor: ?string,
+ *         unit_machines: ?string,
+ *         unit_machinist_salary: ?string,
+ *         total_labor: ?string,
+ *         total_machines: ?string,
+ *         total_machinist_salary: ?string
+ *     }|null,
+ *     resources: list<array<string, mixed>>,
+ *     cost_elements: list<array<string, mixed>>
+ * }
  */
 final class DeterministicSpreadsheetEstimateParser
 {
@@ -1010,7 +1050,7 @@ final class DeterministicSpreadsheetEstimateParser
      *     source_row_end: ?int,
      *     sections: list<array<string, mixed>>,
      *     subsections: list<array<string, mixed>>,
-     *     items: list<array<string, mixed>>,
+     *     items: list<ParsedEstimateItem>,
      *     totals: list<array<string, mixed>>,
      *     anomalous_ranges: list<int>,
      *     unparsed_rows: int,
@@ -1053,7 +1093,8 @@ final class DeterministicSpreadsheetEstimateParser
             $dataStartPosition = $this->findDataStartPosition($rows, $mappedSheet);
             $sampleDataCells = [];
             for ($i = $dataStartPosition; $i < count($rows) && count($sampleDataCells) < 40; $i++) {
-                $sampleDataCells[] = $rows[$i]['cells'];
+                $sampleRow = $rows[$i] ?? throw new \LogicException("Missing sample row at index {$i}.");
+                $sampleDataCells[] = $sampleRow['cells'];
             }
 
             $inspection = $inspector->inspectAndCorrectSheet($mappedSheet, $mergedHeaders, $sampleDataCells);
@@ -1102,9 +1143,10 @@ final class DeterministicSpreadsheetEstimateParser
                 throw OperationBudgetExceeded::forOperation(operation: 'разбора строк сметы', availableSeconds: 0, requiredSeconds: 1);
             }
 
-            $excelRow = $rows[$i]['excel_row'];
+            $row = $rows[$i] ?? throw new \LogicException("Missing data row at index {$i}.");
+            $excelRow = $row['excel_row'];
             $zeroRow = $excelRow - 1;
-            $cells = $rows[$i]['cells'];
+            $cells = $row['cells'];
 
             // Skip repeated column numbering / page header rows
             if (self::numbering($cells) !== null || $this->isRepeatedHeaderRow($cells, $headerSignatures)) {
@@ -1183,7 +1225,7 @@ final class DeterministicSpreadsheetEstimateParser
      * @param  list<string>  $cells
      * @param  list<array<string, mixed>>  $sections
      * @param  list<array<string, mixed>>  $subsections
-     * @param  list<array<string, mixed>>  $items
+     * @param  list<ParsedEstimateItem>  $items
      * @param  list<array<string, mixed>>  $totals
      * @param  list<int>  $anomalousRanges
      * @param  list<int>  $unparsedRowIndexes
@@ -1376,13 +1418,12 @@ final class DeterministicSpreadsheetEstimateParser
                     'amount' => $amount,
                     'rate' => $this->extractPercent($displayName !== '' ? $displayName : $label),
                 ];
-                /** @var list<array<string, mixed>> $costElements */
-                $costElements = $items[$currentItem]['cost_elements'];
+                $item = $items[$currentItem] ?? throw new \LogicException("Missing current item at index {$currentItem}.");
+                $costElements = $item['cost_elements'];
                 $costElements[] = $element;
-                $items[$currentItem]['cost_elements'] = $costElements;
+                $item['cost_elements'] = $costElements;
 
-                /** @var list<array<string, mixed>> $resources */
-                $resources = $items[$currentItem]['resources'];
+                $resources = $item['resources'];
                 $resources[] = [
                     'row' => $excelRow,
                     'source_location' => $anchor,
@@ -1398,7 +1439,8 @@ final class DeterministicSpreadsheetEstimateParser
                     'index_value' => self::number($this->cellAt($cells, $columns->index_value)),
                     'is_deductible' => $amount !== null && bccomp($amount, '0', 2) < 0,
                 ];
-                $items[$currentItem]['resources'] = $resources;
+                $item['resources'] = $resources;
+                $items[$currentItem] = $item;
             } else {
                 $classified = $this->classifyTotalLabel($displayName !== '' ? $displayName : $label, $inTotalsBlock, $formVariant, $estimateType);
                 $totals[] = [
@@ -1515,8 +1557,8 @@ final class DeterministicSpreadsheetEstimateParser
                 || ($resQty['quantity'] !== null && bccomp($resQty['quantity'], '0', 6) < 0)
                 || ($resAmount !== null && bccomp($resAmount, '0', 2) < 0);
 
-            /** @var list<array<string, mixed>> $resources */
-            $resources = $items[$currentItem]['resources'];
+            $item = $items[$currentItem] ?? throw new \LogicException("Missing current item at index {$currentItem}.");
+            $resources = $item['resources'];
             $resources[] = [
                 'row' => $excelRow,
                 'source_location' => $anchor,
@@ -1532,7 +1574,8 @@ final class DeterministicSpreadsheetEstimateParser
                 'index_value' => self::number($this->cellAt($cells, $columns->index_value)),
                 'is_deductible' => $isDeductible,
             ];
-            $items[$currentItem]['resources'] = $resources;
+            $item['resources'] = $resources;
+            $items[$currentItem] = $item;
 
             return;
         }
@@ -1545,8 +1588,9 @@ final class DeterministicSpreadsheetEstimateParser
             && $rawName !== ''
             && ! $this->hasAnyNumericData($cells, $columns)
             && ! $this->hasFormulaErrorInMappedColumns($cells, $columns)) {
-            $existingName = is_string($items[$currentItem]['name'] ?? null) ? $items[$currentItem]['name'] : '';
-            $items[$currentItem]['name'] = trim($existingName.' '.$rawName);
+            $item = $items[$currentItem] ?? throw new \LogicException("Missing current item at index {$currentItem}.");
+            $item['name'] = trim($item['name'].' '.$rawName);
+            $items[$currentItem] = $item;
 
             return;
         }
@@ -1912,7 +1956,8 @@ final class DeterministicSpreadsheetEstimateParser
         $limit = min(count($rows), 80);
 
         for ($i = 0; $i < $limit; $i++) {
-            $numbering = self::numbering($rows[$i]['cells']);
+            $row = $rows[$i] ?? throw new \LogicException("Missing grid row at index {$i}.");
+            $numbering = self::numbering($row['cells']);
             if ($numbering === null) {
                 continue;
             }
@@ -1920,7 +1965,8 @@ final class DeterministicSpreadsheetEstimateParser
             [$gridCode, $offset] = $numbering;
             $headerRows = [];
             for ($h = max(0, $i - 3); $h < $i; $h++) {
-                $headerRows[] = $rows[$h]['cells'];
+                $headerRow = $rows[$h] ?? throw new \LogicException("Missing header row at index {$h}.");
+                $headerRows[] = $headerRow['cells'];
             }
             $mergedHeaders = Column10SwapInspector::flattenMergedHeaders($headerRows);
             $headerSignatures = $this->buildHeaderRepeatSignatures($headerRows);
@@ -2704,7 +2750,8 @@ final class DeterministicSpreadsheetEstimateParser
         foreach ([12 => 'order_421_12', 11 => 'mds_81_35_11', 10 => 'order_421_resource_10'] as $width => $grid) {
             for ($start = 0; $start <= count($cells) - $width; $start++) {
                 for ($column = 0; $column < $width; $column++) {
-                    if (self::number($cells[$start + $column]) !== (string) ($column + 1)) {
+                    $cell = $cells[$start + $column] ?? throw new \LogicException('Numbering offset out of bounds.');
+                    if (self::number($cell) !== (string) ($column + 1)) {
                         continue 2;
                     }
                 }

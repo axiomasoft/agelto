@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import platform
+import re
 import resource
 import signal
 import subprocess
@@ -399,6 +400,9 @@ def main():
         'TESSDATA_PREFIX', 'FONTCONFIG_PATH', 'SOURCE_DATE_EPOCH', 'TZ',
     )
     child_env = {k: os.environ[k] for k in allowed_env if k in os.environ}
+    raw_trace_id = os.environ.get('AGELTO_TRACE_ID', '')
+    if re.fullmatch(r'[0-9a-f]{32}', raw_trace_id):
+        child_env['AGELTO_TRACE_ID'] = raw_trace_id
     os.environ.clear()
     child_env['TMPDIR'] = os.getcwd()
     child_env['HOME'] = os.getcwd()

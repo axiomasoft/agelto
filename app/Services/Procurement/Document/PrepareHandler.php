@@ -22,6 +22,7 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -53,6 +54,7 @@ use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Process\FailureClassifier;
 use App\Support\Streams\BoundedStreamException;
 use App\Support\Streams\BoundedStreamHasher;
 use Illuminate\Support\Facades\Storage;
@@ -93,6 +95,8 @@ final readonly class PrepareHandler implements StageHandler
             return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         }
         if ($input->preparationRecipeHash != $this->policy->hash) {
+            FailureClassifier::record(EstimatePipelineFailure::PreparationRecipeMismatch);
+
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
         $execution->tick();
@@ -108,10 +112,14 @@ final readonly class PrepareHandler implements StageHandler
         }
 
         if ($progress->sourceHash !== null && ($progress->sourceHash != $source->blob->hash || $progress->recipeHash != $input->preparationRecipeHash)) {
+            FailureClassifier::record(EstimatePipelineFailure::PreparationRecipeMismatch);
+
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
         $progress = $progress->withFullPageRange();
         if ($progress->sourceHash !== null && $progress->archiveNextOrdinal === null && $progress->pending === [] && ! $progress->coverage()->complete()) {
+            FailureClassifier::record(EstimatePipelineFailure::DocumentQuality);
+
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
 
@@ -173,6 +181,8 @@ final readonly class PrepareHandler implements StageHandler
 
             if ($restore !== null) {
                 if ($evidence->reason !== null || $evidence->format === null) {
+                    FailureClassifier::record(EstimatePipelineFailure::DocumentQuality);
+
                     return new StageBlocked(BlockedReason::DocumentQuality);
                 }
                 $this->restoreArchiveMember($version, $stagedPath, $evidence->format->value, $directory, $execution,
@@ -243,7 +253,21 @@ final readonly class PrepareHandler implements StageHandler
             ]);
 
             return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
-        } catch (ArchiveValidationException|ArchivePasswordProtectedException|ArchiveUnsupportedException) {
+        } catch (ArchiveValidationException $failure) {
+            $classified = FailureClassifier::record($failure->violation);
+            ProcessLog::deliveryWarning('prepare_blocked', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'reason' => BlockedReason::DocumentQuality->value,
+                'exception' => $failure::class,
+                'failure_code' => $classified['failure_code'],
+                'failure_recovery' => $classified['failure_recovery'],
+            ]);
+
+            return new StageBlocked(BlockedReason::DocumentQuality);
+        } catch (ArchivePasswordProtectedException|ArchiveUnsupportedException) {
+            FailureClassifier::record(EstimatePipelineFailure::DocumentQuality);
+
             return new StageBlocked(BlockedReason::DocumentQuality);
         } catch (ToolCleanupUnconfirmed|PreparePayloadLimitExceeded $failure) {
             ProcessLog::deliveryWarning('prepare_blocked', [
@@ -255,11 +279,14 @@ final readonly class PrepareHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::ConverterPolicyIncompatible);
         } catch (PreparationRecipeMismatch $failure) {
+            $classified = FailureClassifier::record(EstimatePipelineFailure::PreparationRecipeMismatch);
             ProcessLog::deliveryWarning('prepare_blocked', [
                 'stage' => 'prepare',
                 'document_version_id' => $input->documentVersionId,
                 'reason' => BlockedReason::PreparationRecipeMismatch->value,
                 'exception' => $failure::class,
+                'failure_code' => $classified['failure_code'],
+                'failure_recovery' => $classified['failure_recovery'],
             ]);
 
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);

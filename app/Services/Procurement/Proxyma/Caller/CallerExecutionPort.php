@@ -17,6 +17,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -30,6 +31,7 @@ use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use App\Services\Procurement\Proxyma\Transport\StreamingCurlPhysicalTransport;
+use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Support\Facades\Log;
@@ -235,6 +237,15 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $parent = $lease instanceof ExecutionLease ? $lease->attemptId->value
             : $this->records->parentAttempt($lease->id->value);
         app(OperationCommands::class)->create($operation, $profile, $targetId, $timeouts, is_string($parent) ? new X\Uuid($parent) : null);
+        try {
+            LogChannel::Network->debug('network.outbound_correlated', array_filter([
+                'trace_id' => TraceId::current(),
+                'physical_request_id' => $plan->physicalRequestId->value,
+                'work_id' => $lease instanceof ExecutionLease ? $lease->workId->value->value : null,
+                'attempt_id' => $lease instanceof ExecutionLease ? $lease->attemptId->value : (is_string($parent) ? $parent : null),
+            ], static fn (?string $value): bool => $value !== null));
+        } catch (\Throwable) {
+        }
         app(AdapterSendGuard::class)->prepare($plan);
         if ($probeRoute !== null) {
             $this->prepareProbe(plan: $plan, request: $request, operation: $operation,

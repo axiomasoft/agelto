@@ -16,6 +16,8 @@ const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
     about = "Agelto estimate inspection, coordinate extraction, and deterministic validation toolkit"
 )]
 struct Cli {
+    #[arg(long, global = true)]
+    trace_id: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -76,7 +78,28 @@ enum Commands {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    match cli.command {
+    let trace_id = cli.trace_id.as_deref().map(validate_trace_id).transpose()?;
+    let result = run(cli.command);
+    match trace_id {
+        Some(id) => result.with_context(|| format!("trace_id={id}")),
+        None => result,
+    }
+}
+
+fn validate_trace_id(raw: &str) -> Result<&str> {
+    if raw.is_empty()
+        || raw.len() > 128
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        anyhow::bail!("invalid --trace-id: expected 1..128 chars matching [A-Za-z0-9._:-]");
+    }
+    Ok(raw)
+}
+
+fn run(command: Commands) -> Result<()> {
+    match command {
         Commands::Inspect { file } => {
             let report = inspect::inspect_file(&file)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -235,5 +258,55 @@ mod tests {
         let oversized = TempFileGuard::new("oversized.json", b"{\"mode\":\"strict\"}");
         let err = read_strict_config(&oversized.0, 8).unwrap_err();
         assert!(format!("{err:#}").contains("exceeds maximum size"));
+    }
+
+    #[test]
+    fn trace_id_global_flag_parses_at_end_for_subcommands_and_validates_format() {
+        let trace = "0123456789abcdef0123456789abcdef";
+
+        let inspect_cli = Cli::try_parse_from(["kit", "inspect", "doc.pdf", "--trace-id", trace])
+            .expect("inspect accepts trailing --trace-id");
+        assert_eq!(inspect_cli.trace_id.as_deref(), Some(trace));
+        assert!(matches!(inspect_cli.command, Commands::Inspect { .. }));
+
+        let ref_cli = Cli::try_parse_from([
+            "kit",
+            "prepare-reference",
+            "doc.xlsx",
+            "--max-bytes",
+            "65536",
+            "--trace-id",
+            trace,
+        ])
+        .expect("prepare-reference accepts trailing --trace-id");
+        assert_eq!(ref_cli.trace_id.as_deref(), Some(trace));
+        assert!(matches!(
+            ref_cli.command,
+            Commands::PrepareReference {
+                max_bytes: 65536,
+                ..
+            }
+        ));
+
+        let val_cli = Cli::try_parse_from([
+            "kit",
+            "validate-estimate",
+            "estimate.json",
+            "--trace-id",
+            trace,
+        ])
+        .expect("validate-estimate accepts trailing --trace-id");
+        assert_eq!(val_cli.trace_id.as_deref(), Some(trace));
+        assert!(matches!(val_cli.command, Commands::ValidateEstimate { .. }));
+
+        assert_eq!(validate_trace_id(trace).unwrap(), trace);
+        assert_eq!(
+            validate_trace_id("req_123:abc-1.0").unwrap(),
+            "req_123:abc-1.0"
+        );
+        assert!(validate_trace_id("").is_err());
+        assert!(validate_trace_id("bad\ntrace").is_err());
+        assert!(validate_trace_id("bad trace").is_err());
+        assert!(validate_trace_id(&"a".repeat(129)).is_err());
     }
 }

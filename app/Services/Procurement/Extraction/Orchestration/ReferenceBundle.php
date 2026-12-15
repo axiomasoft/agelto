@@ -81,11 +81,13 @@ final readonly class ReferenceBundle
         ];
         foreach ($patterns as $pattern) {
             if (preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE) > 0) {
+                $fullMatches = $matches[0] ?? [];
+                $pageMatches = $matches[1] ?? [];
                 $blocks = [];
-                $totalMarkers = count($matches[0]);
                 $last = 0;
-                for ($i = 0; $i < $totalMarkers; $i++) {
-                    $pageNum = (int) $matches[1][$i][0];
+                foreach ($fullMatches as $i => [, $blockStart]) {
+                    $pageMatch = $pageMatches[$i] ?? throw new \LogicException('Missing page capture group.');
+                    $pageNum = (int) $pageMatch[0];
                     if ($checked && $pageNum <= $last) {
                         return '';
                     }
@@ -93,8 +95,7 @@ final readonly class ReferenceBundle
                     if ($pageNum < $startPage || $pageNum > $endPage || ($requested !== null && ! isset($requested[$pageNum]))) {
                         continue;
                     }
-                    $blockStart = $matches[0][$i][1];
-                    $blockEnd = $i + 1 < $totalMarkers ? $matches[0][$i + 1][1] : strlen($text);
+                    $blockEnd = isset($fullMatches[$i + 1]) ? $fullMatches[$i + 1][1] : strlen($text);
                     $blocks[] = rtrim(substr($text, $blockStart, $blockEnd - $blockStart));
                 }
 

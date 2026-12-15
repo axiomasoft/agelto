@@ -201,7 +201,8 @@ DOCKER_SRC
     cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
 services:
   proxy:
-    image: 3proxy/3proxy:0.9.5
+    # Digest соответствует linux/amd64 v2 manifest для 3proxy/3proxy:0.9.5.
+    image: 3proxy/3proxy:0.9.5@sha256:6088165319625fe36ffe816613e36a9d0b004c911261103e1c0e733ca89000a9
     container_name: agelto-3proxy
     restart: unless-stopped
     network_mode: host

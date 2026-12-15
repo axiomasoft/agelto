@@ -59,6 +59,7 @@ MD,
         return self::TIER_A_CORE."\n\n".self::SUBTYPE_PACKS[$key];
     }
 
+    /** @return 'lsr_rim'|'lsr_bim'|'ks2_ks3'|'vor_p11'|'os_ssrss'|'kac_comm' */
     public static function resolvePackKey(?string $subtype): string
     {
         return match (strtolower(trim((string) $subtype))) {

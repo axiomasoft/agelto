@@ -140,7 +140,7 @@ final readonly class DetailValueCodec
         if (! is_array($value)) {
             return $value;
         }
-        if (array_keys($value) === ['array'] && is_array($value['array'])) {
+        if (count($value) === 1 && isset($value['array']) && is_array($value['array'])) {
             return array_map($this->unpack(...), $value['array']);
         }
         if (count($value) !== 2 || ! isset($value['type']) || ! array_key_exists('value', $value) || ! is_string($value['type'])) {
@@ -163,7 +163,8 @@ final readonly class DetailValueCodec
             return new SafeUrl($data);
         }
         if ($type === CursorEnvelope::class) {
-            if (! is_array($data) || array_keys($data) !== [0, 1, 2] || ! is_string($data[0]) || ! is_int($data[1]) || ! is_string($data[2])) {
+            if (! is_array($data) || array_keys($data) !== [0, 1, 2] || ! isset($data[0], $data[1], $data[2])
+                || ! is_string($data[0]) || ! is_int($data[1]) || ! is_string($data[2])) {
                 throw new \InvalidArgumentException('Invalid cursor.');
             }
 
@@ -205,7 +206,11 @@ final readonly class DetailValueCodec
         }
         $args = [];
         foreach ($params as $p) {
-            $v = $this->unpack($data[$p->getName()]);
+            $paramName = $p->getName();
+            if (! array_key_exists($paramName, $data)) {
+                throw new \LogicException("Missing detail field {$paramName}.");
+            }
+            $v = $this->unpack($data[$paramName]);
             // Version 1 checkpoints initially wrote supplier money as JSON numbers.
             if ((is_float($v) || is_int($v)) && (($type === BidData::class && $p->getName() === 'price')
                 || ($type === AwardData::class && $p->getName() === 'finalPrice'))) {

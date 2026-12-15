@@ -40,10 +40,11 @@ final readonly class DiagnosticRunner
             $settings = AcquisitionConfiguration::decode($launch->configuration);
             $routes = $this->routes->profile($settings->routeProfileId);
             foreach ($plan->requests as $ordinal => $request) {
+                $firstWindow = $launch->plan->windows[0] ?? throw new \LogicException('Diagnostic launch plan lacks a listing window.');
                 try {
                     $result = $this->diagnostic->fetch($definition, $platformId, $request, $routes,
                         ContentHash::of($check->kind()->value.':'.$ordinal.':'.$launch->filter->payloadHash->hex
-                            .':'.$launch->plan->windows[0]->cursor->payloadHash->hex));
+                            .':'.$firstWindow->cursor->payloadHash->hex));
                 } catch (OutboundUnavailable $failure) {
                     $unavailable = $failure->outcome->reason;
                     break;

@@ -51,6 +51,18 @@ use Throwable;
  *     override_coeff_tol_rub: ?numeric-string,
  *     override_section_tol_rub: ?numeric-string,
  * }
+ * @phpstan-type FooterComponents array{
+ *     materials: numeric-string|null,
+ *     machines: numeric-string|null,
+ *     machinist_salary: numeric-string|null,
+ *     equipment: numeric-string|null,
+ *     overhead: numeric-string|null,
+ *     profit: numeric-string|null,
+ *     labor: numeric-string|null,
+ *     direct_costs: numeric-string|null,
+ *     contingency_reserve: numeric-string|null,
+ *     st149_exempt_deduction: numeric-string|null,
+ * }
  */
 final readonly class EstimateArithmeticVerifier
 {
@@ -2697,7 +2709,7 @@ final readonly class EstimateArithmeticVerifier
      * Полная проверка концовки по всем 5 налоговым режимам 425-ФЗ (2026) (`04 §5.3`).
      *
      * @param  list<array{node: VerifiableTotal, category: string}>  $vatLines
-     * @param  array<string, numeric-string|null>  $components
+     * @param  FooterComponents  $components
      * @param  numeric-string|null  $fallbackSubtotal
      * @param  VerifierConfig  $cfg
      * @param  list<VerificationDiagnostic>  $diagnostics
@@ -4438,9 +4450,9 @@ final readonly class EstimateArithmeticVerifier
     }
 
     /**
-     * @param  array<string, numeric-string|null>  $components
+     * @param  FooterComponents  $components
      * @param  list<VerifiableRow>  $rows
-     * @return array<string, numeric-string|null>
+     * @return FooterComponents
      */
     private function backfillComponentsFromRows(array $components, array $rows): array
     {
@@ -4510,7 +4522,7 @@ final readonly class EstimateArithmeticVerifier
     }
 
     /**
-     * @return list<int>|null
+     * @return non-empty-list<int>|null
      */
     private function parseSourcePositionNumber(?string $raw): ?array
     {

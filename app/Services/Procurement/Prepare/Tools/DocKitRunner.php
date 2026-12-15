@@ -10,6 +10,7 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
+use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use Symfony\Component\Process\Exception\RuntimeException as SymfonyProcessRuntimeException;
 
@@ -31,6 +32,7 @@ final readonly class DocKitRunner
         private ?string $binaryPath = null,
         private float $timeoutSeconds = 30.0,
         private ?BoundedToolProcess $tools = null,
+        private ?bool $supportsTraceIdArg = null,
     ) {}
 
     /** @return non-empty-string|null */
@@ -68,7 +70,7 @@ final readonly class DocKitRunner
     }
 
     /** @return array<string, mixed>|DocKitFailure */
-    public function inspect(string $filePath, ?ExecutionContext $execution = null): array|DocKitFailure
+    public function inspect(string $filePath, ?ExecutionContext $execution = null, ?string $traceId = null): array|DocKitFailure
     {
         $resolved = $this->resolveInput($filePath);
         if ($resolved instanceof DocKitFailure) {
@@ -78,7 +80,7 @@ final readonly class DocKitRunner
 
         $output = $this->runBounded(
             binary: $binary,
-            args: ['inspect', $inputPath],
+            args: $this->withTraceIdArgs($binary, ['inspect', $inputPath], $traceId),
             inputPath: $inputPath,
             maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
             execution: $execution,
@@ -95,6 +97,7 @@ final readonly class DocKitRunner
         ?string $pages = null,
         int $maxBytes = self::DEFAULT_REFERENCE_BYTES,
         ?ExecutionContext $execution = null,
+        ?string $traceId = null,
     ): string|DocKitFailure {
         if ($maxBytes < 1) {
             return DocKitFailure::MalformedOutput;
@@ -118,7 +121,7 @@ final readonly class DocKitRunner
 
         $output = $this->runBounded(
             binary: $binary,
-            args: $args,
+            args: $this->withTraceIdArgs($binary, $args, $traceId),
             inputPath: $inputPath,
             maxOutputBytes: $maxBytes,
             execution: $execution,
@@ -131,7 +134,7 @@ final readonly class DocKitRunner
     }
 
     /** @return array<string, mixed>|DocKitFailure */
-    public function validateEstimateJson(string $jsonFilePath, ?ExecutionContext $execution = null): array|DocKitFailure
+    public function validateEstimateJson(string $jsonFilePath, ?ExecutionContext $execution = null, ?string $traceId = null): array|DocKitFailure
     {
         $resolved = $this->resolveInput($jsonFilePath);
         if ($resolved instanceof DocKitFailure) {
@@ -141,7 +144,7 @@ final readonly class DocKitRunner
 
         $output = $this->runBounded(
             binary: $binary,
-            args: ['validate-estimate', $inputPath],
+            args: $this->withTraceIdArgs($binary, ['validate-estimate', $inputPath], $traceId),
             inputPath: $inputPath,
             maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
             execution: $execution,
@@ -152,6 +155,25 @@ final readonly class DocKitRunner
         }
 
         return self::decodeObject($output);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @return list<string>
+     */
+    private function withTraceIdArgs(string $binary, array $args, ?string $traceId): array
+    {
+        $supported = $this->supportsTraceIdArg ?? (basename($binary) === 'agelto-estimates-kit');
+        if (! $supported) {
+            return $args;
+        }
+        $normalized = $traceId === null ? TraceId::current() : TraceId::normalize($traceId);
+        if ($normalized !== null) {
+            $args[] = '--trace-id';
+            $args[] = $normalized;
+        }
+
+        return $args;
     }
 
     /** @return array{0: non-empty-string, 1: non-empty-string}|DocKitFailure */

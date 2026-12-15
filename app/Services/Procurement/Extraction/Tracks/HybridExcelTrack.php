@@ -1679,9 +1679,10 @@ final readonly class HybridExcelTrack
             $shrunk = false;
             $nextIndices = [];
             foreach ($remainingIndices as $idx) {
-                if ($lengths[$idx] <= $share) {
-                    $allocations[$idx] = $lengths[$idx];
-                    $remainingBudget -= $lengths[$idx];
+                $length = $lengths[$idx] ?? throw new \LogicException('Missing section length.');
+                if ($length <= $share) {
+                    $allocations[$idx] = $length;
+                    $remainingBudget -= $length;
                     $shrunk = true;
                 } else {
                     $nextIndices[] = $idx;
@@ -1699,8 +1700,8 @@ final readonly class HybridExcelTrack
 
         $boundedSections = [];
         foreach ($sectionsLines as $idx => $lines) {
-            $budget = max(64, $allocations[$idx]);
-            $full = $joinedSections[$idx];
+            $budget = max(64, $allocations[$idx] ?? throw new \LogicException('Missing section allocation.'));
+            $full = $joinedSections[$idx] ?? throw new \LogicException('Missing joined section.');
             if (mb_strlen($full, 'UTF-8') <= $budget) {
                 $boundedSections[] = $full;
 
@@ -1753,7 +1754,7 @@ final readonly class HybridExcelTrack
         $leftIdx = 0;
         $rightIdx = count($remainingLines) - 1;
         while ($leftIdx <= $rightIdx) {
-            $line = $remainingLines[$leftIdx];
+            $line = $remainingLines[$leftIdx] ?? throw new \LogicException('Missing head line.');
             $cost = mb_strlen($line, 'UTF-8') + ($headLines === [] ? 0 : 1);
             if ($usedHead + $cost > $headBudget) {
                 if ($headLines === [] && $headBudget > 16) {
@@ -1769,7 +1770,7 @@ final readonly class HybridExcelTrack
 
         $usedTail = 0;
         while ($rightIdx >= $leftIdx) {
-            $line = $remainingLines[$rightIdx];
+            $line = $remainingLines[$rightIdx] ?? throw new \LogicException('Missing tail line.');
             $cost = mb_strlen($line, 'UTF-8') + ($tailLines === [] ? 0 : 1);
             if ($usedTail + $cost > $tailBudget) {
                 break;

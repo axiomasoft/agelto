@@ -68,12 +68,16 @@ final readonly class PaddleOcrFallback
         if ($reply['bundle'] !== $bundle) {
             throw new PreparationRecipeMismatch('paddle_bundle_mismatch');
         }
-        if (! is_array($reply['pages'] ?? null) || ! array_is_list($reply['pages']) || count($reply['pages']) !== count($pages)) {
+        $replyPages = $reply['pages'] ?? null;
+        if (! is_array($replyPages) || ! array_is_list($replyPages) || count($replyPages) !== count($pages)) {
             throw new ToolFailed('paddle_response_mismatch');
         }
         $texts = [];
         foreach ($pages as $index => $page) {
-            $item = $reply['pages'][$index];
+            if (! array_key_exists($index, $replyPages)) {
+                throw new ToolFailed('paddle_response_mismatch');
+            }
+            $item = $replyPages[$index];
             if (! is_array($item) || ($item['page'] ?? null) !== $index + 1 || ! is_string($item['text'] ?? null)
                 || str_contains($item['text'], "\0") || preg_match('/^\s*\[page:\d+\]/mi', $item['text'])) {
                 throw new ToolFailed('paddle_page_mismatch');

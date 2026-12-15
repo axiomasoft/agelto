@@ -28,7 +28,9 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
@@ -45,6 +47,7 @@ use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Validation\StructuredTaskValidator;
@@ -85,16 +88,24 @@ final readonly class EstimateExtractionHandler implements StageHandler
             throw new \InvalidArgumentException('Unknown extraction progress codec.');
         }
         if ($progress->blocked !== null) {
+            if (($classified = FailureClassifier::fromUnambiguousProcessReason($progress->blocked->value)) !== null) {
+                FailureClassifier::record($classified);
+            }
+
             return new StageBlocked($progress->blocked);
         }
         $isRepair = $progress->repairPayload !== null;
         if ($isRepair && $progress->pendingFallbackChunkJson === null) {
+            FailureClassifier::record(EstimatePipelineFailure::ChunkConflict);
+
             return new StageBlocked(BlockedReason::ChunkConflict);
         }
         try {
             $window = $this->analyses->windowFor($input);
             $snapshot = $window->run->recipe->tasks->task($isRepair ? TaskPurpose::Repair : TaskPurpose::Rows);
         } catch (\InvalidArgumentException) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         $checkpoint = $progress->checkpoint ?? new ExtractionCheckpoint([$window->range], []);
@@ -106,6 +117,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
         if ($input->repairKey !== null) {
             $base = $this->chunks->forWindow($window);
             if (count($base) !== 1 || $base[0]->range != $window->range) {
+                FailureClassifier::record(EstimatePipelineFailure::ChunkConflict);
+
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
             $revisionOf = $base[0];
@@ -120,6 +133,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
             if ($progress->repairAttempts !== 1 || $progress->repairPayload != $payload
                 || $progress->pendingFallbackChunkJson !== $revisionOf->canonicalRows
                 || $checkpoint->pending != [$window->range]) {
+                FailureClassifier::record(EstimatePipelineFailure::ChunkConflict);
+
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
         }
@@ -128,6 +143,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
         $ordinal = $isRepair ? $progress->repairAttempts : ($progress->reasks[$key] ?? 0);
         $task = $isRepair ? WindowExtractionTask::forRepair($window, $range) : WindowExtractionTask::for($window, $range);
         if ($task->schema->hash !== $snapshot->schema->hash) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         try {
@@ -169,14 +186,23 @@ final readonly class EstimateExtractionHandler implements StageHandler
             if ($failure instanceof OperationDenied && ! $isRepair
                 && in_array($failure->getMessage(), ['context_length_exceeded', 'inline_pdf_memory_limit'], true)) {
                 $split = ExtractionWindowSplitter::split($window, $progress, inlinePdf: $failure->getMessage() === 'inline_pdf_memory_limit');
+                if ($split instanceof BlockedReason) {
+                    FailureClassifier::record(
+                        $failure->getMessage() === 'inline_pdf_memory_limit'
+                            ? LlmFailure::InlinePdfMemoryLimit
+                            : LlmFailure::ContextLengthExceeded
+                    );
 
-                return $split instanceof BlockedReason
-                    ? new StageBlocked($split)
-                    : new StagePartial($split, new MissingParts(['remaining_window_work']));
+                    return new StageBlocked($split);
+                }
+
+                return new StagePartial($split, new MissingParts(['remaining_window_work']));
             }
 
             return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (\InvalidArgumentException) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         $result = $this->validatedResponse($task, $receipt, $ordinal);
@@ -281,22 +307,33 @@ final readonly class EstimateExtractionHandler implements StageHandler
             $finishReason = $response->finishReason;
             $result = $this->validator->validate($task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent);
         } catch (\JsonException $failure) {
+            $decodeFailure = FailureClassifier::describe(LlmFailure::UnsupportedProviderOutcome);
             ProcessLog::deliveryWarning('llm_response_decode_failed', [
                 'stage' => 'extraction',
                 'physical_call_id' => $receipt->call->authorization->physicalCallId,
                 'exception' => $failure::class,
+                'failure_code' => $decodeFailure['failure_code'],
+                'failure_recovery' => $decodeFailure['failure_recovery'],
             ]);
             $result = new StructuredResult(StructuredDisposition::Unsupported);
         }
         if ($result->disposition !== StructuredDisposition::Accepted) {
-            ProcessLog::deliveryWarning('llm_validation_rejected', [
+            $willReask = $ordinal === 0 && in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true);
+            $dispositionFailure = LlmFailure::fromStructuredDisposition($result->disposition, $willReask);
+            $dispositionMeta = $dispositionFailure !== null ? FailureClassifier::record($dispositionFailure) : null;
+            $warningContext = [
                 'stage' => 'extraction',
                 'physical_call_id' => $receipt->call->authorization->physicalCallId,
                 'disposition' => $result->disposition->value,
                 'finish_reason' => $finishReason,
                 'reask_ordinal' => $ordinal,
                 'error_count' => count($result->errors),
-            ]);
+            ];
+            if ($dispositionMeta !== null) {
+                $warningContext['failure_code'] = $dispositionMeta['failure_code'];
+                $warningContext['failure_recovery'] = $dispositionMeta['failure_recovery'];
+            }
+            ProcessLog::deliveryWarning('llm_validation_rejected', $warningContext);
         }
 
         return $result;

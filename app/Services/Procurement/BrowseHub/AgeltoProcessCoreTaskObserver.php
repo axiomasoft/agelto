@@ -16,10 +16,12 @@ use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use App\Support\Telemetry\TraceId;
 use BrowseHub\Contracts\Tasks\TaskLifecycleObserver;
 use BrowseHub\Domain\Dto\StagedArtifact;
 use BrowseHub\Domain\Dto\StoredArtifact;
 use BrowseHub\Infrastructure\Eloquent\Task;
+use Illuminate\Support\Facades\Context;
 use LogicException;
 use Override;
 
@@ -55,43 +57,79 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     #[Override]
     public function onUploaded(Task $task, StoredArtifact $artifact): void
     {
-        $this->work->attachBlob($task->id, $artifact->artifactRef);
+        $this->withTaskTrace($task, function (?string $traceId) use ($task, $artifact): void {
+            $this->work->attachBlob($task->id, $artifact->artifactRef);
 
-        $work = $this->work->lockedWorkForTask($task->id);
-        if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
-            $this->wakeDeferredWorkLocked(
-                work: $work,
-                reasonCode: 'desktop_download_uploaded',
-                taskId: $task->id,
-                workstationId: $task->assigned_workstation_id ?? 'browsehub',
-            );
-        }
+            $work = $this->work->lockedWorkForTask($task->id);
+            if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
+                $this->wakeDeferredWorkLocked(
+                    work: $work,
+                    reasonCode: 'desktop_download_uploaded',
+                    taskId: $task->id,
+                    workstationId: $task->assigned_workstation_id ?? 'browsehub',
+                    traceId: $traceId,
+                );
+            }
+        });
     }
 
     #[Override]
     public function onFailed(Task $task, string $errorCode, ?string $detail): void
     {
-        $work = $errorCode === 'owner_terminal' ? null : $this->work->lockedWorkForTask($task->id);
-        $this->work->retireFailed($task->id);
+        $this->withTaskTrace($task, function (?string $traceId) use ($task, $errorCode): void {
+            $work = $errorCode === 'owner_terminal' ? null : $this->work->lockedWorkForTask($task->id);
+            $this->work->retireFailed($task->id);
 
-        if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
-            $this->wakeDeferredWorkLocked(
-                work: $work,
-                reasonCode: 'desktop_download_failed',
-                taskId: $task->id,
-                workstationId: $task->assigned_workstation_id ?? 'browsehub',
-            );
-        }
+            if ($work !== null && $work->string('state') === WorkState::Deferred->value) {
+                $this->wakeDeferredWorkLocked(
+                    work: $work,
+                    reasonCode: 'desktop_download_failed',
+                    taskId: $task->id,
+                    workstationId: $task->assigned_workstation_id ?? 'browsehub',
+                    traceId: $traceId,
+                );
+            }
+        });
     }
 
     #[Override]
     public function onConsumed(Task $task): void
     {
-        $this->work->retireConsumed($task->id);
+        $this->withTaskTrace($task, function () use ($task): void {
+            $this->work->retireConsumed($task->id);
+        });
     }
 
-    private function wakeDeferredWorkLocked(LedgerRow $work, string $reasonCode, string $taskId, string $workstationId): void
+    /**
+     * @param  \Closure(?string): void  $callback
+     */
+    private function withTaskTrace(Task $task, \Closure $callback): void
     {
+        $traceId = TraceId::normalize($task->context_payload['trace_id'] ?? null);
+        $hadBefore = Context::has('trace_id');
+        $before = $hadBefore ? Context::get('trace_id') : null;
+        if ($traceId !== null) {
+            Context::add('trace_id', $traceId);
+        }
+        try {
+            $callback($traceId);
+        } finally {
+            if ($traceId !== null) {
+                Context::forget('trace_id');
+                if ($hadBefore) {
+                    Context::add('trace_id', $before);
+                }
+            }
+        }
+    }
+
+    private function wakeDeferredWorkLocked(
+        LedgerRow $work,
+        string $reasonCode,
+        string $taskId,
+        string $workstationId,
+        ?string $traceId = null,
+    ): void {
         $workId = $work->string('id');
         $prevSeq = $work->int('transition_seq');
         $nextSeq = $prevSeq + 1;
@@ -99,6 +137,14 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
         $changed = $this->work->wakeDeferred($workId, $prevSeq, $nextSeq);
         if ($changed !== 1) {
             throw new LogicException('Locked deferred work changed during BrowseHub download wake.');
+        }
+
+        $details = [
+            'task_id' => $taskId,
+            'workstation_id' => $workstationId,
+        ];
+        if ($traceId !== null) {
+            $details['trace_id'] = $traceId;
         }
 
         $this->transitions->recordWork(new TransitionData(
@@ -111,10 +157,7 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
             reasonCode: $reasonCode,
             actor: ActorKind::Worker,
             generation: $work->int('generation'),
-            details: [
-                'task_id' => $taskId,
-                'workstation_id' => $workstationId,
-            ],
+            details: $details,
         ));
 
         $stage = StageCode::from($work->string('stage'));

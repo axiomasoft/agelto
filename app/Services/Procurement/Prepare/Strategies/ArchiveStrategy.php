@@ -228,7 +228,8 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             && count($extractable) >= $startOrdinal;
         if ($prefixMatches) {
             for ($i = 0; $i < $startOrdinal; $i++) {
-                $prefixPath = $extractable[$i]->path;
+                $prefixEntry = $extractable[$i] ?? throw new \LogicException("Missing extractable entry at prefix index {$i}.");
+                $prefixPath = $prefixEntry->path;
                 if (($committedByPath[$prefixPath] ?? null) !== $i) {
                     $prefixMatches = false;
 

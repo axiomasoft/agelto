@@ -11,6 +11,7 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Support\Files\PipelineTemporaryFile;
+use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use Closure;
 use RuntimeException;
@@ -329,6 +330,10 @@ final readonly class BoundedToolProcess
         $env['TMPDIR'] = $directory;
         $env['HOME'] = $directory;
         $env['OMP_THREAD_LIMIT'] = '1';
+        $traceId = TraceId::current();
+        $env['AGELTO_TRACE_ID'] = $traceId !== null && preg_match('/^[0-9a-f]{32}$/D', $traceId) === 1
+            ? $traceId
+            : false;
         if ($proofToken !== '') {
             $env['_AGELTO_SUPERVISOR_TOKEN'] = $proofToken;
         }

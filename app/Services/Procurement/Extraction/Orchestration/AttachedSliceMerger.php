@@ -81,7 +81,7 @@ final readonly class AttachedSliceMerger
         $byOrdinal = [];
         /** @var array<int, array<string, int>> $seenRowCoords */
         $seenRowCoords = [];
-        /** @var array<int, list<int>> $rowSliceIndices */
+        /** @var array<int, array<int, int>> $rowSliceIndices */
         $rowSliceIndices = [];
         /** @var array<int, array<string, int>> $totalSliceIndices */
         $totalSliceIndices = [];
@@ -161,7 +161,7 @@ final readonly class AttachedSliceMerger
                 }
                 foreach ($estimate['totals'] as $total) {
                     [, $key] = $this->coordinate($total['source_location']);
-                    $prefixedNodeId = $ids[$total['node_id']];
+                    $prefixedNodeId = $ids[$total['node_id']] ?? throw new \LogicException('Missing prefixed total node_id.');
                     $total['node_id'] = $prefixedNodeId;
                     if (is_string($total['parent_id'] ?? null)) {
                         $total['parent_id'] = $ids[$total['parent_id']] ?? throw new PublicationBlocked(BlockedReason::ChunkConflict);
@@ -182,24 +182,9 @@ final readonly class AttachedSliceMerger
                 if (! isset($byOrdinal[$ordinal])) {
                     $estimate['ordinal'] = $ordinal;
                     $estimate['totals'] = $prefixedTotals;
-                    $keptRows = [];
                     $seenRowCoords[$ordinal] = [];
                     $rowSliceIndices[$ordinal] = [];
-                    foreach ($estimate['rows'] as $row) {
-                        $coordKey = $this->rowCoordinateKey($row);
-                        if (isset($seenRowCoords[$ordinal][$coordKey])) {
-                            $existingIdx = $seenRowCoords[$ordinal][$coordKey];
-                            $this->assertCompatibleDuplicateRow($keptRows[$existingIdx], $row);
-                            $keptRows[$existingIdx] = $this->mergeDuplicateRowFields($keptRows[$existingIdx], $row);
-
-                            continue;
-                        }
-                        $idx = count($keptRows);
-                        $keptRows[] = $row;
-                        $seenRowCoords[$ordinal][$coordKey] = $idx;
-                        $rowSliceIndices[$ordinal][$idx] = $sliceIndex;
-                    }
-                    $estimate['rows'] = $keptRows;
+                    $estimate['rows'] = $this->mergeRowsInto([], $estimate['rows'], $sliceIndex, $seenRowCoords[$ordinal], $rowSliceIndices[$ordinal]);
                     $byOrdinal[$ordinal] = $estimate;
 
                     continue;
@@ -218,24 +203,9 @@ final readonly class AttachedSliceMerger
                 if ($mergedIsEmpty) {
                     $estimate['ordinal'] = $ordinal;
                     $estimate['totals'] = $prefixedTotals;
-                    $keptRows = [];
                     $seenRowCoords[$ordinal] = [];
                     $rowSliceIndices[$ordinal] = [];
-                    foreach ($estimate['rows'] as $row) {
-                        $coordKey = $this->rowCoordinateKey($row);
-                        if (isset($seenRowCoords[$ordinal][$coordKey])) {
-                            $existingIdx = $seenRowCoords[$ordinal][$coordKey];
-                            $this->assertCompatibleDuplicateRow($keptRows[$existingIdx], $row);
-                            $keptRows[$existingIdx] = $this->mergeDuplicateRowFields($keptRows[$existingIdx], $row);
-
-                            continue;
-                        }
-                        $idx = count($keptRows);
-                        $keptRows[] = $row;
-                        $seenRowCoords[$ordinal][$coordKey] = $idx;
-                        $rowSliceIndices[$ordinal][$idx] = $sliceIndex;
-                    }
-                    $estimate['rows'] = $keptRows;
+                    $estimate['rows'] = $this->mergeRowsInto([], $estimate['rows'], $sliceIndex, $seenRowCoords[$ordinal], $rowSliceIndices[$ordinal]);
                     $byOrdinal[$ordinal] = $estimate;
 
                     continue;
@@ -274,20 +244,17 @@ final readonly class AttachedSliceMerger
                     /** @var AttachedEstimate $merged */
                     $merged = [...$merged, 'passport' => $mergedPassport];
                 }
-                foreach ($estimate['rows'] as $row) {
-                    $coordKey = $this->rowCoordinateKey($row);
-                    if (isset($seenRowCoords[$ordinal][$coordKey])) {
-                        $existingIdx = $seenRowCoords[$ordinal][$coordKey];
-                        $this->assertCompatibleDuplicateRow($merged['rows'][$existingIdx], $row);
-                        $merged['rows'][$existingIdx] = $this->mergeDuplicateRowFields($merged['rows'][$existingIdx], $row);
-
-                        continue;
-                    }
-                    $idx = count($merged['rows']);
-                    $merged['rows'][] = $row;
-                    $seenRowCoords[$ordinal][$coordKey] = $idx;
-                    $rowSliceIndices[$ordinal][$idx] = $sliceIndex;
-                }
+                $seenCoords = $seenRowCoords[$ordinal] ?? throw new \LogicException("Missing seen row coordinates for ordinal {$ordinal}.");
+                $sliceIndices = $rowSliceIndices[$ordinal] ?? throw new \LogicException("Missing row slice indices for ordinal {$ordinal}.");
+                $merged['rows'] = $this->mergeRowsInto(
+                    $merged['rows'],
+                    $estimate['rows'],
+                    $sliceIndex,
+                    $seenCoords,
+                    $sliceIndices,
+                );
+                $seenRowCoords[$ordinal] = $seenCoords;
+                $rowSliceIndices[$ordinal] = $sliceIndices;
                 foreach ($prefixedTotals as $total) {
                     $merged['totals'][] = $total;
                 }
@@ -386,6 +353,39 @@ final readonly class AttachedSliceMerger
         $page = (int) $m[1];
 
         return [$page, $page.':'.(int) $m[2]];
+    }
+
+    /**
+     * @param  list<AttachedRow>  $targetRows
+     * @param  list<AttachedRow>  $incomingRows
+     * @param  array<string, int>  $seenCoords
+     * @param  array<int, int>  $sliceIndices
+     * @return list<AttachedRow>
+     */
+    private function mergeRowsInto(
+        array $targetRows,
+        array $incomingRows,
+        int $sliceIndex,
+        array &$seenCoords,
+        array &$sliceIndices,
+    ): array {
+        foreach ($incomingRows as $row) {
+            $coordKey = $this->rowCoordinateKey($row);
+            if (isset($seenCoords[$coordKey])) {
+                $existingIdx = $seenCoords[$coordKey];
+                $existingRow = $targetRows[$existingIdx] ?? throw new \LogicException('Duplicate row index missing.');
+                $this->assertCompatibleDuplicateRow($existingRow, $row);
+                $targetRows[$existingIdx] = $this->mergeDuplicateRowFields($existingRow, $row);
+
+                continue;
+            }
+            $idx = count($targetRows);
+            $targetRows[] = $row;
+            $seenCoords[$coordKey] = $idx;
+            $sliceIndices[$idx] = $sliceIndex;
+        }
+
+        return $targetRows;
     }
 
     /**

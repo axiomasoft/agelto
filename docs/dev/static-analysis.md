@@ -38,9 +38,11 @@ Pint и PHPStan запускает `make core-quality` в изолированн
 Глобально флаги дают около 420 замечаний, поэтому они включаются по каталогам: список каталогов
 задан аргументами команды в шаге `PHPStan strict array offsets` job `preflight`.
 
-Сейчас проверяются 24 каталога в `app/` (все 10 каталогов `Process`, а также `app/Support/Process`,
+Сейчас проверяются 28 каталогов в `app/` (все 10 каталогов `Process`, а также `app/Support/Process`,
 `app/Actions`, `app/Doctor`, `app/Services/Health`, `app/Services/Platforms/Eis`,
-`app/Services/Procurement/BrowseHub`, `app/Services/Procurement/Screening`, `app/Repositories/Procurement/Ai`,
+`app/Services/Procurement/BrowseHub`, `app/Services/Procurement/Screening`,
+`app/Services/Procurement/Parsing`, `app/Services/Procurement/Acquisition`,
+`app/Services/Procurement/Prepare`, `app/Services/Procurement/Extraction`, `app/Repositories/Procurement/Ai`,
 `app/Repositories/Procurement/Estimate`, `app/Repositories/Procurement/Document`,
 `app/Repositories/Procurement/Crawler`, `app/Support/Numbers`, `app/Support/Config`, `app/Support/Telemetry`).
 Замечания там сняты без `ignoreErrors`:

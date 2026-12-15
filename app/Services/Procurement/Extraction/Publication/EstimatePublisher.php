@@ -72,7 +72,7 @@ final readonly class EstimatePublisher
         // Completeness is proved by the original preparation manifest, independently of model rows.
         $cursor = 0;
         foreach ($coverage->list('covered') as $part) {
-            if (! is_array($part) || count($part) !== 2 || ! is_int($part[0]) || ! is_int($part[1]) || $part[0] !== $cursor || $part[1] <= $cursor) {
+            if (! is_array($part) || count($part) !== 2 || ! isset($part[0], $part[1]) || ! is_int($part[0]) || ! is_int($part[1]) || $part[0] !== $cursor || $part[1] <= $cursor) {
                 throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
             }
             $cursor = $part[1];

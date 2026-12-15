@@ -2,6 +2,16 @@
     "format": "mutation-profiles/v1",
     "about": "Targets of the on-demand mutation run (.github/workflows/deep-checks.yml): money and failure-classification logic whose unit tests must check results, not only execute lines. min_score is a ratchet: the score measured when the floor was set (2026-12-11), rounded down; raise it when tests improve, never lower it to pass.",
     "profiles": {
+        "archive-entry-validator": {
+            "classes": [
+                "App\\Services\\Procurement\\Prepare\\Archive\\ArchiveEntryValidator",
+                "App\\Services\\Procurement\\Prepare\\Archive\\ArchiveEntryPath"
+            ],
+            "tests": [
+                "tests/Unit/Procurement/Document/Archive/ArchiveEntryValidatorUnitTest.php"
+            ],
+            "min_score": 96
+        },
         "llm-cost": {
             "classes": [
                 "ControLlm\\Domain\\Dto\\Requests\\CostMath",
@@ -22,6 +32,25 @@
                 "tests/Unit/Procurement/Process/Recovery/DatabaseFailureClassifierTest.php"
             ],
             "min_score": 100
+        },
+        "process-execution-policy": {
+            "classes": [
+                "App\\Services\\Procurement\\Process\\Execution\\FailurePolicy",
+                "App\\Services\\Procurement\\Process\\Execution\\SubjectLockResolver"
+            ],
+            "tests": [
+                "tests/Unit/Procurement/Process/Execution/ProcessExecutionPolicyUnitTest.php"
+            ],
+            "min_score": 99
+        },
+        "sibling-deduplicator": {
+            "classes": [
+                "App\\Services\\Procurement\\Document\\ProcurementSiblingDeduplicator"
+            ],
+            "tests": [
+                "tests/Unit/Procurement/Document/ProcurementSiblingDeduplicatorUnitTest.php"
+            ],
+            "min_score": 90
         }
     }
 }

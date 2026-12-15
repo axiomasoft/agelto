@@ -37,6 +37,7 @@ use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\PostCommitSinks;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Support\Telemetry\TraceId;
 use Illuminate\Support\Facades\Context;
 
 /**
@@ -202,16 +203,6 @@ final readonly class WorkFinalizer
 
     private static function normalizeTraceId(mixed $trace): ?string
     {
-        if (! is_string($trace)) {
-            return null;
-        }
-        if (preg_match('/^[0-9a-f]{32}$/D', $trace) === 1) {
-            return $trace;
-        }
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $trace) === 1) {
-            return strtolower(str_replace('-', '', $trace));
-        }
-
-        return null;
+        return TraceId::normalize($trace);
     }
 }

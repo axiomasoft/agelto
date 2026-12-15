@@ -636,31 +636,6 @@ final class XlsxResourceGuard
         $seen = [];
         $workbookBaseDir = $dir === '.' ? '' : $dir;
 
-        $addRelTarget = function (array $rel, bool $deduplicate = false) use ($zip, $workbookBaseDir, &$entries, &$seen): bool {
-            if ($rel['external'] || ! is_string($rel['target'])) {
-                return false;
-            }
-
-            $resolved = $this->resolveZipRelativeTarget($workbookBaseDir, $rel['target']);
-            if ($resolved === null) {
-                return false;
-            }
-
-            $actual = $this->locateZipEntryCaseInsensitive($zip, $resolved);
-            if ($actual === null) {
-                return false;
-            }
-
-            if ($deduplicate && isset($seen[$actual])) {
-                return true;
-            }
-
-            $seen[$actual] = true;
-            $entries[] = $actual;
-
-            return true;
-        };
-
         foreach ($referencedRelIds as $rid) {
             if (! isset($relsById[$rid])) {
                 return ['present' => true, 'valid' => false, 'entries' => []];
@@ -673,20 +648,57 @@ final class XlsxResourceGuard
                 return ['present' => true, 'valid' => false, 'entries' => []];
             }
 
-            if (! $addRelTarget($rel)) {
+            if (! $this->addWorksheetRelTarget($zip, $workbookBaseDir, $rel, $entries, $seen)) {
                 return ['present' => true, 'valid' => false, 'entries' => []];
             }
         }
 
         foreach ($relsById as $rel) {
             if (str_ends_with($rel['type'], '/worksheet') || str_ends_with($rel['type'], '/chartsheet')) {
-                if (! $addRelTarget($rel, deduplicate: true)) {
+                if (! $this->addWorksheetRelTarget($zip, $workbookBaseDir, $rel, $entries, $seen, deduplicate: true)) {
                     return ['present' => true, 'valid' => false, 'entries' => []];
                 }
             }
         }
 
         return ['present' => true, 'valid' => true, 'entries' => $entries];
+    }
+
+    /**
+     * @param  array{target: string, type: string, external: bool}  $rel
+     * @param  list<string>  $entries
+     * @param  array<string, true>  $seen
+     */
+    private function addWorksheetRelTarget(
+        ZipArchive $zip,
+        string $workbookBaseDir,
+        array $rel,
+        array &$entries,
+        array &$seen,
+        bool $deduplicate = false,
+    ): bool {
+        if ($rel['external'] || $rel['target'] === '') {
+            return false;
+        }
+
+        $resolved = $this->resolveZipRelativeTarget($workbookBaseDir, $rel['target']);
+        if ($resolved === null) {
+            return false;
+        }
+
+        $actual = $this->locateZipEntryCaseInsensitive($zip, $resolved);
+        if ($actual === null) {
+            return false;
+        }
+
+        if ($deduplicate && isset($seen[$actual])) {
+            return true;
+        }
+
+        $seen[$actual] = true;
+        $entries[] = $actual;
+
+        return true;
     }
 
     /**
@@ -815,7 +827,7 @@ final class XlsxResourceGuard
     }
 
     /**
-     * @param  callable(array<string, int|string>): bool  $visitor
+     * @param  callable(array{name: string, index: int, crc: int, size: int, mtime: int, comp_size: int, comp_method: int, encryption_method: int}): bool  $visitor
      */
     private function iterateZipEntries(ZipArchive $zip, callable $visitor, bool $throwOnStatFailure = false): bool
     {

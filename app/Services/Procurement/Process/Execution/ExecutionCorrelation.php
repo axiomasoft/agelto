@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Execution;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\ExecutionLogContext;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
+use App\Support\Process\FailureClassifier;
 use Illuminate\Support\Facades\Context;
 
 /**
@@ -18,7 +19,18 @@ use Illuminate\Support\Facades\Context;
 final readonly class ExecutionCorrelation
 {
     /** Ключи, которые attempt обязан не оставлять следующему job в worker. */
-    private const array SCOPED_KEYS = ['run_id', 'work_id', 'attempt_id', 'stage', 'platform_code', 'trace_id', 'url', 'route', 'actor_id'];
+    private const array SCOPED_KEYS = [
+        'run_id',
+        'work_id',
+        'attempt_id',
+        'stage',
+        'platform_code',
+        'trace_id',
+        'url',
+        'route',
+        'actor_id',
+        ...FailureClassifier::CONTEXT_KEYS,
+    ];
 
     public function __construct(private RunReadRepository $runs) {}
 
@@ -37,7 +49,12 @@ final readonly class ExecutionCorrelation
             default => null,
         };
 
-        return ExecutionLogContext::forLease($lease, $correlation['run_id'] ?? null, $platform !== null && preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $platform) === 1 ? $platform : null);
+        return ExecutionLogContext::forLease(
+            $lease,
+            $correlation['run_id'] ?? null,
+            $platform !== null && preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $platform) === 1 ? $platform : null,
+            $correlation['trace_id'] ?? null,
+        );
     }
 
     /**

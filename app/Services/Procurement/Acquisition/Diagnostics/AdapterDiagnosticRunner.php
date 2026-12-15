@@ -79,7 +79,8 @@ final readonly class AdapterDiagnosticRunner
         if (! $supported instanceof SupportedListingCapability && ! $supported instanceof SupportedDetailCapability) {
             throw new \InvalidArgumentException('Capability is unsupported.');
         }
-        $endpoint = $definition->endpoints->get($supported->endpoints[0]);
+        $firstEndpoint = $supported->endpoints[0] ?? throw new \LogicException('Missing capability endpoint.');
+        $endpoint = $definition->endpoints->get($firstEndpoint);
         $contract = $definition->sourceTargets->targets[$endpoint->targetKey]->adapterContract
             ?? throw new \LogicException('Missing adapter contract.');
 

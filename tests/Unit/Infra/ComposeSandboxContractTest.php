@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Time\Monotonic;
+use Illuminate\Support\Facades\Context;
 use Laravel\Horizon\ProvisioningPlan;
 use Symfony\Component\Yaml\Yaml;
 
@@ -249,4 +250,53 @@ test('Horizon ProvisioningPlan разделяет core и prepare окружен
         ->toContain('supervisor-1', 'supervisor-process-listing', 'supervisor-process-acquisition', 'supervisor-process-download', 'supervisor-process-ai', 'supervisor-process-publication')
         ->and($prepareSupervisors)->toBe(['supervisor-process-prepare'])
         ->and(BoundedToolProcess::DEFAULT_MEMORY_BYTES)->toBe(2_147_483_648);
+});
+
+test('BoundedToolProcess + tool_supervisor.py пробрасывают AGELTO_TRACE_ID только при валидном trace_id и очищают невалидные значения', function (): void {
+    $tools = new BoundedToolProcess;
+    $hadContext = Context::has('trace_id');
+    $prevContext = $hadContext ? Context::get('trace_id') : null;
+    $prevEnv = getenv('AGELTO_TRACE_ID');
+
+    try {
+        Context::forget('trace_id');
+        Context::add('trace_id', '01234567-89AB-CDEF-0123-456789ABCDEF');
+
+        $validOut = $tools->inWorkspace('trace_valid_', static fn (string $dir): string => $tools->run(
+            command: [PHP_BINARY, '-r', 'echo json_encode(getenv());'],
+            directory: $dir,
+            execution: null,
+            deadline: Monotonic::seconds() + 10,
+        ));
+        $validEnv = json_decode($validOut, true, flags: JSON_THROW_ON_ERROR);
+        expect($validEnv['AGELTO_TRACE_ID'] ?? null)->toBe('0123456789abcdef0123456789abcdef');
+
+        // Even if parent OS env has AGELTO_TRACE_ID, missing/invalid Context must drop it.
+        putenv('AGELTO_TRACE_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+        Context::forget('trace_id');
+        $absentOut = $tools->inWorkspace('trace_absent_', static fn (string $dir): string => $tools->run(
+            command: [PHP_BINARY, '-r', 'echo json_encode(getenv());'],
+            directory: $dir,
+            execution: null,
+            deadline: Monotonic::seconds() + 10,
+        ));
+        $absentEnv = json_decode($absentOut, true, flags: JSON_THROW_ON_ERROR);
+        expect($absentEnv)->not->toHaveKey('AGELTO_TRACE_ID');
+
+        Context::add('trace_id', 'not-a-valid-trace');
+        $invalidOut = $tools->inWorkspace('trace_invalid_', static fn (string $dir): string => $tools->run(
+            command: [PHP_BINARY, '-r', 'echo json_encode(getenv());'],
+            directory: $dir,
+            execution: null,
+            deadline: Monotonic::seconds() + 10,
+        ));
+        $invalidEnv = json_decode($invalidOut, true, flags: JSON_THROW_ON_ERROR);
+        expect($invalidEnv)->not->toHaveKey('AGELTO_TRACE_ID');
+    } finally {
+        Context::forget('trace_id');
+        if ($hadContext) {
+            Context::add('trace_id', $prevContext);
+        }
+        putenv($prevEnv === false ? 'AGELTO_TRACE_ID' : "AGELTO_TRACE_ID={$prevEnv}");
+    }
 });

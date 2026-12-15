@@ -251,7 +251,7 @@ final readonly class PrepareReuseService
             }
             $cursor = 0;
             foreach ($coverage->list('covered') as $part) {
-                if (! is_array($part) || count($part) !== 2 || ! is_int($part[0]) || ! is_int($part[1])) {
+                if (! is_array($part) || ! array_is_list($part) || count($part) !== 2 || ! is_int($part[0]) || ! is_int($part[1])) {
                     return false;
                 }
                 if ($part[0] !== $cursor || $part[1] <= $cursor) {

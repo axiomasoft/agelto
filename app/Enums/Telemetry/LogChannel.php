@@ -63,6 +63,14 @@ enum LogChannel: string
     /**
      * @param  array<int|string, mixed>  $context
      */
+    public function debug(string $message, array $context = []): void
+    {
+        $this->dispatch('debug', $message, $context, specificMethod: true);
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $context
+     */
     public function info(string $message, array $context = []): void
     {
         $this->dispatch('info', $message, $context, specificMethod: true);
@@ -102,6 +110,7 @@ enum LogChannel: string
         if (! $root instanceof LogManager || method_exists($root, 'mockery_init')) {
             if ($specificMethod) {
                 match ($level) {
+                    'debug' => Log::debug($message, $context),
                     'info' => Log::info($message, $context),
                     'warning' => Log::warning($message, $context),
                     'error' => Log::error($message, $context),

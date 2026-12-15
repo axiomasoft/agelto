@@ -140,7 +140,7 @@ final class GgeXmlParser
         return $normalized ?? $xml;
     }
 
-    /** @return Generator<int, array<string, mixed>> */
+    /** @return Generator<int, array{kind: string, ...}> */
     private function streamNodes(string $xmlFilePath): Generator
     {
         $realPath = $this->localFile($xmlFilePath);
@@ -432,7 +432,7 @@ final class GgeXmlParser
 
     /**
      * @param  array{index: ?int, num: ?string, name: ?string}  $section
-     * @return array<string, mixed>
+     * @return array{kind: 'item', ...}
      */
     private function item(SimpleXMLElement $node, array $section): array
     {
@@ -464,7 +464,7 @@ final class GgeXmlParser
 
     /**
      * @param  array{index: ?int, num: ?string, name: ?string}  $section
-     * @return array<string, mixed>
+     * @return array{kind: 'work', ...}
      */
     private function work(SimpleXMLElement $node, array $section): array
     {
@@ -487,7 +487,7 @@ final class GgeXmlParser
 
     /**
      * @param  array{index: ?int, num: ?string, name: ?string}  $section
-     * @return array<string, mixed>
+     * @return array{kind: 'market_resource', ...}
      */
     private function marketEntry(SimpleXMLElement $node, array $section): array
     {
@@ -562,7 +562,17 @@ final class GgeXmlParser
 
     /**
      * @param  array{index: ?int, num: ?string, name: ?string}  $section
-     * @return array<string, mixed>
+     * @return array{
+     *     kind: string,
+     *     section_index: ?int,
+     *     section_num: ?string,
+     *     section_name: ?string,
+     *     num: ?string,
+     *     code: ?string,
+     *     name: ?string,
+     *     price_cur: ?string,
+     *     price_base: ?string
+     * }
      */
     private function summaryOrObjectRow(SimpleXMLElement $node, string $tag, array $section, bool $allowCostFallback = true): array
     {
@@ -601,7 +611,19 @@ final class GgeXmlParser
         ];
     }
 
-    /** @param array<string, mixed> $row */
+    /**
+     * @param  array{
+     *     kind: string,
+     *     section_index: ?int,
+     *     section_num: ?string,
+     *     section_name: ?string,
+     *     num: ?string,
+     *     code: ?string,
+     *     name: ?string,
+     *     price_cur: ?string,
+     *     price_base: ?string
+     * }  $row
+     */
     private function hasSummaryRowData(array $row): bool
     {
         return $row['num'] !== null
@@ -611,7 +633,7 @@ final class GgeXmlParser
             || $row['price_base'] !== null;
     }
 
-    /** @return array<string, mixed> */
+    /** @return array{kind: 'explanatory_note', ...} */
     private function explanatoryNoteBlock(SimpleXMLElement $node, string $tag): array
     {
         return [

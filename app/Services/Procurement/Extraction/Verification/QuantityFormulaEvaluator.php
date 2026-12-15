@@ -73,11 +73,14 @@ final readonly class QuantityFormulaEvaluator
         try {
             $raw = $this->parseExpression($tokens, $cursor, $depth);
 
-            if ($cursor !== count($tokens)) {
+            if (isset($tokens[$cursor])) {
                 return QuantityFormulaResult::error(
                     'unexpected_token',
                     sprintf('Лишний токен "%s" в формуле.', $tokens[$cursor]['value']),
                 );
+            }
+            if ($cursor !== count($tokens)) {
+                throw new \LogicException('Token cursor out of bounds.');
             }
         } catch (InvalidArgumentException $failure) {
             [$code, $message] = $this->splitError($failure->getMessage());
@@ -209,7 +212,7 @@ final readonly class QuantityFormulaEvaluator
     {
         $left = $this->parseTerm($tokens, $cursor, $depth);
 
-        while ($cursor < count($tokens)
+        while (isset($tokens[$cursor])
             && $tokens[$cursor]['type'] === self::TYPE_OPERATOR
             && ($tokens[$cursor]['value'] === '+' || $tokens[$cursor]['value'] === '-')
         ) {
@@ -235,7 +238,7 @@ final readonly class QuantityFormulaEvaluator
     {
         $left = $this->parseUnary($tokens, $cursor, $depth);
 
-        while ($cursor < count($tokens)
+        while (isset($tokens[$cursor])
             && $tokens[$cursor]['type'] === self::TYPE_OPERATOR
             && ($tokens[$cursor]['value'] === '*' || $tokens[$cursor]['value'] === '/')
         ) {
@@ -266,7 +269,7 @@ final readonly class QuantityFormulaEvaluator
      */
     private function parseUnary(array $tokens, int &$cursor, int &$depth): string
     {
-        if ($cursor < count($tokens)
+        if (isset($tokens[$cursor])
             && $tokens[$cursor]['type'] === self::TYPE_OPERATOR
             && ($tokens[$cursor]['value'] === '+' || $tokens[$cursor]['value'] === '-')
         ) {
@@ -299,7 +302,7 @@ final readonly class QuantityFormulaEvaluator
      */
     private function parsePrimary(array $tokens, int &$cursor, int &$depth): string
     {
-        if ($cursor >= count($tokens)) {
+        if (! isset($tokens[$cursor])) {
             throw new InvalidArgumentException('unexpected_token:Неожиданный конец формулы.');
         }
 
@@ -324,7 +327,7 @@ final readonly class QuantityFormulaEvaluator
                 $depth--;
             }
 
-            if ($cursor >= count($tokens) || $tokens[$cursor]['type'] !== self::TYPE_RPAREN) {
+            if (! isset($tokens[$cursor]) || $tokens[$cursor]['type'] !== self::TYPE_RPAREN) {
                 throw new InvalidArgumentException('unmatched_parenthesis:Незакрытая скобка в формуле.');
             }
 

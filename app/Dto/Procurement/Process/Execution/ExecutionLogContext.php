@@ -7,10 +7,11 @@ namespace App\Dto\Procurement\Process\Execution;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Support\Telemetry\TraceId;
 
 /**
  * Корреляция одного attempt: IDs восстанавливаются из БД при claim, не из
- * Redis. trace_id — диагностический (32 lowercase hex), новый на каждый attempt; не idempotency key.
+ * Redis. trace_id — диагностический (32 lowercase hex), сквозной по цепочке (из run/work); не idempotency key.
  */
 final readonly class ExecutionLogContext
 {
@@ -30,9 +31,12 @@ final readonly class ExecutionLogContext
         }
     }
 
-    public static function forLease(ExecutionLease $lease, ?ProcessUuid $runId, ?string $platformCode): self
+    public static function forLease(ExecutionLease $lease, ?ProcessUuid $runId, ?string $platformCode, ?string $traceId = null): self
     {
-        return new self($runId, $lease->workId, $lease->attemptId, $lease->stage, $platformCode, bin2hex(random_bytes(16)));
+        $resolvedTraceId = TraceId::normalize($traceId)
+            ?? ($runId !== null ? TraceId::fromUuid($runId) : TraceId::fromUuid($lease->workId->value));
+
+        return new self($runId, $lease->workId, $lease->attemptId, $lease->stage, $platformCode, $resolvedTraceId);
     }
 
     /** @return array<string, string> Только непустые поля; значения — IDs и закрытые коды. */

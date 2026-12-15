@@ -145,8 +145,10 @@ final class PageBatchOcr implements PdfPreparationTools
             if ($this->policy->paddleBundle !== null) {
                 $retry = [];
                 foreach ($selected as $i => $number) {
-                    $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($native[$i]) + 3 : 3;
-                    if ($this->nonWhitespaceLength($all[$i]) < $minimum) {
+                    $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
+                    $allText = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
+                    $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($nativeText) + 3 : 3;
+                    if ($this->nonWhitespaceLength($allText) < $minimum) {
                         $retry[] = $number;
                     }
                 }
@@ -155,7 +157,8 @@ final class PageBatchOcr implements PdfPreparationTools
                     $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
                     foreach ($layout as $number => $body) {
                         $i = $number - 1;
-                        if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($all[$i])) {
+                        $currentAll = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
+                        if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
                             $all[$i] = $body;
                         }
                     }
@@ -166,20 +169,21 @@ final class PageBatchOcr implements PdfPreparationTools
             $text = '';
             foreach ($all as $i => $pageText) {
                 $page = $range->start + $i + 1;
-                $nativeNonWs = $this->nonWhitespaceLength($native[$i]);
+                $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
+                $nativeNonWs = $this->nonWhitespaceLength($nativeText);
                 $ocrNonWs = $this->nonWhitespaceLength($pageText);
                 $evidence = null;
 
                 if ($nativeNonWs >= 3 && ! isset($mixed[$i])) {
                     $status = PageTextStatus::NativeText;
-                    $chosenText = $native[$i];
+                    $chosenText = $nativeText;
                 } elseif (isset($blanks[$i])) {
                     $status = PageTextStatus::ProvedBlank;
                     $evidence = $blanks[$i];
                     $chosenText = '';
                 } elseif (! isset($selected[$i])) {
                     $status = PageTextStatus::NotAttempted;
-                    $chosenText = $native[$i];
+                    $chosenText = $nativeText;
                 } else {
                     $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
                     $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;

@@ -77,6 +77,9 @@ final readonly class ReusedEstimateLinks
 
         foreach ($totals as $total) {
             $id = $total->int('id');
+            if (! array_key_exists($id, $parents)) {
+                throw new \LogicException('Missing total parent mapping.');
+            }
             $parentKey = $total->nullableString('source_parent_node_id');
             if ($parents[$id] === null && $parentKey !== null) {
                 if (! isset($idByKey[$parentKey])) {
@@ -105,8 +108,10 @@ final readonly class ReusedEstimateLinks
         $nodes = [];
         foreach ($parents as $id => $parent) {
             $nodes[$id] = [
-                'source_node_id' => $keyById[$id],
-                'source_parent_node_id' => $parent === null ? null : $keyById[$parent],
+                'source_node_id' => $keyById[$id] ?? throw new \LogicException('Missing source_node_id for reused total.'),
+                'source_parent_node_id' => $parent === null
+                    ? null
+                    : ($keyById[$parent] ?? throw new \LogicException('Missing source_parent_node_id for reused total.')),
             ];
         }
 
@@ -122,9 +127,12 @@ final readonly class ReusedEstimateLinks
             $cursor = $id;
             while ($cursor !== null && ! isset($visited[$cursor])) {
                 $visited[$cursor] = $id;
+                if (! array_key_exists($cursor, $parents)) {
+                    throw new \LogicException('Missing total parent during cycle check.');
+                }
                 $cursor = $parents[$cursor];
             }
-            if ($cursor !== null && $visited[$cursor] === $id) {
+            if ($cursor !== null && isset($visited[$cursor]) && $visited[$cursor] === $id) {
                 return true;
             }
         }

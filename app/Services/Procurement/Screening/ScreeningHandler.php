@@ -24,8 +24,10 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
@@ -46,6 +48,7 @@ use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Requests\StructuredResult;
@@ -72,6 +75,8 @@ final readonly class ScreeningHandler implements StageHandler
             $run = $this->analyses->forScreening($input);
             $snapshot = $run->recipe->tasks->task(TaskPurpose::Screening);
         } catch (\InvalidArgumentException) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         if ($run->source === null && in_array($run->recipe->analyzerVersion, ['estimate-pages/1', AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER], true)) {
@@ -79,6 +84,8 @@ final readonly class ScreeningHandler implements StageHandler
                 $execution->tick();
                 $row = $this->inputs->textCoverage($run->representationId);
                 if ($row === null || $row->int('version') !== 1) {
+                    FailureClassifier::record(EstimatePipelineFailure::ExtractionIncomplete);
+
                     return new StageBlocked(BlockedReason::ExtractionIncomplete);
                 }
                 $source = $this->representation->source($this->representation->text($run, $execution), $run->representationHash, $row->string('coverage'));
@@ -87,6 +94,8 @@ final readonly class ScreeningHandler implements StageHandler
             } catch (DependencyUnavailable) {
                 return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
             } catch (\InvalidArgumentException|OperationDenied) {
+                FailureClassifier::record(EstimatePipelineFailure::ExtractionIncomplete);
+
                 return new StageBlocked(BlockedReason::ExtractionIncomplete);
             }
         }
@@ -95,6 +104,10 @@ final readonly class ScreeningHandler implements StageHandler
             throw new \InvalidArgumentException('Unknown screening progress codec.');
         }
         if ($progress->blocked !== null) {
+            if (($classified = FailureClassifier::fromUnambiguousProcessReason($progress->blocked->value)) !== null) {
+                FailureClassifier::record($classified);
+            }
+
             return new StageBlocked($progress->blocked);
         }
         if ($progress->result !== null) {
@@ -133,6 +146,8 @@ final readonly class ScreeningHandler implements StageHandler
         }
         $task = $this->contract->taskForSnapshot($snapshot);
         if ($task === null) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         $hasPendingProviderOp = $execution->lease()->checkpoint?->providerRecoveryPlan instanceof ProviderRecoveryPlan
@@ -152,12 +167,15 @@ final readonly class ScreeningHandler implements StageHandler
                     new MissingParts(['screening_finalization']),
                 );
             } catch (NativeParseException $exception) {
+                $nativeFailure = FailureClassifier::describe($exception->failure());
                 ProcessLog::deliveryWarning('native_parser_fallback', [
                     'stage' => 'screening',
                     'analysis_run_id' => $run->id->value,
                     'document_version_id' => $run->documentVersionId,
                     'reason_code' => $exception->reasonCode,
                     'message' => $exception->getMessage(),
+                    'failure_code' => $nativeFailure['failure_code'],
+                    'failure_recovery' => $nativeFailure['failure_recovery'],
                 ]);
             } catch (DependencyUnavailable) {
                 return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
@@ -173,6 +191,8 @@ final readonly class ScreeningHandler implements StageHandler
         } catch (DependencyUnavailable) {
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (\InvalidArgumentException) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         $finishReason = 'unknown';
@@ -181,24 +201,35 @@ final readonly class ScreeningHandler implements StageHandler
             $finishReason = $response->finishReason;
             $result = $this->validator->validate($task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent);
         } catch (\JsonException $failure) {
+            $decodeFailure = FailureClassifier::describe(LlmFailure::UnsupportedProviderOutcome);
             ProcessLog::deliveryWarning('llm_response_decode_failed', [
                 'stage' => 'screening',
                 'physical_call_id' => $receipt->call->authorization->physicalCallId,
                 'exception' => $failure::class,
+                'failure_code' => $decodeFailure['failure_code'],
+                'failure_recovery' => $decodeFailure['failure_recovery'],
             ]);
             $result = new StructuredResult(StructuredDisposition::Unsupported);
         }
+        $ordinal = $progress->reaskOrdinal;
+        $reask = in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true) && $ordinal === 0;
         if ($result->disposition !== StructuredDisposition::Accepted) {
-            ProcessLog::deliveryWarning('llm_validation_rejected', [
+            $dispositionFailure = LlmFailure::fromStructuredDisposition($result->disposition, $reask);
+            $dispositionMeta = $dispositionFailure !== null ? FailureClassifier::record($dispositionFailure) : null;
+            $warningContext = [
                 'stage' => 'screening',
                 'physical_call_id' => $receipt->call->authorization->physicalCallId,
                 'disposition' => $result->disposition->value,
                 'finish_reason' => $finishReason,
-                'reask_ordinal' => $progress->reaskOrdinal,
+                'reask_ordinal' => $ordinal,
                 'error_count' => count($result->errors),
-            ]);
+            ];
+            if ($dispositionMeta !== null) {
+                $warningContext['failure_code'] = $dispositionMeta['failure_code'];
+                $warningContext['failure_recovery'] = $dispositionMeta['failure_recovery'];
+            }
+            ProcessLog::deliveryWarning('llm_validation_rejected', $warningContext);
         }
-        $ordinal = $progress->reaskOrdinal;
         $blocked = match ($result->disposition) {
             StructuredDisposition::Accepted => null,
             StructuredDisposition::InvalidSchema => $ordinal === 0 ? null : BlockedReason::AiResponseInvalid,
@@ -208,7 +239,6 @@ final readonly class ScreeningHandler implements StageHandler
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
             StructuredDisposition::SplitRequired => BlockedReason::ModelResponseIncomplete,
         };
-        $reask = in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true) && $ordinal === 0;
         $screening = ($result->data instanceof ScreeningOutputV2
             || $result->data instanceof ScreeningResult
             || $result->data instanceof LegacyScreeningResult

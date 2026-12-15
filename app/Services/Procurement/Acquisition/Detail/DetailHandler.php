@@ -110,7 +110,9 @@ final readonly class DetailHandler implements StageHandler
         $ordered = [];
         foreach ($parts as $part) {
             $execution->tick();
-            $ordered[] = $snapshots[$part] ?? $this->artifacts->read($progress->parts[$part]);
+            $ordered[] = $snapshots[$part] ?? $this->artifacts->read(
+                $progress->parts[$part] ?? throw new \LogicException("Missing detail part artifact reference for {$part}."),
+            );
         }
         $snapshots = $ordered;
         $first = $snapshots[0];

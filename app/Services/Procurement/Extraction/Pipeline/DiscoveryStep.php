@@ -18,7 +18,9 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
@@ -29,6 +31,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
@@ -70,6 +73,8 @@ final readonly class DiscoveryStep
                 new CanonicalSchema((new JsonSchemaGenerator)->generate(PageDiscoveryOutput::class, canonical: true)),
             );
             if ($task->schema->hash !== $snapshot->schema->hash) {
+                FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
             if (($asset = $this->assets->inspect($run, $execution)) !== null) {
@@ -96,6 +101,8 @@ final readonly class DiscoveryStep
 
             return $this->sendPolicy->fromFailure($failure, $progress, 'discovery');
         } catch (\InvalidArgumentException) {
+            FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         try {
@@ -103,6 +110,13 @@ final readonly class DiscoveryStep
             $result = $this->validator->validate($task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent);
         } catch (\JsonException) {
             $result = new StructuredResult(StructuredDisposition::Unsupported);
+        }
+        if ($result->disposition !== StructuredDisposition::Accepted) {
+            $willReask = $ordinal === 0 && in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true);
+            $dispositionFailure = LlmFailure::fromStructuredDisposition($result->disposition, $willReask);
+            if ($dispositionFailure !== null) {
+                FailureClassifier::record($dispositionFailure);
+            }
         }
         $pending = $checkpoint->pending;
         $assignments = $checkpoint->assignments;
@@ -186,6 +200,12 @@ final readonly class DiscoveryStep
         $splits = $checkpoint->splitCount;
         $blocked = $this->splitRangeInto($run, $range, $key, $depths, $pending, $splits, $ignoreMinSpan, $indivisibleReason);
         if ($blocked !== null) {
+            FailureClassifier::record(
+                $indivisibleReason === BlockedReason::DocumentQuality
+                    ? LlmFailure::InlinePdfMemoryLimit
+                    : LlmFailure::ContextLengthExceeded
+            );
+
             return new StageBlocked($blocked);
         }
 

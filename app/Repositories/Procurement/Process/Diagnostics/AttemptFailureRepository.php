@@ -16,6 +16,8 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Execution\FailurePolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Process\FailureClassifier;
+use App\Support\Telemetry\TraceId;
 use Illuminate\Support\Facades\DB;
 
 final class AttemptFailureRepository
@@ -29,8 +31,14 @@ final class AttemptFailureRepository
         $class = $interrupted ? 'interrupted' : ($tier ?? ($state === WorkState::Deferred ? 'transient' : 'blocked'));
         $action = FailurePolicy::action($code, $tier);
         $details = ['attempt_id' => $attemptId, 'failure_class' => $class, 'error_code' => $code, 'next_action' => $action];
+        if (($classified = FailureClassifier::resolveForAttempt($code)) !== null) {
+            $details += $classified;
+        }
         if ($tier !== null) {
             $details['quarantine_tier'] = $tier;
+        }
+        if (($traceId = TraceId::current()) !== null) {
+            $details['trace_id'] = $traceId;
         }
         $details += self::progressDetails($input, $progress);
         $screening = $input instanceof ScreeningInput ? $input : null;

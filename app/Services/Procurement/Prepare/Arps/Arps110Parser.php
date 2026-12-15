@@ -489,7 +489,22 @@ final class Arps110Parser
 
     /**
      * @param  list<string>  $fields
-     * @return array<string, mixed>
+     * @return array{
+     *     record_type: '30',
+     *     code: ?string,
+     *     unit: ?string,
+     *     name: ?string,
+     *     resource_type: ?string,
+     *     norm: ?string,
+     *     price_norm: ?string,
+     *     price_fact: ?string,
+     *     price_local: ?string,
+     *     unit_price: numeric-string|null,
+     *     quantity_total: numeric-string|null,
+     *     cost_total: numeric-string|null,
+     *     incomplete_arps_resources: bool,
+     *     fields: list<string>
+     * }
      */
     private function resourceRecord(array $fields, ?string $parentQuantity): array
     {

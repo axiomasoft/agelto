@@ -15,6 +15,7 @@ use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use Illuminate\Support\Facades\Context;
 use Tests\Support\ProcessCore\ToolContext;
 
 /** Подменяет `agelto-doc-kit` shell-скриптом, чтобы детерминированно воспроизвести отказы. */
@@ -128,4 +129,57 @@ test('prepare-reference передаёт точный лимит и отклон
     $runner = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'printf "Яя"'));
     expect($runner->prepareReferenceBundle($this->docKitInput, maxBytes: 4))->toBe('Яя')
         ->and($runner->prepareReferenceBundle($this->docKitInput, maxBytes: 3))->toBe(DocKitFailure::MalformedOutput);
+});
+
+test('DocKitRunner передаёт --trace-id в конец аргументов только поддерживаемому бинарю и пропускает legacy/пустой Context', function (): void {
+    $hadContext = Context::has('trace_id');
+    $prevContext = $hadContext ? Context::get('trace_id') : null;
+
+    $estimatesKitPath = $this->docKitDir.'/agelto-estimates-kit';
+    file_put_contents($estimatesKitPath, "#!/bin/sh\nprintf '%s\\n' \"$@\" | php -r 'echo json_encode([\"args\" => array_values(array_filter(explode(\"\\n\", trim(stream_get_contents(STDIN))), static fn (\$v) => \$v !== \"\"))]);'\n");
+    chmod($estimatesKitPath, 0755);
+
+    $estimatesKitArgEcho = $this->docKitDir.'/agelto-estimates-kit-raw';
+    file_put_contents($estimatesKitArgEcho, "#!/bin/sh\nprintf '%s|%s|%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\"\n");
+    chmod($estimatesKitArgEcho, 0755);
+
+    $legacyEcho = makeFakeDocKitBinary($this->docKitDir, 'printf "%s|%s|%s|%s|%s|%s" "$1" "$2" "$3" "$4" "$5" "$6"');
+
+    try {
+        Context::forget('trace_id');
+        Context::add('trace_id', '01234567-89AB-CDEF-0123-456789ABCDEF');
+
+        $kitRunner = new DocKitRunner($estimatesKitPath);
+        $inspect = $kitRunner->inspect($this->docKitInput);
+        expect($inspect)->toBeArray()
+            ->and($inspect['args'])->toBe(['inspect', realpath($this->docKitInput), '--trace-id', '0123456789abcdef0123456789abcdef']);
+
+        $validate = $kitRunner->validateEstimateJson($this->docKitInput);
+        expect($validate)->toBeArray()
+            ->and($validate['args'])->toBe(['validate-estimate', realpath($this->docKitInput), '--trace-id', '0123456789abcdef0123456789abcdef']);
+
+        $explicitRunner = new DocKitRunner($estimatesKitArgEcho, supportsTraceIdArg: true);
+        expect($explicitRunner->prepareReferenceBundle($this->docKitInput, maxBytes: 256, traceId: 'FEDCBA9876543210FEDCBA9876543210'))
+            ->toBe('prepare-reference|'.realpath($this->docKitInput).'|--max-bytes|256|--trace-id|fedcba9876543210fedcba9876543210');
+
+        // Legacy binary (basename !== agelto-estimates-kit) does NOT receive --trace-id even with Context set.
+        $legacyRunner = new DocKitRunner($legacyEcho);
+        expect($legacyRunner->prepareReferenceBundle($this->docKitInput, maxBytes: 256))
+            ->toBe('prepare-reference|'.realpath($this->docKitInput).'|--max-bytes|256||');
+
+        // Explicit supportsTraceIdArg: false suppresses --trace-id even for agelto-estimates-kit.
+        $disabledRunner = new DocKitRunner($estimatesKitPath, supportsTraceIdArg: false);
+        expect($disabledRunner->inspect($this->docKitInput)['args'] ?? null)
+            ->toBe(['inspect', realpath($this->docKitInput)]);
+
+        // Empty Context does not pass --trace-id to agelto-estimates-kit.
+        Context::forget('trace_id');
+        expect($kitRunner->inspect($this->docKitInput)['args'] ?? null)
+            ->toBe(['inspect', realpath($this->docKitInput)]);
+    } finally {
+        Context::forget('trace_id');
+        if ($hadContext) {
+            Context::add('trace_id', $prevContext);
+        }
+    }
 });

@@ -59,7 +59,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 | `process:daemon {relay\|reconcile\|feed\|project} [--health\|--alive]` | Демоны Process Core |
 | `process:schedule-acquisition` | Планирование обходов по расписанию (запускает планировщик) |
 | `process:sync-documents`, `process:sync-analysis` | Регистрация обработчиков и ёмкостей хранилища для скачивания и подготовки документов; `process:sync-analysis` также открывает период бюджета и создаёт недостающие цели исполнения для аккаунтов `direct_api` (выполняются при развёртывании) |
-| `process:diagnose {platform} [--kind=] [--proxy-budgets]` | Проверки площадки по штатным данным; `--proxy-budgets` — бюджеты прокси и нагрузка за 5/60 минут |
+| `process:diagnose {platform?} [--kind=] [--proxy-budgets] [--work-id=] [--trace-id=] [--chain --procurement-id=] [--json]` | Проверки площадки по штатным данным; `--proxy-budgets` — бюджеты прокси и нагрузка; `--work-id`, `--trace-id`, `--chain --procurement-id=` — графовая диагностика цепочки работ и первопричины отказа (`--json` для машинного вывода) |
 | `process:diagnostics [--json]` | Поиск зависших и аномальных состояний с агрегированным алертом |
 | `process:health-report [--sli] [--json]` | Отчёт о состоянии и операционные SLI |
 | `process:platform-readiness {platform} [--local]` | Проверка готовности площадки (сертификаты и доступность) |

@@ -151,7 +151,7 @@ final class WireToCanonicalHydrator
             'tax_regime' => self::nullableString($pp['tr'] ?? $pp['tax_regime'] ?? null),
             'vat_rate' => self::nullableString($pp['vr'] ?? $pp['vat_rate'] ?? null),
             'input_vat_compensation_amount' => self::nullableString($pp['ivc'] ?? $pp['input_vat_compensation_amount'] ?? null),
-            'base_year' => is_int($pp['by'] ?? $pp['base_year'] ?? null) ? ($pp['by'] ?? $pp['base_year']) : null,
+            'base_year' => self::nullableInt($pp['by'] ?? $pp['base_year'] ?? null),
             'price_level' => self::nullableString($pp['pl'] ?? $pp['price_level'] ?? null),
             'regulatory_base' => self::nullableString($pp['rb'] ?? $pp['regulatory_base'] ?? null),
             'regulatory_amendments' => self::nullableString($pp['ra'] ?? $pp['regulatory_amendments'] ?? null),
@@ -170,7 +170,7 @@ final class WireToCanonicalHydrator
             'labor_hours_workers' => self::nullableString($pp['lhw'] ?? $pp['labor_hours_workers'] ?? null),
             'labor_hours_machinists' => self::nullableString($pp['lhm'] ?? $pp['labor_hours_machinists'] ?? null),
             'unit_scale_rub' => in_array($pp['us'] ?? $pp['unit_scale_rub'] ?? 1, [1000, '1000'], true) ? 1000 : 1,
-            'rows_expected' => is_int($pp['re'] ?? $pp['rows_expected'] ?? null) ? ($pp['re'] ?? $pp['rows_expected']) : null,
+            'rows_expected' => self::nullableInt($pp['re'] ?? $pp['rows_expected'] ?? null),
         ];
     }
 
@@ -259,13 +259,11 @@ final class WireToCanonicalHydrator
             $out[] = [
                 'node_id' => is_string($node['id'] ?? null) ? $node['id'] : 't'.($idx + 1),
                 'parent_id' => self::nullableString($node['pid'] ?? null),
-                'label' => is_string($node['l'] ?? $node['label'] ?? null) ? ($node['l'] ?? $node['label']) : '',
+                'label' => self::stringOrEmpty($node['l'] ?? $node['label'] ?? null),
                 'kind' => $kind,
                 'rate' => self::nullableString($node['rt'] ?? $node['rate'] ?? null),
                 'value' => self::nullableString($node['v'] ?? $node['value'] ?? null),
-                'chapter_number' => is_int($node['ch'] ?? $node['chapter_number'] ?? null)
-                    ? ($node['ch'] ?? $node['chapter_number'])
-                    : null,
+                'chapter_number' => self::nullableInt($node['ch'] ?? $node['chapter_number'] ?? null),
                 'source_location' => self::resolveLocation($node, $defaultSheet, $defaultPage, $idx + 1),
             ];
         }
@@ -428,7 +426,7 @@ final class WireToCanonicalHydrator
                 $out[] = [
                     'resource_type' => self::RESOURCE_TYPE_MAP[$rawType] ?? 'other',
                     'code' => self::nullableString($res['c'] ?? $res['code'] ?? null),
-                    'name' => is_string($res['n'] ?? $res['name'] ?? null) ? ($res['n'] ?? $res['name']) : '',
+                    'name' => self::stringOrEmpty($res['n'] ?? $res['name'] ?? null),
                     'unit' => self::nullableString($res['u'] ?? $res['unit'] ?? null),
                     'quantity' => self::nullableString($res['q'] ?? $res['quantity'] ?? null),
                     'is_deductible' => (bool) ($res['dd'] ?? $res['is_deductible'] ?? false),
@@ -543,6 +541,16 @@ final class WireToCanonicalHydrator
         }
 
         return $out;
+    }
+
+    private static function nullableInt(mixed $value): ?int
+    {
+        return is_int($value) ? $value : null;
+    }
+
+    private static function stringOrEmpty(mixed $value): string
+    {
+        return is_string($value) ? $value : '';
     }
 
     private static function nullableString(mixed $value): ?string

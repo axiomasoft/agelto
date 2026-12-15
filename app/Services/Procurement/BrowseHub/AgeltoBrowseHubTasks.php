@@ -11,6 +11,7 @@ use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Support\Telemetry\TraceId;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Application\Tasks\TaskQueueService;
 use BrowseHub\Contracts\Routing\AllowedHostsResolver;
@@ -309,6 +310,17 @@ final readonly class AgeltoBrowseHubTasks
                     throw new DesktopAttemptsExhausted;
                 }
                 $contextPayload['max_attempts'] = $limit - $spent;
+            }
+
+            if (TraceId::normalize($contextPayload['trace_id'] ?? null) === null && ($traceId = TraceId::current()) !== null) {
+                $candidate = [...$contextPayload, 'trace_id' => $traceId];
+                try {
+                    if (strlen(json_encode($candidate, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) <= 65536) {
+                        $contextPayload = $candidate;
+                    }
+                } catch (\JsonException) {
+                    // Preserve original payload if encoding fails.
+                }
             }
 
             $result = $this->queue->enqueue(new EnqueueTaskRequest(

@@ -22,6 +22,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -29,13 +30,20 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Support\Telemetry\TraceId;
 use Illuminate\Support\Facades\DB;
 
 /** Independent document producers. They create ready work, never admission or queue messages. */
 final readonly class DocumentWorkRepository
 {
-    public function __construct(private WorkStoreRepository $works, private RunStoreRepository $runs,
-        private TransitionRepository $transitions, private ProcessTransaction $transactions, private PreparePolicy $prepare) {}
+    public function __construct(
+        private WorkStoreRepository $works,
+        private RunStoreRepository $runs,
+        private TransitionRepository $transitions,
+        private ProcessTransaction $transactions,
+        private PreparePolicy $prepare,
+        private ?RunReadRepository $runReads = null,
+    ) {}
 
     /** @return list<int> */
     public function dueRevalidationDocumentIds(): array
@@ -563,8 +571,8 @@ final readonly class DocumentWorkRepository
     private function createLocked(WorkInput $input, int $generation, int $platformId, ?ProcessUuid $intent, ?int $requestedBy = null, bool $manual = false, ?WorkIdentity $identity = null, ?string $runTriggerKey = null, bool $analysisDemand = false): bool
     {
         $document = $input instanceof DownloadInput
-            ? LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id=?', [$input->documentId])
-            : LedgerRow::one('SELECT d.procurement_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=?',
+            ? LedgerRow::one('SELECT id, procurement_id, parent_document_id FROM prc_documents WHERE id=?', [$input->documentId])
+            : LedgerRow::one('SELECT d.id, d.procurement_id, d.parent_document_id, v.parent_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=?',
                 [$input instanceof PrepareInput ? $input->documentVersionId : throw new \LogicException('Unsupported producer input.')]);
         $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
         $cohort = $document?->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformCode;
@@ -576,6 +584,40 @@ final readonly class DocumentWorkRepository
         $id = new WorkId(ProcessUuid::derived('document-work:'.$key));
         $run = $runTriggerKey !== null ? ProcessUuid::derived($runTriggerKey) : ProcessUuid::derived('document-run:'.$key);
         $configuration = ['pipeline' => 'documents', 'version' => 1];
+        $runReads = $this->runReads ?? new RunReadRepository;
+        if ($manual) {
+            $configuration['trace_id'] = TraceId::fromUuid($run);
+            if ($identity->retryOfWorkId !== null) {
+                $configuration['parent_work_id'] = $identity->retryOfWorkId->value->value;
+            }
+        } elseif ($input instanceof DownloadInput) {
+            $procurementId = $document?->nullableInt('procurement_id');
+            $parent = $procurementId !== null ? $runReads->latestDetailTraceForProcurement($procurementId) : null;
+            if ($parent !== null) {
+                $configuration['trace_id'] = $parent['trace_id'];
+                $configuration['parent_work_id'] = $parent['work_id'];
+            } else {
+                $configuration['trace_id'] = TraceId::fromUuid($run);
+            }
+        } else {
+            $documentId = $document?->nullableInt('id');
+            $parent = $documentId !== null ? $runReads->latestDocumentTraceForDocument($documentId) : null;
+            if ($parent === null && $document !== null) {
+                $parentVersionId = $document->nullableInt('parent_version_id');
+                if ($parentVersionId !== null) {
+                    $parent = $runReads->latestPrepareTraceForDocumentVersion($parentVersionId);
+                }
+                if ($parent === null && ($parentDocumentId = $document->nullableInt('parent_document_id')) !== null) {
+                    $parent = $runReads->latestDocumentTraceForDocument($parentDocumentId);
+                }
+            }
+            if ($parent !== null) {
+                $configuration['trace_id'] = $parent['trace_id'];
+                $configuration['parent_work_id'] = $parent['work_id'];
+            } else {
+                $configuration['trace_id'] = TraceId::fromUuid($run);
+            }
+        }
         if ($analysisDemand) {
             $configuration['analysis_demand'] = true;
         }

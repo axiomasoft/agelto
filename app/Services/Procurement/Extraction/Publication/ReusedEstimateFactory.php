@@ -51,7 +51,9 @@ final readonly class ReusedEstimateFactory
             if ($parentId === null) {
                 $sectionRows[] = ['parent_id' => null, ...$section];
             } else {
-                $subsectionRows[] = ['parent_position' => $sectionIdToPosition[$parentId], ...$section];
+                $parentPosition = $sectionIdToPosition[$parentId]
+                    ?? throw new \LogicException('Missing parent section position for reused estimate.');
+                $subsectionRows[] = ['parent_position' => $parentPosition, ...$section];
             }
         }
 
@@ -103,13 +105,15 @@ final readonly class ReusedEstimateFactory
             if ($numbers === null) {
                 return null;
             }
+            $totalNode = $totalNodes[$tot->int('id')]
+                ?? throw new \LogicException('Missing total node mapping for reused estimate.');
             $totalRows[] = [
                 'position' => $tot->int('position'),
                 'label' => $tot->string('label'),
                 'kind' => $tot->nullableString('kind'),
                 ...$numbers,
                 'chapter_number' => $tot->nullableInt('chapter_number'),
-                ...$totalNodes[$tot->int('id')],
+                ...$totalNode,
                 ...$this->provenance($tot),
             ];
         }

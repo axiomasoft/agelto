@@ -32,6 +32,7 @@ use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -45,6 +46,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
 use App\Settings\PipelineConcurrencySettings;
+use App\Support\Telemetry\TraceId;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Errors\OperationDenied;
@@ -72,6 +74,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         private AnalysisFeederBackoff $backoff,
         private ?AnalysisReuseService $reuse = null,
         private ?ProcurementSiblingDeduplicator $deduplicator = null,
+        private ?RunReadRepository $runReads = null,
     ) {}
 
     public function name(): string
@@ -360,13 +363,22 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
         $processRunId = $requestId ?? ProcessUuid::derived('analysis-process:'.$primaryKey->hex);
         if ($requestId === null) {
+            $parent = ($this->runReads ?? new RunReadRepository)->latestPrepareTraceForDocumentVersion($run->documentVersionId);
+            $runConfig = [
+                'pipeline' => 'analysis',
+                'recipe_hash' => $run->recipe->hash->hex,
+                'trace_id' => $parent !== null ? $parent['trace_id'] : TraceId::fromUuid($processRunId),
+            ];
+            if ($parent !== null) {
+                $runConfig['parent_work_id'] = $parent['work_id'];
+            }
             $this->runs->storeRun(
                 id: $processRunId,
                 kind: $actorId === null ? RunKind::Profile : RunKind::Manual,
                 triggerKey: 'analysis:'.$primaryKey->hex,
                 profileId: null,
                 configuration: new VersionedPayload(
-                    json: CanonicalJson::encode(['pipeline' => 'analysis', 'recipe_hash' => $run->recipe->hash->hex]),
+                    json: CanonicalJson::encode($runConfig),
                     schemaVersion: 1,
                 ),
                 requestedBy: $actorId,

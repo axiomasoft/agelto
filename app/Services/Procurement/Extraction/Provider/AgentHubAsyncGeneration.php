@@ -468,8 +468,11 @@ final readonly class AgentHubAsyncGeneration
 
     private function terminalBody(ProviderCall $call, string $raw, ?string $result): string
     {
+        $failoverPolicy = $call->context->options['failover_policy']
+            ?? throw new \LogicException('Missing failover_policy in pinned context options.');
+
         return CanonicalJson::encode([
-            'receipt' => $raw, 'result' => $result, 'failover_policy' => $call->context->options['failover_policy'],
+            'receipt' => $raw, 'result' => $result, 'failover_policy' => $failoverPolicy,
         ]);
     }
 
@@ -581,9 +584,9 @@ final readonly class AgentHubAsyncGeneration
         if ($status === 200) {
             try {
                 $remote = $this->codec->remoteReceipt($receipt);
-                $lastAttempt = is_array($remote['attempts'] ?? null) && $remote['attempts'] !== []
-                    ? $remote['attempts'][array_key_last($remote['attempts'])]
-                    : null;
+                $attempts = is_array($remote['attempts'] ?? null) ? $remote['attempts'] : [];
+                $lastKey = array_key_last($attempts);
+                $lastAttempt = $lastKey !== null ? ($attempts[$lastKey] ?? null) : null;
                 $attemptErrorCode = is_array($lastAttempt) && is_string($lastAttempt['error_code'] ?? null)
                     ? trim($lastAttempt['error_code'])
                     : null;

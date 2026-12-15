@@ -146,7 +146,12 @@ final readonly class GsfxReader
                 continue;
             }
 
-            [$key, $value] = explode('=', $line, 2);
+            $parts = explode('=', $line, 2);
+            if (count($parts) !== 2) {
+                continue;
+            }
+
+            [$key, $value] = $parts;
             $pairs[trim($key)] = trim($value);
         }
 

@@ -22,8 +22,10 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Errors\FailureNode;
+use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -60,6 +62,7 @@ use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\EstimateBcMath;
+use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -115,6 +118,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $effectiveMode = $requests->effectiveInputMode($run, $lease->workId);
             if ($run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                 || $llmContext->provider !== 'agenthub') {
+                FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
             $options = $llmContext->options;
@@ -122,6 +127,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $system = $options['attached_system'] ?? null;
             $user = $options['attached_user'] ?? null;
             if (! is_string($schemaJson) || ! is_string($system) || ! is_string($user)) {
+                FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
             if ($input->sliceIndex !== null) {
@@ -247,9 +254,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (\InvalidArgumentException|\JsonException $failure) {
+            $classified = FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
             ProcessLog::deliveryWarning('attached_extraction_recipe_invalid', [
                 'stage' => 'extraction',
                 'exception' => $failure::class,
+                'failure_code' => $classified['failure_code'],
+                'failure_recovery' => $classified['failure_recovery'],
             ]);
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -280,11 +290,14 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     : AgentHubDocumentRead::rejection($documentId, $remote['usage'] ?? null);
                 if ($reason !== null) {
                     $this->async->consumeSettledLinkage($execution, $receipt);
+                    $classified = FailureClassifier::record(LlmFailure::AiResponseInvalid);
                     ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
                         'stage' => 'extraction',
                         'physical_call_id' => $receipt->call->authorization->physicalCallId,
                         'reason' => 'ungrounded_response',
                         'evidence_failure' => $reason,
+                        'failure_code' => $classified['failure_code'],
+                        'failure_recovery' => $classified['failure_recovery'],
                     ]);
 
                     return new StageBlocked(BlockedReason::AiResponseInvalid);
@@ -333,10 +346,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
         } catch (\InvalidArgumentException|\JsonException $failure) {
             $this->async->consumeSettledLinkage($execution, $receipt);
+            $classified = FailureClassifier::record(LlmFailure::AiResponseInvalid);
             ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
                 'stage' => 'extraction',
                 'physical_call_id' => $receipt->call->authorization->physicalCallId,
                 'exception' => $failure::class,
+                'failure_code' => $classified['failure_code'],
+                'failure_recovery' => $classified['failure_recovery'],
             ]);
 
             return new StageBlocked(BlockedReason::AiResponseInvalid);
@@ -774,10 +790,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $pageRange = $startPage === null ? null : sprintf('%d..%d', $startPage, $endPage);
                     $rawBundle = $runner->prepareReferenceBundle($tmpSource, $pageRange, $maxBytes, $execution);
                     if ($rawBundle instanceof DocKitFailure) {
+                        $classifiedBundle = FailureClassifier::describe($rawBundle);
                         ProcessLog::deliveryWarning('reference_bundle_skipped', [
                             'analysis_run_id' => $input->analysisRunId->value,
                             'reason' => FailureNode::code($rawBundle),
                             'recovery' => $rawBundle->recovery()->value,
+                            'failure_code' => $classifiedBundle['failure_code'],
+                            'failure_recovery' => $classifiedBundle['failure_recovery'],
                         ]);
                     } else {
                         $bundle = $rawBundle;
@@ -1612,8 +1631,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if ($type === 'section_header' || ($type === 'subsection_header' && ($key === null || $subsectionEnd !== null))) {
                 $name = is_string($row['name'] ?? null) ? $this->normalizeSectionKey($row['name']) : '';
                 $candidate = "section:{$index}:{$name}";
-                $key = isset($targets[$candidate]) ? $candidate : null;
-                $subsectionEnd = $type === 'subsection_header' && $key !== null ? $targets[$key] : null;
+                if (isset($targets[$candidate])) {
+                    $key = $candidate;
+                    $subsectionEnd = $type === 'subsection_header' ? $targets[$candidate] : null;
+                } else {
+                    $key = null;
+                    $subsectionEnd = null;
+                }
             }
             if ($key !== null) {
                 $keys[$offset] = $key;

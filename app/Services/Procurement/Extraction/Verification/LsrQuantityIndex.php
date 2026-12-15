@@ -145,7 +145,7 @@ final class LsrQuantityIndex
         $high = count($volumes) - 1;
         while ($low <= $high) {
             $mid = intdiv($low + $high, 2);
-            $volume = $volumes[$mid];
+            $volume = $volumes[$mid] ?? throw new \LogicException('Binary search index out of bounds.');
             if (EstimateBcMath::withinTolerance($target, $volume, $tolerance, EstimateBcMath::QUANTITY_PRECISION)) {
                 return true;
             }

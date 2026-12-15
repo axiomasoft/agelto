@@ -13,7 +13,9 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
@@ -22,6 +24,7 @@ use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Process\FailureClassifier;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use ControLlm\Errors\OperationDenied;
 
@@ -45,6 +48,10 @@ final readonly class AnalysisSendPolicy
 
     public function outcome(AnalysisSendDenied $denied, StageCheckpoint $progress): StageOutcome
     {
+        if ($denied->claim->denial !== null && ($classified = LlmFailure::fromProviderSendDenial($denied->claim->denial)) !== null) {
+            FailureClassifier::record($classified);
+        }
+
         $reason = match ($denied->claim->denial) {
             ProviderSendDenial::Network => DeferralReason::NoRoute,
             ProviderSendDenial::Financial => DeferralReason::ProviderBudget,
@@ -70,9 +77,16 @@ final readonly class AnalysisSendPolicy
 
     private function configurationBlocked(?ProviderSendDenial $denial): StageBlocked
     {
+        $classified = $denial !== null
+            ? (LlmFailure::fromProviderSendDenial($denial) ?? LlmFailure::Configuration)
+            : LlmFailure::Configuration;
+        $meta = FailureClassifier::record($classified);
+
         ProcessLog::deliveryWarning('analysis_send_configuration_blocked', [
             'reason' => BlockedReason::InvalidRecipeConfiguration->value,
             'denial' => $denial?->value,
+            'failure_code' => $meta['failure_code'],
+            'failure_recovery' => $meta['failure_recovery'],
         ]);
 
         return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -82,6 +96,10 @@ final readonly class AnalysisSendPolicy
     {
         if (in_array($denied->getMessage(), ['consumer_send_authority_revoked', 'consumer_authority_missing'], true)) {
             throw new LeaseLost('Provider send ownership revoked: '.$denied->getMessage());
+        }
+        $classified = LlmFailure::fromOperationDeniedCode($denied->getMessage());
+        if ($classified !== null) {
+            FailureClassifier::record($classified);
         }
         $reason = match ($denied->getMessage()) {
             'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired' => DeferralReason::ProviderBudget,
@@ -115,12 +133,19 @@ final readonly class AnalysisSendPolicy
             'max_cost_per_document_exceeded', 'repair_budget_exceeded' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
         };
-        ProcessLog::deliveryWarning('analysis_send_blocked', [
+        $logClassified = $classified ?? ($blocked === BlockedReason::InvalidRecipeConfiguration ? LlmFailure::Configuration : null);
+        $logMeta = $logClassified !== null ? FailureClassifier::record($logClassified) : null;
+        $warningContext = [
             'reason' => $blocked->value,
             'denied_message' => $denied->getMessage(),
             'exception_file' => $denied->getFile(),
             'exception_line' => $denied->getLine(),
-        ]);
+        ];
+        if ($logMeta !== null) {
+            $warningContext['failure_code'] = $logMeta['failure_code'];
+            $warningContext['failure_recovery'] = $logMeta['failure_recovery'];
+        }
+        ProcessLog::deliveryWarning('analysis_send_blocked', $warningContext);
 
         return new StageBlocked($blocked);
     }
@@ -128,7 +153,28 @@ final readonly class AnalysisSendPolicy
     public function networkOutcome(TransportDeferred|TransportBlocked $outcome): StageDeferred|StageBlocked
     {
         if ($outcome instanceof TransportDeferred) {
+            $classified = match ($outcome->reason) {
+                NetworkDeferralReason::NoRoute => LlmFailure::NoRoute,
+                NetworkDeferralReason::RateLimit => LlmFailure::RateLimit,
+                NetworkDeferralReason::CapacityWait => LlmFailure::CapacityWait,
+                NetworkDeferralReason::TargetCooldown => LlmFailure::TargetCooldown,
+                NetworkDeferralReason::DependencyUnavailable => LlmFailure::ProviderUnavailable,
+                default => null,
+            };
+            if ($classified !== null) {
+                FailureClassifier::record($classified);
+            }
+
             return new StageDeferred(DeferralReason::from($outcome->reason->value), $outcome->retryAt);
+        }
+
+        $classified = match ($outcome->reason) {
+            NetworkBlockedReason::PolicyReview, NetworkBlockedReason::UrlPolicyDenied => LlmFailure::PolicyReview,
+            NetworkBlockedReason::TargetRetired, NetworkBlockedReason::CredentialHold => LlmFailure::Configuration,
+            default => null,
+        };
+        if ($classified !== null) {
+            FailureClassifier::record($classified);
         }
 
         return new StageBlocked(match ($outcome->reason) {

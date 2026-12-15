@@ -44,9 +44,8 @@ main и TIA baseline были красными несколько дней по�
 Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 9. Сквозная трассировка цепочки обработки
-Ошибка одного шага (листинг → карточка → загрузка → подготовка → скрининг → извлечение → публикация) часто не
-объясняет причину. Предлагается единый correlation id работы/intent во всех логах и событиях Proxyma/LLM, плюс
-типизированные (enum) коды ошибок, привязанные к объекту работы, чтобы `process:diagnose` показывал всю цепочку.
+Решено внутри `agelto`: сквозной `trace_id` (32-hex, `TraceId` / `ExecutionCorrelation`) пробрасывается от листинга до публикации — через payload и наблюдатель задач BrowseHub (`AgeltoBrowseHubTasks`, `AgeltoProcessCoreTaskObserver`), `BoundedToolProcess` и `tool_supervisor.py` (`AGELTO_TRACE_ID`), `tools/estimates-kit --trace-id`, а также корреляцию событий Proxyma и LLM (`CallerExecutionPort`, `ProviderNetwork`, `WorkFinalizer`); типизированные отказы и графовая диагностика подключены (см. #16, #17).
+Ограничение: приём и проброс `trace_id` внутри внешних вендорных репозиториев (`axiomasoft/browsehub`, `axiomasoft/agenthub`, `axiomasoft/controllm`) остаётся вне скоупа `agelto`.
 
 ### 10. Вернуть запись чтений файлов в TIA без поломки нативных дескрипторов
 Pest TIA при записи графа подменяет `file://` пользовательской обёрткой `ReadCapture`: PHP не умеет `fsync()` по её
@@ -88,9 +87,9 @@ Pest TIA при записи графа подменяет `file://` польз�
 `sprintbox:boxes delete` защищены `--force`/подтверждением.
 
 ### 26. Секреты и цепочка поставки в `setup-ru-vds-proxy.sh`
-Частично выполнено: добавлены `--password-file`/`--password-stdin`, установка Docker из официального apt-репозитория
-с GPG-ключом, маскирование пароля в stdout и защита SSH-порта под `sudo`. Осталось: в Docker-режиме образ указан
-как `3proxy/3proxy:0.9.5` без пина `@sha256` digest.
+Решено: добавлены `--password-file`/`--password-stdin`, установка Docker из официального apt-репозитория с GPG-ключом,
+маскирование пароля в stdout и защита SSH-порта под `sudo`; в Docker-режиме в `scripts/setup-ru-vds-proxy.sh` образ
+закреплён по digest (`3proxy/3proxy:0.9.5@sha256:6088165319625fe36ffe816613e36a9d0b004c911261103e1c0e733ca89000a9`).
 
 ### 27. AgentHub webhook и выбор секрета по `connection`
 Частично выполнено в `AgentHubWebhookController`: неизвестный `?connection=` возвращает `401`, ограничен размер тела
@@ -121,13 +120,14 @@ Pest TIA при записи графа подменяет `file://` польз�
 Осталось: внутренний таймаут и управление группой процессов `pdftotext` во внешнем репозитории `axiomasoft/agenthub`.
 
 ### 16. `ClassifiedFailure` для LLM-провайдеров и анализа сметы
-Контракт `ClassifiedFailure` (узел + политика восстановления) покрывает краулинг, воркер, архивы и doc-kit. Ошибки
-LLM-провайдеров, парсинга ответа модели и пайплайна сметы пока живут в отдельной иерархии исключений. Предлагается
-добавить узлы `llm` и `estimate` и перевести их причины на тот же контракт.
+Решено: добавлены узлы `FailureNode::Llm` и `FailureNode::Estimate`, перечисления `LlmFailure` и `EstimatePipelineFailure`,
+метод `NativeParseException::failure()`, `FailureClassifier`, а также диагностическая интеграция в обработчики стадий и
+`AttemptFailureRepository`.
 
 ### 17. Сквозной correlation id от листинга до разбора
-Логи узлов связаны через `work_id`/`task_id`, но воркер и doc-kit не получают общий идентификатор цепочки.
-Предлагается передавать `trace_id` в задачу воркера и аргументы doc-kit и писать его во все события цепочки.
+Решено: сквозной `trace_id` пробрасывается от листинга до разбора внутри `agelto` (см. #9), а построение цепочки и
+первопричин реализовано в `WorkChainReadRepository`, `WorkChainDiagnostics` и команде
+`process:diagnose --work-id|--trace-id|--chain --procurement-id [--json]`.
 
 ### 18. Метрики отказов разбора ЕИС
 Решено: для XML и RSS разбора ЕИС добавлена классификация `EisXmlParseFailure::UnexpectedSchema` с политикой

@@ -94,7 +94,7 @@ final class AnalysisRepresentation
         }
         $pages = [];
         foreach ($matches[0] as $i => [$marker, $offset]) {
-            if ((int) $matches[1][$i][0] !== $i + 1) {
+            if (! isset($matches[1][$i]) || (int) $matches[1][$i][0] !== $i + 1) {
                 throw new \InvalidArgumentException('Page anchors are ambiguous, missing or reordered.');
             }
             $start = $offset + strlen($marker);
@@ -121,7 +121,13 @@ final class AnalysisRepresentation
         }
         $cursor = 0;
         foreach ($r->list('covered') as $range) {
-            if (! is_array($range) || count($range) !== 2 || $range[0] !== $cursor || ! is_int($range[1]) || $range[1] <= $cursor) {
+            if (! is_array($range)
+                || count($range) !== 2
+                || ! array_key_exists(0, $range)
+                || ! array_key_exists(1, $range)
+                || $range[0] !== $cursor
+                || ! is_int($range[1])
+                || $range[1] <= $cursor) {
                 throw new \InvalidArgumentException('Original page coverage has a gap.');
             }
             $cursor = $range[1];
