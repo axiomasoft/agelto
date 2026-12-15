@@ -153,7 +153,11 @@ final class PrivatePackagesArePinned extends Diagnostic
      */
     private function packageNames(array $packages, string $key): ?array
     {
-        $expectedNames = self::Catalogue[$key]['packages'];
+        $catalogue = self::Catalogue[$key] ?? null;
+        if ($catalogue === null) {
+            return null;
+        }
+        $expectedNames = $catalogue['packages'];
 
         $names = [];
         foreach ($packages as $package) {
@@ -164,7 +168,7 @@ final class PrivatePackagesArePinned extends Diagnostic
             $path = $package->path ?? null;
             if (! is_string($path) || ! isset($expectedNames[$path])
                 || ($package->name ?? null) !== $expectedNames[$path]
-                || ! $this->versionIsPinned($package->version ?? null, semver: self::Catalogue[$key]['semver'])) {
+                || ! $this->versionIsPinned($package->version ?? null, semver: $catalogue['semver'])) {
                 return null;
             }
 

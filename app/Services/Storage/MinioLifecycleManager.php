@@ -12,8 +12,8 @@ use RuntimeException;
  * Префикс ai/llm-calls/ содержит request/response blobs вызовов LLM и истекает по возрасту.
  *
  * Использует mc CLI. Перед mc ilm rule add читает существующие правила через
- * mc ilm rule ls --json и пропускает уже зарегистрированный prefix, поскольку само add
- * при повторе создаёт отдельное правило.
+ * mc ilm rule ls --json, пропускает уже совпадающее правило и обновляет устаревшее
+ * правило того же префикса по его ID через mc ilm rule edit.
  */
 final readonly class MinioLifecycleManager
 {
@@ -31,26 +31,49 @@ final readonly class MinioLifecycleManager
         $report = [];
 
         foreach ($this->lifecycleRules() as $ruleKey => $rule) {
-            if ($this->hasMatchingRule($existingRules, $rule['prefix'], $rule['expire_days'])) {
-                $report[] = ['key' => (string) $ruleKey, 'prefix' => $rule['prefix'], 'expire_days' => $rule['expire_days'], 'applied' => false];
+            $prefix = $rule['prefix'];
+            $expireDays = $rule['expire_days'];
+            $hasMatch = $this->hasMatchingRule($existingRules, $prefix, $expireDays);
+            $staleRules = $this->staleExpirationRules($existingRules, $prefix, $expireDays);
+
+            if ($hasMatch && $staleRules === []) {
+                $report[] = ['key' => (string) $ruleKey, 'prefix' => $prefix, 'expire_days' => $expireDays, 'applied' => false];
 
                 continue;
             }
 
-            $this->mc([
-                'ilm', 'rule', 'add', $target,
-                '--prefix', $rule['prefix'],
-                '--expire-days', (string) $rule['expire_days'],
-            ]);
+            if ($hasMatch) {
+                foreach ($staleRules as $stale) {
+                    $this->mc(['ilm', 'rule', 'remove', '--id', $stale['id'], $target]);
+                }
+            } elseif ($staleRules !== []) {
+                $primary = $staleRules[0];
+                $this->mc([
+                    'ilm', 'rule', 'edit',
+                    '--id', $primary['id'],
+                    '--prefix', $prefix,
+                    '--expire-days', (string) $expireDays,
+                    $target,
+                ]);
+                foreach (array_slice($staleRules, 1) as $extra) {
+                    $this->mc(['ilm', 'rule', 'remove', '--id', $extra['id'], $target]);
+                }
+            } else {
+                $this->mc([
+                    'ilm', 'rule', 'add', $target,
+                    '--prefix', $prefix,
+                    '--expire-days', (string) $expireDays,
+                ]);
+            }
 
-            $report[] = ['key' => (string) $ruleKey, 'prefix' => $rule['prefix'], 'expire_days' => $rule['expire_days'], 'applied' => true];
+            $report[] = ['key' => (string) $ruleKey, 'prefix' => $prefix, 'expire_days' => $expireDays, 'applied' => true];
         }
 
         return $report;
     }
 
     /**
-     * @return list<array{prefix: string, expire_days: ?int}>
+     * @return list<array{id: ?string, prefix: string, expire_days: ?int}>
      */
     private function existingRules(string $target): array
     {
@@ -87,10 +110,13 @@ final readonly class MinioLifecycleManager
                     continue;
                 }
 
-                $prefix = $rule['Filter']['Prefix'] ?? null;
-                if (! is_string($prefix)) {
+                $prefix = $this->extractPurePrefix($rule['Filter']);
+                if ($prefix === null) {
                     continue;
                 }
+
+                $idRaw = $rule['ID'] ?? null;
+                $id = is_string($idRaw) && $idRaw !== '' ? $idRaw : null;
 
                 $expiration = is_array($rule['Expiration'] ?? null) ? $rule['Expiration'] : null;
                 $daysRaw = $expiration['Days'] ?? null;
@@ -98,7 +124,7 @@ final readonly class MinioLifecycleManager
                     ? $daysRaw
                     : (is_string($daysRaw) && ctype_digit($daysRaw) ? (int) $daysRaw : null);
 
-                $existing[] = ['prefix' => $prefix, 'expire_days' => $days];
+                $existing[] = ['id' => $id, 'prefix' => $prefix, 'expire_days' => $days];
             }
 
             return $existing;
@@ -119,6 +145,40 @@ final readonly class MinioLifecycleManager
         throw new RuntimeException(
             'mc ilm rule ls: '.(is_string($error['message'] ?? null) ? $error['message'] : trim($result->errorOutput())),
         );
+    }
+
+    /** @param array<mixed, mixed> $filter */
+    private function extractPurePrefix(array $filter): ?string
+    {
+        $prefix = $filter['Prefix'] ?? null;
+        if (is_string($prefix)) {
+            if (isset($filter['Tag']) || isset($filter['Tags']) || isset($filter['ObjectSizeGreaterThan']) || isset($filter['ObjectSizeLessThan'])) {
+                return null;
+            }
+
+            return $prefix;
+        }
+
+        $and = $filter['And'] ?? null;
+        if (! is_array($and)) {
+            return null;
+        }
+
+        $andPrefix = $and['Prefix'] ?? null;
+        if (! is_string($andPrefix)) {
+            return null;
+        }
+
+        if (
+            ! empty($and['Tags'])
+            || isset($and['Tag'])
+            || isset($and['ObjectSizeGreaterThan'])
+            || isset($and['ObjectSizeLessThan'])
+        ) {
+            return null;
+        }
+
+        return $andPrefix;
     }
 
     /**
@@ -228,20 +288,41 @@ final readonly class MinioLifecycleManager
     }
 
     /**
-     * @param  list<array{prefix: string, expire_days: ?int}>  $existingRules
+     * @param  list<array{id: ?string, prefix: string, expire_days: ?int}>  $existingRules
      */
     private function hasMatchingRule(array $existingRules, string $prefix, int $expireDays): bool
     {
         foreach ($existingRules as $existing) {
-            if ($existing['prefix'] !== $prefix) {
-                continue;
-            }
-
-            if ($existing['expire_days'] === null || $existing['expire_days'] === $expireDays) {
+            if ($existing['prefix'] === $prefix && $existing['expire_days'] === $expireDays) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @param  list<array{id: ?string, prefix: string, expire_days: ?int}>  $existingRules
+     * @return list<array{id: string, prefix: string, expire_days: int}>
+     */
+    private function staleExpirationRules(array $existingRules, string $prefix, int $expireDays): array
+    {
+        $stale = [];
+        foreach ($existingRules as $existing) {
+            if (
+                $existing['prefix'] === $prefix
+                && $existing['id'] !== null
+                && $existing['expire_days'] !== null
+                && $existing['expire_days'] !== $expireDays
+            ) {
+                $stale[] = [
+                    'id' => $existing['id'],
+                    'prefix' => $existing['prefix'],
+                    'expire_days' => $existing['expire_days'],
+                ];
+            }
+        }
+
+        return $stale;
     }
 }

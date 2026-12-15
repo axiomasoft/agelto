@@ -309,24 +309,17 @@ final readonly class GoldenEvalGateService
                 if ($priorResult !== null) {
                     $priorOutcome = $this->resolveEvaluationOutcome($priorResult);
                     $priorDetails = $priorResult->details?->all() ?? [];
-                    if ($priorOutcome === 'supported') {
-                        $evaluatedCount++;
-                        $totalCostMicros += $this->intFromMixed($priorDetails['cost_micros'] ?? 0);
-                        $totalPromptTokens += $this->intFromMixed($priorDetails['prompt_tokens'] ?? 0);
-                        $totalCompletionTokens += $this->intFromMixed($priorDetails['completion_tokens'] ?? 0);
-                        $totalLatencyMs += $this->intFromMixed($priorDetails['latency_ms'] ?? 0);
+                    match ($priorOutcome) {
+                        'supported' => $evaluatedCount++,
+                        'unsupported' => $unsupportedCount++,
+                        'failed' => $failedCount++,
+                    };
+                    $totalCostMicros += $this->intFromMixed($priorDetails['cost_micros'] ?? 0);
+                    $totalPromptTokens += $this->intFromMixed($priorDetails['prompt_tokens'] ?? 0);
+                    $totalCompletionTokens += $this->intFromMixed($priorDetails['completion_tokens'] ?? 0);
+                    $totalLatencyMs += $this->intFromMixed($priorDetails['latency_ms'] ?? 0);
 
-                        continue;
-                    }
-                    if ($priorOutcome === 'unsupported') {
-                        $unsupportedCount++;
-                        $totalCostMicros += $this->intFromMixed($priorDetails['cost_micros'] ?? 0);
-                        $totalPromptTokens += $this->intFromMixed($priorDetails['prompt_tokens'] ?? 0);
-                        $totalCompletionTokens += $this->intFromMixed($priorDetails['completion_tokens'] ?? 0);
-                        $totalLatencyMs += $this->intFromMixed($priorDetails['latency_ms'] ?? 0);
-
-                        continue;
-                    }
+                    continue;
                 }
 
                 if (($maxExamplesPerSlice !== null && $maxExamplesPerSlice > 0 && $processedInSlice >= $maxExamplesPerSlice)
@@ -1539,6 +1532,10 @@ final readonly class GoldenEvalGateService
                 'error' => $error,
                 'row_coverage' => 0.0,
                 'per_field' => [],
+                'cost_micros' => 0,
+                'prompt_tokens' => 0,
+                'completion_tokens' => 0,
+                'latency_ms' => 0,
                 'rules_hash' => $rulesHash,
             ],
         );

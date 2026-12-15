@@ -31,6 +31,7 @@ PROFILES = ROOT / "tests/mutation-profiles.json"
 PROFILES_FORMAT = "mutation-profiles/v1"
 # The plugin resolves this relative to its own src/ (Mutation::TMP_FOLDER) and does not create it.
 PLUGIN_TEMP = "vendor/pestphp/pest-plugin-mutate/.temp/mutations"
+COVERAGE_PHP = "vendor/pestphp/pest/.temp/coverage.php"
 BUDGET_SECONDS = 2400
 PCOV = ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
         "-d", "pcov.exclude=~/(?:vendor/(?!axiomasoft/controllm-core/src/)|storage/|node_modules/)~"]
@@ -94,13 +95,15 @@ def mutate_command(profile: Profile) -> list[str]:
                     if any(cls.startswith(prefix) for cls in profile.classes)})
     filters = ["--coverage-filter=" + folder for folder in roots]
     return ["php", "-d", "memory_limit=1G", *PCOV, "./vendor/bin/pest", "--no-tia", "--mutate", "--covered-only",
-            "--path=" + ",".join(roots), *filters, "--class=" + ",".join(profile.classes), *profile.tests]
+            "--coverage-php=" + COVERAGE_PHP, "--path=" + ",".join(roots), *filters,
+            "--class=" + ",".join(profile.classes), *profile.tests]
 
 
 def parse_outcome(output: str) -> Outcome:
-    # Pest prints e.g. "Mutations: 2 escaped, 3 untested, 36 tested" and "Score: 92.68%".
-    summary = re.search(r"Mutations:\s*((?:\d+ [a-z]+(?:, )?)+)", output)
-    score = re.search(r"Score:\s*([0-9]+(?:\.[0-9]+)?)%", output)
+    # Pest prints e.g. "Mutations: 2 escaped, 3 untested, 36 tested" and "Score: 92.68%", with ANSI codes.
+    plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output)
+    summary = re.search(r"Mutations:\s*((?:\d+ [a-z]+(?:, )?)+)", plain)
+    score = re.search(r"Score:\s*([0-9]+(?:\.[0-9]+)?)%", plain)
     if summary is None or score is None:
         raise MutationRunError("pest --mutate printed no mutation summary")
     counts = {kind: int(number) for number, kind in re.findall(r"(\d+) ([a-z]+)", summary.group(1))}
@@ -144,6 +147,7 @@ def run_profile(rig, profile: Profile, summary: Path | None) -> int:
                                 + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
         folder.mkdir()
         rig.compose("exec", "-T", "app", "mkdir", "-p", PLUGIN_TEMP)
+        rig.compose("exec", "-T", "app", "rm", "-f", COVERAGE_PHP)
         bounded = ["timeout", "--kill-after=30", str(BUDGET_SECONDS)]
         plain = rig.compose("exec", "-T", "app", *bounded, "php", "-d", "memory_limit=1G", "./vendor/bin/pest",
                             "--no-tia", *profile.tests, check=False)

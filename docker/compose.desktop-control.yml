@@ -77,5 +77,6 @@ services:
 secrets:
   desktop_control_token:
     file: ./local/secrets/desktop_control_token
+  # Least-privilege PostgreSQL role template: docker/postgres/init-browsehub-outbox-role.sql
   desktop_outbox_dsn:
     file: ./local/secrets/desktop_outbox_dsn

@@ -43,11 +43,13 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
             || ! array_key_exists('search', $v) || ($v['search'] !== null && ! is_string($v['search']))) {
             throw new \InvalidArgumentException('Invalid EIS filter snapshot.');
         }
-        foreach (['ids', 'stages'] as $key) {
-            if (! is_array($v[$key]) || ! array_is_list($v[$key])) {
+        $rawIds = $v['ids'];
+        $rawStages = $v['stages'];
+        foreach ([$rawIds, $rawStages] as $list) {
+            if (! array_is_list($list)) {
                 throw new \InvalidArgumentException('Invalid EIS filter list.');
             }
-            foreach ($v[$key] as $entry) {
+            foreach ($list as $entry) {
                 if (! is_string($entry)) {
                     throw new \InvalidArgumentException('Invalid EIS filter value.');
                 }
@@ -55,9 +57,9 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
         }
 
         /** @var list<string> $ids */
-        $ids = $v['ids'];
+        $ids = $rawIds;
         /** @var list<string> $stages */
-        $stages = $v['stages'];
+        $stages = $rawStages;
 
         if ($snapshot->schemaVersion >= 2 && (! is_bool($v['morphology'] ?? null) || ! is_string($v['sortBy'] ?? null))) {
             throw new \InvalidArgumentException('Invalid EIS filter options.');

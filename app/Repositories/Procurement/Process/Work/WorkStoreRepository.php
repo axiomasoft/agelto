@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Execution\CheckpointResult;
 use App\Dto\Procurement\Process\Execution\ClaimResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\LeaseRenewal;
+use App\Dto\Procurement\Process\Execution\ProviderCheckpointSync;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Governance\TransitionData;
@@ -76,19 +77,19 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         private ?WorkStoreSqlHelper $helper = null,
     ) {}
 
-    public function pinProviderOperationLocked(ExecutionLease $lease, ProviderRecoveryPlan $plan): void
+    public function pinProviderOperationLocked(ExecutionLease $lease, ProviderRecoveryPlan $plan): ProviderCheckpointSync
     {
-        $this->helper()->pinProviderOperationLocked($lease, $plan);
+        return $this->helper()->pinProviderOperationLocked($lease, $plan);
     }
 
-    public function consumeProviderRetryLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    public function consumeProviderRetryLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): ProviderCheckpointSync
     {
-        $this->helper()->consumeProviderRetryLocked($workId, $work, $physical);
+        return $this->helper()->consumeProviderRetryLocked($workId, $work, $physical);
     }
 
-    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): ProviderCheckpointSync
     {
-        $this->helper()->clearSettledProviderOperationLocked($workId, $work, $physical);
+        return $this->helper()->clearSettledProviderOperationLocked($workId, $work, $physical);
     }
 
     public function heartbeat(ExecutionLease $lease): LeaseRenewal

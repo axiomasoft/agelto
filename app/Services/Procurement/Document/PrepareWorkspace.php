@@ -105,7 +105,7 @@ final readonly class PrepareWorkspace
                 fclose($lock);
             }
         } catch (\Throwable $failure) {
-            $this->locks->release($lockPath, unlink: false);
+            $this->locks->release($lockPath);
             // No caller has the workspace path yet, so no tool or spool writer can still use it.
             if ($cleanupOnFailure) {
                 try {
@@ -131,7 +131,7 @@ final readonly class PrepareWorkspace
         if (is_dir($dir) && file_put_contents($dir.'/php-finished', $reservation->id->value) === false) {
             return false;
         }
-        $this->locks->release($dir.'.lock', unlink: false);
+        $this->locks->release($dir.'.lock');
 
         return $this->cleanup($reservation);
     }
@@ -150,7 +150,7 @@ final readonly class PrepareWorkspace
                 return $this->cleanupStoppedFile($reservation);
             }
             if (is_file($cleanupProof) && trim((string) file_get_contents($cleanupProof)) === $reservation->id->value) {
-                $this->locks->release($dir.'.lock', unlink: false);
+                $this->locks->release($dir.'.lock');
                 $this->capacity->finishStoppedWrite($reservation);
             }
 
@@ -188,7 +188,7 @@ final readonly class PrepareWorkspace
         if (! $disk->deleteDirectory($reservation->objectKey()) || $disk->exists($reservation->objectKey())) {
             return false;
         }
-        $this->locks->release($dir.'.lock', unlink: false);
+        $this->locks->release($dir.'.lock');
         $this->capacity->finishStoppedWrite($reservation);
 
         return $this->gc->cleanup($reservation);
@@ -245,7 +245,7 @@ final readonly class PrepareWorkspace
                     @unlink($ownerPath);
                 }
             }
-            $this->locks->release($lockPath, unlink: false);
+            $this->locks->release($lockPath);
 
             throw $failure;
         }
@@ -271,7 +271,7 @@ final readonly class PrepareWorkspace
             }
             $this->writeFileOwner($reservation, $path.'.owner');
         } catch (\Throwable $failure) {
-            $this->locks->release($path.'.lock', unlink: false);
+            $this->locks->release($path.'.lock');
 
             throw $failure;
         }
@@ -331,7 +331,7 @@ final readonly class PrepareWorkspace
                 return false;
             }
         } finally {
-            $lock->release(unlink: false);
+            $lock->release();
         }
 
         return $this->gc->cleanup($reservation);
@@ -350,7 +350,7 @@ final readonly class PrepareWorkspace
             if ((is_file($path) && ! @unlink($path)) || (is_file($ownerPath) && ! @unlink($ownerPath)) || is_file($path) || is_file($ownerPath)) {
                 return false;
             }
-            $this->locks->release($path.'.lock', unlink: false);
+            $this->locks->release($path.'.lock');
             $this->capacity->finishStoppedWrite($reservation);
 
             return $this->gc->cleanup($reservation);
@@ -375,7 +375,7 @@ final readonly class PrepareWorkspace
         if ((is_file($path) && ! @unlink($path)) || (is_file($ownerPath) && ! @unlink($ownerPath)) || is_file($path) || is_file($ownerPath)) {
             return false;
         }
-        $this->locks->release($path.'.lock', unlink: false);
+        $this->locks->release($path.'.lock');
         $this->capacity->finishStoppedWrite($reservation);
 
         return $this->gc->cleanup($reservation);
@@ -397,7 +397,7 @@ final readonly class PrepareWorkspace
             'lock' => basename($lockPath),
         ];
         if (@file_put_contents($path.'.repair-owner', json_encode($owner, JSON_THROW_ON_ERROR)) === false) {
-            $this->locks->release($lockPath, unlink: true);
+            $this->locks->release($lockPath);
 
             throw new ArtifactUnavailable('Canonical repair owner proof unavailable.');
         }
@@ -438,7 +438,7 @@ final readonly class PrepareWorkspace
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             return;
         }
-        $this->locks->release($disk->path($blob->objectKey).'.repair-lock', unlink: false);
+        $this->locks->release($disk->path($blob->objectKey).'.repair-lock');
     }
 
     public function repairWriterStopped(BlobReference $blob): bool

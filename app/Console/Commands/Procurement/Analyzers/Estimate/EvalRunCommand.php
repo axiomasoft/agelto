@@ -7,6 +7,7 @@ namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
+use App\Models\Procurement\Ai\EvalRun;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
@@ -19,6 +20,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -107,6 +109,7 @@ final class EvalRunCommand extends Command
         if ((bool) $this->option('queue') && ! $dryRun) {
             $documentType = $task === 'screening' ? DocumentTypeScope::Any->value : AiDocumentType::Estimate->value;
             $trackedRunId = $runId;
+            $createdTrackedRun = false;
             if ($trackedRunId === null) {
                 $trackedRun = $this->evalRuns->start([
                     'document_type' => $documentType,
@@ -117,6 +120,8 @@ final class EvalRunCommand extends Command
                     'prompt_version_set' => null,
                     'metrics' => [
                         'queued' => true,
+                        'split' => $split,
+                        'limit' => $limit,
                         'prompt_id' => $promptId,
                         'dictionary_id' => $dictionaryId,
                         'routing_policy_id' => $routingPolicyId,
@@ -126,8 +131,36 @@ final class EvalRunCommand extends Command
                     'finished_at' => null,
                 ]);
                 $trackedRunId = $trackedRun->id;
+                $createdTrackedRun = true;
             } else {
-                $this->evalRunReads->find($trackedRunId) ?? throw new RuntimeException("EvalRun #{$trackedRunId} не найден.");
+                $existingRun = $this->evalRunReads->find($trackedRunId);
+                if ($existingRun === null) {
+                    $this->error("EvalRun #{$trackedRunId} не найден.");
+
+                    return self::FAILURE;
+                }
+
+                $conflict = $this->trackedRunConflict(
+                    run: $existingRun,
+                    task: $task,
+                    datasetVersion: $datasetVersion,
+                    split: $split,
+                    limit: $limit,
+                    promptId: $promptId,
+                    dictionaryId: $dictionaryId,
+                    routingPolicyId: $routingPolicyId,
+                );
+                if ($conflict !== null) {
+                    $this->error($conflict);
+
+                    return self::FAILURE;
+                }
+
+                if ($existingRun->finished_at !== null || ! in_array($existingRun->ci_status, ['queued', 'running'], true)) {
+                    $this->error("EvalRun #{$trackedRunId} уже завершён (ci_status={$existingRun->ci_status}) — повторная постановка в очередь с --run-id запрещена.");
+
+                    return self::FAILURE;
+                }
             }
 
             try {
@@ -142,7 +175,10 @@ final class EvalRunCommand extends Command
                     force: $force,
                     runId: $trackedRunId,
                 );
-            } catch (OperationDenied|RuntimeException $e) {
+            } catch (Throwable $e) {
+                if ($createdTrackedRun) {
+                    $this->evalRuns->markDispatchFailedIfQueued($trackedRunId, $e->getMessage());
+                }
                 $this->error($e->getMessage());
 
                 return self::FAILURE;
@@ -154,7 +190,8 @@ final class EvalRunCommand extends Command
                 && ! in_array($observed->ci_status, ['queued', 'running'], true)) {
                 $gateData = $observed->metrics?->get('gate');
                 $passed = $observed->ci_status === 'pass'
-                    && (! is_array($gateData) || ($gateData['passed'] ?? false) === true);
+                    && is_array($gateData)
+                    && ($gateData['passed'] ?? false) === true;
 
                 if ($passed) {
                     $this->info("EvalRun #{$observed->id}: прогон завершён со статусом pass.");
@@ -282,5 +319,59 @@ final class EvalRunCommand extends Command
         }
 
         return (int) $value;
+    }
+
+    private function trackedRunConflict(
+        EvalRun $run,
+        string $task,
+        string $datasetVersion,
+        string $split,
+        ?int $limit,
+        ?int $promptId,
+        ?int $dictionaryId,
+        ?int $routingPolicyId,
+    ): ?string {
+        if ($run->task !== $task) {
+            return "EvalRun #{$run->id} привязан к task={$run->task}, запрошен task={$task}.";
+        }
+        if ($run->dataset_version !== $datasetVersion) {
+            return "EvalRun #{$run->id} привязан к dataset_version={$run->dataset_version}, запрошен dataset_version={$datasetVersion}.";
+        }
+
+        $metrics = $run->metrics?->all() ?? [];
+        if ($this->nullableMetricInt($metrics['prompt_id'] ?? null) !== $promptId) {
+            return "EvalRun #{$run->id}: несовпадение prompt_id с параметрами прогона.";
+        }
+        if ($this->nullableMetricInt($metrics['dictionary_id'] ?? null) !== $dictionaryId) {
+            return "EvalRun #{$run->id}: несовпадение dictionary_id с параметрами прогона.";
+        }
+        if ($this->nullableMetricInt($metrics['routing_policy_id'] ?? null) !== $routingPolicyId) {
+            return "EvalRun #{$run->id}: несовпадение routing_policy_id с параметрами прогона.";
+        }
+        if ((array_key_exists('split', $metrics) && $metrics['split'] !== $split)
+            || (! array_key_exists('split', $metrics) && $split !== 'all')) {
+            return "EvalRun #{$run->id}: несовпадение split с параметрами прогона.";
+        }
+        if ((array_key_exists('limit', $metrics) && $this->nullableMetricInt($metrics['limit']) !== $limit)
+            || (! array_key_exists('limit', $metrics) && $limit !== null)) {
+            return "EvalRun #{$run->id}: несовпадение limit с параметрами прогона.";
+        }
+
+        return null;
+    }
+
+    private function nullableMetricInt(mixed $value): ?int
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && ctype_digit($value)) {
+            return (int) $value;
+        }
+
+        return -1;
     }
 }

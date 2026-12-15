@@ -158,6 +158,7 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
     let lower = text.to_lowercase();
     let estimate_markers: &[(&str, &str, bool)] = &[
         ("lsr", "локальный сметный расчет", false),
+        ("lsr", "локальный сметный расчёт", false),
         ("lsr_alt", "локальная смета", false),
         ("421_pr", "421/пр", false),
         ("gesn", "гэсн", true),
@@ -172,6 +173,7 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
         ("ks2", "кс-2", false),
         ("ks3", "кс-3", false),
         ("os_ssrss", "сводный сметный расчет", false),
+        ("os_ssrss", "сводный сметный расчёт", false),
         ("os_ssrss_alt", "объектная смета", false),
         ("nds", "ндс", true),
         ("fot", "фот", true),
@@ -184,17 +186,17 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
         ("tech_spec", "техническое задание"),
     ];
 
-    let est: Vec<String> = estimate_markers
-        .iter()
-        .filter(|(_, needle, whole_token)| {
-            if *whole_token {
-                contains_token(&lower, needle)
-            } else {
-                lower.contains(needle)
-            }
-        })
-        .map(|(tag, _, _)| (*tag).to_string())
-        .collect();
+    let mut est: Vec<String> = Vec::new();
+    for (tag, needle, whole_token) in estimate_markers {
+        let matched = if *whole_token {
+            contains_token(&lower, needle)
+        } else {
+            lower.contains(needle)
+        };
+        if matched && !est.iter().any(|existing| existing == tag) {
+            est.push((*tag).to_string());
+        }
+    }
     let non_est: Vec<String> = non_estimate_markers
         .iter()
         .filter(|(_, needle)| lower.contains(needle))
@@ -279,5 +281,16 @@ mod tests {
             "grand_smeta"
         );
         assert_eq!(detect_excel_template(&sheets, "Обычный текст"), "smeta_ru");
+    }
+
+    #[test]
+    fn detects_lsr_and_ssrss_with_yo_without_duplicates() {
+        let (est_yo, _) = detect_cues("Локальный сметный расчёт № 1 и Сводный сметный расчёт");
+        assert_eq!(est_yo, vec!["lsr", "os_ssrss"]);
+
+        let (est_both, _) = detect_cues(
+            "Локальный сметный расчет / Локальный сметный расчёт / Сводный сметный расчет / Сводный сметный расчёт",
+        );
+        assert_eq!(est_both, vec!["lsr", "os_ssrss"]);
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Infrastructure;
 
+use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeoutRepository;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
@@ -12,10 +13,15 @@ use Illuminate\Support\Facades\DB;
  * statement_timeout 5s; до 3 попыток только на 40P01/40001/55P03 с jitter 20–200 ms. Повторяется
  * лишь SQL closure: event/message IDs создаёт caller до run, сети и handler внутри нет.
  * Вложенный вызов (уже открытая tx caller) не повторяется: решение о retry принадлежит владельцу
- * внешней транзакции. Constraint/schema/programming SQL errors не маскируются.
+ * внешней транзакции, а исходные таймауты внешней транзакции восстанавливаются после savepoint.
+ * Constraint/schema/programming SQL errors не маскируются.
  */
 final readonly class ProcessTransaction
 {
+    public function __construct(
+        private ProcessTransactionTimeoutRepository $timeouts = new ProcessTransactionTimeoutRepository,
+    ) {}
+
     /**
      * @template T
      *
@@ -53,16 +59,23 @@ final readonly class ProcessTransaction
             throw new \InvalidArgumentException('Process transaction needs at least one attempt.');
         }
         $nested = DB::connection()->transactionLevel() > 0;
+        $timeouts = $this->timeouts;
         for ($attempt = 1; ; $attempt++) {
             try {
-                return DB::transaction(static function () use ($operation, $nested, $readOnlyRepeatableRead): mixed {
+                return DB::transaction(static function () use ($operation, $nested, $readOnlyRepeatableRead, $timeouts): mixed {
+                    $saved = $nested ? $timeouts->readLocalTimeouts() : null;
                     if ($readOnlyRepeatableRead && ! $nested) {
                         DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
                     }
                     DB::statement("SET LOCAL lock_timeout = '2s'");
                     DB::statement("SET LOCAL statement_timeout = '5s'");
 
-                    return $operation();
+                    $result = $operation();
+                    if ($saved !== null) {
+                        $timeouts->restoreLocalTimeouts($saved);
+                    }
+
+                    return $result;
                 }, attempts: 1);
             } catch (\PDOException $exception) {
                 if (! $nested) {

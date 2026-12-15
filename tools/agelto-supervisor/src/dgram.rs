@@ -28,8 +28,17 @@ pub fn bind_datagram_socket(socket_path: &Path) -> anyhow::Result<UnixDatagram> 
     {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create socket parent {}", parent.display()))?;
-        if !matches!(parent.to_str(), Some("/tmp" | "/run" | "/var/run" | "/")) {
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        let norm_parent = crate::config::normalize_lexical(parent);
+        if !matches!(
+            norm_parent.to_str(),
+            Some("/tmp" | "/run" | "/var/run" | "/")
+        ) && let Err(err) = fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+        {
+            warn!(
+                path = %parent.display(),
+                error = %err,
+                "failed to chmod 0700 socket parent directory"
+            );
         }
     }
     if socket_path.exists() {
@@ -83,6 +92,11 @@ pub async fn run_dgram_listener(
                     }
                     Err(err) => {
                         warn!(error = %err, "UnixDatagram recv error");
+                        tokio::select! {
+                            biased;
+                            _ = crate::wait_shutdown(&mut shutdown) => break,
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+                        }
                     }
                 }
             }

@@ -75,7 +75,7 @@ final readonly class EstimateMaterializationRepository
         }
         foreach ($subsectionRows as &$subsectionRow) {
             /** @var int|null $parentPosition */
-            $parentPosition = $subsectionRow['parent_position'];
+            $parentPosition = $subsectionRow['parent_position'] ?? null;
             $subsectionRow['parent_id'] = $parentPosition === null ? null : $this->relatedId($sections, $parentPosition);
             unset($subsectionRow['parent_position']);
         }

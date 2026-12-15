@@ -7,8 +7,8 @@ rotate=""
 stage_prepare_only=false
 while (($#)); do
     case "$1" in
-        --root) root="$2"; shift 2 ;;
-        --rotate) rotate="$2"; shift 2 ;;
+        --root) [ $# -ge 2 ] || { echo "--root requires a value" >&2; exit 2; }; root="$2"; shift 2 ;;
+        --rotate) [ $# -ge 2 ] || { echo "--rotate requires a value" >&2; exit 2; }; rotate="$2"; shift 2 ;;
         --stage-prepare) stage_prepare_only=true; shift ;;
         *) echo "usage: $0 --root <repository> [--rotate <secret-name> | --stage-prepare]" >&2; exit 2 ;;
     esac
@@ -33,7 +33,7 @@ if "$stage_prepare_only" && [ ! -d "$secrets_dir" ]; then
     exit 1
 fi
 
-mkdir -p -m 700 "$secrets_dir"
+mkdir -p "$secrets_dir"
 chmod 700 "$secrets_dir"
 
 declare -A allowed_names=(
@@ -84,6 +84,9 @@ write_new() {
         rm -f "$temp"
         return 1
     fi
+    if [[ -e "$temp" ]]; then
+        rm -f "$temp"
+    fi
     [ -f "$target" ] && [ ! -L "$target" ] || { echo "secret target is unsafe: $name" >&2; return 1; }
 }
 generate() {
@@ -104,7 +107,7 @@ grant_uid33_file_read() {
     chmod 640 "$target"
     if [ "$(id -u)" = "0" ]; then
         chown 0:33 "$target"
-    elif id -G | tr ' ' '\n' | grep -qx '33'; then
+    elif grep -qx '33' < <(id -G | tr ' ' '\n'); then
         chgrp 33 "$target"
     fi
     if command -v setfacl >/dev/null 2>&1; then
@@ -117,7 +120,7 @@ grant_uid33_dir_access() {
     chmod 750 "$target"
     if [ "$(id -u)" = "0" ]; then
         chown 0:33 "$target"
-    elif id -G | tr ' ' '\n' | grep -qx '33'; then
+    elif grep -qx '33' < <(id -G | tr ' ' '\n'); then
         chgrp 33 "$target"
     fi
     if command -v setfacl >/dev/null 2>&1; then
@@ -218,7 +221,7 @@ ensure_prepare_dir() {
         echo 'prepare secret staging root must be a real directory' >&2
         exit 1
     fi
-    mkdir -p -m 750 "$prepare_dir"
+    mkdir -p "$prepare_dir"
     grant_uid33_dir_access "$prepare_dir"
 }
 

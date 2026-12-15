@@ -70,6 +70,8 @@ final class ProxymaServiceProvider extends ServiceProvider
         'proxyma:prune' => ProxymaMaintenanceContext::PRUNE,
     ];
 
+    private const string DESTINATION_POLICY_CACHE_KEY = 'proxyma.destination_policy.cache';
+
     public function register(): void
     {
         ExtensionRegistrar::builtInFor($this->app, AgeltoExtensionPlugin::class);
@@ -118,10 +120,19 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     private function bindAgeltoOverrides(): void
     {
-        $this->app->scoped(DestinationPolicy::class, static function (Application $app): DestinationPolicy {
+        $this->app->scoped(self::DESTINATION_POLICY_CACHE_KEY, static fn (): \stdClass => (object) ['policy' => null]);
+
+        $this->app->bind(DestinationPolicy::class, static function (Application $app): DestinationPolicy {
+            /** @var \stdClass $cache */
+            $cache = $app->make(self::DESTINATION_POLICY_CACHE_KEY);
+            if ($cache->policy instanceof DestinationPolicy) {
+                return $cache->policy;
+            }
+
             $dns = $app->make(DnsResolver::class);
             $privateTargets = [];
             $allowedPorts = [80, 443];
+            $degraded = false;
             $config = $app->make(ConfigRepository::class);
             $agentHubEnabled = (bool) $config->get('llm.agenthub.enabled', $config->get('controllm.agenthub.enabled', false));
 
@@ -129,14 +140,19 @@ final class ProxymaServiceProvider extends ServiceProvider
                 $connections = $config->get('llm.agenthub.connections', $config->get('controllm.agenthub.connections', []));
                 if (is_array($connections)) {
                     $db = $app->make(DatabaseManager::class)->connection();
-                    foreach ($connections as $connection) {
+                    foreach ($connections as $connectionKey => $connection) {
                         $origin = is_array($connection) ? ($connection['origin'] ?? null) : null;
                         if (! is_string($origin) || trim($origin) === '') {
                             continue;
                         }
                         try {
                             $canonical = CanonicalOrigin::fromUrl($origin);
-                        } catch (\Throwable) {
+                        } catch (\Throwable $failure) {
+                            self::logDestinationWarning($app, 'proxyma_agenthub_origin_invalid', [
+                                'connection' => (string) $connectionKey,
+                                'exception' => $failure::class,
+                            ]);
+
                             continue;
                         }
                         if (! in_array($canonical->port, $allowedPorts, true)) {
@@ -148,10 +164,24 @@ final class ProxymaServiceProvider extends ServiceProvider
                         } elseif ($db->transactionLevel() === 0) {
                             try {
                                 $addresses = $dns->resolve($canonical->host, 2000);
-                            } catch (\Throwable) {
+                            } catch (\Throwable $failure) {
+                                $degraded = true;
+                                self::logDestinationWarning($app, 'proxyma_agenthub_dns_failed', [
+                                    'connection' => (string) $connectionKey,
+                                    'host' => $canonical->host,
+                                    'exception' => $failure::class,
+                                ]);
+
                                 continue;
                             }
                         } else {
+                            $degraded = true;
+                            self::logDestinationWarning($app, 'proxyma_agenthub_dns_skipped_in_transaction', [
+                                'connection' => (string) $connectionKey,
+                                'host' => $canonical->host,
+                                'transaction_level' => $db->transactionLevel(),
+                            ]);
+
                             continue;
                         }
                         $privateAddresses = [];
@@ -172,7 +202,14 @@ final class ProxymaServiceProvider extends ServiceProvider
                         }
                         try {
                             $targetIds = $app->make(TargetMappingRepository::class)->agentHubTargets($db, $canonical->value());
-                        } catch (\Throwable) {
+                        } catch (\Throwable $failure) {
+                            $degraded = true;
+                            self::logDestinationWarning($app, 'proxyma_agenthub_targets_unavailable', [
+                                'connection' => (string) $connectionKey,
+                                'origin' => $canonical->value(),
+                                'exception' => $failure::class,
+                            ]);
+
                             continue;
                         }
                         foreach ($targetIds as $targetId) {
@@ -184,7 +221,12 @@ final class ProxymaServiceProvider extends ServiceProvider
                 }
             }
 
-            return new DestinationPolicy($dns, $privateTargets, $allowedPorts);
+            $policy = new DestinationPolicy($dns, $privateTargets, $allowedPorts);
+            if (! $degraded) {
+                $cache->policy = $policy;
+            }
+
+            return $policy;
         });
         $this->app->bind(DestinationResolver::class, DestinationPolicy::class);
 
@@ -263,5 +305,16 @@ final class ProxymaServiceProvider extends ServiceProvider
 
             return $registry;
         });
+    }
+
+    /** @param array<string, mixed> $context */
+    private static function logDestinationWarning(Application $app, string $event, array $context): void
+    {
+        try {
+            if ($app->bound('log')) {
+                $app->make('log')->channel('network')->warning($event, $context);
+            }
+        } catch (\Throwable) {
+        }
     }
 }

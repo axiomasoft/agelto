@@ -56,6 +56,7 @@ final readonly class ProcessDiagnosticsInspector
             'open_incidents' => $this->openIncidents(...),
             'blocked_work' => $this->blockedWork(...),
             'stale_outbox' => $this->staleOutbox(...),
+            'stale_control_outbox' => $this->staleControlOutbox(...),
             'handler_holds' => $this->handlerHolds(...),
             'daemon_health' => $this->daemonHealth(...),
             'redis_memory' => $this->redisMemory(...),
@@ -206,6 +207,12 @@ final readonly class ProcessDiagnosticsInspector
     public function staleOutbox(): array
     {
         return $this->ledger->staleOutbox();
+    }
+
+    /** @return array<string, string> */
+    public function staleControlOutbox(): array
+    {
+        return $this->ledger->staleControlOutbox();
     }
 
     /** @return array<string, string> */

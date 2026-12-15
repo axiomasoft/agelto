@@ -87,6 +87,9 @@ final readonly class EisCsvParser
                 }
                 if ($header === null) {
                     $header = array_map(trim(...), $values);
+                    if ($header === []) {
+                        throw new \UnexpectedValueException('Invalid EIS CSV header.');
+                    }
                     $header[0] = preg_replace('/^\x{FEFF}/u', '', $header[0]) ?? $header[0];
 
                     if (in_array('', $header, true) || count(array_unique($header)) !== count($header)) {

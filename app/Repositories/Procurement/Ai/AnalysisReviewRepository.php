@@ -41,13 +41,19 @@ final readonly class AnalysisReviewRepository
     {
         CallerTransaction::require('Analysis review correction');
         $fieldPath = $attributes['field_path'] ?? null;
+        $reason = array_key_exists('reason', $attributes)
+            ? $attributes['reason']
+            : throw new \InvalidArgumentException('Correction reason is required.');
+        $content = array_key_exists('content', $attributes)
+            ? $attributes['content']
+            : throw new \InvalidArgumentException('Correction content is required.');
         Correction::query()->create([
             'uuid' => $uuid,
             'analysis_id' => $analysis->id,
             'document_type' => $analysis->document_type,
             'field_path' => $fieldPath === '' ? null : $fieldPath,
-            'reason' => $attributes['reason'],
-            'content' => $attributes['content'],
+            'reason' => $reason,
+            'content' => $content,
             'is_reusable' => (bool) ($attributes['is_reusable'] ?? false),
             'created_by' => $reviewerId,
         ]);

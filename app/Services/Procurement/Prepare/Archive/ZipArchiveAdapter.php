@@ -407,7 +407,7 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
 
         try {
             if ($maxEntries !== null && $zip->numFiles > $maxEntries) {
-                throw new ArchiveValidationException('превышен лимит числа записей архива');
+                throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
             }
 
             $centralEntries = $this->readCentralDirectoryEntries($archivePath, $zip->numFiles);
@@ -839,11 +839,11 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
                 return OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
             }
 
-            return new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
+            return new ArchiveValidationException('превышено время работы распаковщика', ArchiveViolation::ResourceLimit, previous: $exception);
         }
 
         if (in_array($exception->reason, ['tool_output_limit', 'tool_stderr_limit', 'tmp_limit'], true)) {
-            return new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
+            return new ArchiveValidationException('вывод распаковщика превысил бюджет', ArchiveViolation::ResourceLimit, previous: $exception);
         }
 
         return new ArchiveUnsupportedException($fallbackMessage, previous: $exception);

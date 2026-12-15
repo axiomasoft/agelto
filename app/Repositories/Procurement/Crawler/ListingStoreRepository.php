@@ -40,7 +40,7 @@ final readonly class ListingStoreRepository
         $continuation = $plan->continuation;
         if (count($windows) < count($plan->windows)) {
             $first = $plan->windows[count($windows)];
-            $last = $plan->continuation ?? $plan->windows[count($plan->windows) - 1];
+            $last = $plan->continuation ?? ($plan->windows[count($plan->windows) - 1] ?? throw new \LogicException('Missing listing window.'));
             $continuation = new ListingWindow($first->cursor, $first->start, $last->end, $last->closesAt);
         }
         $inputs = [];

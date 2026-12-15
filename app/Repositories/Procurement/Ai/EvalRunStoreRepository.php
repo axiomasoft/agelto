@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Запись `prc_ai_eval_runs`/`prc_ai_eval_results` — `estimate:eval:run`.
@@ -26,6 +27,42 @@ final readonly class EvalRunStoreRepository
     public function finish(EvalRun $run, array $attributes): void
     {
         $run->update($attributes);
+    }
+
+    public function markDispatchFailedIfQueued(int $runId, string $reason): bool
+    {
+        return DB::transaction(function () use ($runId, $reason): bool {
+            $run = EvalRun::query()
+                ->whereKey($runId)
+                ->where('ci_status', 'queued')
+                ->whereNull('finished_at')
+                ->lockForUpdate()
+                ->first();
+
+            if ($run === null) {
+                return false;
+            }
+
+            $metrics = $run->metrics?->all() ?? [];
+            $metrics['queued'] = false;
+            $metrics['dispatch_failed'] = true;
+            $metrics['error'] = $reason;
+            $metrics['gate'] = [
+                'verdict' => 'reject',
+                'passed' => false,
+                'reasons' => ['Ошибка постановки EvalRunJob в очередь: '.$reason],
+                'baseline_run_id' => null,
+                'deltas' => [],
+            ];
+
+            $run->update([
+                'ci_status' => 'fail',
+                'finished_at' => now(),
+                'metrics' => $metrics,
+            ]);
+
+            return true;
+        });
     }
 
     /**

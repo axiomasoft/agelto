@@ -61,6 +61,22 @@ class MutationRunTest(unittest.TestCase):
         with self.assertRaises(mutation.MutationRunError):
             mutation.class_path('Vendor\\Thing')
 
+    def test_mutate_command_passes_coverage_php_with_coverage_filter_and_disables_parallel(self):
+        command = mutation.mutate_command(PROFILE)
+        self.assertIn('--coverage-filter=app/', command)
+        self.assertIn('--coverage-php=vendor/pestphp/pest/.temp/coverage.php', command)
+        self.assertNotIn('--parallel', command)
+
+    def test_parse_outcome_strips_ansi_sequences(self):
+        ansi_output = (
+            f'RUN {SOURCE}\n'
+            '\x1b[90mMutations:\x1b[39m \x1b[31;1m1 untested\x1b[39;22m, \x1b[32;1m50 tested\x1b[39;22m\n'
+            '\x1b[90mScore:\x1b[39m     \x1b[39m98.04%\x1b[39m\n'
+        )
+        outcome = mutation.verify(PROFILE, 0, ansi_output)
+        self.assertEqual({'untested': 1, 'tested': 50}, outcome.counts)
+        self.assertEqual(98.04, outcome.score)
+
 
 if __name__ == '__main__':
     unittest.main()

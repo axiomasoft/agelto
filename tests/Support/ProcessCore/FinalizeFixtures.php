@@ -183,25 +183,34 @@ final class FinalizeFixtures
 
     /**
      * Barrier holder: операция внутри открытой tx держит свои locks; сигнал; commit только когда
-     * другой backend реально ждёт lock этой tx.
+     * нужный contender реально ждёт lock именно этой holder-сессии.
      *
      * @template T
      *
      * @param  \Closure(): T  $operation
      * @return T
      */
-    public static function holdUntilWaiter(\Closure $operation): mixed
+    public static function holdUntilWaiter(\Closure $operation, int $signal = self::SIGNAL, ?string $waiterApplicationName = null): mixed
     {
         DB::beginTransaction();
         try {
             $result = $operation();
-            DB::selectOne('SELECT pg_advisory_xact_lock(?)', [self::SIGNAL]);
-            self::await(static fn (): bool => (LedgerRow::one(
-                "SELECT count(*) AS waiting FROM pg_stat_activity
-                 WHERE datname = current_database()
-                   AND pid <> pg_backend_pid()
-                   AND (wait_event_type = 'Lock' OR pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
-            )?->int('waiting') ?? 0) > 0);
+            $holderPid = LedgerRow::one('SELECT pg_backend_pid() AS pid')?->int('pid')
+                ?? throw new \LogicException('Could not resolve holder backend PID.');
+            $expectedWaiter = $waiterApplicationName ?? self::waiterApplicationName($signal, $holderPid);
+            DB::selectOne('SELECT pg_advisory_xact_lock(?)', [$signal]);
+            self::await(static function () use ($holderPid, $expectedWaiter): bool {
+                DB::selectOne('SELECT pg_stat_clear_snapshot()');
+
+                return (LedgerRow::one(
+                    'SELECT count(*) AS waiting FROM pg_stat_activity
+                     WHERE datname = current_database()
+                       AND pid <> ?
+                       AND application_name = ?
+                       AND ? = ANY(pg_blocking_pids(pid))',
+                    [$holderPid, $expectedWaiter, $holderPid],
+                )?->int('waiting') ?? 0) > 0;
+            });
             DB::commit();
         } catch (\Throwable $exception) {
             DB::rollBack();
@@ -220,20 +229,44 @@ final class FinalizeFixtures
      * @param  \Closure(): T  $operation
      * @return T
      */
-    public static function afterHolder(\Closure $operation): mixed
+    public static function afterHolder(\Closure $operation, int $signal = self::SIGNAL, ?string $applicationName = null): mixed
     {
-        self::await(static fn (): bool => (LedgerRow::one(
-            "SELECT count(*) AS held FROM pg_locks
-             WHERE locktype = 'advisory'
-               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-               AND classid = 0
-               AND objid = ?
-               AND objsubid = 1
-               AND granted",
-            [self::SIGNAL],
-        )?->int('held') ?? 0) > 0);
+        $holderPid = null;
+        self::await(static function () use ($signal, &$holderPid): bool {
+            $row = LedgerRow::one(
+                "SELECT pid FROM pg_locks
+                 WHERE locktype = 'advisory'
+                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                   AND classid = 0
+                   AND objid = ?
+                   AND objsubid = 1
+                   AND granted
+                 LIMIT 1",
+                [$signal],
+            );
+            if ($row === null) {
+                return false;
+            }
+            $holderPid = $row->int('pid');
 
-        return $operation();
+            return true;
+        });
+
+        $previousApplicationName = (string) (LedgerRow::one("SELECT current_setting('application_name') AS name")?->string('name') ?? '');
+        $waiterApplicationName = $applicationName ?? self::waiterApplicationName($signal, $holderPid);
+        LedgerRow::one("SELECT set_config('application_name', ?, false)", [$waiterApplicationName]);
+        try {
+            return $operation();
+        } finally {
+            if (DB::connection()->transactionLevel() === 0) {
+                DB::selectOne("SELECT set_config('application_name', ?, false)", [$previousApplicationName]);
+            }
+        }
+    }
+
+    private static function waiterApplicationName(int $signal, int $holderPid): string
+    {
+        return sprintf('finalize-waiter:%d:%d', $signal, $holderPid);
     }
 
     /** @param \Closure(): bool $condition */

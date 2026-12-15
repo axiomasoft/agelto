@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Pulse\Cards\LlmSpendCard;
 use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
+use App\Repositories\Database\MigrationSessionTimeoutRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -85,8 +86,14 @@ use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Events\MigrationFailed;
+use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Database\Events\MigrationsStarted;
+use Illuminate\Database\Events\NoPendingMigrations;
+use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Session\Middleware\AuthenticateSession;
@@ -348,6 +355,41 @@ class AppServiceProvider extends ServiceProvider
         });
         Event::listen(JobFailed::class, $purgeLeakedQueueTransaction);
         Event::listen(JobExceptionOccurred::class, $purgeLeakedQueueTransaction);
+
+        $resolveMigrationConnection = function (): ConnectionInterface {
+            $migrator = $this->app->resolved('migrator') ? $this->app->make('migrator') : null;
+            $connectionName = $migrator instanceof Migrator ? $migrator->getConnection() : null;
+
+            return DB::connection(is_string($connectionName) && $connectionName !== '' ? $connectionName : null);
+        };
+
+        Event::listen(MigrationsStarted::class, function (MigrationsStarted $event) use ($resolveMigrationConnection): void {
+            if (($event->options['pretend'] ?? false) === true) {
+                return;
+            }
+
+            $this->app->make(MigrationSessionTimeoutRepository::class)
+                ->applyForConnection($resolveMigrationConnection());
+        });
+        Event::listen(MigrationsEnded::class, function (MigrationsEnded $event) use ($resolveMigrationConnection): void {
+            if (($event->options['pretend'] ?? false) === true) {
+                return;
+            }
+
+            $this->app->make(MigrationSessionTimeoutRepository::class)
+                ->resetForConnection($resolveMigrationConnection());
+        });
+        Event::listen(NoPendingMigrations::class, function () use ($resolveMigrationConnection): void {
+            $this->app->make(MigrationSessionTimeoutRepository::class)
+                ->resetForConnection($resolveMigrationConnection());
+        });
+        Event::listen(MigrationFailed::class, function () use ($resolveMigrationConnection): void {
+            try {
+                $this->app->make(MigrationSessionTimeoutRepository::class)
+                    ->resetForConnection($resolveMigrationConnection());
+            } catch (\Throwable) {
+            }
+        });
 
         // Pulse — отдельная страница за auth: отдаёт SQL-текст медленных запросов,
         // стектрейсы исключений и LLM-расход/стоимость, поэтому доступ разрешён только

@@ -40,3 +40,18 @@ EXAMPLE);
     expect(array_column($sites, 'category'))->toBe(['builder', 'raw', 'rows', 'sql'])
         ->and(array_column($sites, 'line'))->toBe([5, 5, 6, 7]);
 });
+
+test('инвентаризация SQL распознаёт алиасы и групповые импорты фасада DB', function (): void {
+    $sites = QuerySites::in(<<<'EXAMPLE'
+<?php
+use Illuminate\Support\Facades\DB as DatabaseAlias;
+use Illuminate\Support\Facades\{DB as GroupedDb};
+
+DatabaseAlias::select('SELECT 1');
+GroupedDb::table('jobs')->whereRaw('1 = 1');
+EXAMPLE);
+
+    expect(array_column($sites, 'category'))->toBe(['sql', 'builder', 'raw'])
+        ->and(array_column($sites, 'method'))->toBe(['select', 'table', 'whereRaw'])
+        ->and(array_column($sites, 'line'))->toBe([5, 6, 6]);
+});

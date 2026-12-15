@@ -39,9 +39,9 @@ final readonly class ListingCoverageRepository
             if ($row->bool('complete')) {
                 $start = $row->string('start');
                 $end = $row->string('finish');
-                $i = count($complete) - 1;
-                if ($i >= 0 && $start <= (new \DateTimeImmutable($complete[$i]['end']))->modify('+1 day')->format('Y-m-d')) {
-                    $complete[$i] = ['start' => $complete[$i]['start'], 'end' => max($complete[$i]['end'], $end)];
+                $lastComplete = $complete === [] ? null : ($complete[count($complete) - 1] ?? null);
+                if ($lastComplete !== null && $start <= (new \DateTimeImmutable($lastComplete['end']))->modify('+1 day')->format('Y-m-d')) {
+                    $complete[count($complete) - 1] = ['start' => $lastComplete['start'], 'end' => max($lastComplete['end'], $end)];
                 } else {
                     $complete[] = ['start' => $start, 'end' => $end];
                 }

@@ -4,21 +4,41 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Platforms\Eis;
 
+use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Platforms\Eis\EisRssParseResult;
+use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
+use App\Dto\Procurement\Acquisition\Fetch\FetchItemRejected;
+use App\Dto\Procurement\Network\Http\DecodedTextBody;
+use App\Dto\Procurement\Network\Http\ResponseEnvelope;
+use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Platform\AssessmentReason;
+use App\Enums\Procurement\Platform\FailureScope;
+use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
+use App\Services\Platforms\Eis\Card\CardDomHelper;
+use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
+use App\Services\Platforms\Eis\EisDetailSource;
+use App\Services\Platforms\Eis\EisListingSource;
+use App\Services\Platforms\Eis\EisXmlLoader;
 use App\Services\Platforms\Eis\Listing\EisRssListingParser;
 use Illuminate\Config\Repository;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Tests\Support\Platforms\Contract\ContractRuntime;
+use Tests\Support\Platforms\Contract\RecordingOutbound;
+use Tests\Support\Platforms\Eis\EisContractManifest;
+use Tests\Support\ProcessCore\ContractFixtures;
 
 test('varnish empty response detection matches only empty 200', function (): void {
     self::assertTrue(EisDefaultParsingRules::isVarnishEmptyResponse(200, ''));
@@ -433,3 +453,100 @@ test('неоднозначный статус и неподтверждённо�
     'placeholder' => ['<attachmentsInfo>unavailable</attachmentsInfo>'],
     'filtered' => ['<attachmentsInfo><attachmentInfo><fileName>doc.pdf</fileName><url>https://invalid.example/doc.pdf?uid=1</url></attachmentInfo></attachmentsInfo>'],
 ]);
+
+test('EisXmlLoader снимает ровно 3-байтовый UTF-8 BOM и классифицирует валидный XHTML/DOCTYPE html как NotXml', function (): void {
+    $validXml = '<?xml version="1.0" encoding="UTF-8"?><export><ok/></export>';
+
+    self::assertInstanceOf(\DOMDocument::class, EisXmlLoader::load("\xEF\xBB\xBF".$validXml));
+    self::assertSame(EisXmlParseFailure::NotXml, EisXmlLoader::load("\xEF".$validXml));
+    self::assertSame(EisXmlParseFailure::NotXml, EisXmlLoader::load("\xEF\xBB".$validXml));
+
+    $doctypeHtml = '<!DOCTYPE html><html><body><p>Заглушка</p></body></html>';
+    $lowercaseDoctype = '<!doctype html><html><body>stub</body></html>';
+    $xhtmlWithProlog = '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Заглушка</p></body></html>';
+
+    self::assertSame(EisXmlParseFailure::NotXml, EisXmlLoader::load($doctypeHtml));
+    self::assertSame(EisXmlParseFailure::NotXml, EisXmlLoader::load($lowercaseDoctype));
+    self::assertSame(EisXmlParseFailure::NotXml, EisXmlLoader::load($xhtmlWithProlog));
+
+    $identity = new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue('0338200009125000001'));
+    self::assertSame(EisXmlParseFailure::NotXml, (new EisXmlNoticeParser)->parseOrFailure($doctypeHtml, $identity));
+    self::assertSame(EisXmlParseFailure::NotXml, (new EisXmlNoticeParser)->parseOrFailure($xhtmlWithProlog, $identity));
+    self::assertSame(EisXmlParseFailure::NotXml, (new EisRssListingParser)->parseDetailed($doctypeHtml));
+    self::assertSame(EisXmlParseFailure::NotXml, (new EisRssListingParser)->parseDetailed($xhtmlWithProlog));
+});
+
+test('EisDetailSource в режиме xml откладывает прочие 5xx и 408 как FetchDeferred, отклоняет 404/410/400 и сигналит UnexpectedSchema', function (): void {
+    $base = require base_path('config/platforms/eis.php');
+    $base['detail_source_mode'] = 'xml';
+    $policy = new EisPolicy(new Repository(['platforms' => ['eis' => $base]]));
+    $routes = new EisCardRoutes(['ea20' => [
+        'common-info' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber={regNumber}',
+        'documents' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber={regNumber}',
+        'event-journal' => null,
+        'supplier-results' => null,
+    ]]);
+    $request = EisContractManifest::detailRequest();
+
+    $makeResponse = static fn (string $body, string $type, int $status): ResponseEnvelope => new ResponseEnvelope(
+        $status,
+        ['content-type' => [$type]],
+        new DecodedTextBody($body, 'UTF-8'),
+        strlen($body),
+        strlen($body),
+    );
+
+    foreach ([408, 500, 507, 520, 524] as $status) {
+        $outbound = new RecordingOutbound([
+            new TransportSucceeded($makeResponse('Gateway Error', 'text/plain', $status)),
+        ]);
+        $source = new EisDetailSource($policy, $routes, app(EisDetailParser::class), $outbound, ContractFixtures::id());
+        $result = $source->fetchPart($request, 'common-info', ContractRuntime::context());
+        self::assertInstanceOf(FetchDeferred::class, $result, "HTTP {$status} should defer");
+        self::assertSame(NetworkDeferralReason::DependencyUnavailable, $result->reason);
+    }
+
+    foreach ([400, 404, 410] as $status) {
+        $outbound = new RecordingOutbound([
+            new TransportSucceeded($makeResponse('Not found', 'text/plain', $status)),
+        ]);
+        $source = new EisDetailSource($policy, $routes, app(EisDetailParser::class), $outbound, ContractFixtures::id());
+        $result = $source->fetchPart($request, 'common-info', ContractRuntime::context());
+        self::assertInstanceOf(FetchItemRejected::class, $result, "HTTP {$status} should reject");
+        self::assertSame(ItemFailureReason::ContractRejected, $result->reason);
+    }
+
+    Cache::forget(CardDomHelper::XML_UNEXPECTED_SCHEMA_METRIC);
+    Log::spy();
+    $outbound = new RecordingOutbound([
+        new TransportSucceeded($makeResponse('<?xml version="1.0"?><unknownRoot><foo/></unknownRoot>', 'application/xml', 200)),
+    ]);
+    $source = new EisDetailSource($policy, $routes, app(EisDetailParser::class), $outbound, ContractFixtures::id());
+    $rejected = $source->fetchPart($request, 'common-info', ContractRuntime::context());
+
+    self::assertInstanceOf(FetchItemRejected::class, $rejected);
+    self::assertSame(AssessmentReason::SchemaMismatch, $rejected->assessment->reason);
+    self::assertSame(FailureScope::Adapter, $rejected->assessment->failureScope);
+    self::assertSame(1, Cache::get(CardDomHelper::XML_UNEXPECTED_SCHEMA_METRIC));
+    Log::shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context): bool => ($context['alert_signal'] ?? null) === 'eis_xml_unexpected_schema')->once();
+});
+
+test('EisListingSource в режиме rss логирует alert_signal и инкрементирует счётчик при UnexpectedSchema', function (): void {
+    $base = require base_path('config/platforms/eis.php');
+    $base['listing_source_mode'] = 'rss';
+    $policy = new EisPolicy(new Repository(['platforms' => ['eis' => $base]]));
+    $source = new EisListingSource($policy, new RecordingOutbound, ContractFixtures::id());
+
+    Cache::forget(CardDomHelper::XML_UNEXPECTED_SCHEMA_METRIC);
+    Log::spy();
+
+    $page = $source->parse(
+        EisContractManifest::request(),
+        ContractRuntime::response('<?xml version="1.0" encoding="UTF-8"?><feed><entry/></feed>', 'application/rss+xml', 200),
+    );
+
+    self::assertSame(AssessmentReason::SchemaMismatch, $page->assessment->reason);
+    self::assertSame(FailureScope::Adapter, $page->assessment->failureScope);
+    self::assertSame(1, Cache::get(CardDomHelper::XML_UNEXPECTED_SCHEMA_METRIC));
+    Log::shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context): bool => ($context['alert_signal'] ?? null) === 'eis_xml_unexpected_schema')->once();
+});

@@ -65,13 +65,20 @@ production_profile_read() {
     [[ ${values[PUBLIC_HTTP_PORT]} == 80 && ${values[PUBLIC_HTTPS_PORT]} == 443 ]] || production_profile_fail 'public web ports must be 80/443'
     [[ ${values[APP_BIND_ADDRESS]} == 127.0.0.1 || ${values[APP_BIND_ADDRESS]} == ::1 ]] || production_profile_fail 'APP_BIND_ADDRESS must be loopback'
     [[ ${values[DISK_MIN_FREE_GB]} =~ ^[1-9][0-9]*$ ]] || production_profile_fail 'DISK_MIN_FREE_GB must be positive'
-    [[ ${values[DOCKER_DATA_ROOT]} = /* && ${values[DOCKER_DATA_ROOT]} != *'/../'* ]] || production_profile_fail 'DOCKER_DATA_ROOT must be an absolute contained path'
+    [[ ${values[DOCKER_DATA_ROOT]} = /* ]] || production_profile_fail 'DOCKER_DATA_ROOT must be an absolute contained path'
+    case "${values[DOCKER_DATA_ROOT]}" in
+        ..|*/..|../*|*/..*) production_profile_fail 'DOCKER_DATA_ROOT must be an absolute contained path' ;;
+    esac
+    [[ ${values[DOCKER_DATA_ROOT]} != *[[:space:]#\&\"\\]* ]] || production_profile_fail 'DOCKER_DATA_ROOT must be an absolute contained path'
     for key in REGISTRY_PASSWORD_FILE BACKUP_ALERT_URL_FILE; do
         [[ ${values[$key]} = /* ]] || production_profile_fail "$key must be absolute"
     done
     [[ ${values[AGELTO_REPOSITORY]} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || production_profile_fail 'AGELTO_REPOSITORY must be owner/repository'
     [[ ${values[AGELTO_CANDIDATE_SHA]} =~ ^[0-9a-f]{40}$ ]] || production_profile_fail 'AGELTO_CANDIDATE_SHA must be a full lowercase SHA-1'
-    [[ ${values[AGELTO_CHECKOUT_DIR]} = /srv/agelto/* && ${values[AGELTO_CHECKOUT_DIR]} != *'/../'* ]] || production_profile_fail 'AGELTO_CHECKOUT_DIR must be below /srv/agelto'
+    [[ ${values[AGELTO_CHECKOUT_DIR]} = /srv/agelto/* ]] || production_profile_fail 'AGELTO_CHECKOUT_DIR must be below /srv/agelto'
+    case "${values[AGELTO_CHECKOUT_DIR]}" in
+        ..|*/..|../*|*/..*) production_profile_fail 'AGELTO_CHECKOUT_DIR must be below /srv/agelto' ;;
+    esac
     [[ ${values[GITHUB_ED25519_HOST_KEY]} =~ ^AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/=]+$ ]] || production_profile_fail 'GITHUB_ED25519_HOST_KEY must be an Ed25519 key body'
 }
 
@@ -81,6 +88,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         printf 'Usage: production-profile-check.sh check --profile /absolute/path\n' >&2
         exit 2
     }
+    # shellcheck disable=SC2034
     declare -A checked_profile=()
     production_profile_read "$3" checked_profile
     printf '[PASS] PROFILE closed schema, permissions and production boundaries are valid (values redacted)\n'

@@ -96,10 +96,37 @@ test('delete, start, stop и restart вызывают свой endpoint и тр�
     expect(Artisan::call('sprintbox:boxes', ['action' => $action]))->toBe(1);
     expect(Artisan::output())->toContain("Box name is required for {$action}.");
 
-    expect(Artisan::call('sprintbox:boxes', ['action' => $action, 'target' => 'box-1']))->toBe(0);
+    $args = ['action' => $action, 'target' => 'box-1'];
+    if ($action === 'delete') {
+        $args['--force'] = true;
+    }
+
+    expect(Artisan::call('sprintbox:boxes', $args))->toBe(0);
     expect(Artisan::output())->toContain("Task created ({$action} box-1): task-{$action}");
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/box/'.$action) && $request['box_name'] === 'box-1');
 })->with(['delete', 'start', 'stop', 'restart']);
+
+test('delete без --force отклоняется в неинтерактивном режиме и спрашивает подтверждение в интерактивном', function (): void {
+    Http::fake([
+        SPRINTBOX_API.'/box/delete' => sprintboxOk(['id' => 'task-delete']),
+    ]);
+
+    expect(Artisan::call('sprintbox:boxes', ['action' => 'delete', 'target' => 'box-1', '--no-interaction' => true]))->toBe(1);
+    expect(Artisan::output())->toContain('Refusing to delete box without --force in non-interactive mode.');
+    Http::assertNothingSent();
+
+    $this->artisan('sprintbox:boxes', ['action' => 'delete', 'target' => 'box-1'])
+        ->expectsConfirmation("Delete Sprintbox VDS 'box-1'? This action is irreversible.", 'no')
+        ->expectsOutputToContain('Delete aborted.')
+        ->assertExitCode(1);
+    Http::assertNothingSent();
+
+    $this->artisan('sprintbox:boxes', ['action' => 'delete', 'target' => 'box-1'])
+        ->expectsConfirmation("Delete Sprintbox VDS 'box-1'? This action is irreversible.", 'yes')
+        ->expectsOutputToContain('Task created (delete box-1): task-delete')
+        ->assertExitCode(0);
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/box/delete') && $request['box_name'] === 'box-1');
+});
 
 test('асинхронное действие с --wait возвращает успех только для завершённой задачи', function (): void {
     Http::fake([

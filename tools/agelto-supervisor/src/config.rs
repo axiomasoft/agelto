@@ -230,7 +230,17 @@ impl Config {
         if self.supervisor.socket_path.as_os_str().is_empty() {
             bail!("supervisor.socket_path must not be empty");
         }
-        if let Some(parent) = self.supervisor.socket_path.parent()
+        let normalized_sock = normalize_lexical(&self.supervisor.socket_path);
+        if matches!(
+            normalized_sock.to_str(),
+            Some("/tmp" | "/run" | "/var/run" | "/")
+        ) {
+            bail!(
+                "supervisor.socket_path '{}' must point to a socket file inside a dedicated subdirectory",
+                self.supervisor.socket_path.display()
+            );
+        }
+        if let Some(parent) = normalized_sock.parent()
             && matches!(parent.to_str(), Some("/tmp" | "/run" | "/var/run" | "/"))
         {
             bail!(
@@ -364,5 +374,68 @@ impl Config {
         }
 
         Ok(())
+    }
+}
+
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut stack: Vec<Component<'_>> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => match stack.last() {
+                Some(Component::Normal(_)) => {
+                    stack.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => stack.push(comp),
+            },
+            Component::RootDir | Component::Prefix(_) | Component::Normal(_) => {
+                stack.push(comp);
+            }
+        }
+    }
+
+    if stack.is_empty() {
+        PathBuf::from(".")
+    } else {
+        stack.into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn socket_path_validation_normalizes_dot_and_parent_segments() {
+        let mut cfg = Config {
+            supervisor: SupervisorConfig::default(),
+            services: vec![],
+            heartbeats: vec![],
+            checks: vec![],
+            alerts: AlertsConfig::default(),
+        };
+
+        for bad in [
+            "/tmp/sup.sock",
+            "/tmp/x/../sup.sock",
+            "/tmp/./sup.sock",
+            "/tmp/a/b/../../sup.sock",
+            "/var/run/sub/../sup.sock",
+            "/run/sub/../sup.sock",
+            "/tmp/../sup.sock",
+            "/tmp/x/..",
+        ] {
+            cfg.supervisor.socket_path = PathBuf::from(bad);
+            assert!(
+                cfg.validate().is_err(),
+                "expected socket_path '{bad}' to be rejected"
+            );
+        }
+
+        cfg.supervisor.socket_path = PathBuf::from("/tmp/agelto-supervisor/sub/../sup.sock");
+        assert!(cfg.validate().is_ok());
     }
 }

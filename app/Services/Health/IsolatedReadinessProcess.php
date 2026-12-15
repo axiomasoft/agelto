@@ -55,7 +55,12 @@ final readonly class IsolatedReadinessProcess
             return self::unavailableResults($codes);
         }
 
-        $stdoutPipe = $pipes[1];
+        $stdoutPipe = $pipes[1] ?? null;
+        if (! is_resource($stdoutPipe)) {
+            proc_close($process);
+
+            return self::unavailableResults($codes);
+        }
         stream_set_blocking($stdoutPipe, false);
 
         $deadlineNs = Monotonic::nanoseconds() + max(1, (int) round($timeout * 1_000_000_000));

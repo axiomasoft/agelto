@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Diagnostics;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
@@ -14,11 +15,14 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 
 final readonly class ProcessLedgerInspector
 {
+    public const int CONTROL_OUTBOX_STALE_SECONDS = 300;
+
     public function __construct(
         private StageRegistry $stageRegistry,
         private DaemonReadiness $daemons,
         private DaemonPolicy $daemonPolicy,
         private ProcessLedgerReadRepository $diagnostics = new ProcessLedgerReadRepository,
+        private ?BrowseHubTaskRepository $browseHubTasks = null,
     ) {}
 
     /** @return array<string, string> */
@@ -75,6 +79,33 @@ final readonly class ProcessLedgerInspector
         }
 
         return ['stale_outbox' => "Неопубликованных сообщений в outbox (>15мин): {$count}"];
+    }
+
+    /** @return array<string, string> */
+    public function staleControlOutbox(int $thresholdSeconds = self::CONTROL_OUTBOX_STALE_SECONDS): array
+    {
+        $pushEnabled = (bool) config('browsehub.centrifugo.push_enabled', false)
+            || (bool) config('services.desktop_centrifugo.push_enabled', false);
+
+        if (! $pushEnabled) {
+            return [];
+        }
+
+        $tasks = $this->browseHubTasks ?? app(BrowseHubTaskRepository::class);
+        $backlog = $tasks->controlOutboxBacklog();
+
+        if ($backlog['oldest_age_seconds'] === null || $backlog['pending_count'] === 0 || $backlog['oldest_age_seconds'] < $thresholdSeconds) {
+            return [];
+        }
+
+        return [
+            'stale_control_outbox' => sprintf(
+                'Очередь bh_control_outbox не разбирается (oldest_age_seconds=%d, pending_count=%d, threshold=%dс; проверьте consumer Centrifugo)',
+                $backlog['oldest_age_seconds'],
+                $backlog['pending_count'],
+                $thresholdSeconds,
+            ),
+        ];
     }
 
     /** @return array<string, string> */

@@ -129,8 +129,16 @@ final readonly class ProcurementEstimateSummaryService
         $taxRegimes = [];
         $rows = [];
 
+        /** @var array<int, true> $canonicalCandidateIds */
+        $canonicalCandidateIds = [];
         foreach ($estimates as $estimate) {
-            $exclusion = $this->exclusionReason($estimate);
+            if ($estimate->getAttribute('duplicate_of_estimate_id') === null) {
+                $canonicalCandidateIds[(int) $estimate->id] = true;
+            }
+        }
+
+        foreach ($estimates as $estimate) {
+            $exclusion = $this->exclusionReason($estimate, $canonicalCandidateIds);
             $amount = $this->normalizeDecimal($estimate->total_amount);
             if ($amount === null && isset($singleRootTotals[(int) $estimate->id])) {
                 $amount = $singleRootTotals[(int) $estimate->id];
@@ -258,10 +266,17 @@ final readonly class ProcurementEstimateSummaryService
         return ($negative ? '-' : '').$grouped.','.$fracPart.' '.$symbol;
     }
 
-    private function exclusionReason(Estimate $estimate): ?string
+    /**
+     * @param  array<int, true>  $canonicalCandidateIds
+     */
+    private function exclusionReason(Estimate $estimate, array $canonicalCandidateIds): ?string
     {
-        if ($estimate->getAttribute('duplicate_of_estimate_id') !== null) {
-            return 'duplicate';
+        $duplicateOfId = $estimate->getAttribute('duplicate_of_estimate_id');
+        if (is_int($duplicateOfId) || (is_string($duplicateOfId) && ctype_digit($duplicateOfId))) {
+            $canonicalId = (int) $duplicateOfId;
+            if ($canonicalId !== (int) $estimate->id && isset($canonicalCandidateIds[$canonicalId])) {
+                return 'duplicate';
+            }
         }
 
         $passport = $this->decodeJsonAttribute($estimate->getAttribute('passport'));

@@ -14,6 +14,7 @@ use BrowseHub\Database\SchemaTables;
 use BrowseHub\Infrastructure\Repositories\TaskRepository;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use LogicException;
 use Throwable;
 
@@ -382,9 +383,23 @@ final readonly class BrowseHubTaskRepository
                     foreach ($result['aborts'] as $target) {
                         try {
                             $storage->abort($target['key'], $target['upload_id']);
+                        } catch (Throwable $failure) {
+                            Log::warning('browsehub.multipart_abort_failed', [
+                                'key' => $target['key'],
+                                'upload_id' => $target['upload_id'],
+                                'exception' => $failure::class,
+                                'message' => $failure->getMessage(),
+                            ]);
+                        }
+                        try {
                             $storage->deleteStaging($target['key']);
-                        } catch (Throwable) {
-                            // Best-effort cleanup outside transaction; S3 lifecycle rules backstop orphans.
+                        } catch (Throwable $failure) {
+                            Log::warning('browsehub.staging_delete_failed', [
+                                'key' => $target['key'],
+                                'upload_id' => $target['upload_id'],
+                                'exception' => $failure::class,
+                                'message' => $failure->getMessage(),
+                            ]);
                         }
                     }
                 }
@@ -392,5 +407,42 @@ final readonly class BrowseHubTaskRepository
         }
 
         return $result['count'];
+    }
+
+    public function oldestControlOutboxAgeSeconds(): ?int
+    {
+        return $this->controlOutboxBacklog()['oldest_age_seconds'];
+    }
+
+    /** @return array{oldest_age_seconds: ?int, pending_count: int} */
+    public function controlOutboxBacklog(): array
+    {
+        $outboxTable = SchemaTables::table('control_outbox');
+        $row = DB::selectOne(
+            "SELECT
+                COUNT(*)::int AS pending_count,
+                MAX(EXTRACT(EPOCH FROM (clock_timestamp() - created_at)))::int AS oldest_age_seconds
+             FROM {$outboxTable}",
+        );
+
+        if (! is_object($row)) {
+            return ['oldest_age_seconds' => null, 'pending_count' => 0];
+        }
+
+        $pendingCount = isset($row->pending_count) && is_numeric($row->pending_count)
+            ? max(0, (int) $row->pending_count)
+            : 0;
+        $oldestAge = isset($row->oldest_age_seconds) && is_numeric($row->oldest_age_seconds)
+            ? max(0, (int) $row->oldest_age_seconds)
+            : null;
+
+        if ($pendingCount === 0 || $oldestAge === null) {
+            return ['oldest_age_seconds' => null, 'pending_count' => 0];
+        }
+
+        return [
+            'oldest_age_seconds' => $oldestAge,
+            'pending_count' => $pendingCount,
+        ];
     }
 }

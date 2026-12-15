@@ -12,9 +12,9 @@ usage() { echo 'usage: preflight.sh --root <repository> --mode <dev|prod-build|p
 
 while (($#)); do
     case "$1" in
-        --root) root_dir="$2"; shift 2 ;;
-        --mode) mode="$2"; shift 2 ;;
-        --env-file) env_file="$2"; shift 2 ;;
+        --root) [[ $# -ge 2 ]] || { usage; exit 64; }; root_dir="$2"; shift 2 ;;
+        --mode) [[ $# -ge 2 ]] || { usage; exit 64; }; mode="$2"; shift 2 ;;
+        --env-file) [[ $# -ge 2 ]] || { usage; exit 64; }; env_file="$2"; shift 2 ;;
         --agent-json) agent_json=true; shift ;;
         *) usage; exit 64 ;;
     esac

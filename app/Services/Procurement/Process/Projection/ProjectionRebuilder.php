@@ -47,31 +47,37 @@ final readonly class ProjectionRebuilder
         $catalogHash = $this->registry->catalogHash($reducer);
         $this->projections->seed($projectorKey, $catalogHash);
         $token = new ProcessUuid(Str::lower((string) Str::uuid()));
-
-        $refused = $this->transaction->run(function () use ($projectorKey, $catalogHash, $token): ?RebuildStatus {
-            $state = $this->projections->stateForUpdate($projectorKey) ?? throw new \LogicException('Projection state vanished after seeding: '.$projectorKey);
-            if ($state->mode !== ProjectionMode::Active) {
-                return RebuildStatus::Busy;
-            }
-            if (! $state->historyComplete) {
-                return RebuildStatus::HistoryUnavailable;
-            }
-            if ($state->catalogHash->hex !== $catalogHash->hex) {
-                return RebuildStatus::CatalogMismatch;
-            }
-
-            return $this->projections->enterMaintenance($projectorKey, $token) ? null : RebuildStatus::Busy;
-        });
-        if ($refused !== null) {
-            return RebuildResult::refused($refused);
-        }
+        $mayOwnGate = false;
 
         try {
+            $refused = $this->transaction->run(function () use ($projectorKey, $catalogHash, $token, &$mayOwnGate): ?RebuildStatus {
+                $state = $this->projections->stateForUpdate($projectorKey) ?? throw new \LogicException('Projection state vanished after seeding: '.$projectorKey);
+                if ($state->mode !== ProjectionMode::Active) {
+                    return RebuildStatus::Busy;
+                }
+                if (! $state->historyComplete) {
+                    return RebuildStatus::HistoryUnavailable;
+                }
+                if ($state->catalogHash->hex !== $catalogHash->hex) {
+                    return RebuildStatus::CatalogMismatch;
+                }
+                $mayOwnGate = true;
+
+                return $this->projections->enterMaintenance($projectorKey, $token) ? null : RebuildStatus::Busy;
+            });
+            if ($refused !== null) {
+                $mayOwnGate = false;
+
+                return RebuildResult::refused($refused);
+            }
+
             return $this->build($projectorKey, $token);
         } catch (RebuildAborted $abort) {
             return RebuildResult::refused($abort->status);
         } finally {
-            $this->release($projectorKey, $token);
+            if ($mayOwnGate) {
+                $this->release($projectorKey, $token);
+            }
         }
     }
 
@@ -266,9 +272,9 @@ final readonly class ProjectionRebuilder
                 }
                 DB::statement('SET LOCAL transaction_timeout = 0');
                 DB::statement('SET LOCAL transaction_timeout = '.$remainingMs);
+                DB::statement("SET LOCAL lock_timeout = '2s'");
+                DB::statement('SET LOCAL statement_timeout = '.($this->policy->rebuildDeadlineSeconds * 1000));
             }
-            DB::statement("SET LOCAL lock_timeout = '2s'");
-            DB::statement('SET LOCAL statement_timeout = '.($this->policy->rebuildDeadlineSeconds * 1000));
 
             return $operation();
         }, attempts: 1);
@@ -293,7 +299,7 @@ final readonly class ProjectionRebuilder
             || (is_string($sqlState) && str_starts_with($sqlState, '08'))
             || str_contains($message, 'terminating connection')
             || str_contains($message, 'SQLSTATE[08');
-        if (! $marked && ! ($lost && $this->remainingMs($deadlineNs) < 1)) {
+        if (! $marked && ! $lost) {
             return false;
         }
 
@@ -301,6 +307,9 @@ final readonly class ProjectionRebuilder
         DB::purge();
         if ($marked) {
             return true;
+        }
+        if ($this->remainingMs($deadlineNs) >= 1) {
+            return false;
         }
 
         return $baseGeneration !== null && $this->transaction->run(function () use ($projectorKey, $token, $baseGeneration): bool {

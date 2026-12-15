@@ -15,8 +15,10 @@ use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
 use App\Enums\Procurement\Platform\TerminalProof;
+use Proxyma\Application\Execution\OutcomePolicyRegistry;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Execution\AttemptResult;
+use Proxyma\Domain\Execution\OutcomeClassification;
 use Proxyma\Domain\Execution\OutcomeDecision;
 use Proxyma\Domain\Execution\RawResponseBody;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
@@ -27,20 +29,22 @@ use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Execution\WireRequest;
 use Proxyma\Domain\Health\HealthAttribution;
 use Proxyma\Domain\Outcomes\AttemptFacts;
+use Proxyma\Domain\Outcomes\CallerOutcomeAction;
+use Proxyma\Domain\Outcomes\OutcomePolicyTier;
 use Proxyma\Domain\Outcomes\TechnicalClassification;
 use Proxyma\Domain\Outcomes\TechnicalOutcomeClassifier;
 use Tests\Support\Platforms\Contract\ContractRuntime;
 use Tests\Support\Platforms\Contract\RecordingOutbound;
 use Tests\Support\Platforms\Eis\EisContractManifest;
 
-function classifySourceAttempt(AttemptResult $attempt): TechnicalClassification
+function classifySourceAttempt(AttemptResult $attempt, bool $wafRateSignalEnabled = true): TechnicalClassification
 {
     $now = new DateTimeImmutable('2026-10-31T12:00:00Z');
     $wire = new WireRequest(Uuid::random(), Uuid::random(), Uuid::random(), 1, 'GET',
         new SafeUrl('https://example.test/list'), new RequestTimeoutPolicy(500, 1000, 2000, 1000), $now->modify('+1 minute'));
     $facts = AttemptFacts::fromAttempt($wire, $attempt, Uuid::random(), RouteKind::Proxy, Uuid::random(), 'pool:fixture', 1);
 
-    return (new TechnicalOutcomeClassifier)->classify($facts, $now, wafRateSignalEnabled: true);
+    return (new TechnicalOutcomeClassifier)->classify($facts, $now, wafRateSignalEnabled: $wafRateSignalEnabled);
 }
 
 test('Proxyma разделяет состояние маршрута и HTTP-ответ источника', function (int $status, string $meaning, HealthAttribution $health, OutcomeDecision $decision): void {
@@ -123,4 +127,54 @@ test('полнота CSV различает пустую выборку, час�
     'complete' => [10, 0, AssessmentReason::Valid, FailureScope::None, TerminalProof::ShortPage],
     'partial' => [9, 1, AssessmentReason::SchemaMismatch, FailureScope::Item, TerminalProof::None],
     'unreadable' => [0, 12, AssessmentReason::SchemaMismatch, FailureScope::Adapter, TerminalProof::None],
+]);
+
+test('при wafRateSignalEnabled=false HTTP 403 классифицируется как origin_forbidden без WAF hold', function (): void {
+    $attempt = AttemptResult::delivered(new ResponseDescriptor(403, [], new RawResponseBody('forbidden'), 5, 5));
+    $outcome = classifySourceAttempt($attempt, wafRateSignalEnabled: false);
+
+    expect($outcome->businessMeaning)->toBe('origin_forbidden')
+        ->and($outcome->healthAttribution)->toBe(HealthAttribution::RouteSuccess)
+        ->and($outcome->defaultDecision)->toBe(OutcomeDecision::Accept)
+        ->and($outcome->appliesWafHold)->toBeFalse();
+});
+
+test('конфигурируемая политика исхода переопределяет классификацию HTTP 404 и 410 без искажения health attribution', function (int $status, string $expectedDefaultMeaning, OutcomeClassification|CallerOutcomeAction $override, OutcomeDecision $expectedDecision, string $expectedMeaning): void {
+    $now = new DateTimeImmutable('2026-10-31T12:00:00Z');
+    $wire = new WireRequest(Uuid::random(), Uuid::random(), Uuid::random(), 1, 'GET',
+        new SafeUrl('https://example.test/item'), new RequestTimeoutPolicy(500, 1000, 2000, 1000), $now->modify('+1 minute'));
+    $attempt = AttemptResult::delivered(new ResponseDescriptor($status, [], new RawResponseBody('gone'), 5, 5));
+    $facts = AttemptFacts::fromAttempt($wire, $attempt, Uuid::random(), RouteKind::Proxy, Uuid::random(), 'pool:fixture', 1);
+
+    $registry = new OutcomePolicyRegistry;
+    $defaultResolved = $registry->evaluate('default', $facts, $attempt, $wire, $now);
+    expect($defaultResolved->classification->businessMeaning)->toBe($expectedDefaultMeaning)
+        ->and($defaultResolved->classification->decision)->toBe(OutcomeDecision::Accept);
+
+    $registry->register(
+        key: 'custom-not-found-policy',
+        policy: static fn (): OutcomeClassification|CallerOutcomeAction => $override,
+        tier: OutcomePolicyTier::Project,
+        priority: 10,
+    )->freeze();
+
+    $resolved = $registry->evaluate('custom-not-found-policy', $facts, $attempt, $wire, $now);
+    expect($resolved->classification->decision)->toBe($expectedDecision)
+        ->and($resolved->classification->businessMeaning)->toBe($expectedMeaning)
+        ->and($resolved->classification->healthAttribution)->toBe(HealthAttribution::RouteSuccess);
+})->with([
+    '404 -> custom block' => [
+        404,
+        'origin_not_found',
+        new OutcomeClassification(OutcomeDecision::Block, 'configured_404_missing', HealthAttribution::TargetFailure),
+        OutcomeDecision::Block,
+        'configured_404_missing',
+    ],
+    '410 -> require review' => [
+        410,
+        'http_410',
+        CallerOutcomeAction::RequireReview,
+        OutcomeDecision::Block,
+        'caller_require_review',
+    ],
 ]);

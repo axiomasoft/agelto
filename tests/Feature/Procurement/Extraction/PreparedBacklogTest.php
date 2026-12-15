@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
+use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
@@ -15,6 +18,7 @@ use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 
 pest()->group('document-processing', 'analysis-execution');
@@ -271,4 +275,159 @@ test('изменение команды между чтением и захва�
         ->and(DB::table('prc_process_runs')->where('kind', 'manual')->soleValue('discovery_reason_code'))->toBe('document_analysis_unavailable')
         ->and(DB::table('prc_analysis_runs')->count())->toBe(0);
     Http::assertNothingSent();
+});
+
+test('50 ожидающих ручных заявок не вызывают голодания 51-й готовой заявки и повторный проход не дублирует запуск', function (): void {
+    [$run, $readyDocId] = PageRuntimeFixtures::prepared();
+    $readyDoc = DB::table('prc_documents')->where('id', $readyDocId)->sole(['platform_id', 'current_version_id']);
+    $readyVersion = DB::table('prc_document_versions')->where('id', $readyDoc->current_version_id)->sole();
+    $now = now();
+
+    // Создаём 50 документов без завершённой подготовки (без representation), но с исходным blob.
+    $waitingDocIds = [];
+    for ($i = 1; $i <= 50; $i++) {
+        $docId = DB::table('prc_documents')->insertGetId([
+            'uuid' => (string) Str::uuid(),
+            'platform_id' => $readyDoc->platform_id,
+            'title' => 'waiting-prep-'.$i.'.pdf',
+            'extension' => 'pdf',
+            'status' => 'downloaded',
+            'head_generation' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::insert(
+            'INSERT INTO prc_document_versions
+                (document_id, revision_no, blob_id, first_seen_at, content_hash, size_bytes, filename, extension, mime, storage_path, disk, downloaded_at, created_at, updated_at)
+             SELECT ?, 1, v.blob_id, v.first_seen_at, v.content_hash, v.size_bytes, ?, v.extension, v.mime, v.storage_path, v.disk, v.downloaded_at, ?, ?
+             FROM prc_document_versions v WHERE v.id = ?',
+            [$docId, 'waiting-prep-'.$i.'.pdf', $now, $now, $readyVersion->id],
+        );
+        $verId = (int) DB::table('prc_document_versions')->where('document_id', $docId)->soleValue('id');
+        DB::table('prc_documents')->where('id', $docId)->update(['current_version_id' => $verId]);
+        $waitingDocIds[] = $docId;
+    }
+
+    $actor = User::factory()->create()->id;
+    $manual = app(ManualDocumentAnalysis::class);
+    foreach ($waitingDocIds as $index => $docId) {
+        $manual->request($docId, ProcessUuid::random(), $run->recipe->llm, $actor);
+        DB::table('prc_process_runs')
+            ->where('trigger_key', 'like', "document-analysis:{$docId}:%")
+            ->update(['requested_at' => $now->copy()->addSeconds($index)]);
+    }
+    $manual->request($readyDocId, ProcessUuid::random(), $run->recipe->llm, $actor);
+    DB::table('prc_process_runs')
+        ->where('trigger_key', 'like', "document-analysis:{$readyDocId}:%")
+        ->update(['requested_at' => $now->copy()->addSeconds(50)]);
+
+    expect($manual->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->soleValue('document_version_id'))->toBe($readyDoc->current_version_id)
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(1)
+        ->and(DB::table('prc_process_runs')->where('kind', 'manual')->where('discovery_outcome', 'collecting')->count())->toBe(50)
+        ->and($manual->reconcile())->toBe(0)
+        ->and(DB::table('prc_analysis_runs')->count())->toBe(1);
+    Http::assertNothingSent();
+});
+
+test('конкурентная отмена ручной заявки не срывает обход и не создаёт дубль на повторном проходе', function (): void {
+    [$run] = PageRuntimeFixtures::preparedBacklog(2);
+    $documents = DB::table('prc_documents')->orderBy('id')->get(['id', 'current_version_id']);
+    $canceledDoc = $documents[0];
+    $activeDoc = $documents[1];
+    $actor = User::factory()->create()->id;
+    $manual = app(ManualDocumentAnalysis::class);
+
+    $manual->request($canceledDoc->id, ProcessUuid::random(), $run->recipe->llm, $actor);
+    $manual->request($activeDoc->id, ProcessUuid::random(), $run->recipe->llm, $actor);
+
+    $canceled = false;
+    DB::listen(static function ($query) use (&$canceled, $canceledDoc): void {
+        if (! $canceled && str_contains($query->sql, 'AS archive_attempted')) {
+            $canceled = true;
+            DB::table('prc_process_runs')
+                ->where('trigger_key', 'like', "document-analysis:{$canceledDoc->id}:%")
+                ->update(['cancel_requested_at' => now()]);
+        }
+    });
+
+    expect($manual->reconcile())->toBe(1)
+        ->and($canceled)->toBeTrue()
+        ->and(DB::table('prc_analysis_runs')->soleValue('document_version_id'))->toBe($activeDoc->current_version_id)
+        ->and($manual->reconcile())->toBe(0)
+        ->and(DB::table('prc_analysis_runs')->count())->toBe(1);
+    Http::assertNothingSent();
+});
+
+test('restoreStaleSuppressions обходит закупки батчами с курсором и прерывается по DaemonStopRequested', function (): void {
+    [$run, $baseDocId] = PageRuntimeFixtures::prepared();
+    $seedProcurement = Procurement::factory()->create();
+    $platformId = (int) $seedProcurement->platform_id;
+    $registryId = (int) $seedProcurement->registry_id;
+    $now = now();
+
+    // Создаём 205 закупок с устаревшими подавленными документами (больше размера пакета 200).
+    $procurementIds = [];
+    for ($i = 1; $i <= 205; $i++) {
+        $procId = DB::table('prc_procurements')->insertGetId([
+            'uuid' => (string) Str::uuid(),
+            'registry_id' => $registryId,
+            'platform_id' => $platformId,
+            'source_identity_type' => 'registry:test',
+            'source_identity_value' => 'supp-batch-'.$i.'-'.Str::random(6),
+            'title' => 'Закупка '.$i,
+            'status' => 'bidding',
+            'source_stage' => 'Подача заявок',
+            'published_at' => $now,
+            'source_updated_at' => $now,
+            'first_seen_at' => $now,
+            'last_seen_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $procurementIds[] = $procId;
+        DB::table('prc_documents')->insert([
+            'uuid' => (string) Str::uuid(),
+            'procurement_id' => $procId,
+            'platform_id' => $platformId,
+            'title' => 'suppressed-'.$i.'.pdf',
+            'extension' => 'pdf',
+            'status' => 'deduplicated_sibling',
+            'deduplicated_by_document_id' => $baseDocId,
+            'deduplication_reason' => 'stale_reason',
+            'head_generation' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    $deduplicator = app(ProcurementSiblingDeduplicator::class);
+    $checkpoints = 0;
+    $heartbeat = static function (bool $checkpoint = false) use (&$checkpoints): void {
+        if ($checkpoint && ++$checkpoints === 203) {
+            // 2 чекпоинта на старт батчей + 201 чекпоинт перед закупками = остановка после 200-й/201-й.
+            throw new DaemonStopRequested('stop');
+        }
+    };
+
+    expect(fn () => $deduplicator->restoreStaleSuppressions($heartbeat))->toThrow(DaemonStopRequested::class);
+
+    $remainingBeforeResume = DB::table('prc_documents')
+        ->whereIn('procurement_id', $procurementIds)
+        ->where('status', 'deduplicated_sibling')
+        ->count();
+    expect($remainingBeforeResume)->toBeGreaterThan(0)->and($remainingBeforeResume)->toBeLessThan(205);
+
+    // Повторный запуск восстанавливает оставшиеся закупки, а AnalysisFeeder передаёт checkpoint(true).
+    expect($deduplicator->restoreStaleSuppressions())->toBe($remainingBeforeResume)
+        ->and(DB::table('prc_documents')->whereIn('procurement_id', $procurementIds)->where('status', 'deduplicated_sibling')->count())->toBe(0);
+
+    $feederCheckpoints = [];
+    $feeder = app(AnalysisFeeder::class);
+    $feederHeartbeat = static function (bool $checkpoint = false) use (&$feederCheckpoints): void {
+        $feederCheckpoints[] = $checkpoint;
+    };
+    $feeder->reconcile($feederHeartbeat);
+    expect($feederCheckpoints)->not->toBeEmpty()
+        ->and(in_array(true, $feederCheckpoints, true))->toBeTrue();
 });

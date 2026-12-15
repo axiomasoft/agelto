@@ -11,8 +11,11 @@ final class EisXmlLoader
 {
     public static function load(string $xml): \DOMDocument|EisXmlParseFailure
     {
-        $trimmed = ltrim($xml, "\xEF\xBB\xBF \t\r\n");
-        if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
+        if (str_starts_with($xml, "\xEF\xBB\xBF")) {
+            $xml = substr($xml, 3);
+        }
+        $trimmed = ltrim($xml, " \t\r\n");
+        if ($trimmed === '' || ! str_starts_with($trimmed, '<') || stripos($trimmed, '<!DOCTYPE html') === 0) {
             return EisXmlParseFailure::NotXml;
         }
 
@@ -31,6 +34,9 @@ final class EisXmlLoader
         $loaded = @$doc->loadXML($trimmed, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
         if (! $loaded || ! $doc->documentElement instanceof \DOMElement) {
             return EisXmlParseFailure::Malformed;
+        }
+        if (strtolower((string) $doc->documentElement->localName) === 'html') {
+            return EisXmlParseFailure::NotXml;
         }
 
         return $doc;

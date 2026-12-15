@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-13",
+    "contract_hashes_refreshed_at": "2026-12-15",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-12 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Source originals and label quality have not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "c098ab648b6f486f4c79ea2d858e6ec26552ec51c22b050b333e94f6abb1516e",
+            "sha256": "331308d884a013d4f4a91e821aab57b183d999a4afa52ff7a2376ba037611ea6",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
@@ -288,11 +288,11 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "9c616f0110db76d07b6e0f00ea4e4f2850104f876658c0a6a487fcd3ce70b050"
+            "sha256": "465270775c3cf8cda1cd6ec78fcfe37919cab09f723f99297f6a0b32fb724acc"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "915936d38928a014d39759ca55a150c829237c93fbb1c2f0114448ca7539ab74",
+            "sha256": "07c33543377eeb31633f124e26b21b0893a26ee3499540c9806192bc2f01d0e1",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {

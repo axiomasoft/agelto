@@ -10,6 +10,7 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Telemetry\LogChannel;
@@ -383,11 +384,14 @@ final readonly class ArchiveStrategy implements PreparationStrategy
     public function extractExistingMember(DocumentVersion $version, string $path, string $format, string $workspace,
         string $member, int $size, float $deadline, ?ExecutionContext $execution, ?DocumentAcquisitionSettings $retentionSettings = null): string
     {
-        $parent = $version->document ?? throw new ArchiveValidationException('Archive restore parent unavailable.');
+        $parent = $version->document ?? throw new ArchiveValidationException('Archive restore parent unavailable.', ArchiveViolation::CorruptMetadata);
         $settings = $retentionSettings ?? $this->settings();
         $budget = $this->effectiveBudget($parent, $version, $settings);
-        if ($budget === null || ! in_array($format, ['zip', '7z', 'rar'], true)) {
-            throw new ArchiveValidationException('Archive restore format or depth is unsupported.');
+        if ($budget === null) {
+            throw new ArchiveValidationException('Archive restore depth is unsupported.', ArchiveViolation::NestingTooDeep);
+        }
+        if (! in_array($format, ['zip', '7z', 'rar'], true)) {
+            throw new ArchiveValidationException('Archive restore format is unsupported.', ArchiveViolation::CorruptMetadata);
         }
         if ($retentionSettings !== null) {
             // Validate current policy without reserving or publishing entries. A previously
@@ -395,14 +399,17 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             [$extensions, $patterns] = $this->skipRules($settings);
             [$count, $bytes] = ArchiveWorkspaceHelper::treeUsage(ArchiveWorkspaceHelper::rootVersionId($version));
             if ($count > $budget->maxEntries || $bytes > $budget->maxTotalBytes
-                || $version->size_bytes > $budget->maxTotalBytes || $this->shouldSkipEntry($member, $extensions, $patterns)) {
-                throw new ArchiveValidationException('Archive member is outside current preparation policy.');
+                || $version->size_bytes > $budget->maxTotalBytes) {
+                throw new ArchiveValidationException('Archive member exceeds current preparation budget.', ArchiveViolation::ResourceLimit);
+            }
+            if ($this->shouldSkipEntry($member, $extensions, $patterns)) {
+                throw new ArchiveValidationException('Archive member is outside current preparation policy.', ArchiveViolation::UnsafePath);
             }
         }
         $entries = $this->validatedEntries($path, $format, $budget, $deadline, $workspace, $execution);
         $matches = array_values(array_filter($entries, static fn (ArchiveEntry $entry): bool => ! $entry->isDirectory && $entry->path === $member));
         if (count($matches) !== 1 || $matches[0]->declaredSize !== $size) {
-            throw new ArchiveValidationException('Original archive member was not found.');
+            throw new ArchiveValidationException('Original archive member was not found.', ArchiveViolation::CorruptMetadata);
         }
         $total = 0;
         $output = $workspace.'/entry.bin';

@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly script_dir
 readonly root_dir="${script_dir%/scripts}"
 readonly vendor_manifest="$root_dir/private-vendors.lock.json"
 # Each repository gets its own read-only deploy key; vendors must match private-vendors.lock.json.
@@ -26,10 +27,10 @@ pass() { printf '[PASS] %s\n' "$*"; }
 while (($#)); do
     case "$1" in
         prepare|sync|fixture) [[ -z "$mode" ]] || fail 'choose one mode'; mode="$1" ;;
-        --profile) profile="${2:-}"; shift ;;
+        --profile) [[ $# -ge 2 ]] || { usage; exit 2; }; profile="${2:-}"; shift ;;
         --enrollment-confirmed) enrollment_confirmed=true ;;
-        --fixture-root) fixture_root="${2:-}"; shift ;;
-        --adapter) adapter="${2:-}"; shift ;;
+        --fixture-root) [[ $# -ge 2 ]] || { usage; exit 2; }; fixture_root="${2:-}"; shift ;;
+        --adapter) [[ $# -ge 2 ]] || { usage; exit 2; }; adapter="${2:-}"; shift ;;
         *) usage; exit 2 ;;
     esac
     shift

@@ -103,6 +103,8 @@ return [
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
             'timezone' => 'UTC',
+            'migration_lock_timeout' => env('DB_MIGRATION_LOCK_TIMEOUT', '5s'),
+            'migration_statement_timeout' => env('DB_MIGRATION_STATEMENT_TIMEOUT', '60s'),
             'options' => extension_loaded('pdo_pgsql') ? [
                 PDO::ATTR_TIMEOUT => (int) env('DB_CONNECT_TIMEOUT', 5),
             ] : [],

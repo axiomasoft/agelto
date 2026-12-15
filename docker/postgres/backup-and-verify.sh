@@ -7,7 +7,20 @@
 # инфра-решение владельца).
 set -euo pipefail
 
+if [ "$#" -gt 1 ]; then
+  echo "Usage: $0 [dev|prod]" >&2
+  exit 2
+fi
+
 ENV="${1:-dev}"
+case "$ENV" in
+  dev|prod) ;;
+  *)
+    echo "Invalid environment '$ENV': expected 'dev' or 'prod'" >&2
+    exit 2
+    ;;
+esac
+
 COMPOSE=(docker compose)
 [ -n "${COMPOSE_PROJECT_NAME:-}" ] && COMPOSE+=(--project-name "$COMPOSE_PROJECT_NAME")
 if [ "$ENV" = "prod" ]; then
@@ -17,7 +30,7 @@ else
   [ -f .env.docker ] && COMPOSE+=(--env-file .env.docker)
 fi
 
-STAMP="$(date +%Y%m%d_%H%M%S)"
+STAMP="$(date +%Y%m%d_%H%M%S)_$$_$(od -An -tx1 -N3 /dev/urandom | tr -d ' \n')"
 DUMP_FILE="/backups/agelto_${STAMP}.dump"
 DUMP_TMP="${DUMP_FILE}.tmp"
 SCRATCH_DB="agelto_restore_check_${STAMP}"
@@ -48,7 +61,7 @@ SCRATCH_DB="agelto_restore_check_${STAMP}"
   TABLE_COUNT=$(psql -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '"'"'public'"'"'" \
     --username "$POSTGRES_USER" --dbname "$SCRATCH_DB")
 
-  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "DROP DATABASE \"$SCRATCH_DB\";"
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\" WITH (FORCE);"
 
   if [ "$TABLE_COUNT" -lt 1 ]; then
     echo "db:backup — restore-check FAILED: 0 таблиц восстановлено из $DUMP_TMP" >&2

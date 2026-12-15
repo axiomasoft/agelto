@@ -2,14 +2,36 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
+use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
+use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
+use App\Dto\Procurement\Document\Storage\BlobReference;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Guards\Admin\Roles\AnalystRole;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
+use App\Models\User;
+use App\Repositories\Procurement\Document\DocumentCatalogRepository;
+use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
+use App\Services\Procurement\Estimate\ProcurementEstimateSummaryService;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
+use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\EstimateParsingSettings;
+use Database\Factories\Procurement\Document\CanonicalArtifactFactory;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ProcessCore\AiFixtures;
+
+use function Pest\Laravel\actingAs;
 
 pest()->group('document-processing', 'analysis-execution');
 
@@ -199,3 +221,207 @@ test('выбор канона в плотных группах совпадае�
             ->whereNotNull('duplicate_of_estimate_id')->orderBy('id')->pluck('duplicate_of_estimate_id', 'id')->all())
         ->toBe($expected);
 })->with(['с номером' => false, 'без номера' => true]);
+
+test('при отключении дедупликации удалённый или заменённый канон очищает stale-ссылки и не создаёт новых дублей', function (): void {
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    actingAs($analyst);
+
+    $procurement = Procurement::factory()->create(['currency' => 'RUB']);
+    $deduplicator = app(ProcurementSiblingDeduplicator::class);
+    $summaryService = app(ProcurementEstimateSummaryService::class);
+    $transactions = app(ProcessTransaction::class);
+    $catalog = app(DocumentCatalogRepository::class);
+
+    // 1. Удаление и восстановление документа A при отключённой дедупликации (в многовалютной закупке).
+    $canonA = siblingEstimate($procurement, 'gsfx', ['estimate_number' => 'ЛСР-1', 'total_amount' => '100.00', 'currency' => 'RUB']);
+    $dupB = siblingEstimate($procurement, 'pdf', ['estimate_number' => 'ЛСР-1', 'total_amount' => '100.00', 'currency' => 'RUB']);
+    $chainC = siblingEstimate($procurement, 'pdf', ['estimate_number' => 'ЛСР-99', 'total_amount' => '50.00', 'currency' => 'RUB', 'duplicate_of_estimate_id' => $dupB->id]);
+    $indepRub = siblingEstimate($procurement, 'xlsx', ['estimate_number' => 'ЛСР-1', 'total_amount' => '100.00', 'currency' => 'RUB']);
+    $usd1 = siblingEstimate($procurement, 'gsfx', ['estimate_number' => 'USD-1', 'total_amount' => '250.00', 'currency' => 'USD']);
+    $usd2 = siblingEstimate($procurement, 'pdf', ['estimate_number' => 'USD-1', 'total_amount' => '250.00', 'currency' => 'USD']);
+
+    $docAId = (int) DocumentVersion::query()->findOrFail($canonA->document_version_id)->document_id;
+    $docBId = (int) DocumentVersion::query()->findOrFail($dupB->document_version_id)->document_id;
+    $docCId = (int) DocumentVersion::query()->findOrFail($chainC->document_version_id)->document_id;
+    $docUsd1Id = (int) DocumentVersion::query()->findOrFail($usd1->document_version_id)->document_id;
+
+    // Включённая дедупликация связывает dupB -> canonA и usd2 -> usd1, но сначала фиксируем только canonA/dupB.
+    DB::table('prc_estimates')->where('id', $dupB->id)->update(['duplicate_of_estimate_id' => $canonA->id]);
+    DB::table('prc_estimates')->where('id', $usd2->id)->update(['duplicate_of_estimate_id' => $usd1->id]);
+    DB::table('prc_procurement_documents')->insert([
+        ['procurement_id' => $procurement->id, 'document_id' => $docAId, 'observed_at' => now()],
+        ['procurement_id' => $procurement->id, 'document_id' => $docBId, 'observed_at' => now()],
+        ['procurement_id' => $procurement->id, 'document_id' => $docCId, 'observed_at' => now()],
+        ['procurement_id' => $procurement->id, 'document_id' => $docUsd1Id, 'observed_at' => now()],
+    ]);
+
+    $settings = app(EstimateParsingSettings::class);
+    $settings->enable_sibling_format_dedup = false;
+    $settings->save();
+    app()->forgetInstance(EstimateParsingSettings::class);
+
+    // Удаляем документ A через DocumentCatalogRepository::reconcile -> stale-ссылка B и цепочка C очищаются,
+    // но независимая смета indepRub и пара usd1/usd2 не получают новых связей.
+    $transactions->run(fn () => $catalog->reconcile($procurement->id, [$docBId, $docCId, $docUsd1Id]));
+
+    expect($dupB->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($chainC->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($indepRub->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($usd2->refresh()->duplicate_of_estimate_id)->toBe($usd1->id)
+        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe([
+            'RUB' => '250.00',
+            'USD' => '250.00',
+        ]);
+
+    $summary = $summaryService->summarize($procurement);
+    expect($summary['canonical_totals_by_currency'])->toBe(['RUB' => '250.00', 'USD' => '250.00'])
+        ->and($summary['included_count'])->toBe(4)
+        ->and($summary['excluded_duplicate_count'])->toBe(1);
+
+    // Восстановление документа A при отключённой дедупликации: все активные сметы остаются в итогах, новые связи не создаются.
+    $transactions->run(fn () => $catalog->reconcile($procurement->id, [$docAId, $docBId, $docCId, $docUsd1Id]));
+
+    expect($dupB->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($indepRub->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe([
+            'RUB' => '350.00',
+            'USD' => '250.00',
+        ]);
+
+    // 2. Смена версии документа A при отключённой дедупликации очищает stale-ссылку B.
+    $procVer = Procurement::factory()->create(['currency' => 'RUB']);
+    $docVerA = Document::factory()->create([
+        'procurement_id' => $procVer->id,
+        'platform_id' => $procVer->platform_id,
+        'title' => 'ver-a.gsfx',
+        'extension' => 'gsfx',
+        'status' => 'prepared',
+    ]);
+    $revA1 = DocumentVersion::factory()->create([
+        'document_id' => $docVerA->id,
+        'filename' => 'ver-a.gsfx',
+        'extension' => 'gsfx',
+    ]);
+    $analysisVerA = Analysis::factory()->create(['document_version_id' => $revA1->id, 'step' => AnalysisStep::Extraction]);
+    $estVerA = Estimate::factory()->create([
+        'procurement_id' => $procVer->id,
+        'platform_id' => $procVer->platform_id,
+        'document_version_id' => $revA1->id,
+        'analysis_id' => $analysisVerA->id,
+        'estimate_number' => 'ЛСР-10',
+        'total_amount' => '400.00',
+        'currency' => 'RUB',
+    ]);
+    $estVerB = siblingEstimate($procVer, 'pdf', [
+        'estimate_number' => 'ЛСР-10',
+        'total_amount' => '400.00',
+        'currency' => 'RUB',
+        'duplicate_of_estimate_id' => $estVerA->id,
+    ]);
+
+    $v2Hash = ContentHash::of('ver-a-v2');
+    $v2Path = 'documents/ver-a-v2.gsfx';
+    $v2BlobId = CanonicalArtifactFactory::blob([
+        'disk' => 'local',
+        'storage_path' => $v2Path,
+        'content_hash' => $v2Hash->hex,
+        'size_bytes' => 256,
+    ]);
+    $v2DomainId = (string) DB::table('prc_document_blobs')->where('id', $v2BlobId)->value('storage_domain_id');
+    $blobV2 = new BlobReference(
+        id: new ProcessUuid($v2BlobId),
+        domainId: new ProcessUuid($v2DomainId),
+        hash: $v2Hash,
+        disk: 'local',
+        objectKey: $v2Path,
+        sizeBytes: 256,
+    );
+    $transactions->run(function () use ($docVerA, $revA1, $blobV2): void {
+        app(DocumentVersionRepository::class)->observeBlobLocked(
+            new DocumentHead($docVerA->id, (int) $docVerA->refresh()->head_generation, $revA1->id),
+            $blobV2,
+            new SourceDocumentMetadata('ver-a.gsfx', 'application/octet-stream', detectedExtension: 'gsfx'),
+        );
+    });
+
+    expect($estVerB->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procVer->id))->toBe(['RUB' => '400.00'])
+        ->and($summaryService->summarize($procVer)['canonical_total'])->toBe('400.00');
+
+    // 3. Смена опубликованного анализа A через SelectPrimaryEstimateAction при отключённой дедупликации.
+    $procRun = Procurement::factory()->create(['currency' => 'RUB']);
+    $docRunA = Document::factory()->create([
+        'procurement_id' => $procRun->id,
+        'platform_id' => $procRun->platform_id,
+        'title' => 'run-a.gsfx',
+        'extension' => 'gsfx',
+        'status' => 'prepared',
+    ]);
+    $revRunA = DocumentVersion::factory()->create(['document_id' => $docRunA->id]);
+    $rep = DocumentRepresentation::factory()->create([
+        'document_version_id' => $revRunA->id,
+        'kind' => RepresentationKind::StructuredXml,
+    ]);
+    $repId = $rep->id;
+    $repHashHex = (string) DB::table('prc_document_representations')
+        ->where('id', $repId)
+        ->selectRaw("encode(content_hash, 'hex') AS hash_hex")
+        ->value('hash_hex');
+    $recipeOld = (new AnalysisRecipeFactory)->make(ContentHash::of('prep-old'), AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
+    $recipeNew = (new AnalysisRecipeFactory)->make(ContentHash::of('prep-new'), AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
+    $runOldId = ProcessUuid::random()->value;
+    $runNewId = ProcessUuid::random()->value;
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode)
+         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,1,1,'initial','published',decode(?,'hex'),'default','windowed_structured')",
+        [$runOldId, $revRunA->id, $repId, $repHashHex, $recipeOld->json, $recipeOld->hash->hex, ContentHash::of('pub-old')->hex],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode,basis_run_id)
+         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,1,2,'candidate','published',decode(?,'hex'),'candidate','windowed_structured',?)",
+        [$runNewId, $revRunA->id, $repId, $repHashHex, $recipeNew->json, $recipeNew->hash->hex, ContentHash::of('pub-new')->hex, $runOldId],
+    );
+    DB::table('prc_document_versions')->where('id', $revRunA->id)->update(['published_analysis_run_id' => $runOldId]);
+
+    $estRunOld = Estimate::factory()->create([
+        'procurement_id' => $procRun->id,
+        'platform_id' => $procRun->platform_id,
+        'document_version_id' => $revRunA->id,
+        'analysis_id' => null,
+        'analysis_run_id' => $runOldId,
+        'estimate_number' => 'ЛСР-50',
+        'total_amount' => '300.00',
+        'currency' => 'RUB',
+    ]);
+    $estRunNew = Estimate::factory()->create([
+        'procurement_id' => $procRun->id,
+        'platform_id' => $procRun->platform_id,
+        'document_version_id' => $revRunA->id,
+        'analysis_id' => null,
+        'analysis_run_id' => $runNewId,
+        'estimate_number' => 'ЛСР-50',
+        'total_amount' => '310.00',
+        'currency' => 'RUB',
+    ]);
+    $estRunSibling = siblingEstimate($procRun, 'pdf', [
+        'estimate_number' => 'ЛСР-50',
+        'total_amount' => '300.00',
+        'currency' => 'RUB',
+        'duplicate_of_estimate_id' => $estRunOld->id,
+    ]);
+
+    app(SelectPrimaryEstimateAction::class)->selectPrimary(new SelectPrimaryCommand(
+        commandId: ProcessUuid::random()->value,
+        documentVersionId: $revRunA->id,
+        targetRunId: $runNewId,
+        expectedSelectionRevision: 0,
+        actorId: $analyst->id,
+        reason: 'switch_primary_with_dedup_off',
+    ));
+
+    expect($estRunSibling->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($estRunNew->refresh()->duplicate_of_estimate_id)->toBeNull()
+        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procRun->id))->toBe(['RUB' => '610.00'])
+        ->and($summaryService->summarize($procRun)['canonical_total'])->toBe('610.00');
+});

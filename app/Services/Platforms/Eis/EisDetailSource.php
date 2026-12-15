@@ -633,16 +633,18 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if (! is_array($parsed)) {
             $reason = $parsed?->assessmentReason() ?? AssessmentReason::InvalidResponse;
             $code = $parsed !== null ? FailureNode::code($parsed) : 'crawl.http_status';
+            $isRetryableHttpStatus = $response->status === 408 || ($response->status >= 500 && $response->status < 600);
+            $isRetryable = $parsed?->recovery() === FailureRecovery::Retry || $isRetryableHttpStatus;
             CardDomHelper::logWarning('XML-печатная форма ЕИС не разобрана', [
                 'reg_number' => $request->identity->value->value,
                 'part' => $part,
                 'http_status' => $response->status,
                 'reason' => $code,
-                'recovery' => $parsed?->recovery()->value ?? 'fallback',
+                'recovery' => $parsed?->recovery()->value ?? ($isRetryableHttpStatus ? FailureRecovery::Retry->value : 'fallback'),
                 'alert_signal' => $parsed?->recovery() === FailureRecovery::Escalate ? 'eis_xml_unexpected_schema' : null,
                 'html_fallback' => $this->policy->detailSourceMode !== 'xml',
             ]);
-            if ($this->policy->detailSourceMode === 'xml' && $parsed?->recovery() === FailureRecovery::Retry) {
+            if ($this->policy->detailSourceMode === 'xml' && $isRetryable) {
                 $retry = new FetchDeferred(
                     reason: NetworkDeferralReason::DependencyUnavailable,
                     retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))),

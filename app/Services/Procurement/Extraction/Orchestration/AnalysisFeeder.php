@@ -28,6 +28,7 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -86,13 +87,13 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         }
 
         $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
-        $deduplicator->restoreStaleSuppressions();
+        $deduplicator->restoreStaleSuppressions($heartbeat);
 
         $reuse = $this->reuse ?? app(AnalysisReuseService::class);
         $created = 0;
         // Если заголовок изменился между страницами, версия может переместиться за курсор.
         $seen = [];
-        $heartbeat?->__invoke();
+        DaemonStopRequested::checkpoint($heartbeat);
         foreach ($this->analyses->preparedPages(self::MAX_PAGES) as $page) {
             $procurements = [];
             foreach ($page as $candidate) {
@@ -108,7 +109,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                 }
 
                 $seen[$candidate->documentVersionId] = true;
-                $heartbeat?->__invoke();
+                DaemonStopRequested::checkpoint($heartbeat);
                 if ($this->planPrepared($candidate, $reuse)) {
                     if (++$created === self::MAX_ANALYSES) {
                         break 2;
@@ -117,10 +118,10 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                     return $created;
                 }
             }
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
         }
 
-        $heartbeat?->__invoke();
+        DaemonStopRequested::checkpoint($heartbeat);
 
         return $created + $this->requestInitialSources();
     }
@@ -296,8 +297,10 @@ final readonly class AnalysisFeeder implements ReconcileCategory
     {
         try {
             return max(3, min(8, app(EstimateParsingSettings::class)->api_window_pages));
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return 8;
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read extraction window pages from database.', previous: $failure);
         }
     }
 

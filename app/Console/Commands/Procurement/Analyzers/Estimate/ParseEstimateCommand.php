@@ -1923,28 +1923,6 @@ final class ParseEstimateCommand extends Command
         return $extractedRanges[0] ?? new PageRange(0, 1);
     }
 
-    /**
-     * @param  list<array<string, mixed>>  $extractedEstimates
-     * @param  list<PageRange>  $extractedRanges
-     * @param  array<string, mixed>  $repairedChunk
-     * @return list<array<string, mixed>>
-     *
-     * @phpstan-ignore method.unused
-     */
-    private function applyRepairedChunk(array $extractedEstimates, array $extractedRanges, PageRange $targetRange, array $repairedChunk): array
-    {
-        foreach ($extractedRanges as $idx => $range) {
-            if ($range == $targetRange) {
-                $extractedEstimates[$idx] = $repairedChunk;
-
-                return $extractedEstimates;
-            }
-        }
-        $extractedEstimates[] = $repairedChunk;
-
-        return $extractedEstimates;
-    }
-
     /** @return numeric-string */
     private function estimateLiveRepairCostUsd(string $primaryCostUsd, int $targetCount, int $totalRows): string
     {

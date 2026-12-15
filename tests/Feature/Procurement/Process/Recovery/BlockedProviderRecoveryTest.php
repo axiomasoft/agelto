@@ -11,6 +11,7 @@ use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Repositories\Procurement\Process\Projection\RecoveryQueryRepository;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -393,3 +394,38 @@ test('expired running provider-linked: not-sent → ready/known_retry, verified 
     expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(0)
         ->and([providerRow($down)->state, providerRow($down)->generation])->toBe(['running', 1]);
 });
+
+test('terminal recovery без settlement (null / DependencyUnavailable / ResumeAsyncOperation) сдвигает updated_at на backoff без hot-loop и без записи provider_recovery_due_at', function (string $scenario): void {
+    FinalizeFixtures::authority([StageCode::Listing]);
+    $resolver = FixtureProviderRecoveryResolver::install();
+    $queries = app(RecoveryQueryRepository::class);
+    [$work, $unknown] = providerBlocked($resolver);
+    app(CancelWork::class)->execute($work, 'operator cancel before receipt');
+
+    $inspectionsBefore = $resolver->inspections;
+    if ($scenario === 'dependency_unavailable') {
+        $resolver->storageDown = true;
+    } elseif ($scenario === 'resume_async') {
+        $resolver->finding($work, FixtureProviderRecoveryResolver::resolved($unknown, ProviderRecoveryMode::ResumeAsyncOperation));
+    } else {
+        $resolver = FixtureProviderRecoveryResolver::install();
+        $inspectionsBefore = $resolver->inspections;
+    }
+
+    expect(app(RecoveryReconciler::class)->recoverBlockedProvider())->toBe(0)
+        ->and($resolver->inspections)->toBe($inspectionsBefore + 1)
+        ->and(array_map(static fn (WorkId $id): string => $id->value->value, $queries->cancelledProvider(50)))->toBe([])
+        ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('provider_recovery_due_at'))->toBeNull()
+        ->and(app(RecoveryReconciler::class)->recoverBlockedProvider())->toBe(0)
+        ->and($resolver->inspections)->toBe($inspectionsBefore + 1);
+
+    // Истечение backoff-интервала возвращает terminal work в выборку cancelledProvider() и позволяет завершить recovery.
+    $resolver->storageDown = false;
+    $resolver->finding($work, FixtureProviderRecoveryResolver::resolved($unknown, ProviderRecoveryMode::ResumeFromReceipt));
+    DB::table('prc_process_work')->where('id', $work->value->value)
+        ->update(['updated_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+
+    expect(array_map(static fn (WorkId $id): string => $id->value->value, $queries->cancelledProvider(50)))->toBe([$work->value->value])
+        ->and(app(RecoveryReconciler::class)->recoverBlockedProvider())->toBe(1)
+        ->and(providerPlanOf($work))->toBeNull();
+})->with(['null finding' => 'null', 'DependencyUnavailable' => 'dependency_unavailable', 'ResumeAsyncOperation' => 'resume_async']);

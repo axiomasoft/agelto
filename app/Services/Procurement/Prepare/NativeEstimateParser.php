@@ -9,6 +9,7 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -93,7 +94,7 @@ final readonly class NativeEstimateParser
             $maxBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
             $size = @filesize($localPath);
             if (! is_int($size) || $size > $maxBytes) {
-                throw new ArchiveValidationException('XML-смета превышает допустимый размер.');
+                throw new ArchiveValidationException('XML-смета превышает допустимый размер.', ArchiveViolation::ResourceLimit);
             }
             $xmlBytes = (string) file_get_contents($localPath);
             $dto = $this->gsfxReader->parse('', $xmlBytes);
@@ -181,7 +182,7 @@ final readonly class NativeEstimateParser
 
         $maxCoreBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
         if ($dataEntry->declaredSize > $maxCoreBytes) {
-            throw new ArchiveValidationException('GSFX Data.xml превышает отдельный decoded-byte лимит');
+            throw new ArchiveValidationException('GSFX Data.xml превышает отдельный decoded-byte лимит', ArchiveViolation::ResourceLimit);
         }
 
         $workspace = PipelineTemporaryFile::createDirectory(prefix: 'gsfx_core_');

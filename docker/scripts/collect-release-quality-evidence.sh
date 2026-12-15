@@ -19,6 +19,18 @@ esac
 wanted() { [[ "$group" == all || "$group" == "$1" ]]; }
 
 cd "$root_dir"
+[[ -n "$evidence_dir" ]] || { echo 'Evidence directory path must not be empty' >&2; exit 2; }
+resolved_evidence=$(realpath -m "$evidence_dir")
+resolved_root=$(realpath -m "$root_dir")
+resolved_tmp=$(realpath -m "${TMPDIR:-/tmp}")
+if [[ "$resolved_evidence" == "/" || "$resolved_evidence" == "$resolved_root" ]]; then
+    echo "Refusing unsafe evidence directory: $evidence_dir" >&2
+    exit 2
+fi
+if [[ "$resolved_evidence" != "$resolved_root"/* && "$resolved_evidence" != "$resolved_tmp"/* ]]; then
+    echo "Refusing evidence directory outside repository or TMPDIR: $evidence_dir" >&2
+    exit 2
+fi
 rm -rf "$evidence_dir"
 mkdir -p "$evidence_dir"
 

@@ -59,6 +59,29 @@ test('незавершённая закупка сохраняет честну�
         ->and($timeline->durations->totalDuration)->toBeNull();
 });
 
+test('история только с discovered использует статус одной ревизии без выдуманной длительности', function (): void {
+    $procurement = Procurement::factory()->create(['published_at' => historyMoment('09:00:00')]);
+    $revision = $procurement->revisions()->create([
+        'revision_number' => 1,
+        'snapshot' => ['title' => 'Первичное извещение', 'source_stage' => 'Подача заявок'],
+        'snapshot_hash' => 'discovered-only-revision',
+        'detected_at' => historyMoment('10:00:00'),
+    ]);
+    $event = historyEvent($procurement, ProcurementEventType::Discovered, '10:00:00');
+    $event->update(['revision_id' => $revision->id]);
+
+    $timeline = app(ProcurementTimelineBuilder::class)->build($procurement, historyMoment('08:00:00'), historyMoment('17:00:00'));
+
+    expect($timeline->entries)->toHaveCount(1)
+        ->and($timeline->entries[0]->type)->toBe(ProcurementEventType::Discovered)
+        ->and($timeline->entries[0]->revisionNumber)->toBe(1)
+        ->and($timeline->durations->discoveredAt?->toDateTimeString())->toBe('2026-08-08 10:00:00')
+        ->and($timeline->durations->terminalStatus)->toBeNull()
+        ->and($timeline->durations->terminalAt)->toBeNull()
+        ->and($timeline->durations->totalDuration)->toBeNull()
+        ->and($timeline->durations->byStatus)->toBe([]);
+});
+
 test('ingest фиксирует наблюдаемую длительность bidding → evaluation → completed', function (): void {
     $registry = Registry::factory()->eis()->create();
     StatusMapping::factory()->createMany([

@@ -85,13 +85,14 @@ foreach ($files as $file) {
     $direct = [];
     $method = '';
     $models = [];
+    foreach (QuerySites::imports($tokens) as $import) {
+        if (isDomainModel($import['fqn'])) {
+            $models[$import['alias']] = true;
+        }
+    }
     foreach ($tokens as $i => $token) {
         if ($token->id === T_FUNCTION && ($tokens[$i + 1]->id ?? null) === T_STRING) {
             $method = $tokens[$i + 1]->text;
-        }
-        if ($token->id === T_USE && isset($tokens[$i + 1]) && isDomainModel($tokens[$i + 1]->text)) {
-            $alias = ($tokens[$i + 2]->id ?? null) === T_AS ? $tokens[$i + 3]->text : basename(str_replace('\\', '/', $tokens[$i + 1]->text));
-            $models[$alias] = true;
         }
         if ($token->id !== T_STRING || ($tokens[$i + 1]->text ?? '') !== '(' || $i < 2) {
             continue;
@@ -99,8 +100,12 @@ foreach ($files as $file) {
         $methods[$token->line] = $method;
         if (in_array($tokens[$i - 1]->id, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
             $receiver = $tokens[$i - 2]->text;
+            $isThisDb = $receiver === 'db'
+                && ($tokens[$i - 4]->text ?? '') === '$this'
+                && in_array($tokens[$i - 3]->id ?? null, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true);
+            $isConnectionVar = in_array($receiver, ['$db', '$connection', 'connection'], true) || $isThisDb;
             if (($receiver !== '$this' && in_array($token->text, ['table', 'selectOne', 'statement', 'scalar', 'unprepared', 'affectingStatement', 'selectFromWriteConnection'], true))
-                || (in_array($receiver, ['$db', '$connection', 'connection'], true) && in_array($token->text, ['select', 'insert', 'update', 'delete', 'cursor'], true))) {
+                || ($isConnectionVar && in_array($token->text, ['select', 'insert', 'update', 'delete', 'cursor'], true))) {
                 $direct[] = ['line' => $token->line, 'method' => $token->text];
                 $connectionSites++;
             }
@@ -111,7 +116,7 @@ foreach ($files as $file) {
         $class = $tokens[$i - 2]->text;
         if (in_array($token->text, ['query', 'on', 'onWriteConnection', 'withoutGlobalScopes', 'withoutGlobalScope'], true)
             || ((isset($models[$class]) || isDomainModel($class))
-                && preg_match('/^(?:where.*|find.*|first.*|all|select|with|create|insert|upsert|updateOrCreate|destroy|count|pluck|orderBy|latest|oldest|cursor|chunk)$/i', $token->text))) {
+                && preg_match('/^(?:where.*|find.*|first.*|all|select|with|create|insert|upsert|updateOrCreate|destroy|count|pluck|orderBy|latest|oldest|cursor|chunk|exists|doesntExist|value|sole|update|delete|truncate|paginate|simplePaginate|lazy|lazyById|each|chunkById|max|min|sum|avg)$/i', $token->text))) {
             $problems[] = "$path:$token->line $class::$token->text";
         }
     }
@@ -144,5 +149,10 @@ function isDomainModel(string $class): bool
 {
     $class = ltrim($class, '\\');
 
-    return str_starts_with($class, 'App\\Models\\') || str_starts_with($class, 'ControLlm\\Infrastructure\\Eloquent\\');
+    return str_starts_with($class, 'App\\Models\\')
+        || str_starts_with($class, 'ControLlm\\Infrastructure\\Eloquent\\')
+        || str_starts_with($class, 'BrowseHub\\Infrastructure\\Eloquent\\')
+        || str_starts_with($class, 'BrowseHub\\Models\\')
+        || str_starts_with($class, 'Proxyma\\Infrastructure\\Eloquent\\')
+        || str_starts_with($class, 'Proxyma\\Models\\');
 }

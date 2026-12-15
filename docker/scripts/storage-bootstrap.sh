@@ -10,8 +10,8 @@
 #   The argument is used only when AWS_ESTIMATES_BUCKET is unset (the dev environment).
 #
 # Environment: AWS_ENDPOINT, AWS_BUCKET, AWS_ESTIMATES_BUCKET, AWS_ACCESS_KEY_ID,
-# AWS_SECRET_ACCESS_KEY_FILE, MINIO_ROOT_USER (default agelto), DESKTOP_S3_UPLOAD_ENDPOINT
-# (when set, expires staging objects for direct desktop uploads).
+# AWS_SECRET_ACCESS_KEY_FILE, MINIO_ROOT_USER (default agelto), BROWSEHUB_S3_UPLOAD_ENDPOINT
+# (with fallback to DESKTOP_S3_UPLOAD_ENDPOINT; when set, expires staging objects).
 set -eu
 
 ADMIN_ALIAS=agelto-bootstrap
@@ -25,11 +25,34 @@ fail() {
     exit 1
 }
 
+# Runs mc with MC_CONFIG_DIR and MC_HOST_<alias> URLs passed via proc_open env (not argv).
+mc_exec() {
+    php -r '
+        $mcConfig = $argv[1];
+        $adminAlias = $argv[2];
+        $appAlias = $argv[3];
+        $args = array_slice($argv, 4);
+        $env = getenv();
+        $env["MC_CONFIG_DIR"] = $mcConfig;
+        foreach (["admin.host" => $adminAlias, "app.host" => $appAlias] as $file => $alias) {
+            $path = $mcConfig . "/" . $file;
+            if (is_file($path)) {
+                $env["MC_HOST_" . $alias] = trim((string) file_get_contents($path));
+            }
+        }
+        $proc = proc_open(array_merge(["mc"], $args), [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $env);
+        if (! is_resource($proc)) {
+            exit(1);
+        }
+        exit(proc_close($proc));
+    ' "$mc_config" "$ADMIN_ALIAS" "$APP_ALIAS" "$@"
+}
+
 # Runs one mc command against the private config directory and names the step on failure.
 mc_step() {
     description=$1
     shift
-    MC_CONFIG_DIR="$mc_config" mc "$@" >/dev/null || fail "$description failed"
+    mc_exec "$@" >/dev/null || fail "$description failed"
 }
 
 require_env() {
@@ -47,6 +70,26 @@ require_bucket_name() {
 read_secret() {
     [ -r "$1" ] || fail "secret file $1 is not readable"
     cat "$1"
+}
+
+write_mc_host() {
+    out_file=$1
+    user=$2
+    secret=$3
+    : > "$out_file"
+    chmod 600 "$out_file"
+    printf '%s' "$secret" | php -r '
+        $endpoint = rtrim($argv[1], "/");
+        $parts = parse_url($endpoint);
+        if (! is_array($parts) || ! isset($parts["scheme"], $parts["host"])) {
+            exit(1);
+        }
+        $port = isset($parts["port"]) ? ":" . $parts["port"] : "";
+        $path = is_string($parts["path"] ?? null) ? $parts["path"] : "";
+        $user = rawurlencode($argv[2]);
+        $pass = rawurlencode((string) stream_get_contents(STDIN));
+        file_put_contents($argv[3], "{$parts["scheme"]}://{$user}:{$pass}@{$parts["host"]}{$port}{$path}");
+    ' "$AWS_ENDPOINT" "$user" "$out_file" || fail "encoding mc host URL failed"
 }
 
 check_inputs() {
@@ -71,8 +114,7 @@ prepare_config() {
 # while a failed substitution inside an argument list would not.
 connect_admin() {
     root_password=$(read_secret "$ROOT_PASSWORD_FILE")
-    mc_step "connecting as the storage root user" alias set "$ADMIN_ALIAS" "$AWS_ENDPOINT" \
-        "${MINIO_ROOT_USER:-agelto}" "$root_password"
+    write_mc_host "$mc_config/admin.host" "${MINIO_ROOT_USER:-agelto}" "$root_password"
 }
 
 ensure_buckets() {
@@ -81,42 +123,65 @@ ensure_buckets() {
     done
 }
 
-ensure_desktop_multipart_expiration() {
-    [ -n "${DESKTOP_S3_UPLOAD_ENDPOINT:-}" ] || return 0
+ensure_staging_expiration() {
+    upload_endpoint=${BROWSEHUB_S3_UPLOAD_ENDPOINT:-${DESKTOP_S3_UPLOAD_ENDPOINT:-}}
+    [ -n "$upload_endpoint" ] || return 0
 
     target="$ADMIN_ALIAS/$AWS_BUCKET"
     status=0
-    MC_CONFIG_DIR="$mc_config" mc ilm rule ls --json "$target" > "$mc_config/lifecycle.json" || status=$?
-    rule_state=$(php -r '
-        $result = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+    mc_exec ilm rule ls --json "$target" > "$mc_config/lifecycle.json" || status=$?
+    missing_prefixes=$(php -r '
+        $result = json_decode((string) file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        $required = ["staging/", "desktop-multipart/"];
         if ($argv[2] !== "0") {
             if (($result["error"]["cause"]["error"]["Code"] ?? null) !== "NoSuchLifecycleConfiguration") {
                 exit(1);
             }
-            echo "missing";
+            echo implode("\n", $required);
             exit;
         }
         $rules = $result["config"]["Rules"] ?? null;
         if (($result["status"] ?? null) !== "success" || !is_array($rules)) {
             exit(1);
         }
+        $present = [];
         foreach ($rules as $rule) {
-            if (($rule["Status"] ?? null) === "Enabled"
-                && ($rule["Filter"] ?? null) === ["Prefix" => "desktop-multipart/"]
+            if (!is_array($rule) || ($rule["Status"] ?? null) !== "Enabled") {
+                continue;
+            }
+            $filter = $rule["Filter"] ?? null;
+            if (!is_array($filter)) {
+                continue;
+            }
+            $prefix = null;
+            if (is_string($filter["Prefix"] ?? null)
+                && !isset($filter["Tag"], $filter["Tags"], $filter["ObjectSizeGreaterThan"], $filter["ObjectSizeLessThan"])) {
+                $prefix = $filter["Prefix"];
+            } elseif (is_array($filter["And"] ?? null)
+                && is_string($filter["And"]["Prefix"] ?? null)
+                && empty($filter["And"]["Tags"])
+                && !isset($filter["And"]["Tag"], $filter["And"]["ObjectSizeGreaterThan"], $filter["And"]["ObjectSizeLessThan"])) {
+                $prefix = $filter["And"]["Prefix"];
+            }
+            if ($prefix !== null
                 && ($rule["Expiration"]["Days"] ?? null) === 1
                 && ($rule["NoncurrentVersionExpiration"]["NoncurrentDays"] ?? null) === 1
                 && !isset($rule["NoncurrentVersionExpiration"]["NewerNoncurrentVersions"])) {
-                echo "present";
-                exit;
+                $present[$prefix] = true;
             }
         }
-        echo "missing";
+        foreach ($required as $prefix) {
+            if (!isset($present[$prefix])) {
+                echo $prefix . "\n";
+            }
+        }
     ' "$mc_config/lifecycle.json" "$status") || fail "reading lifecycle rules for $AWS_BUCKET failed"
-    [ "$rule_state" = missing ] || return 0
 
-    # Silo expires incomplete uploads in its background scanner.
-    mc_step "configuring expiration of desktop multipart staging objects in $AWS_BUCKET" \
-        ilm rule add "$target" --prefix desktop-multipart/ --expire-days 1 --noncurrent-expire-days 1
+    for prefix in $missing_prefixes; do
+        # Silo expires incomplete uploads in its background scanner.
+        mc_step "configuring expiration of $prefix staging objects in $AWS_BUCKET" \
+            ilm rule add "$target" --prefix "$prefix" --expire-days 1 --noncurrent-expire-days 1
+    done
 }
 
 ensure_policy() {
@@ -127,13 +192,14 @@ ensure_policy() {
 
 ensure_app_user() {
     app_secret=$(read_secret "$AWS_SECRET_ACCESS_KEY_FILE")
+    # mc admin user add only accepts SECRETKEY as a positional argument (no stdin/file flag).
     mc_step "creating the application user" admin user add "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" "$app_secret"
 }
 
 # The user can already have other policies. Compare direct policy names from mc's
 # user record so unrelated grants cannot satisfy this bootstrap step.
 ensure_policy_attached() {
-    MC_CONFIG_DIR="$mc_config" mc admin user info "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" --json \
+    mc_exec admin user info "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" --json \
         > "$mc_config/user.json" || fail "reading the application user failed"
     policies=$(php -r '
         $user = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
@@ -150,8 +216,7 @@ ensure_policy_attached() {
 }
 
 verify_app_access() {
-    mc_step "connecting as the application user" alias set "$APP_ALIAS" "$AWS_ENDPOINT" \
-        "$AWS_ACCESS_KEY_ID" "$app_secret"
+    write_mc_host "$mc_config/app.host" "$AWS_ACCESS_KEY_ID" "$app_secret"
     for bucket in "$AWS_BUCKET" "$estimates_bucket"; do
         mc_step "listing bucket $bucket with the application credentials" ls "$APP_ALIAS/$bucket"
     done
@@ -162,7 +227,7 @@ check_inputs
 prepare_config
 connect_admin
 ensure_buckets
-ensure_desktop_multipart_expiration
+ensure_staging_expiration
 ensure_policy
 ensure_app_user
 ensure_policy_attached

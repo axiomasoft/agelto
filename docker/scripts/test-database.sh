@@ -12,11 +12,11 @@ usage() { echo 'usage: test-database.sh --root <repository> --env-file <path> --
 
 while (($#)); do
     case "$1" in
-        --root) root_dir="$2"; shift 2 ;;
-        --env-file) env_file="$2"; shift 2 ;;
-        --project-name) project_name="$2"; shift 2 ;;
+        --root) [[ $# -ge 2 ]] || { usage; exit 64; }; root_dir="$2"; shift 2 ;;
+        --env-file) [[ $# -ge 2 ]] || { usage; exit 64; }; env_file="$2"; shift 2 ;;
+        --project-name) [[ $# -ge 2 ]] || { usage; exit 64; }; project_name="$2"; shift 2 ;;
         --create) create=true; shift ;;
-        --phase) phase="$2"; shift 2 ;;
+        --phase) [[ $# -ge 2 ]] || { usage; exit 64; }; phase="$2"; shift 2 ;;
         *) usage; exit 64 ;;
     esac
 done
@@ -35,7 +35,7 @@ test_database=$(sed -n 's/.*<env name="DB_DATABASE" value="\([^"]*\)".*/\1/p' "$
 [[ "$test_database" == agelto_test ]] || { echo "Refusing non-test database: ${test_database:-missing}" >&2; exit 65; }
 
 compose=(docker compose --project-directory "$root_dir" --project-name "$project_name" --env-file "$env_file" -f "$root_dir/docker-compose.yml")
-"${compose[@]}" ps --status running postgres | grep -q postgres || { echo 'Postgres is not running.' >&2; exit 66; }
+grep -q postgres < <("${compose[@]}" ps --status running postgres) || { echo 'Postgres is not running.' >&2; exit 66; }
 "${compose[@]}" exec -T postgres sh -lc 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null
 
 if [[ "$phase" == identity ]] && ! $create; then
@@ -47,12 +47,12 @@ if $create; then
     "${compose[@]}" exec -T postgres sh -lc "psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname = '$test_database'\" | grep -q 1 || createdb -U \"\$POSTGRES_USER\" -O \"\$POSTGRES_USER\" '$test_database'"
 fi
 
-"${compose[@]}" exec -T postgres sh -lc "psql -U \"\$POSTGRES_USER\" -d postgres -Atqc \"SELECT 1 FROM pg_database WHERE datname = '$test_database'\"" | grep -qx 1 || { echo "Missing test database: $test_database" >&2; exit 67; }
+grep -qx 1 < <("${compose[@]}" exec -T postgres sh -lc "psql -U \"\$POSTGRES_USER\" -d postgres -Atqc \"SELECT 1 FROM pg_database WHERE datname = '$test_database'\"") || { echo "Missing test database: $test_database" >&2; exit 67; }
 if [[ "$phase" == identity ]]; then
     printf 'Test database identity/connectivity ready: %s\n' "$test_database"
     exit 0
 fi
-"${compose[@]}" ps --status running app | grep -q app || { echo 'Application container is not running.' >&2; exit 69; }
+grep -q app < <("${compose[@]}" ps --status running app) || { echo 'Application container is not running.' >&2; exit 69; }
 
 if ! migration_status=$("${compose[@]}" exec -T -e APP_ENV=testing -e DB_DATABASE="$test_database" app php artisan migrate:status --env=testing --no-interaction); then
     echo "Cannot inspect migrations in $test_database." >&2

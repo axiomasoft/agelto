@@ -82,20 +82,22 @@ final class LegacyDesktopWindow
 
         $lastTraffic = $start;
         $maxSilence = 0;
-        $previousTraffic = $this->samples[$start][self::TRAFFIC];
+        $startSample = $this->samples[$start] ?? [];
+        $previousTraffic = $startSample[self::TRAFFIC] ?? 0;
         foreach ($this->samples as $time => $sample) {
-            if ($sample[self::TRAFFIC] > $previousTraffic) {
+            $sampleTraffic = $sample[self::TRAFFIC] ?? 0;
+            if ($sampleTraffic > $previousTraffic) {
                 $maxSilence = max($maxSilence, $time - $lastTraffic);
                 $lastTraffic = $time;
-                $previousTraffic = $sample[self::TRAFFIC];
+                $previousTraffic = $sampleTraffic;
             }
         }
 
         $delta = [];
         foreach ($totals as $route => $count) {
-            $delta[$route] = $count - $this->samples[$start][$route];
+            $delta[$route] = $count - ($startSample[$route] ?? 0);
         }
-        $traffic = $delta[self::TRAFFIC];
+        $traffic = $delta[self::TRAFFIC] ?? 0;
         unset($delta[self::TRAFFIC]);
 
         $status = match (true) {
@@ -127,7 +129,7 @@ final class LegacyDesktopWindow
             return true;
         }
         foreach ($totals as $name => $count) {
-            if ($previous[$name] > $count) {
+            if (! array_key_exists($name, $previous) || $previous[$name] > $count) {
                 return true;
             }
         }

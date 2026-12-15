@@ -73,6 +73,14 @@ final readonly class ExecutionLease
         return $this->with($saved->leaseUntil->value, $saved->checkpointSeq, $saved->checkpoint);
     }
 
+    /** Тот же owner после provider linkage mutation: авторитетные checkpoint_seq и envelope из БД. */
+    public function syncedCheckpoint(int $checkpointSeq, ?WorkCheckpointEnvelope $checkpoint): self
+    {
+        ProcessValue::nonNegative($checkpointSeq);
+
+        return $this->with($this->leaseUntil, $checkpointSeq, $checkpoint);
+    }
+
     private function with(\DateTimeImmutable $leaseUntil, int $checkpointSeq, ?WorkCheckpointEnvelope $checkpoint): self
     {
         return new self(

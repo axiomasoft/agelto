@@ -81,6 +81,13 @@ async fn main() -> ExitCode {
         Commands::Probe(args) => run_probe(args).await,
         Commands::Run { config } => match Config::from_file(&config) {
             Ok(cfg) => {
+                let signals = match register_shutdown_signals() {
+                    Ok(s) => s,
+                    Err(err) => {
+                        eprintln!("failed to register signal handlers: {err:#}");
+                        return ExitCode::from(1);
+                    }
+                };
                 let (shutdown_tx, shutdown_rx) = watch::channel(false);
                 let running = match start_supervisor(cfg, shutdown_rx).await {
                     Ok(r) => r,
@@ -89,7 +96,7 @@ async fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 };
-                wait_for_shutdown_signal().await;
+                signals.wait().await;
                 let _ = shutdown_tx.send(true);
                 let _ = running.handle.await;
                 ExitCode::SUCCESS
@@ -129,21 +136,49 @@ async fn run_probe(args: ProbeArgs) -> ExitCode {
     }
 }
 
-async fn wait_for_shutdown_signal() {
+#[cfg(unix)]
+struct ShutdownSignals {
+    sigterm: tokio::signal::unix::Signal,
+    sigint: tokio::signal::unix::Signal,
+    sigquit: tokio::signal::unix::Signal,
+}
+
+#[cfg(not(unix))]
+struct ShutdownSignals;
+
+fn register_shutdown_signals() -> anyhow::Result<ShutdownSignals> {
     #[cfg(unix)]
     {
+        use anyhow::Context;
         use tokio::signal::unix::{SignalKind, signal};
-        let mut sigterm = signal(SignalKind::terminate()).expect("SIGTERM handler");
-        let mut sigint = signal(SignalKind::interrupt()).expect("SIGINT handler");
-        let mut sigquit = signal(SignalKind::quit()).expect("SIGQUIT handler");
-        tokio::select! {
-            _ = sigterm.recv() => {}
-            _ = sigint.recv() => {}
-            _ = sigquit.recv() => {}
-        }
+        let sigterm = signal(SignalKind::terminate()).context("SIGTERM handler")?;
+        let sigint = signal(SignalKind::interrupt()).context("SIGINT handler")?;
+        let sigquit = signal(SignalKind::quit()).context("SIGQUIT handler")?;
+        Ok(ShutdownSignals {
+            sigterm,
+            sigint,
+            sigquit,
+        })
     }
     #[cfg(not(unix))]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        Ok(ShutdownSignals)
+    }
+}
+
+impl ShutdownSignals {
+    async fn wait(mut self) {
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                _ = self.sigterm.recv() => {}
+                _ = self.sigint.recv() => {}
+                _ = self.sigquit.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
     }
 }

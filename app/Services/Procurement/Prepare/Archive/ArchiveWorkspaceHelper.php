@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\Storage\ArchiveEntryRepository;
@@ -61,7 +62,7 @@ final readonly class ArchiveWorkspaceHelper
                 if ($written > $maxBytes) {
                     throw $budget === null
                         ? new RuntimeException('превышен допустимый размер оригинала')
-                        : new ArchiveValidationException('превышен суммарный размер архива');
+                        : new ArchiveValidationException('превышен суммарный размер архива', ArchiveViolation::ResourceLimit);
                 }
 
                 if (fwrite($target, $chunk) !== strlen($chunk)) {
@@ -245,7 +246,7 @@ final readonly class ArchiveWorkspaceHelper
                 $previousBytes = $existing[$dirFlag][$key];
                 $deltaBytes = max(0, $bytes - $previousBytes);
                 if ($usedBytes + $deltaBytes > $rootBudget->maxTotalBytes) {
-                    throw new ArchiveValidationException('превышен суммарный размер архива');
+                    throw new ArchiveValidationException('превышен суммарный размер архива', ArchiveViolation::ResourceLimit);
                 }
                 if ($deltaBytes > 0) {
                     ArchiveEntryRepository::increase($parentVersionId, $isDirectory, $key, $bytes);
@@ -257,10 +258,10 @@ final readonly class ArchiveWorkspaceHelper
             }
 
             if ($usedEntries + 1 > $rootBudget->maxEntries) {
-                throw new ArchiveValidationException('превышен лимит числа записей архива');
+                throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
             }
             if ($usedBytes + $bytes > $rootBudget->maxTotalBytes) {
-                throw new ArchiveValidationException('превышен суммарный размер архива');
+                throw new ArchiveValidationException('превышен суммарный размер архива', ArchiveViolation::ResourceLimit);
             }
 
             ArchiveEntryRepository::reserve($rootVersionId, $parentVersionId, $isDirectory, $key, $bytes);

@@ -22,6 +22,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use ControLlm\Application\Schema\CanonicalJson;
+use Illuminate\Container\Container;
 
 /** Deterministic merge: read-only overlap context and split boundary reconciliation by (source_position_number, source_anchor). */
 final class ChunkStitcher
@@ -242,28 +243,26 @@ final class ChunkStitcher
     {
         $passport = $passportOverride ?? [];
 
-        try {
-            $row = $this->inputs->screeningForPassport($plan->run->id->value);
-            if ($row !== null) {
-                $rawScreening = $row->nullableString('screening_result');
-                if (is_string($rawScreening) && $rawScreening !== '') {
-                    $decoded = json_decode($rawScreening, true);
-                    if (is_array($decoded)) {
-                        $subtype = $decoded['estimate_subtype'] ?? null;
-                        if (is_string($subtype) && $subtype !== '' && ! is_string($passport['estimate_subtype'] ?? null)) {
-                            $passport['estimate_subtype'] = $subtype;
-                        }
-                        if (is_string($decoded['document_type'] ?? null) && ! is_string($passport['document_type'] ?? null)) {
-                            $passport['document_type'] = $decoded['document_type'];
-                        }
+        $row = Container::getInstance()->bound('db')
+            ? $this->inputs->screeningForPassport($plan->run->id->value)
+            : null;
+        if ($row !== null) {
+            $rawScreening = $row->nullableString('screening_result');
+            if (is_string($rawScreening) && $rawScreening !== '') {
+                $decoded = json_decode($rawScreening, true);
+                if (is_array($decoded)) {
+                    $subtype = $decoded['estimate_subtype'] ?? null;
+                    if (is_string($subtype) && $subtype !== '' && ! is_string($passport['estimate_subtype'] ?? null)) {
+                        $passport['estimate_subtype'] = $subtype;
+                    }
+                    if (is_string($decoded['document_type'] ?? null) && ! is_string($passport['document_type'] ?? null)) {
+                        $passport['document_type'] = $decoded['document_type'];
                     }
                 }
-                if (! is_string($passport['analysis_track'] ?? null) && ($track = $row->nullableString('analysis_track')) !== null) {
-                    $passport['analysis_track'] = $track;
-                }
             }
-        } catch (\Throwable) {
-            // Pure unit tests without database connection proceed with explicit override only.
+            if (! is_string($passport['analysis_track'] ?? null) && ($track = $row->nullableString('analysis_track')) !== null) {
+                $passport['analysis_track'] = $track;
+            }
         }
 
         $subtype = is_string($passport['estimate_subtype'] ?? null) && $passport['estimate_subtype'] !== ''

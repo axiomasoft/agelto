@@ -3,17 +3,35 @@
 declare(strict_types=1);
 
 use App\Console\Commands\Procurement\Analyzers\Estimate\EvalRunCommand;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
+use App\Services\Procurement\Analyzers\Estimate\Eval\EvalPredictionGateway;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
+use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use Database\Seeders\LlmCatalogSeeder;
+use Database\Seeders\PromptSeeder;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
@@ -236,4 +254,256 @@ test('--queue на sync-очереди возвращает 1 при прова�
     $syncFailed = EvalRun::query()->latest('id')->firstOrFail();
     expect($syncFailed->ci_status)->toBe('insufficient_data')
         ->and($syncFailed->finished_at)->not->toBeNull();
+});
+
+test('--queue --gate --run-id отклоняет старый pass при конфликте входов или отсутствии массива gate', function () {
+    Queue::fake();
+
+    $oldPass = EvalRun::factory()->create([
+        'task' => 'extraction',
+        'dataset_version' => 'v1',
+        'ci_status' => 'pass',
+        'finished_at' => now(),
+        'metrics' => [
+            'prompt_id' => 10,
+            'gate' => ['verdict' => 'accept', 'passed' => true, 'reasons' => []],
+        ],
+    ]);
+
+    // 1. Другой prompt_id -> FAILURE (не 0) и без постановки в очередь.
+    $this->artisan('estimate:eval:run', [
+        '--task' => 'extraction',
+        '--dataset-version' => 'v1',
+        '--prompt-id' => '11',
+        '--queue' => true,
+        '--gate' => true,
+        '--run-id' => (string) $oldPass->id,
+    ])->assertExitCode(1);
+
+    // 2. Другой dataset_version -> FAILURE (не 0).
+    $this->artisan('estimate:eval:run', [
+        '--task' => 'extraction',
+        '--dataset-version' => 'v2',
+        '--prompt-id' => '10',
+        '--queue' => true,
+        '--gate' => true,
+        '--run-id' => (string) $oldPass->id,
+    ])->assertExitCode(1);
+
+    // 3. Уже завершённый pass без массива gate -> FAILURE (не 0).
+    $passWithoutGate = EvalRun::factory()->create([
+        'task' => 'extraction',
+        'dataset_version' => 'v1',
+        'ci_status' => 'pass',
+        'finished_at' => now(),
+        'metrics' => ['precision' => 0.9, 'recall' => 0.9, 'f1' => 0.9],
+    ]);
+
+    $this->artisan('estimate:eval:run', [
+        '--task' => 'extraction',
+        '--dataset-version' => 'v1',
+        '--queue' => true,
+        '--gate' => true,
+        '--run-id' => (string) $passWithoutGate->id,
+    ])->assertExitCode(1);
+
+    // 4. Незавершённый queued-run с совпадающими параметрами, которому не дошёл gate при sync-завершении -> FAILURE.
+    $queuedNoGate = EvalRun::factory()->create([
+        'task' => 'extraction',
+        'dataset_version' => 'v1',
+        'ci_status' => 'queued',
+        'finished_at' => null,
+        'metrics' => ['queued' => true],
+    ]);
+    $fakeDispatcher = Mockery::mock(Dispatcher::class);
+    $fakeDispatcher->shouldReceive('dispatch')->once()->andReturnUsing(static function () use ($queuedNoGate): int {
+        $queuedNoGate->update([
+            'ci_status' => 'pass',
+            'finished_at' => now(),
+            'metrics' => ['precision' => 1.0],
+        ]);
+
+        return 0;
+    });
+    app()->instance(Dispatcher::class, $fakeDispatcher);
+
+    $this->artisan('estimate:eval:run', [
+        '--task' => 'extraction',
+        '--dataset-version' => 'v1',
+        '--queue' => true,
+        '--gate' => true,
+        '--run-id' => (string) $queuedNoGate->id,
+    ])->assertExitCode(1);
+
+    Queue::assertNothingPushed();
+});
+
+test('--queue переводит новую queued-запись в fail при сбое dispatch', function () {
+    $dispatcher = Mockery::mock(Dispatcher::class);
+    $dispatcher->shouldReceive('dispatch')
+        ->once()
+        ->andThrow(new RuntimeException('queue_broker_unavailable'));
+    app()->instance(Dispatcher::class, $dispatcher);
+
+    $this->artisan('estimate:eval:run', [
+        '--task' => 'extraction',
+        '--dataset-version' => 'v1',
+        '--queue' => true,
+    ])
+        ->expectsOutputToContain('queue_broker_unavailable')
+        ->assertExitCode(1);
+
+    $failedRun = EvalRun::query()->latest('id')->firstOrFail();
+    expect($failedRun->ci_status)->toBe('fail')
+        ->and($failedRun->finished_at)->not->toBeNull()
+        ->and($failedRun->metrics?->get('dispatch_failed'))->toBeTrue()
+        ->and($failedRun->metrics?->get('error'))->toBe('queue_broker_unavailable');
+});
+
+test('slicing с maxExamplesPerSlice=1 пропускает уже failed первый пример и завершает второй с точными счётчиками', function () {
+    Storage::fake('s3');
+    (new LlmCatalogSeeder)->run();
+    app(PromptSeeder::class)->run();
+
+    $provider = Provider::query()->where('driver', 'gemini')->firstOrFail();
+    $model = LlmModel::query()->where('is_active', true)->where('vendor', 'gemini')->firstOrFail();
+    app(FinancialReservationRepository::class)->configureAccount('eval-slice-budget', 'USD', 1, null, 'fixture', 'Slice test');
+    $account = LlmAccount::query()->create([
+        'provider_id' => $provider->id,
+        'execution_via' => 'direct_api',
+        'label' => 'eval-slice-account',
+        'budget_account_id' => 'eval-slice-budget',
+        'credential_key' => 'gemini',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'paid_standard',
+        'credit_deposited_micros' => 50_000_000,
+        'status' => 'active',
+        'locally_enabled' => true,
+        'is_available_remote' => true,
+    ]);
+    ExecutionTarget::query()->create([
+        'account_id' => $account->id,
+        'model_id' => $model->id,
+        'remote_model_id' => $model->model_key,
+        'quota_group' => 'gemini_default',
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+        'priority' => 1,
+    ]);
+    LlmRoutingPolicy::query()->create([
+        'scope_key' => AiDocumentType::Estimate->value,
+        'purpose' => TaskPurpose::Rows->value,
+        'complexity_tier' => ComplexityTier::Any->value,
+        'priority' => 1,
+        'model_id' => $model->id,
+        'input_mode' => 'text',
+        'service_tier' => 'standard',
+        'is_active' => true,
+    ]);
+
+    evalRunWriteSplitsFile(holdout: ['EST-SLICE-HOLD-002'], tune: ['EST-SLICE-FAIL-001']);
+    $failingExample = evalRunSeedFixtureExample('EST-SLICE-FAIL-001');
+    $passingExample = evalRunSeedFixtureExample('EST-SLICE-HOLD-002');
+    foreach ([$failingExample, $passingExample] as $example) {
+        $text = 'Смета '.$example->id;
+        $path = "documents/eval-slice/{$example->document_version_id}.txt";
+        Storage::disk('s3')->put($path, $text);
+        DocumentRepresentation::factory()->create([
+            'document_version_id' => $example->document_version_id,
+            'kind' => RepresentationKind::Text,
+            'storage_path' => $path,
+            'disk' => 's3',
+            'content_hash' => hash('sha256', $text),
+            'size_bytes' => strlen($text),
+            'mime' => 'text/plain',
+        ]);
+    }
+
+    $calls = [];
+    app()->bind(EvalPredictionGateway::class, static function () use (&$calls, $failingExample): EvalPredictionGateway {
+        return new class($calls, $failingExample->id) implements EvalPredictionGateway
+        {
+            /** @param list<int> $calls */
+            public function __construct(private array &$calls, private readonly int $failingExampleId) {}
+
+            public function predictExtraction(
+                EvalRun $evalRun,
+                DatasetExample $example,
+                ResolvedExecutionTarget $target,
+                ComposedPrompt $prompt,
+                string $inputText,
+            ): array {
+                $this->calls[] = $example->id;
+                if ($example->id === $this->failingExampleId) {
+                    throw new RuntimeException('simulated_example_failure');
+                }
+
+                return [
+                    'estimates' => $example->gold?->get('estimates') ?? [],
+                    'cost_micros' => 120,
+                    'prompt_tokens' => 45,
+                    'completion_tokens' => 15,
+                    'latency_ms' => 30,
+                ];
+            }
+
+            public function predictScreening(
+                EvalRun $evalRun,
+                DatasetExample $example,
+                ResolvedExecutionTarget $target,
+                ComposedPrompt $prompt,
+                string $inputText,
+            ): array {
+                throw new RuntimeException('not_used');
+            }
+        };
+    });
+
+    $tracked = EvalRun::factory()->create([
+        'document_type' => 'estimate',
+        'task' => 'extraction',
+        'dataset_version' => (string) config('ai.eval.dataset_version', 'v1'),
+        'provider' => 'pending',
+        'model' => 'pending',
+        'ci_status' => 'queued',
+        'finished_at' => null,
+        'metrics' => ['queued' => true],
+    ]);
+
+    Queue::fake();
+    $slice1 = new EvalRunJob(task: 'extraction', split: 'all', runId: $tracked->id, maxExamplesPerSlice: 1);
+    app()->call([$slice1, 'handle']);
+
+    $tracked->refresh();
+    expect($calls)->toBe([$failingExample->id])
+        ->and($tracked->ci_status)->toBe('running')
+        ->and($tracked->finished_at)->toBeNull()
+        ->and($tracked->metrics?->get('examples_failed'))->toBe(1);
+
+    Queue::assertPushed(EvalRunJob::class, static fn (EvalRunJob $job): bool => $job->runId === $tracked->id);
+
+    $slice2 = new EvalRunJob(task: 'extraction', split: 'all', runId: $tracked->id, maxExamplesPerSlice: 1);
+    app()->call([$slice2, 'handle']);
+
+    $tracked->refresh();
+    expect($calls)->toBe([$failingExample->id, $passingExample->id])
+        ->and($tracked->finished_at)->not->toBeNull()
+        ->and($tracked->metrics?->get('examples_total'))->toBe(2)
+        ->and($tracked->metrics?->get('examples_failed'))->toBe(1)
+        ->and($tracked->metrics?->get('examples_evaluated'))->toBe(1)
+        ->and($tracked->metrics?->get('cost_micros'))->toBe(120)
+        ->and($tracked->metrics?->get('prompt_tokens'))->toBe(45)
+        ->and($tracked->metrics?->get('completion_tokens'))->toBe(15)
+        ->and((float) $tracked->metrics?->get('avg_latency_ms'))->toBe(15.0);
+
+    // Сравниваем с однопроходным прогоном (force=true, без slicing).
+    $calls = [];
+    $singlePass = app(GoldenEvalGateService::class)->run(task: 'extraction', split: 'all', force: true);
+    expect($singlePass['completed'])->toBeTrue()
+        ->and($singlePass['run']->metrics?->get('examples_total'))->toBe(2)
+        ->and($singlePass['run']->metrics?->get('examples_failed'))->toBe(1)
+        ->and($singlePass['run']->metrics?->get('examples_evaluated'))->toBe(1)
+        ->and($singlePass['run']->metrics?->get('cost_micros'))->toBe(120)
+        ->and((float) $singlePass['run']->metrics?->get('avg_latency_ms'))->toBe(15.0);
 });

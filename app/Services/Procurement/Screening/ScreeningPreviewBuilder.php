@@ -450,8 +450,13 @@ final readonly class ScreeningPreviewBuilder
      */
     private function formatMiddleHintsBlock(array $middlePages, array $hints, int $maxChars): string
     {
-        $firstPage = $middlePages[0]['page'];
-        $lastPage = $middlePages[count($middlePages) - 1]['page'];
+        if ($middlePages === []) {
+            return '';
+        }
+        $first = reset($middlePages);
+        $last = end($middlePages);
+        $firstPage = $first['page'];
+        $lastPage = $last['page'];
         $omitted = count($middlePages);
         $header = "[... middle pages {$firstPage}..{$lastPage} ({$omitted} pages): preserved section/TOC/totals hints ...]";
 
@@ -511,13 +516,13 @@ final readonly class ScreeningPreviewBuilder
             }
             $catCap = (int) floor($bodyBudget * ($weights[$category] / $activeWeightSum));
             $catUsed = 0;
-            $keys = array_keys($items);
-            $count = count($keys);
-            $step = $category === 'toc' ? 1 : max(1, (int) floor($count / 40));
+            $step = $category === 'toc' ? 1 : max(1, (int) floor(count($items) / 40));
 
-            for ($pos = 0; $pos < $count; $pos += $step) {
-                $idx = $keys[$pos];
-                $line = $items[$idx];
+            $pos = 0;
+            foreach ($items as $idx => $line) {
+                if ($pos++ % $step !== 0) {
+                    continue;
+                }
                 $addLen = mb_strlen($line, 'UTF-8') + 1;
                 if ($catUsed + $addLen > $catCap || $usedChars + $addLen > $bodyBudget) {
                     continue;
@@ -588,11 +593,10 @@ final readonly class ScreeningPreviewBuilder
         }
 
         $pages = [];
-        $count = count($matches[0]);
-        for ($i = 0; $i < $count; $i++) {
-            $marker = $matches[0][$i][0];
-            $offset = $matches[0][$i][1];
-            $pageNum = (int) $matches[1][$i][0];
+        foreach ($matches[0] as $i => $match) {
+            $marker = $match[0];
+            $offset = $match[1];
+            $pageNum = (int) ($matches[1][$i][0] ?? 0);
             $start = $offset + strlen($marker);
             $end = $matches[0][$i + 1][1] ?? strlen($text);
             $pages[] = [

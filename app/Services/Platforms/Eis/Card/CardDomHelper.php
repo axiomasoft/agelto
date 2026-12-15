@@ -6,16 +6,32 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Procurement\Parsing\Rules\CardDomRule;
 use App\Enums\Telemetry\LogChannel;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\DomCrawler\Crawler;
 
 final readonly class CardDomHelper
 {
+    public const string XML_UNEXPECTED_SCHEMA_METRIC = 'metrics:eis_xml_unexpected_schema';
+
     /**
      * @param  array<string, mixed>  $context
      */
     public static function logWarning(string $message, array $context = []): void
     {
         LogChannel::Platforms->warning($message, $context);
+        if (($context['alert_signal'] ?? null) === 'eis_xml_unexpected_schema') {
+            self::incrementMetric(self::XML_UNEXPECTED_SCHEMA_METRIC);
+        }
+    }
+
+    private static function incrementMetric(string $key): void
+    {
+        try {
+            if (app()->bound('cache')) {
+                Cache::increment($key);
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /** @param string|list<string> $terms */

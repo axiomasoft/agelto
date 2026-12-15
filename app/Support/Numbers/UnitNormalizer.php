@@ -86,7 +86,9 @@ final readonly class UnitNormalizer
         }
 
         if (str_contains($normalized, '.')) {
-            [$intPart, $fracPart] = explode('.', $normalized, 2);
+            $parts = explode('.', $normalized, 2);
+            $intPart = $parts[0];
+            $fracPart = $parts[1] ?? '';
             $intClean = ltrim($intPart, '0');
             $intClean = $intClean === '' ? '0' : $intClean;
             $canonical = $intClean.'.'.$fracPart;

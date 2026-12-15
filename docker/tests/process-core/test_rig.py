@@ -1125,7 +1125,7 @@ class ComposerRuntimeTest(unittest.TestCase):
                 patch.object(self.module.shutil, "which", side_effect=paths.get), \
                 patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="80600")) as run:
             self.assertEqual(self.module.composer_command(), ["/tools/php8.6", "/tools/composer"])
-            run.assert_called_once_with(["/tools/php8.6", "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True)
+            run.assert_called_once_with(["/tools/php8.6", "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True, timeout=15)
 
     def test_explicit_incompatible_php_refuses_fallback(self):
         with patch.dict(os.environ, {"AGELTO_PHP_BINARY": "php8.5"}), \

@@ -14,6 +14,7 @@ use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -225,4 +226,72 @@ test('три unexpected faults одного input/version → deferred +60 s, +6
     expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1)
         ->and($finalizer->finishHandlerFault($otherLease, FinalizeFixtures::fault('a'))->status)->toBe(CompletionStatus::LostOwnership)
         ->and(DB::table('prc_process_attempts')->where('work_id', $other->value->value)->whereNotNull('fault_signature')->count())->toBe(0);
+});
+
+test('посторонний waiter на отдельном advisory lock не разблокирует барьер FinalizeFixtures преждевременно', function (): void {
+    [$work, $lease] = fenceListing();
+    $unrelatedSignal = FinalizeFixtures::SIGNAL + 100;
+    $parentPid = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
+    DB::selectOne('SELECT pg_advisory_lock(?)', [$unrelatedSignal]);
+    $unlocked = false;
+
+    try {
+        $waitForExtraneousWaiter = sprintf(
+            '$deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();'
+            .'while (true) {'
+            .'\Illuminate\Support\Facades\DB::selectOne("SELECT pg_stat_clear_snapshot()");'
+            .'if ((int) \Illuminate\Support\Facades\DB::selectOne('
+            .'"SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = \'Lock\' AND %d = ANY(pg_blocking_pids(pid))"'
+            .')->waiting > 0) { break; }'
+            .'if (hrtime(true) > $deadline) { throw new \RuntimeException("Extraneous waiter did not block."); }'
+            .'usleep(5_000);'
+            .'}',
+            $parentPid,
+        );
+
+        $cancel = 'app(\App\Actions\Procurement\Process\CancelWork::class)->execute('.fenceWork($work).", 'operator hard cancel'); return ['held' => 'cancel'];";
+        $contenderOperation = '$stateBeforeFinish = \Illuminate\Support\Facades\DB::table(\'prc_process_work\')->where(\'id\', '.var_export($work->value->value, true).')->value(\'state\');'
+            .'$signalStillHeld = (int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS held FROM pg_locks WHERE locktype = \'advisory\' AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid = 0 AND objid = ? AND objsubid = 1 AND granted", [\Tests\Support\ProcessCore\FinalizeFixtures::SIGNAL])->held;'
+            .'$result = app(\App\Services\Procurement\Process\Execution\WorkFinalizer::class)->finish('.fenceLease($lease).', \Tests\Support\ProcessCore\FinalizeFixtures::succeeded(\App\Enums\Procurement\Process\Core\StageCode::Listing, \'extraneous-waiter\'));'
+            ."return ['status' => \$result->status->value, 'state' => \$result->state?->value, 'state_before_finish' => \$stateBeforeFinish, 'signal_still_held' => \$signalStillHeld];";
+
+        $results = ConcurrentTransactions::concurrently(
+            [
+                'extraneous' => sprintf(
+                    '\Illuminate\Support\Facades\DB::selectOne("SELECT pg_advisory_lock(?)", [%d]);'
+                    .'\Illuminate\Support\Facades\DB::selectOne("SELECT pg_advisory_unlock(?)", [%d]);'
+                    .'return ["acquired" => true];',
+                    $unrelatedSignal,
+                    $unrelatedSignal,
+                ),
+                'holder' => fenceWorker($waitForExtraneousWaiter.'return $fx::holdUntilWaiter(function () { '.$cancel.' });'),
+                'contender' => fenceWorker('return $fx::afterHolder(function () { '.$contenderOperation.' });'),
+            ],
+            afterRelease: function () use ($work, $unrelatedSignal, &$unlocked): void {
+                $deadline = hrtime(true) + Barrier::nanoseconds();
+                while (DB::table('prc_process_work')->where('id', $work->value->value)->value('state') !== 'cancelled') {
+                    if (hrtime(true) > $deadline) {
+                        throw new RuntimeException('Holder did not commit after contender blocked.');
+                    }
+                    usleep(5_000);
+                }
+                DB::selectOne('SELECT pg_advisory_unlock(?)', [$unrelatedSignal]);
+                $unlocked = true;
+            },
+        );
+    } finally {
+        if (! $unlocked) {
+            DB::selectOne('SELECT pg_advisory_unlock(?)', [$unrelatedSignal]);
+        }
+    }
+
+    expect($results['holder'])->toBe(['held' => 'cancel'])
+        ->and($results['contender'])->toBe([
+            'status' => 'lost_ownership',
+            'state' => null,
+            'state_before_finish' => 'running',
+            'signal_still_held' => 1,
+        ])
+        ->and($results['extraneous'])->toBe(['acquired' => true])
+        ->and(fenceState($work)->state)->toBe('cancelled');
 });

@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Config\TypedConfig;
 use Closure;
@@ -39,7 +40,7 @@ final readonly class RarArchiveAdapter implements ArchiveFormatAdapter
         }
 
         if ($maxEntries !== null && count($decoded['lsarContents']) > $maxEntries) {
-            throw new ArchiveValidationException('превышен лимит числа записей архива');
+            throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
         }
 
         $entries = [];
@@ -94,7 +95,7 @@ final readonly class RarArchiveAdapter implements ArchiveFormatAdapter
     ): void {
         $limit = min($entry->declaredSize, $budget->maxEntryBytes, $budget->maxTotalBytes - $totalBytes);
         if ($limit < 0) {
-            throw new ArchiveValidationException('фактические байты записи архива превысили бюджет');
+            throw new ArchiveValidationException('фактические байты записи архива превысили бюджет', ArchiveViolation::ResourceLimit);
         }
 
         $command = [TypedConfig::nonEmptyString('ai.tools.unar_bin'), '-o', '-', '-D', '-q'];

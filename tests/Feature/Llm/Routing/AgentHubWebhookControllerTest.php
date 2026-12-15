@@ -14,14 +14,19 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\PipelineConcurrencySettings;
+use ControLlm\Configuration\ControLlmOptions;
+use ControLlm\Contracts\Async\AsyncOperationWake;
 use ControLlm\Domain\Dto\Async\AsyncOperationAck;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Errors\WebhookBufferUnavailableException;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -585,4 +590,105 @@ test('миграция переносит last_webhook_event_id и дедупл�
         ->and($storedIds)->toContain($legacyEventId)
         ->and($storedIds)->toContain($events[0])
         ->and($storedIds)->toContain($events[69]);
+});
+
+test('вебхук отклоняет тело больше 65536 байт с HTTP 413 до проверки подписи и декодирования JSON', function (): void {
+    config(['llm.credentials.agenthub_webhook_secret' => 'test-secret-oversized']);
+    $oversized = str_repeat('a', 65_537);
+    $headers = signedWebhookHeaders($oversized, 'test-secret-oversized');
+
+    $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $headers['X-AgentHub-Signature-256'],
+        'CONTENT_TYPE' => 'application/json',
+    ], $oversized)->assertStatus(413)->assertJson(['error' => 'Webhook payload too large.']);
+
+    // Даже без подписи превышение порога отсекается до проверки HMAC.
+    $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+    ], $oversized)->assertStatus(413);
+});
+
+test('вебхук возвращает 503 с Retry-After: 5 при LockTimeoutException, RedisException и транзиентной ошибке БД', function (Closure $throwFailure): void {
+    $period = FinancialFixtures::reset();
+    $secret = 'test-secret-503';
+    config(['llm.credentials.agenthub_webhook_secret' => $secret]);
+
+    [, , , , $authorized] = FinancialFixtures::authorized($period);
+    $physical = $authorized->physicalCallId;
+    $jobId = ProcessUuid::random()->value;
+
+    app(AsyncOperationRepository::class)->create($physical, 'default', hash('sha256', 'req'), null, 540);
+    DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+        'remote_job_id' => $jobId,
+        'remote_status' => AsyncOperationStatus::Running->value,
+    ]);
+
+    $failingWake = new class($throwFailure) implements AsyncOperationWake
+    {
+        public function __construct(private Closure $throwFailure) {}
+
+        public function wakeForPhysicalCall(string $physicalCallId): bool
+        {
+            throw ($this->throwFailure)();
+        }
+    };
+
+    app()->instance(AsyncOperationWake::class, $failingWake);
+
+    $body = json_encode([
+        'event_id' => ProcessUuid::random()->value,
+        'job_id' => $jobId,
+        'status' => 'COMPLETED',
+    ], JSON_THROW_ON_ERROR);
+    $headers = signedWebhookHeaders($body, $secret);
+
+    $response = $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $headers['X-AgentHub-Signature-256'],
+        'CONTENT_TYPE' => 'application/json',
+    ], $body);
+
+    $response->assertStatus(503)->assertHeader('Retry-After', '5');
+})->with([
+    'LockTimeoutException' => [static fn (): Throwable => new LockTimeoutException('lock busy')],
+    'RedisException' => [static fn (): Throwable => new RedisException('Connection refused')],
+    'WebhookBufferUnavailableException' => [static fn (): Throwable => new WebhookBufferUnavailableException('redis down')],
+    'transient PDO 55P03' => [static function (): Throwable {
+        $e = new PDOException('SQLSTATE[55P03]: lock timeout', 55);
+        $e->errorInfo = ['55P03', 7, 'lock not available'];
+
+        return $e;
+    }],
+    'transient PDO 57014' => [static function (): Throwable {
+        $e = new PDOException('SQLSTATE[57014]: statement timeout', 57);
+        $e->errorInfo = ['57014', 7, 'canceling statement due to statement timeout'];
+
+        return $e;
+    }],
+]);
+
+test('несогласованное соединение ControLlmOptions и default Process connection отвергается fail-closed', function (): void {
+    $secret = 'test-secret-conn-mismatch';
+    config(['llm.credentials.agenthub_webhook_secret' => $secret]);
+
+    app()->instance(
+        AgentHubWebhookController::class,
+        new AgentHubWebhookController(
+            operations: app(AsyncOperationRepository::class),
+            wake: app(AsyncOperationWake::class),
+            options: new ControLlmOptions(connection: 'other_db'),
+        ),
+    );
+
+    $body = json_encode([
+        'event_id' => ProcessUuid::random()->value,
+        'job_id' => ProcessUuid::random()->value,
+        'status' => 'COMPLETED',
+    ], JSON_THROW_ON_ERROR);
+    $headers = signedWebhookHeaders($body, $secret);
+
+    $this->withoutExceptionHandling();
+    expect(fn () => $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $headers['X-AgentHub-Signature-256'],
+        'CONTENT_TYPE' => 'application/json',
+    ], $body))->toThrow(LogicException::class, 'AgentHub webhook requires ControLlm connection');
 });

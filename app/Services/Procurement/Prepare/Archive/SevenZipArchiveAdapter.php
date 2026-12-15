@@ -62,7 +62,7 @@ final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
     ): void {
         $limit = min($entry->declaredSize, $budget->maxEntryBytes, $budget->maxTotalBytes - $totalBytes);
         if ($limit < 0) {
-            throw new ArchiveValidationException('фактические байты записи архива превысили бюджет');
+            throw new ArchiveValidationException('фактические байты записи архива превысили бюджет', ArchiveViolation::ResourceLimit);
         }
 
         ArchiveAdapterSupport::runTool(
@@ -130,7 +130,7 @@ final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
                 $entry = $this->parseEntry($fields);
                 if ($entry !== null) {
                     if ($maxEntries !== null && count($entries) >= $maxEntries) {
-                        throw new ArchiveValidationException('превышен лимит числа записей архива');
+                        throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
                     }
                     $entries[] = $entry;
                 }
@@ -153,7 +153,7 @@ final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
         $entry = $this->parseEntry($fields);
         if ($entry !== null) {
             if ($maxEntries !== null && count($entries) >= $maxEntries) {
-                throw new ArchiveValidationException('превышен лимит числа записей архива');
+                throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
             }
             $entries[] = $entry;
         }

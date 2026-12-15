@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Carbon\CarbonImmutable;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Contracts\Async\AsyncOperationWake;
@@ -11,11 +13,15 @@ use ControLlm\Contracts\Security\CredentialResolver;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Errors\WebhookBufferUnavailableException;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use JsonException;
+use LogicException;
+use PDOException;
+use RedisException;
 
 /**
  * Receives signed AgentHub job status webhooks (HMAC-SHA256, ±300s timestamp window, event_id dedup)
@@ -27,16 +33,24 @@ final readonly class AgentHubWebhookController
 
     private const int MAX_JSON_DEPTH = 16;
 
+    private const int MAX_BODY_BYTES = 65_536;
+
     public function __construct(
         private AsyncOperationRepository $operations,
         private AsyncOperationWake $wake,
         private ControLlmOptions $options = new ControLlmOptions,
         private ?AgentHubOptions $agentHubOptions = null,
         private ?CredentialResolver $credentials = null,
+        private ProcessTransaction $transactions = new ProcessTransaction,
     ) {}
 
     public function handle(Request $request): JsonResponse
     {
+        $rawBody = $request->getContent();
+        if (strlen($rawBody) > self::MAX_BODY_BYTES) {
+            return $this->json(['error' => 'Webhook payload too large.'], 413);
+        }
+
         $rawConnection = $request->query('connection');
         $connectionId = is_string($rawConnection) && $rawConnection !== '' ? $rawConnection : 'default';
 
@@ -56,7 +70,6 @@ final readonly class AgentHubWebhookController
             return $this->json(['error' => 'Expired webhook timestamp.'], 401);
         }
 
-        $rawBody = $request->getContent();
         $expectedV1 = hash_hmac('sha256', $timestamp.'.'.$rawBody, $secret);
         if (! hash_equals($expectedV1, $providedV1)) {
             return $this->json(['error' => 'Invalid webhook signature.'], 401);
@@ -73,8 +86,17 @@ final readonly class AgentHubWebhookController
             return $this->json(['ignored' => true], 200);
         }
 
+        $defaultConnection = DB::getDefaultConnection();
+        if ($this->options->connection !== $defaultConnection) {
+            throw new LogicException(sprintf(
+                'AgentHub webhook requires ControLlm connection (%s) to match the default Process connection (%s).',
+                $this->options->connection,
+                $defaultConnection,
+            ));
+        }
+
         try {
-            $response = DB::connection($this->options->connection)->transaction(function () use ($connectionId, $jobId, $eventId, $status): array {
+            $response = $this->transactions->run(function () use ($connectionId, $jobId, $eventId, $status): array {
                 $result = $this->operations->recordWebhook($connectionId, $jobId, $eventId, $status);
 
                 if ($result['outcome'] === 'ignored') {
@@ -94,9 +116,19 @@ final readonly class AgentHubWebhookController
 
                 return ['body' => ['ok' => true, 'work_woken' => $woken], 'status' => 200, 'headers' => []];
             });
-        } catch (WebhookBufferUnavailableException) {
+        } catch (WebhookBufferUnavailableException|LockTimeoutException|RedisException) {
             return $this->json(
                 ['error' => 'Webhook buffer temporarily unavailable.'],
+                503,
+                ['Retry-After' => '5'],
+            );
+        } catch (PDOException $failure) {
+            if (! DatabaseFailureClassifier::isTransient($failure)) {
+                throw $failure;
+            }
+
+            return $this->json(
+                ['error' => 'Webhook storage temporarily unavailable.'],
                 503,
                 ['Retry-After' => '5'],
             );

@@ -24,10 +24,10 @@ final class WorkspaceLockPool
         return isset($this->handles[$lockPath]);
     }
 
-    public function release(string $lockPath, bool $unlink = false): void
+    public function release(string $lockPath): void
     {
         if (isset($this->handles[$lockPath])) {
-            $this->handles[$lockPath]->release(unlink: false);
+            $this->handles[$lockPath]->release();
             unset($this->handles[$lockPath]);
         }
     }
@@ -35,7 +35,7 @@ final class WorkspaceLockPool
     public function __destruct()
     {
         foreach ($this->handles as $handle) {
-            $handle->release(unlink: false);
+            $handle->release();
         }
         $this->handles = [];
     }

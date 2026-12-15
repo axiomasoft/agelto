@@ -13,12 +13,14 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Database\TransactionGuard;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Streams\BoundedStreamException;
@@ -77,21 +79,23 @@ final readonly class BlobStore
             }
             if ($prepareSpool) {
                 if ($cleanupTemporary) {
-                    $this->workspace->finish($temporary);
+                    $this->cleanupQuietly(fn () => $this->workspace->finish($temporary));
                 }
             } else {
                 if ($temporaryWriting) {
-                    $this->capacity->finishWrite($temporary);
+                    $this->cleanupQuietly(fn () => $this->capacity->finishWrite($temporary));
                 }
                 if ($temporaryWriterRecorded) {
-                    $this->workspace->clearFileWriter($temporary);
+                    $this->cleanupQuietly(fn () => $this->workspace->clearFileWriter($temporary));
                 }
                 if ($cleanupTemporary) {
-                    if ($temporaryWriterRecorded) {
-                        $this->gc->cleanup($temporary);
-                    } else {
-                        $this->workspace->cleanupUnclaimedFileWrite($temporary);
-                    }
+                    $this->cleanupQuietly(function () use ($temporaryWriterRecorded, $temporary): void {
+                        if ($temporaryWriterRecorded) {
+                            $this->gc->cleanup($temporary);
+                        } else {
+                            $this->workspace->cleanupUnclaimedFileWrite($temporary);
+                        }
+                    });
                 }
             }
         }
@@ -188,14 +192,14 @@ final readonly class BlobStore
             // A failed remote response can leave a request in flight after the caller exits.
             if (! $remote) {
                 if ($writing) {
-                    $this->capacity->finishWrite($reservation);
+                    $this->cleanupQuietly(fn () => $this->capacity->finishWrite($reservation));
                 }
                 if ($writerRecorded) {
-                    $this->workspace->clearFileWriter($reservation);
+                    $this->cleanupQuietly(fn () => $this->workspace->clearFileWriter($reservation));
                 }
             } elseif ($writing && (! $putStarted || $confirmed)) {
                 // Reconciliation may already have acknowledged this stopped writer.
-                $this->capacity->finishStoppedWrite($reservation);
+                $this->cleanupQuietly(fn () => $this->capacity->finishStoppedWrite($reservation));
             }
         }
 
@@ -245,10 +249,10 @@ final readonly class BlobStore
             }
         } finally {
             if ($writeClaimAcquired && (! $remote || ! $started || $confirmed)) {
-                $this->capacity->finishStoppedWrite($reservation);
+                $this->cleanupQuietly(fn () => $this->capacity->finishStoppedWrite($reservation));
             }
             if (! $remote && $writerRecorded) {
-                $this->workspace->clearFileWriter($reservation);
+                $this->cleanupQuietly(fn () => $this->workspace->clearFileWriter($reservation));
             }
         }
         if (! $confirmed) {
@@ -638,8 +642,20 @@ final readonly class BlobStore
                 throw new ArtifactUnavailable('Local repair atomic move failed.', previous: $failure);
             }
         } finally {
-            fclose($sink);
-            $this->removeStoppedPart($disk, $key);
+            if (is_resource($sink)) {
+                fclose($sink);
+            }
+            $this->cleanupQuietly(fn () => $this->removeStoppedPart($disk, $key));
+        }
+    }
+
+    /** @param \Closure(): mixed $operation */
+    private function cleanupQuietly(\Closure $operation): void
+    {
+        try {
+            $operation();
+        } catch (\Throwable $failure) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 

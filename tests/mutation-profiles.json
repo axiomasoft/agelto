@@ -12,7 +12,7 @@
                 "tests/Unit/Llm/Accounting/CostMathAndPricingSnapshotTest.php",
                 "tests/Unit/Llm/Accounting/ReportMoneyAndTrackingUsageTest.php"
             ],
-            "min_score": 68
+            "min_score": 87
         },
         "process-db-failures": {
             "classes": [
@@ -21,7 +21,7 @@
             "tests": [
                 "tests/Unit/Procurement/Process/Recovery/DatabaseFailureClassifierTest.php"
             ],
-            "min_score": 94
+            "min_score": 100
         }
     }
 }

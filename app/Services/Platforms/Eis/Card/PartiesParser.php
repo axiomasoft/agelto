@@ -336,7 +336,9 @@ final readonly class PartiesParser
             }
         });
 
-        return count(array_unique($values)) === 1 && $values[0] !== '' ? $values[0] : null;
+        $unique = array_values(array_unique($values));
+
+        return count($unique) === 1 && $unique[0] !== '' ? $unique[0] : null;
     }
 
     private function normalize(string $value): string

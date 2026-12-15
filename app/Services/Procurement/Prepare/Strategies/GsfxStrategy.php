@@ -20,6 +20,7 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryValidator;
 use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
@@ -78,6 +79,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
         $sourceDiskName = $version->disk !== '' ? $version->disk : $diskName;
         $sourceDisk = $sourceDiskName === $diskName ? $disk : Storage::disk($sourceDiskName);
         $localZip = PipelineTemporaryFile::create(prefix: 'gsfx_', extension: 'zip');
+        $cleanupConfirmed = true;
 
         try {
             try {
@@ -107,6 +109,10 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 );
                 $gsfxDocument = $this->readCore(archivePath: $localZip, entries: $entries, budget: $budget, deadlineAt: $deadlineAt);
                 $this->extractAttachments(document: $document, version: $version, localZip: $localZip, entries: $entries, budget: $budget, deadlineAt: $deadlineAt);
+            } catch (ToolCleanupUnconfirmed $exception) {
+                $cleanupConfirmed = false;
+
+                throw $exception;
             } catch (GsfxUnreadableException $exception) {
                 PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, UnprocessableReason::UnreadableFormat, $exception->getMessage());
 
@@ -127,7 +133,9 @@ final readonly class GsfxStrategy implements PreparationStrategy
 
             $this->storeRepresentations($version, $gsfxDocument, $disk, $diskName);
         } finally {
-            @unlink($localZip);
+            if ($cleanupConfirmed) {
+                @unlink($localZip);
+            }
         }
 
         return PreparationResult::ReadyForScreening;
@@ -146,10 +154,11 @@ final readonly class GsfxStrategy implements PreparationStrategy
         $maxCoreBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
 
         if ($dataEntry->declaredSize > $maxCoreBytes) {
-            throw new ArchiveValidationException('GSFX Data.xml превышает отдельный decoded-byte лимит');
+            throw new ArchiveValidationException('GSFX Data.xml превышает отдельный decoded-byte лимит', ArchiveViolation::ResourceLimit);
         }
 
         $workspace = PipelineTemporaryFile::createDirectory(prefix: 'gsfx_core_');
+        $cleanupConfirmed = true;
 
         try {
             $totalBytes = 0;
@@ -215,8 +224,14 @@ final readonly class GsfxStrategy implements PreparationStrategy
             $payload = json_decode((string) file_get_contents($outputPath), true, flags: JSON_THROW_ON_ERROR);
 
             return GsfxDocumentDto::from($payload);
+        } catch (ToolCleanupUnconfirmed $exception) {
+            $cleanupConfirmed = false;
+
+            throw $exception;
         } finally {
-            PipelineTemporaryFile::deleteDirectory($workspace);
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($workspace)) {
+                PipelineTemporaryFile::deleteDirectory($workspace);
+            }
         }
     }
 
@@ -390,6 +405,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
             static fn (ArchiveEntry $entry): bool => ! $entry->isDirectory && str_starts_with($entry->path, 'Attachments/'),
         ));
         $extractPath = PipelineTemporaryFile::createDirectory(prefix: 'gsfx_extract_');
+        $cleanupConfirmed = true;
 
         try {
             $totalBytes = 0;
@@ -422,8 +438,14 @@ final readonly class GsfxStrategy implements PreparationStrategy
                     childOrdinal: $index + 1,
                 );
             }
+        } catch (ToolCleanupUnconfirmed $exception) {
+            $cleanupConfirmed = false;
+
+            throw $exception;
         } finally {
-            PipelineTemporaryFile::deleteDirectory($extractPath);
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($extractPath)) {
+                PipelineTemporaryFile::deleteDirectory($extractPath);
+            }
         }
     }
 }

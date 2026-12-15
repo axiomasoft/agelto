@@ -22,8 +22,10 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\ResourceType;
@@ -37,8 +39,10 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
@@ -52,8 +56,10 @@ use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAct
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
 use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
+use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
@@ -62,10 +68,12 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Application\Execution\RequestLedger;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
@@ -594,6 +602,8 @@ test('два ответа 404 после потери 202 сохраняют р�
             ->and($reservation->soleValue('state'))->toBe('reserved');
 
         AgentHubFixtures::tickRemote($physical);
+        DB::table('prc_process_work')->where('id', $work->value->value)
+            ->update(['updated_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         expect($recovery->recoverBlockedProvider())->toBe(0)
             ->and($workRow->soleValue('state'))->toBe($state)
             ->and($workRow->soleValue('checkpoint'))->not->toBeNull()
@@ -754,6 +764,8 @@ test('поздний COMPLETED закрывает исходный резерв 
             'raw_output' => $invalidDigest ? $raw.' ' : $raw, 'output' => json_decode($raw, flags: JSON_THROW_ON_ERROR)]);
         $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         AgentHubFixtures::tickRemote($physical);
+        DB::table('prc_process_work')->where('id', $work->value->value)
+            ->update(['updated_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         expect($recovery->recoverBlockedProvider())->toBe(0)
             ->and($reservation->soleValue('state'))->toBe('reserved')
             ->and($calls->get($physical)->receiptHash)->toBeNull()
@@ -1781,4 +1793,169 @@ test('фрагмент только с итогами ждёт остальны�
         new RepairBudget(new ExtractionProgress, null, '1.00000000', '0.00000000', 0),
         app(ExecutionContextFactory::class)->open($pageLease),
     ))->toBeNull();
+});
+
+test('provider checkpoint_seq синхронизируется с ExecutionContext при pinKnownRetry, consume+pin и clear без LeaseLost; rollback не мутирует context', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        $execution = app(ExecutionContextFactory::class)->open($lease);
+        $coordinator = app(AnalysisCallCoordinator::class);
+        $async = app(AgentHubAsyncGeneration::class);
+        $hub = $async->connection($run, $work);
+        $period = $async->requireBudget($hub);
+        $codec = app(AgentHubWireCodec::class);
+        $connections = app(AnalysisProviderConnections::class);
+        $context = app(AnalysisRequestRepository::class)->effectiveContext($run, $work);
+        $connection = $connections->for($context);
+        $schema = new CanonicalSchema(CanonicalJson::decodeObject($context->options['attached_schema']));
+        $planFor = static function (int $ordinal) use ($run, $lease, $context, $connection, $codec, $schema): array {
+            $plan = new ProviderOperationPlan(
+                identity: new RequestIdentity(
+                    recipeHash: $run->recipe->hash->hex,
+                    inputHash: $lease->inputHash->hex,
+                    purpose: OperationPurpose::Generate,
+                    semanticReaskOrdinal: $ordinal,
+                    replayIntentId: $run->id->value,
+                ),
+                context: $context,
+                pricing: $connection->pricing,
+                consumerCorrelationId: $lease->workId->value->value,
+                spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            );
+            $wireReq = $codec->compile($plan, $connection->origin, 'sys', 'usr', $schema->object(), AgentHubFixtures::FILE);
+
+            return [$plan, $wireReq];
+        };
+        [$opPlan1, $wireReq1] = $planFor(0);
+
+        // 1. Rollback транзакции в authorize() не мутирует ExecutionContext::$lease.
+        expect(fn () => $coordinator->authorize(
+            $execution->lease(),
+            $run->id,
+            $opPlan1,
+            $period,
+            $wireReq1,
+            static fn () => throw new RuntimeException('injected rollback'),
+            execution: $execution,
+        ))->toThrow(RuntimeException::class, 'injected rollback');
+        expect($execution->lease()->checkpointSeq)->toBe(0)
+            ->and($execution->lease()->checkpoint)->toBeNull();
+
+        // 2. Успешный authorize() (seq 0 -> 1) + pinKnownRetry() (seq 1 -> 2), затем $execution->checkpoint() (seq 2 -> 3).
+        $op1 = $coordinator->authorize($execution->lease(), $run->id, $opPlan1, $period, $wireReq1, execution: $execution);
+        expect($execution->lease()->checkpointSeq)->toBe(1)
+            ->and($execution->lease()->checkpoint?->providerRecoveryPlan?->mode)->toBe(ProviderRecoveryMode::BlockedUnknown);
+
+        DB::transaction(fn () => app(RequestRepository::class)->interruptLocked(app(RequestRepository::class)->get($op1->physicalCallId)));
+
+        $hold = $coordinator->pinKnownRetry($execution->lease(), $op1, execution: $execution);
+        expect($hold)->toBeNull()
+            ->and($execution->lease()->checkpointSeq)->toBe(2)
+            ->and($execution->lease()->checkpoint?->providerRecoveryPlan?->mode)->toBe(ProviderRecoveryMode::KnownRetryEligible);
+
+        $sourceHash = new ContentHash(app(AnalysisInputRepository::class)->sourceBlob($run->documentVersionId)->string('blob_hash'));
+        $uploadProgress = new AttachedDocumentUpload(
+            fileId: new ProcessUuid(AgentHubFixtures::FILE),
+            sourceHash: $sourceHash,
+        );
+        $saved = $execution->checkpoint($uploadProgress);
+        expect($saved->checkpointSeq)->toBe(3)
+            ->and($execution->lease()->checkpointSeq)->toBe(3);
+
+        // 3. consume + pin (повторный authorize поверх KnownRetryEligible меняет seq дважды: 3 -> 4 -> 5).
+        $op2 = $coordinator->authorize($execution->lease(), $run->id, $opPlan1, $period, $wireReq1, execution: $execution);
+        expect($op2->physicalCallId)->not->toBe($op1->physicalCallId)
+            ->and($execution->lease()->checkpointSeq)->toBe(5)
+            ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint_seq'))->toBe(5);
+
+        // 4. clearSettledProviderOperationLocked (acceptAgentHubReceipt с consumeLinkage: true): seq 5 -> 6.
+        expect(DB::transaction(fn () => app(RequestRepository::class)->claimFinancialLocked($op2, $wireReq1->fingerprint)))->toBeTrue();
+        $call2 = app(RequestRepository::class)->get($op2->physicalCallId);
+        $receipt = app(ReceiptStore::class)->put($call2, 422, '{"error":{"code":"invalid_request","message":"bad"}}');
+        $coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, consumeLinkage: true, execution: $execution);
+        expect($execution->lease()->checkpointSeq)->toBe(6)
+            ->and($execution->lease()->checkpoint?->providerRecoveryPlan)->toBeInstanceOf(NoProviderRecovery::class);
+
+        // Повторный clear без pinned plan (plan === null) не меняет seq (остаётся 6).
+        app(ProcessTransaction::class)->run(function () use ($work, $op2): void {
+            $row = LedgerRow::one('SELECT * FROM prc_process_work WHERE id = ? FOR UPDATE', [$work->value->value]);
+            $sync = app(WorkStoreRepository::class)->clearSettledProviderOperationLocked($work, $row, new ProcessUuid($op2->physicalCallId));
+            expect($sync->checkpointSeq)->toBe(6);
+        });
+        expect((int) DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint_seq'))->toBe(6);
+
+        // Последующий $execution->checkpoint() с актуальным seq=6 проходит без LeaseLost.
+        $saved2 = $execution->checkpoint(new AttachedDocumentUpload(
+            fileId: new ProcessUuid(AgentHubFixtures::FILE),
+            sourceHash: $sourceHash,
+            reaskCount: 0,
+        ));
+        expect($saved2->checkpointSeq)->toBe(7);
+
+        // 5. Реальная потеря lease (внешний cancel/revoke) по-прежнему отклоняет checkpoint с LeaseLost.
+        expect(app(CancelWork::class)->execute($work, 'revoke lease')->status->value)->toBe('applied');
+        expect(fn () => $execution->checkpoint($uploadProgress))->toThrow(LeaseLost::class);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('AttachedDocumentExtractionHandler: resume() -> pinKnownRetry() -> checkpoint($progress) завершается без LeaseLost', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        $coordinator = app(AnalysisCallCoordinator::class);
+        $async = app(AgentHubAsyncGeneration::class);
+        $hub = $async->connection($run, $work);
+        $period = $async->requireBudget($hub);
+        $context = app(AnalysisRequestRepository::class)->effectiveContext($run, $work);
+        $connection = app(AnalysisProviderConnections::class)->for($context);
+        $schema = new CanonicalSchema(CanonicalJson::decodeObject($context->options['attached_schema']));
+        $plan = new ProviderOperationPlan(
+            identity: new RequestIdentity(
+                recipeHash: $run->recipe->hash->hex,
+                inputHash: $lease->inputHash->hex,
+                purpose: OperationPurpose::Generate,
+                semanticReaskOrdinal: 0,
+                replayIntentId: $run->id->value,
+            ),
+            context: $context,
+            pricing: $connection->pricing,
+            consumerCorrelationId: $work->value->value,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+        );
+        $wireReq = app(AgentHubWireCodec::class)->compile(
+            $plan,
+            $connection->origin,
+            (string) $context->options['attached_system'],
+            (string) $context->options['attached_user'],
+            $schema->object(),
+            AgentHubFixtures::FILE,
+        );
+
+        // Предыдущая попытка оставила authorized call в outcome='not_sent' (without AttachedDocumentUpload progress).
+        $coordinator->authorize($lease, $run->id, $plan, $period, $wireReq);
+        // Следующий worker перехватывает работу: новый claim/lease видит checkpoint_seq = 1 и pinned BlockedUnknown plan.
+        FinalizeFixtures::expire($work);
+        expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1);
+        $freshLease = FinalizeFixtures::running($work);
+        $execution = app(ExecutionContextFactory::class)->open($freshLease);
+        $seqBefore = $execution->lease()->checkpointSeq;
+
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+
+        // Путь AttachedDocumentExtractionHandler: resume() -> pinKnownRetry() (seq+1) -> upload -> $execution->checkpoint($progress) -> submit().
+        $outcome = app(AttachedDocumentExtractionHandler::class)->execute(
+            new DocumentExtractionInput($run->id, $run->recipe->hash),
+            $execution,
+        );
+        expect($outcome)->toBeInstanceOf(StageDeferred::class)
+            ->and($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
+            ->and($execution->lease()->checkpointSeq)->toBeGreaterThan($seqBefore + 1);
+    } finally {
+        $wire->stop();
+    }
 });

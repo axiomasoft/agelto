@@ -511,3 +511,464 @@ test('PricingSnapshot отклоняет v2-поля при schema_version === 1
         ->and($restored->calculateActualCost($usage))->toBe($memory->calculateActualCost($usage))
         ->and($restored->upperBound)->toBe($memory->upperBound);
 });
+
+test('CostMath::divideCeilStr, usdStringToMicros, exactAdd и границы int64 проверяются точно', function (): void {
+    // divideCeilStr: точное деление (без .0!), округление вверх с разными десятичными масштабами
+    expect(CostMath::divideCeilStr('4', '2'))->toBe('2')
+        ->and(CostMath::divideCeilStr('3', '2'))->toBe('2')
+        ->and(CostMath::divideCeilStr('0', '1'))->toBe('0')
+        ->and(CostMath::divideCeilStr('1.25', '0.5'))->toBe('3')
+        ->and(CostMath::divideCeilStr('1.5', '0.25'))->toBe('6')
+        ->and(CostMath::divideCeilStr('1.51', '0.25'))->toBe('7')
+        ->and(CostMath::divideCeilStr('1', '0.001'))->toBe('1000');
+
+    expect(fn () => CostMath::divideCeilStr('-1', '1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideCeilStr('abc', '1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideCeilStr('1', '0'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideCeilStr('1', '-1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideCeilStr('1', '1e2'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideHalfEvenInt('1', '-1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideHalfEvenInt('1', '1e2'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::divideHalfEvenInt('1', '0.000'))->toThrow(InvalidArgumentException::class);
+
+    // Дробный знаменатель и проверка минимальной положительной десятичной дроби
+    expect(CostMath::divideHalfEvenInt('1', '0.001'))->toBe(1_000)
+        ->and(CostMath::divideHalfEvenInt('0.25', '0.5'))->toBe(0)
+        ->and(CostMath::divideHalfEvenInt('0.75', '0.5'))->toBe(2);
+
+    // Граница PHP_INT_MAX vs PHP_INT_MAX + 1 в toIntChecked
+    $maxIntStr = (string) PHP_INT_MAX;
+    $overMaxIntStr = bcadd($maxIntStr, '1', 0);
+    expect(CostMath::divideHalfEvenInt($maxIntStr, '1'))->toBe(PHP_INT_MAX)
+        ->and(fn () => CostMath::divideHalfEvenInt($overMaxIntStr, '1'))->toThrow(OverflowException::class);
+
+    // usdStringToMicros
+    expect(CostMath::usdStringToMicros('0'))->toBe(0)
+        ->and(CostMath::usdStringToMicros('0.0000005'))->toBe(0)
+        ->and(CostMath::usdStringToMicros('0.0000015'))->toBe(2)
+        ->and(CostMath::usdStringToMicros('0.0000025'))->toBe(2)
+        ->and(CostMath::usdStringToMicros('1.2345678'))->toBe(1_234_568)
+        ->and(fn () => CostMath::usdStringToMicros('-0.01'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => CostMath::usdStringToMicros('invalid'))->toThrow(InvalidArgumentException::class);
+});
+
+test('CostMath учитывает fixedCharge, cacheCreateCharge, storage, разный thinking rate, null/дорогой cachedInput и разный масштаб множителей', function (): void {
+    // 1. fixedCharge > 0, cacheCreateCharge > 0, storagePerTokenHour > 0, cacheStorageTokenHours > 0,
+    //    thinkingPerMillion !== outputPerMillion, cachedInputPerMillion === null, разный scale в exactAdd (1.25 vs 1.5)
+    $snapshot = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000,
+        outputMaxTokens: 1_000,
+        thinkingMaxTokens: 500,
+        thinkingIncludedInOutput: false,
+        inputPerMillion: 1_000,
+        outputPerMillion: 2_000,
+        thinkingPerMillion: 4_000,
+        fixedCharge: 100,
+        cacheCreateCharge: 200,
+        storageTokenHoursMax: 10,
+        storagePerTokenHour: 5,
+        boundEvidence: 'fixed-and-storage',
+        validUntil: '2027-12-31T23:59:59Z',
+        cachedInputPerMillion: null,
+        schemaVersion: 2,
+        longContextThresholdTokens: 500,
+        longContextInputMultiplier: '1.25',
+        longContextOutputMultiplier: '1.5',
+    );
+    // upperBoundMicros: inputMax=1000 > 500 -> inPico=1000*1000*1.25=1_250_000; outPico=(1000*2000 + 500*4000)*1.5=6_000_000
+    // totalPico=7_250_000 -> ceil(/1e6)=8 + fixed(100+200) + storage(10*5=50) = 358 micros
+    expect($snapshot->upperBound)->toBe('0.00035800')
+        ->and(CostMath::upperBoundMicros($snapshot))->toBe('358');
+
+    // Fractional scale difference in exactAdd: input=1*1*1.25=1.25, out=1*1*1.5=1.5 -> 2.75? Using 1_000_000 tokens -> exact fractional pico!
+    $scaleSnap = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000,
+        outputMaxTokens: 1_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1,
+        outputPerMillion: 1,
+        thinkingPerMillion: 1,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'scale-diff',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        longContextThresholdTokens: 1,
+        longContextInputMultiplier: '1.25',
+        longContextOutputMultiplier: '1.5',
+    );
+    // inPico = 2 * 1 * 1.25 = 2.50; outPico = 1 * 1 * 1.5 = 1.5; exactAdd = 4.00; if min scale used: would still work, so use 3 tokens:
+    // 3 * 1 * 1.25 = 3.75 (scale 2), 1 * 1 * 1.5 = 1.5 (scale 1), * 1_000_000? Use 1_000_000 inputPerMillion? Wait: 100_000 * 1 = 100_000 * 1.25 = 125_000 (0 decimals!).
+    // To preserve 2 decimal places in pico, use 1 token * 1 * 1.25 = 1.25 pico, 1 token * 1 * 1.5 = 1.5 pico? Divide by 1e6 -> need ~1e6 pico!
+    // Use 400_001 tokens @ rate=1 * 1.25 = 500_001.25 pico, and 1 token @ rate=1 * 1.5 = 1.5 pico? Total = 500_002.75 -> /1e6 = 0.50000275 -> rounds to 1 vs 499_999 * 1 * 1.25 = 624_998.75?
+    // Even simpler: 399_999 * 1 * 1.25 = 499_998.75, + 1 * 1 * 1.5 = 500_000.25 -> /1e6 = 0.50000025 -> HALF_EVEN rounds UP to 1!
+    // Whereas if min(2, 1) truncated 499_998.75 to 499_998.7: 499_998.7 + 1.5 = 500_000.2 -> still > 500_000; try 399_999 * 1 * 1.25 = 499_998.75 + 1 * 1 * 1.2?
+    // With 399_999 * 1.25 = 499_998.75 and out = 1 * 1.2 = 1.20 -> sum = 499_999.95 (< 0.5 -> 0), wait:
+    // Use 399_999 * 1.25 = 499_998.75 + 1 * 1.26? No, scale 1 vs scale 2:
+    // 399_998 * 1 * 1.25 (wait 399_999 * 1.25 = 499_998.75) + 2 * 1 * 1.5? No, 399_998 * 1.25 = 499_997.50 -> try rate 3:
+    // 399_999 * 1 * 1.25 = 499_998.75, out = 1 * 1 * 1.3 (rate 1, mult 1.3) = 1.3 -> sum = 500_000.05 -> 1; if truncated 499_998.7 + 1.3 = 500_000.0 (EXACT TIE -> rounds to 0!!).
+    $scaleSnapExact = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 500_000,
+        outputMaxTokens: 500_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1,
+        outputPerMillion: 1,
+        thinkingPerMillion: 1,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'scale-diff-exact',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        longContextThresholdTokens: 1,
+        longContextInputMultiplier: '1.25',
+        longContextOutputMultiplier: '1.3',
+    );
+    // 399_999 * 1 * 1.25 = 499_998.75; 1 * 1 * 1.3 = 1.3; exact sum = 500_000.05 -> /1e6 = 0.50000005 -> 1!
+    // If min(2,1)=1 truncated .75 to .7: 499_998.7 + 1.3 = 500_000.0 -> 0.5 -> HALF_EVEN -> 0!
+    expect(CostMath::actualCostMicros($scaleSnapExact, new ProviderUsage(399_999, 0, 1, 0, 0, false)))->toBe(1);
+    // Symmetric: input mult 1.3 (scale 1), output mult 1.25 (scale 2)
+    $scaleSnapSym = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 500_000,
+        outputMaxTokens: 500_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1,
+        outputPerMillion: 1,
+        thinkingPerMillion: 1,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'scale-diff-sym',
+        validUntil: '2027-12-31T23:59:59Z',
+        cachedInputPerMillion: 0,
+        schemaVersion: 2,
+        longContextThresholdTokens: 1,
+        longContextInputMultiplier: '1.3',
+        longContextOutputMultiplier: '1.25',
+    );
+    expect(CostMath::actualCostMicros($scaleSnapSym, new ProviderUsage(1, 1, 399_999, 0, 0, false)))->toBe(1);
+
+    // actualCostMicros with fixedCharge, cacheCreateCharge, storage, separate thinking rate, null cached rate
+    $actualUsage = new ProviderUsage(uncachedInput: 400, cachedInput: 200, output: 100, thinking: 50, cacheStorageTokenHours: 3, unknown: false);
+    // totalInput = 600 > 500 -> longInMult=1.25, longOutMult=1.5
+    // inPico = (400*1000 + 200*1000) * 1.25 = 750_000; outPico = (100*2000 + 50*4000) * 1.5 = 600_000
+    // tokensPico = 1_350_000 -> /1e6 = 1.35 -> HALF_EVEN = 1; + fixed(100+200) + storage(3*5=15) = 316
+    expect(CostMath::actualCostMicros($snapshot, $actualUsage))->toBe(316);
+
+    // upperBoundMicros:
+    // a) longContextThresholdTokens === null with non-1.0 multipliers MUST NOT multiply
+    $nullThreshold = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000,
+        outputMaxTokens: 1_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1_000_000,
+        outputPerMillion: 1_000_000,
+        thinkingPerMillion: 1_000_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'null-threshold',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        longContextThresholdTokens: null,
+        longContextInputMultiplier: '2.0',
+        longContextOutputMultiplier: '1.5',
+    );
+    expect($nullThreshold->upperBound)->toBe('0.00200000');
+
+    // b) inputMaxTokens === longContextThresholdTokens MUST NOT trigger long-context multiplier (> not >=)
+    $atThresholdBound = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 272_000,
+        outputMaxTokens: 1_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1_000_000,
+        outputPerMillion: 1_000_000,
+        thinkingPerMillion: 1_000_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'at-threshold',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        longContextThresholdTokens: 272_000,
+        longContextInputMultiplier: '2.0',
+        longContextOutputMultiplier: '1.5',
+    );
+    expect($atThresholdBound->upperBound)->toBe('0.27300000');
+
+    // c) cachedInputPerMillion > inputPerMillion dominates worstInputRate
+    $expensiveCache = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000_000,
+        outputMaxTokens: 0,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 100,
+        outputPerMillion: 0,
+        thinkingPerMillion: 0,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'expensive-cached',
+        validUntil: '2027-12-31T23:59:59Z',
+        cachedInputPerMillion: 300,
+        schemaVersion: 2,
+    );
+    expect($expensiveCache->upperBound)->toBe('0.00030000');
+
+    // d) plannedCacheTtl = '12h' when cacheWrite30mPerMillion > cacheWrite12hPerMillion
+    $higher30m = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000_000,
+        outputMaxTokens: 0,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 100,
+        outputPerMillion: 0,
+        thinkingPerMillion: 0,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: '30m-higher-than-12h',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        cacheWrite30mPerMillion: 500,
+        cacheWrite12hPerMillion: 200,
+        plannedCacheTtl: '12h',
+    );
+    expect($higher30m->upperBound)->toBe('0.00050000');
+
+    // e) zero rates with 12h/30m plannedCacheTtl and null cacheWrite30mPerMillion (tests ?? 0 fallback boundary)
+    $zeroRates = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 1_000_000,
+        outputMaxTokens: 0,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 0,
+        outputPerMillion: 0,
+        thinkingPerMillion: 0,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'zero-12h',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        cacheWrite30mPerMillion: null,
+        cacheWrite12hPerMillion: 0,
+        plannedCacheTtl: '12h',
+    );
+    expect($zeroRates->upperBound)->toBe('0.00000000')
+        ->and(CostMath::upperBoundMicros($zeroRates))->toBe('0');
+});
+
+test('PricingSnapshot валидирует каждое поле конструктора, границы, сериализацию JSON и fromModel', function (): void {
+    $baseArgs = static fn (array $overrides = []): array => [
+        'currency' => 'USD',
+        'version' => 'catalog/2',
+        'purpose' => OperationPurpose::Generate,
+        'inputMaxTokens' => 1_000,
+        'outputMaxTokens' => 500,
+        'thinkingMaxTokens' => 500,
+        'thinkingIncludedInOutput' => true,
+        'inputPerMillion' => 1_000,
+        'outputPerMillion' => 2_000,
+        'thinkingPerMillion' => 2_000,
+        'fixedCharge' => 0,
+        'cacheCreateCharge' => 0,
+        'storageTokenHoursMax' => 0,
+        'storagePerTokenHour' => 0,
+        'boundEvidence' => 'evidence:test',
+        'validUntil' => '2027-12-31T23:59:59Z',
+        'cachedInputPerMillion' => null,
+        'schemaVersion' => 2,
+        'cacheWrite30mPerMillion' => null,
+        'cacheWrite12hPerMillion' => null,
+        'longContextThresholdTokens' => null,
+        'longContextInputMultiplier' => null,
+        'longContextOutputMultiplier' => null,
+        'serviceTier' => null,
+        'tierMultiplier' => null,
+        'regionalMultiplier' => null,
+        'plannedCacheTtl' => null,
+        ...$overrides,
+    ];
+
+    // Базовые обязательные проверки заголовка
+    foreach ([
+        ['currency' => 'US'],
+        ['currency' => 'usd'],
+        ['version' => ''],
+        ['boundEvidence' => ''],
+        ['validUntil' => 'not-a-valid-date'],
+        ['schemaVersion' => 0],
+        ['schemaVersion' => 3],
+        ['plannedCacheTtl' => '24h'],
+    ] as $bad) {
+        expect(fn () => new PricingSnapshot(...$baseArgs($bad)))->toThrow(InvalidArgumentException::class);
+    }
+
+    // Границы каждого из 13 bounded-полей (< 0 и > 1_000_000_000_000) + успешный ноль/максимум при нулевых ставках
+    $boundedFields = [
+        'inputMaxTokens',
+        'outputMaxTokens',
+        'thinkingMaxTokens',
+        'inputPerMillion',
+        'outputPerMillion',
+        'thinkingPerMillion',
+        'fixedCharge',
+        'cacheCreateCharge',
+        'storageTokenHoursMax',
+        'storagePerTokenHour',
+        'cachedInputPerMillion',
+        'cacheWrite30mPerMillion',
+        'cacheWrite12hPerMillion',
+    ];
+    foreach ($boundedFields as $field) {
+        expect(fn () => new PricingSnapshot(...$baseArgs([$field => -1])))->toThrow(InvalidArgumentException::class, 'Unbounded pricing.')
+            ->and(fn () => new PricingSnapshot(...$baseArgs([$field => 1_000_000_000_001])))->toThrow(InvalidArgumentException::class, 'Unbounded pricing.');
+
+        $maxSnap = new PricingSnapshot(...$baseArgs([
+            'inputMaxTokens' => 0,
+            'outputMaxTokens' => 0,
+            'thinkingMaxTokens' => 0,
+            'inputPerMillion' => 0,
+            'outputPerMillion' => 0,
+            'thinkingPerMillion' => 0,
+            'storageTokenHoursMax' => 0,
+            'storagePerTokenHour' => 0,
+            $field => 1_000_000_000_000,
+        ]));
+        expect($maxSnap)->toBeInstanceOf(PricingSnapshot::class);
+    }
+
+    // Границы longContextThresholdTokens: [1 .. 1_000_000_000_000]
+    expect(fn () => new PricingSnapshot(...$baseArgs(['longContextThresholdTokens' => 0])))->toThrow(InvalidArgumentException::class, 'Unbounded pricing.')
+        ->and(fn () => new PricingSnapshot(...$baseArgs(['longContextThresholdTokens' => 1_000_000_000_001])))->toThrow(InvalidArgumentException::class, 'Unbounded pricing.')
+        ->and((new PricingSnapshot(...$baseArgs(['longContextThresholdTokens' => 1])))->longContextThresholdTokens)->toBe(1)
+        ->and((new PricingSnapshot(...$baseArgs(['longContextThresholdTokens' => 1_000_000_000_000])))->longContextThresholdTokens)->toBe(1_000_000_000_000);
+
+    // Границы serviceTier: непустая строка <= 32 байт; попадает в JSON и restore()
+    expect(fn () => new PricingSnapshot(...$baseArgs(['serviceTier' => ''])))->toThrow(InvalidArgumentException::class, 'Invalid service tier.')
+        ->and(fn () => new PricingSnapshot(...$baseArgs(['serviceTier' => str_repeat('a', 33)])))->toThrow(InvalidArgumentException::class, 'Invalid service tier.');
+    $tierSnap = new PricingSnapshot(...$baseArgs(['serviceTier' => str_repeat('a', 32)]));
+    $tierDecoded = json_decode($tierSnap->json, true, flags: JSON_THROW_ON_ERROR);
+    expect($tierDecoded['service_tier'] ?? null)->toBe(str_repeat('a', 32))
+        ->and(PricingSnapshot::restore($tierSnap->json)->serviceTier)->toBe(str_repeat('a', 32))
+        ->and($tierDecoded['units'] ?? null)->toBe('microcurrency_per_million_tokens')
+        ->and($tierDecoded['upper_bound'] ?? null)->toBe($tierSnap->upperBound);
+
+    $nullTierDecoded = json_decode((new PricingSnapshot(...$baseArgs(['serviceTier' => null])))->json, true, flags: JSON_THROW_ON_ERROR);
+    expect($nullTierDecoded)->not->toHaveKey('service_tier');
+
+    // v1 JSON не должен содержать schema_version
+    $v1Snap = new PricingSnapshot(...$baseArgs(['schemaVersion' => 1]));
+    expect(json_decode($v1Snap->json, true, flags: JSON_THROW_ON_ERROR))->not->toHaveKey('schema_version');
+
+    // schemaVersion === 1 отвергает даже 6-й знак отличия от 1.0 (точность bccomp(..., 6))
+    foreach (['longContextInputMultiplier', 'longContextOutputMultiplier', 'tierMultiplier', 'regionalMultiplier'] as $multField) {
+        expect(fn () => new PricingSnapshot(...$baseArgs(['schemaVersion' => 1, $multField => '1.000001'])))
+            ->toThrow(InvalidArgumentException::class, 'schema_version === 1');
+    }
+
+    // Валидация validatedMultiplier: формат, 0, >100, допустимые границы 0.000001 и 100
+    foreach (['0', '0.000000', '100.000001', '1e1', '+1.0', '01.0', '1.', '1.1234567', 'abc'] as $badMult) {
+        expect(fn () => new PricingSnapshot(...$baseArgs(['tierMultiplier' => $badMult])))
+            ->toThrow(InvalidArgumentException::class, 'Invalid pricing multiplier field: tier_multiplier');
+    }
+    expect((new PricingSnapshot(...$baseArgs(['tierMultiplier' => '0.000001'])))->tierMultiplier)->toBe('0.000001')
+        ->and((new PricingSnapshot(...$baseArgs(['tierMultiplier' => '100'])))->tierMultiplier)->toBe('100');
+
+    // Потолок upperBoundMicros: 1000000000000000 допускается, 1000000000000001 отвергается
+    $atCap = new PricingSnapshot(...$baseArgs([
+        'inputMaxTokens' => 1_000_000_000_000,
+        'outputMaxTokens' => 0,
+        'thinkingMaxTokens' => 0,
+        'inputPerMillion' => 1_000_000_000,
+        'outputPerMillion' => 0,
+        'thinkingPerMillion' => 0,
+    ]));
+    expect($atCap->upperBound)->toBe('1000000000.00000000');
+
+    expect(fn () => new PricingSnapshot(...$baseArgs([
+        'inputMaxTokens' => 1_000_000_000_000,
+        'outputMaxTokens' => 0,
+        'thinkingMaxTokens' => 0,
+        'inputPerMillion' => 1_000_000_000,
+        'outputPerMillion' => 0,
+        'thinkingPerMillion' => 0,
+        'fixedCharge' => 1,
+    ])))->toThrow(InvalidArgumentException::class, 'Unbounded pricing.');
+
+    // fromModel: явная валюта vs fallback 'USD' и нулевые fixed/cacheCreate/storage поля
+    $eurModel = new LlmModel([
+        'model_key' => 'm-eur',
+        'vendor' => 'openai',
+        'pricing' => [
+            'schema_version' => 2,
+            'currency' => 'EUR',
+            'input_per_1m' => 1_000,
+            'output_per_1m' => 2_000,
+            'thinking_per_1m' => 2_000,
+            'thinking_included_in_output' => true,
+        ],
+    ]);
+    $eurSnap = PricingSnapshot::fromModel($eurModel, OperationPurpose::Generate, 100, 50, 50, 'ev:eur', '2027-12-31T23:59:59Z');
+    expect($eurSnap->currency)->toBe('EUR')
+        ->and($eurSnap->fixedCharge)->toBe(0)
+        ->and($eurSnap->cacheCreateCharge)->toBe(0)
+        ->and($eurSnap->storageTokenHoursMax)->toBe(0)
+        ->and($eurSnap->storagePerTokenHour)->toBe(0);
+
+    $fallbackModel = new LlmModel([
+        'model_key' => 'm-default',
+        'vendor' => 'openai',
+        'pricing' => [
+            'schema_version' => 2,
+            'currency' => 123,
+            'input_per_1m' => 1_000,
+            'output_per_1m' => 2_000,
+            'thinking_per_1m' => 2_000,
+            'thinking_included_in_output' => true,
+        ],
+    ]);
+    expect(PricingSnapshot::fromModel($fallbackModel, OperationPurpose::Generate, 100, 50, 50, 'ev:def', '2027-12-31T23:59:59Z')->currency)->toBe('USD');
+});

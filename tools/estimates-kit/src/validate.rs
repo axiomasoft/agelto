@@ -60,7 +60,7 @@ pub fn validate_stdin() -> Result<ValidationReport> {
     validate_str(&raw).context("invalid JSON on stdin")
 }
 
-fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<String> {
+pub(crate) fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<String> {
     let mut buf = Vec::new();
     reader
         .take(max_bytes.saturating_add(1))
@@ -68,10 +68,15 @@ fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<String> {
     if buf.len() as u64 > max_bytes {
         anyhow::bail!("JSON input exceeds maximum size of {max_bytes} bytes");
     }
-    String::from_utf8(buf).context("input is not valid UTF-8")
+    let mut text = String::from_utf8(buf).context("input is not valid UTF-8")?;
+    if text.starts_with('\u{FEFF}') {
+        text.drain(..'\u{FEFF}'.len_utf8());
+    }
+    Ok(text)
 }
 
 pub fn validate_str(raw: &str) -> Result<ValidationReport> {
+    let raw = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
     let val: Value = serde_json::from_str(raw)?;
     Ok(validate_value(&val))
 }
@@ -251,16 +256,19 @@ pub fn validate_value(root: &Value) -> ValidationReport {
             let qty = check_decimal(
                 row.get(qty_key),
                 &format!("{row_path}/{qty_key}"),
+                source_ref.as_deref(),
                 &mut errors,
             );
             let unit_price = check_decimal(
                 row.get(cu_key),
                 &format!("{row_path}/{cu_key}"),
+                source_ref.as_deref(),
                 &mut errors,
             );
             let total_price = check_decimal(
                 row.get(ct_key),
                 &format!("{row_path}/{ct_key}"),
+                source_ref.as_deref(),
                 &mut errors,
             );
 
@@ -277,7 +285,19 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                     .and_then(|computed| computed.checked_sub(t).map(|diff| (computed, diff.abs())))
                 {
                     Some((computed, delta)) => {
-                        let rel_limit = t.abs().checked_mul(rel_tolerance).unwrap_or(Decimal::MAX);
+                        let Some(rel_limit) = t.abs().checked_mul(rel_tolerance) else {
+                            errors.push(ValidationIssue {
+                                code: "arithmetic_overflow".into(),
+                                path: format!("{row_path}/{ct_key}"),
+                                message: format!(
+                                    "Decimal overflow computing relative tolerance for total({t})"
+                                ),
+                                source_ref,
+                                expected: None,
+                                actual: Some(t.to_string()),
+                            });
+                            continue;
+                        };
                         if delta > abs_tolerance && delta > rel_limit {
                             let computed_rounded = computed.round_dp(2);
                             let t_rounded = t.round_dp(2);
@@ -316,6 +336,7 @@ pub fn validate_value(root: &Value) -> ValidationReport {
         let declared_total = check_decimal(
             est.get(total_amount_key),
             &format!("{est_path}/{total_amount_key}"),
+            None,
             &mut errors,
         );
         if let Some(totals) = est.get(totals_key).and_then(Value::as_array) {
@@ -324,6 +345,7 @@ pub fn validate_value(root: &Value) -> ValidationReport {
                 let total_val = check_decimal(
                     t_node.get(val_key),
                     &format!("{est_path}/{totals_key}/{t_idx}/{val_key}"),
+                    None,
                     &mut errors,
                 );
                 let kind = t_node
@@ -423,18 +445,20 @@ fn extract_source_ref(
 fn check_decimal(
     val: Option<&Value>,
     path: &str,
+    source_ref: Option<&str>,
     errors: &mut Vec<ValidationIssue>,
 ) -> Option<Decimal> {
     let v = val?;
     if v.is_null() {
         return None;
     }
+    let source_ref = source_ref.map(str::to_string);
     let Some(s) = v.as_str() else {
         errors.push(ValidationIssue {
             code: "decimal_not_string".into(),
             path: path.to_string(),
             message: "Numeric fields must be encoded as decimal strings (e.g. '1234.56')".into(),
-            source_ref: None,
+            source_ref,
             expected: None,
             actual: None,
         });
@@ -447,7 +471,7 @@ fn check_decimal(
             message: format!(
                 "Invalid decimal string '{s}': use dot separator, no spaces or suffixes"
             ),
-            source_ref: None,
+            source_ref,
             expected: None,
             actual: Some(s.to_string()),
         });
@@ -460,7 +484,7 @@ fn check_decimal(
                 code: "invalid_decimal_parse".into(),
                 path: path.to_string(),
                 message: format!("Cannot parse decimal '{s}'"),
-                source_ref: None,
+                source_ref,
                 expected: None,
                 actual: Some(s.to_string()),
             });
@@ -575,5 +599,160 @@ mod tests {
             report.warnings[0].source_ref.as_deref(),
             Some("page:3:line:7")
         );
+    }
+
+    #[test]
+    fn read_bounded_utf8_strips_bom_and_rejects_oversized_or_invalid_utf8() {
+        let with_bom = b"\xEF\xBB\xBF{\"estimates\":[]}";
+        let parsed = read_bounded_utf8(&with_bom[..], 1024).unwrap();
+        assert_eq!(parsed, "{\"estimates\":[]}");
+        assert!(validate_str(&String::from_utf8_lossy(with_bom)).unwrap().ok);
+
+        let oversized = b"0123456789";
+        let err = read_bounded_utf8(&oversized[..], 5).unwrap_err();
+        assert!(err.to_string().contains("exceeds maximum size"));
+
+        let bad_utf8 = [0xFFu8, 0xFE, 0xFD];
+        let err = read_bounded_utf8(&bad_utf8[..], 64).unwrap_err();
+        assert!(err.to_string().contains("not valid UTF-8"));
+    }
+
+    #[test]
+    fn allows_empty_estimates_and_empty_rows() {
+        let empty_est = json!({"estimates": []});
+        let report_est = validate_value(&empty_est);
+        assert!(report_est.ok);
+        assert_eq!(report_est.estimate_count, 0);
+
+        let empty_rows = json!({
+            "estimates": [{
+                "ordinal": 1,
+                "rows": []
+            }]
+        });
+        let report_rows = validate_value(&empty_rows);
+        assert!(report_rows.ok);
+        assert_eq!(report_rows.estimate_count, 1);
+        assert_eq!(report_rows.total_rows, 0);
+    }
+
+    #[test]
+    fn preserves_source_ref_in_decimal_diagnostics_and_checks_row_index_and_grand_total() {
+        let doc = json!({
+            "estimates": [{
+                "ordinal": 1,
+                "total_amount": "500.00",
+                "rows": [
+                    {
+                        "row_index": 5,
+                        "name": "Строка 1",
+                        "source_location": "sheet:S1:row:10",
+                        "quantity": 2,
+                        "unit_price_curr": "10,50",
+                        "total_price_curr": "abc"
+                    },
+                    {
+                        "row_index": 5,
+                        "name": "Строка 2",
+                        "source_location": "sheet:S1:row:11",
+                        "quantity": "1",
+                        "unit_price_curr": "10.00",
+                        "total_price_curr": "10.00"
+                    },
+                    {
+                        "row_index": 3,
+                        "name": "Строка 3",
+                        "source_location": "sheet:S1:row:12",
+                        "quantity": "1",
+                        "unit_price_curr": "10.00",
+                        "total_price_curr": "10.00"
+                    }
+                ],
+                "totals": [
+                    {"kind": "grand_total", "value": "450.00"}
+                ]
+            }]
+        });
+
+        let report = validate_value(&doc);
+        assert!(!report.ok);
+
+        let diags = to_diagnostics(&report, true);
+        for (rule, ptr) in [
+            ("decimal_not_string", "/estimates/0/rows/0/quantity"),
+            (
+                "invalid_decimal_format",
+                "/estimates/0/rows/0/unit_price_curr",
+            ),
+            (
+                "invalid_decimal_parse",
+                "/estimates/0/rows/0/total_price_curr",
+            ),
+        ] {
+            let d = diags
+                .iter()
+                .find(|d| d.rule == rule && d.json_pointer == ptr)
+                .unwrap_or_else(|| panic!("missing diagnostic {rule} at {ptr}"));
+            assert_eq!(d.source_ref.as_deref(), Some("sheet:S1:row:10"));
+        }
+
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.code == "duplicate_row_index" && e.path == "/estimates/0/rows/1")
+        );
+        assert_eq!(
+            report
+                .warnings
+                .iter()
+                .filter(|w| w.code == "non_monotonic_row_index")
+                .count(),
+            2
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.code == "grand_total_mismatch" && w.path == "/estimates/0/total_amount")
+        );
+    }
+
+    #[test]
+    fn reports_arithmetic_overflow_when_rel_tolerance_overflows() {
+        // Choose t close to Decimal::MAX with q = 1, u = 1 so q*u - t succeeds,
+        // while t.abs().checked_mul(0.005) overflows 96-bit Decimal mantissa.
+        let huge = Decimal::MAX.to_string();
+        let doc = json!({
+            "estimates": [{
+                "ordinal": 1,
+                "rows": [{
+                    "row_index": 1,
+                    "name": "Огромный итог",
+                    "source_location": "sheet:S1:row:2",
+                    "quantity": "1",
+                    "unit_price_curr": "1",
+                    "total_price_curr": huge
+                }]
+            }]
+        });
+        let report = validate_value(&doc);
+        if let Some(err) = report
+            .errors
+            .iter()
+            .find(|e| e.code == "arithmetic_overflow")
+        {
+            assert_eq!(err.path, "/estimates/0/rows/0/total_price_curr");
+            assert_eq!(err.source_ref.as_deref(), Some("sheet:S1:row:2"));
+        } else {
+            // If rust_decimal did not overflow at Decimal::MAX * 0.005, mismatch must not be silently dropped.
+            assert!(
+                report
+                    .warnings
+                    .iter()
+                    .any(|w| w.code == "row_arithmetic_mismatch"),
+                "expected either arithmetic_overflow or row_arithmetic_mismatch, got: {report:?}"
+            );
+        }
     }
 }

@@ -13,11 +13,14 @@ test('ReportMoney форматирует микроединицы валюты �
     expect(ReportMoney::format(0, 'USD'))->toBe('$0.0000')
         ->and(ReportMoney::format(49, 'USD'))->toBe('$0.0000')
         ->and(ReportMoney::format(50, 'USD'))->toBe('$0.0001')
+        ->and(ReportMoney::format(999_949, 'USD'))->toBe('$0.9999')
+        ->and(ReportMoney::format(999_950, 'USD'))->toBe('$1.0000')
         ->and(ReportMoney::format(12_345_678, 'USD'))->toBe('$12.3457')
+        ->and(ReportMoney::format(PHP_INT_MAX, 'USD'))->toBe('$9223372036854.7758')
         ->and(ReportMoney::format(1_500_000, 'EUR'))->toBe('EUR 1.5000')
         ->and(ReportMoney::format(250_000, 'RUB'))->toBe('RUB 0.2500');
 
-    foreach ([[-1, 'USD'], [100, ''], [100, 'usd'], [100, 'US'], [100, 'USDT'], [100, '12A']] as [$micros, $currency]) {
+    foreach ([[-1, 'USD'], [PHP_INT_MIN, 'USD'], [100, ''], [100, 'usd'], [100, 'US'], [100, 'USDT'], [100, '12A']] as [$micros, $currency]) {
         expect(fn () => ReportMoney::format($micros, $currency))->toThrow(InvalidArgumentException::class);
     }
 });

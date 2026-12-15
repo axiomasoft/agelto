@@ -334,7 +334,7 @@ final readonly class AnalysisGeneration
             && ($llmContext->options['api_surface'] ?? null) === 'interactions';
         $interactionScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
-            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $purpose);
+            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $purpose, execution: $context);
         if ($receipt !== null) {
             if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
                 $this->restoreInteractionFromReceipt($run, $llmContext, $lease->workId, $purpose, $receipt);
@@ -545,11 +545,12 @@ final readonly class AnalysisGeneration
             ? $connection->periodId
             : $this->finance->currentPeriod(account: $plan->context->account, currency: $plan->pricing->currency);
         $operation = $this->coordinator->authorize(
-            lease: $lease,
+            lease: $context->lease(),
             runId: $run->id,
             plan: $plan,
             periodId: $period,
             wire: $wire,
+            execution: $context,
         );
         $gate = app()->make(
             abstract: AnalysisProviderSendGate::class,
@@ -572,11 +573,12 @@ final readonly class AnalysisGeneration
                 llmContext: $llmContext,
                 purpose: $purpose,
                 run: $run,
-                lease: $lease,
+                lease: $context->lease(),
                 call: $call,
                 receipt: $receipt,
                 claimResult: $claimResult,
                 headers: $headers,
+                execution: $context,
             );
         }
 
@@ -711,7 +713,7 @@ final readonly class AnalysisGeneration
             $lookupPlan = $this->assetOperationPlan($run, $llmContext, $lease, $connection, OperationPurpose::Lookup, $fileKey->hash, $replayIntent);
             $lookupWire = $client->lookup($lookupPlan, $uploadCapabilities, $fileKey, $resource);
             $refreshed = $this->executeAssetWire(
-                lease: $lease,
+                lease: $context->lease(),
                 run: $run,
                 plan: $lookupPlan,
                 periodId: $period,
@@ -719,6 +721,7 @@ final readonly class AnalysisGeneration
                 gate: $gate,
                 pollFileKeyHash: $fileKey->hash,
                 completedPollOrdinal: $pollOrdinal,
+                execution: $context,
             );
             if ($refreshed->usable()) {
                 return $refreshed;
@@ -746,7 +749,7 @@ final readonly class AnalysisGeneration
         $uploadPlan = $this->assetOperationPlan($run, $llmContext, $lease, $connection, OperationPurpose::FileUpload, $fileKey->hash);
         $uploadWire = $client->upload($uploadPlan, $uploadCapabilities, $fileKey, $sliceBytes);
         $stored = $this->executeAssetWire(
-            lease: $lease,
+            lease: $context->lease(),
             run: $run,
             plan: $uploadPlan,
             periodId: $period,
@@ -754,6 +757,7 @@ final readonly class AnalysisGeneration
             gate: $gate,
             pollFileKeyHash: $fileKey->hash,
             completedPollOrdinal: null,
+            execution: $context,
         );
         if ($stored->usable()) {
             return $stored;
@@ -774,6 +778,7 @@ final readonly class AnalysisGeneration
         AnalysisProviderSendGate $gate,
         string $pollFileKeyHash,
         ?int $completedPollOrdinal,
+        ?ExecutionContext $execution = null,
     ): ProviderFileAsset {
         $operation = $this->coordinator->authorize(
             lease: $lease,
@@ -781,6 +786,7 @@ final readonly class AnalysisGeneration
             plan: $plan,
             periodId: $periodId,
             wire: $wire,
+            execution: $execution,
         );
         $executionResult = $this->executor->execute(operation: $operation, wire: $wire, gate: $gate, deferAssetRestore: true);
         $call = $this->requests->get($operation->physicalCallId);
@@ -794,13 +800,14 @@ final readonly class AnalysisGeneration
         }
 
         $asset = $this->coordinator->settleFileAssetOperation(
-            lease: $lease,
+            lease: $execution?->lease() ?? $lease,
             call: $call,
             receipt: $receipt,
             assetManager: app(ProviderAssetManager::class),
             runId: $run->id,
             pollFileKeyHash: $pollFileKeyHash,
             completedPollOrdinal: $completedPollOrdinal,
+            execution: $execution,
         );
         if (! $asset instanceof ProviderFileAsset) {
             throw new OperationDenied('file_asset_unavailable');
@@ -1502,6 +1509,7 @@ final readonly class AnalysisGeneration
         ProviderCall $call,
         VerifiedReceipt $receipt,
         array $headers,
+        ?ExecutionContext $execution = null,
     ): bool {
         $resolver = $this->resolveSmartResolver();
         $classification = $resolver?->classifyProviderError(
@@ -1512,7 +1520,7 @@ final readonly class AnalysisGeneration
         );
 
         if ($classification?->kind === ProviderErrorKind::FileProcessing) {
-            $this->consumeSettledIfFinalized($lease, $call);
+            $this->consumeSettledIfFinalized($lease, $call, $execution);
 
             throw new OperationDenied(
                 'provider_file_processing',
@@ -1521,7 +1529,7 @@ final readonly class AnalysisGeneration
         }
 
         if ($classification?->kind === ProviderErrorKind::ContextLengthExceeded) {
-            $this->consumeSettledIfFinalized($lease, $call);
+            $this->consumeSettledIfFinalized($lease, $call, $execution);
 
             throw new OperationDenied('context_length_exceeded');
         }
@@ -1569,13 +1577,13 @@ final readonly class AnalysisGeneration
         );
 
         if ($provenSafeFailure && $hopCount >= $maxHops) {
-            $this->consumeSettledIfFinalized($lease, $call);
+            $this->consumeSettledIfFinalized($lease, $call, $execution);
 
             throw new OperationDenied('max_failover_hops_reached');
         }
 
         if ($failoverOutcome instanceof ResolvedExecutionTarget) {
-            $this->consumeSettledIfFinalized($lease, $call);
+            $this->consumeSettledIfFinalized($lease, $call, $execution);
             $this->mapping->persistFailoverState(
                 workId: $lease->workId,
                 context: AnalysisContextFactory::fromTarget($failoverOutcome),
@@ -1588,7 +1596,7 @@ final readonly class AnalysisGeneration
         }
 
         if ($failoverOutcome instanceof AllTargetsExhausted) {
-            $this->consumeSettledIfFinalized($lease, $call);
+            $this->consumeSettledIfFinalized($lease, $call, $execution);
             $retryAfterSeconds = max(1, $failoverOutcome->nextRetryAt->getTimestamp() - time());
 
             throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
@@ -1597,11 +1605,11 @@ final readonly class AnalysisGeneration
         return true;
     }
 
-    private function consumeSettledIfFinalized(ExecutionLease $lease, ProviderCall $call): void
+    private function consumeSettledIfFinalized(ExecutionLease $lease, ProviderCall $call, ?ExecutionContext $execution = null): void
     {
         $latest = $this->requests->get($call->authorization->physicalCallId);
         if ($latest->receiptHash !== null && $latest->outcome !== 'unknown') {
-            $this->coordinator->consumeSettledOperation($lease, $latest->authorization->physicalCallId);
+            $this->coordinator->consumeSettledOperation($lease, $latest->authorization->physicalCallId, execution: $execution);
         }
     }
 
@@ -1693,6 +1701,7 @@ final readonly class AnalysisGeneration
         ?VerifiedReceipt $receipt,
         ?SendClaimResult $claimResult,
         array $headers,
+        ?ExecutionContext $execution = null,
     ): never {
         $handledByResolver = false;
         if ($receipt !== null) {
@@ -1704,10 +1713,11 @@ final readonly class AnalysisGeneration
                 call: $call,
                 receipt: $receipt,
                 headers: $headers,
+                execution: $execution,
             );
         }
         if (in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
-            $control = $this->coordinator->pinKnownRetry(lease: $lease, operation: $call->authorization);
+            $control = $this->coordinator->pinKnownRetry(lease: $execution?->lease() ?? $lease, operation: $call->authorization, execution: $execution);
             if ($control !== null) {
                 throw new OperationDenied($control);
             }
@@ -1786,7 +1796,7 @@ final readonly class AnalysisGeneration
         $this->mapping->storeColumnMapperContext($run->id, AnalysisContextFactory::fromTarget($resolved));
     }
 
-    private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease, TaskPurpose $purpose): ?VerifiedReceipt
+    private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease, TaskPurpose $purpose, ?ExecutionContext $execution = null): ?VerifiedReceipt
     {
         $pinned = $lease->checkpoint?->providerRecoveryPlan;
         $mapping = $this->mapping->active($lease->workId);
@@ -1819,6 +1829,7 @@ final readonly class AnalysisGeneration
                     receipt: $receipt,
                     claimResult: null,
                     headers: [],
+                    execution: $execution,
                 );
             }
             if ($call->claimed && ! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {

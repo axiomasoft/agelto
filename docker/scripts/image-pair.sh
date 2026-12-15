@@ -13,9 +13,9 @@ usage() {
 
 while (($#)); do
     case "$1" in
-        --root) root="$2"; shift 2 ;;
-        --tag) tag="$2"; shift 2 ;;
-        --registry) registry="$2"; shift 2 ;;
+        --root) [[ $# -ge 2 ]] || { usage; exit 2; }; root="$2"; shift 2 ;;
+        --tag) [[ $# -ge 2 ]] || { usage; exit 2; }; tag="$2"; shift 2 ;;
+        --registry) [[ $# -ge 2 ]] || { usage; exit 2; }; registry="$2"; shift 2 ;;
         --publish) publish=true; shift ;;
         *) usage; exit 2 ;;
     esac

@@ -56,8 +56,12 @@ def recognize(source: str, bundle: str) -> None:
                     vl_rec_model_dir=str(recognition),
                     device="cpu",
                 )
-            except (ImportError, OSError):
+            except (ImportError, OSError) as exc:
+                sys.stderr.write(json.dumps({"error": "paddle_ocr_unavailable", "detail": str(exc)}, ensure_ascii=False) + "\n")
                 raise SystemExit(os.EX_UNAVAILABLE)
+            except (RuntimeError, ValueError) as exc:
+                sys.stderr.write(json.dumps({"error": "paddle_ocr_init_failed", "detail": str(exc)}, ensure_ascii=False) + "\n")
+                raise SystemExit(os.EX_SOFTWARE)
 
             pages = []
             try:
@@ -67,7 +71,7 @@ def recognize(source: str, bundle: str) -> None:
                     if page_index != len(pages):
                         raise ValueError(f"PaddleOCR page mismatch: expected {len(pages)}, got {page_index!r}")
                     markdown = getattr(page, "markdown", None)
-                    if not isinstance(markdown, dict) or "markdown_texts" not in markdown:
+                    if not isinstance(markdown, dict) or not isinstance(markdown.get("markdown_texts"), str):
                         raise ValueError("PaddleOCR returned unexpected markdown payload")
                     pages.append({"page": len(pages) + 1, "text": markdown["markdown_texts"]})
             except Exception as exc:

@@ -9,7 +9,9 @@ use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Execution\ProviderCheckpointSync;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -66,14 +68,15 @@ final readonly class AnalysisCallCoordinator
     ) {}
 
     /** Save a proved safe retry directive without changing business state or granting another send. */
-    public function pinKnownRetry(ExecutionLease $lease, AuthorizedProviderOperation $operation): ?string
+    public function pinKnownRetry(ExecutionLease $lease, AuthorizedProviderOperation $operation, ?ExecutionContext $execution = null): ?string
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
             throw LeaseLost::forWork($lease->workId->value->value);
         }
 
-        return $this->transactions->run(function () use ($lease, $operation, $snapshot): ?string {
+        $synced = null;
+        $hold = $this->transactions->run(function () use ($lease, $operation, $snapshot, &$synced): ?string {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== 'running'
                 || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
@@ -94,15 +97,18 @@ final readonly class AnalysisCallCoordinator
                 || ! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
                 throw new OperationDenied('unsafe_provider_retry');
             }
-            $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(ProviderRecoveryMode::KnownRetryEligible,
+            $synced = $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(ProviderRecoveryMode::KnownRetryEligible,
                 $plan->logicalRequestId, $plan->physicalCallId, $plan->purpose, null, $plan->expectedInputHash, $plan->recipeHash, $plan->requestEpoch));
 
             return ! $prefix->controlsEnabled ? 'paused' : (! $prefix->handlerHealthy ? 'handler_hold' : null);
         });
+        $this->applyCheckpointSync($execution, $synced);
+
+        return $hold;
     }
 
     /** @param (\Closure(AuthorizedProviderOperation): void)|null $afterAuthorize */
-    public function authorize(ExecutionLease $lease, ProcessUuid $runId, ProviderOperationPlan $plan, string $periodId, ?ProviderWireRequest $wire = null, ?\Closure $afterAuthorize = null): AuthorizedProviderOperation
+    public function authorize(ExecutionLease $lease, ProcessUuid $runId, ProviderOperationPlan $plan, string $periodId, ?ProviderWireRequest $wire = null, ?\Closure $afterAuthorize = null, ?ExecutionContext $execution = null): AuthorizedProviderOperation
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
@@ -115,7 +121,8 @@ final readonly class AnalysisCallCoordinator
         $ids = ProviderOperationIds::allocate();
         $linkId = new ProcessUuid((string) Str::uuid());
 
-        return $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire, $afterAuthorize): AuthorizedProviderOperation {
+        $synced = null;
+        $operation = $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire, $afterAuthorize, &$synced): AuthorizedProviderOperation {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix || ! $prefix->intentActive
                 || $prefix->work->string('state') !== 'running' || $prefix->work->int('generation') !== $lease->generation
@@ -277,7 +284,7 @@ final readonly class AnalysisCallCoordinator
                 $this->works->consumeProviderRetryLocked($lease->workId, $prefix->work, new ProcessUuid($old->authorization->physicalCallId));
             }
             $this->mapping->linkLocked($lease, $runId, $operation, $linkId);
-            $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(
+            $synced = $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(
                 ProviderRecoveryMode::BlockedUnknown,
                 new ProcessUuid($operation->logicalRequestId), new ProcessUuid($operation->physicalCallId),
                 match ($plan->identity->purpose) {
@@ -291,27 +298,34 @@ final readonly class AnalysisCallCoordinator
 
             return $operation;
         });
+        $this->applyCheckpointSync($execution, $synced);
+
+        return $operation;
     }
 
-    public function acceptAgentHubReceipt(ExecutionLease $lease, VerifiedReceipt $receipt, bool $consumeLinkage = false): void
+    public function acceptAgentHubReceipt(ExecutionLease $lease, VerifiedReceipt $receipt, bool $consumeLinkage = false, ?ExecutionContext $execution = null): void
     {
-        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt, $consumeLinkage): void {
+        $synced = null;
+        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt, $consumeLinkage, &$synced): void {
             $this->requests->acceptReceiptLocked($receipt);
             if ($consumeLinkage) {
                 $physical = $receipt->call->authorization->physicalCallId;
                 $this->mapping->consumeLocked($lease->workId, $physical);
-                $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+                $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
             }
         });
+        $this->applyCheckpointSync($execution, $synced);
     }
 
-    public function consumeAgentHubLinkage(ExecutionLease $lease, VerifiedReceipt $receipt): void
+    public function consumeAgentHubLinkage(ExecutionLease $lease, VerifiedReceipt $receipt, ?ExecutionContext $execution = null): void
     {
-        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt): void {
+        $synced = null;
+        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt, &$synced): void {
             $physical = $receipt->call->authorization->physicalCallId;
             $this->mapping->consumeLocked($lease->workId, $physical);
-            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
         });
+        $this->applyCheckpointSync($execution, $synced);
     }
 
     public function markAgentHubUnknown(ExecutionLease $lease, ProviderCall $call): void
@@ -320,16 +334,18 @@ final readonly class AnalysisCallCoordinator
             fn (LockedPrefix $prefix) => $this->requests->interruptLocked($call));
     }
 
-    public function consumeSettledOperation(ExecutionLease $lease, string $physicalCallId): void
+    public function consumeSettledOperation(ExecutionLease $lease, string $physicalCallId, ?ExecutionContext $execution = null): void
     {
         $call = $this->requests->get($physicalCallId);
         if ($call->receiptHash === null || $call->outcome === 'unknown') {
             throw new \LogicException('Settled operation consumption requires finalized receipt.');
         }
-        $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $physicalCallId): void {
+        $synced = null;
+        $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $physicalCallId, &$synced): void {
             $this->mapping->consumeLocked($lease->workId, $physicalCallId);
-            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physicalCallId));
+            $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physicalCallId));
         });
+        $this->applyCheckpointSync($execution, $synced);
     }
 
     public function settleFileAssetOperation(
@@ -340,8 +356,10 @@ final readonly class AnalysisCallCoordinator
         ?ProcessUuid $runId = null,
         ?string $pollFileKeyHash = null,
         ?int $completedPollOrdinal = null,
+        ?ExecutionContext $execution = null,
     ): ProviderFileAsset|ContextCacheAsset {
         $asset = $assetManager->prepareRecovery($receipt);
+        $synced = null;
         $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use (
             $lease,
             $call,
@@ -351,6 +369,7 @@ final readonly class AnalysisCallCoordinator
             $runId,
             $pollFileKeyHash,
             $completedPollOrdinal,
+            &$synced,
         ): void {
             $assetManager->restoreLocked($asset, $receipt);
             if ($runId !== null && $pollFileKeyHash !== null && $asset instanceof ProviderFileAsset) {
@@ -362,10 +381,18 @@ final readonly class AnalysisCallCoordinator
             }
             $physical = $call->authorization->physicalCallId;
             $this->mapping->consumeLocked($lease->workId, $physical);
-            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
         });
+        $this->applyCheckpointSync($execution, $synced);
 
         return $asset;
+    }
+
+    private function applyCheckpointSync(?ExecutionContext $execution, ?ProviderCheckpointSync $synced): void
+    {
+        if ($execution !== null && $synced !== null) {
+            $execution->syncCheckpoint($synced->checkpointSeq, $synced->checkpoint);
+        }
     }
 
     /** @param \Closure(LockedPrefix): void $settle */

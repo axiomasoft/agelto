@@ -315,3 +315,42 @@ test('artisan: rebuild завершается кодом 0, неизвестны
     $this->artisan('process:metrics-rebuild-resume', ['projector' => 'work_transitions', '--expected-token' => LedgerFixtures::uuid()->value])->assertExitCode(1);
     expect(Fixture::generation('work_transitions'))->toBe(2);
 });
+
+test('вложенная ProcessTransaction применяет свои лимиты и восстанавливает таймауты внешней транзакции', function (): void {
+    rebuildScenario();
+    DB::statement("SET LOCAL lock_timeout = '4321ms'");
+    DB::statement("SET LOCAL statement_timeout = '9876ms'");
+
+    app(ProcessTransaction::class)->run(function (): void {
+        expect(DB::selectOne("SELECT current_setting('lock_timeout') AS l, current_setting('statement_timeout') AS s"))
+            ->toMatchObject(['l' => '2s', 's' => '5s']);
+    });
+
+    expect(DB::selectOne("SELECT current_setting('lock_timeout') AS l, current_setting('statement_timeout') AS s"))
+        ->toMatchObject(['l' => '4321ms', 's' => '9876ms']);
+
+    expect(fn () => app(ProcessTransaction::class)->run(function (): never {
+        throw new RuntimeException('nested savepoint rollback');
+    }))->toThrow(RuntimeException::class, 'nested savepoint rollback');
+
+    expect(DB::selectOne("SELECT current_setting('lock_timeout') AS l, current_setting('statement_timeout') AS s"))
+        ->toMatchObject(['l' => '4321ms', 's' => '9876ms']);
+
+    $lockTimeoutsInsideSnapshot = [];
+    $listenerArmed = true;
+    DB::beforeExecuting(function (string $query) use (&$lockTimeoutsInsideSnapshot, &$listenerArmed): void {
+        if ($listenerArmed && str_contains($query, 'FROM prc_process_projection_receipts')) {
+            $listenerArmed = false;
+            $lockTimeoutsInsideSnapshot[] = DB::selectOne("SELECT current_setting('lock_timeout') AS l")->l;
+        }
+    });
+    try {
+        $result = app(ProjectionRebuilder::class)->rebuild('work_transitions');
+    } finally {
+        $listenerArmed = false;
+    }
+
+    expect($result->status)->toBe(RebuildStatus::Rebuilt)
+        ->and($lockTimeoutsInsideSnapshot)->toBe(['4321ms'])
+        ->and(DB::selectOne("SELECT current_setting('lock_timeout') AS l")->l)->toBe('4321ms');
+});

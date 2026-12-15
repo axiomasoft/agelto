@@ -2,9 +2,13 @@
 import copy
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acceptance_report as report
 
@@ -250,6 +254,81 @@ class AcceptanceReportTest(unittest.TestCase):
         path.unlink()
         path.symlink_to(self.f.reports / "V2/executed-scenarios.json")
         self.assertTrue(any(e["id"] == "V3" for e in self.f.build()["errors"]))
+
+    def test_empty_scenario_bindings_are_rejected(self):
+        self.f.contract["scenarios"]["T03"] = []
+        self.f.save_contract()
+        errors = self.f.build()["errors"]
+        self.assertTrue(any(e["id"] == "T03" and "empty scenario bindings" in e["error"] for e in errors))
+
+    def test_missing_specific_scenario_is_rejected(self):
+        del self.f.contract["scenarios"]["T15"]
+        self.f.save_contract()
+        with self.assertRaisesRegex(ValueError, "incomplete T01-T48 contract"):
+            self.f.build()
+
+    def test_contract_replay_rejects_group_swap_between_allowed_files(self):
+        file_a = "tests/Feature/Procurement/Network/Proxyma/ReplayATest.php"
+        file_b = "tests/Feature/Procurement/Network/Proxyma/ReplayBTest.php"
+        orig = "tests/Feature/ProcessCore/Network/OriginalSplitTest.php"
+        self.f.write_text(self.f.root / file_a, "<?php test('a', function () {});")
+        self.f.write_text(self.f.root / file_b, "<?php test('b', function () {});")
+        case_a = {"class": "Tests.Feature.Procurement.Network.Proxyma.ReplayATest",
+                  "file": file_a, "name": "a", "status": "passed"}
+        case_b = {"class": "Tests.Feature.Procurement.Network.Proxyma.ReplayBTest",
+                  "file": file_b, "name": "b", "status": "passed"}
+        self.f.cases.extend([case_a, case_b])
+        v6_result = json.loads((self.f.reports / "V6/result.json").read_text())
+        self.f.save_cases(self.f.reports / "V6", v6_result, self.f.cases)
+        self.f.write(self.f.reports / "V6/result.json", v6_result)
+        self.f.contract["test_cases"][file_a] = report.case_inventory([case_a])
+        self.f.contract["test_cases"][file_b] = report.case_inventory([case_b])
+        self.f.contract["replay_replacements"] = {
+            orig: {
+                "files": [file_a, file_b],
+                "groups": ["t01", "t02"],
+                "file_groups": {file_a: ["t01"], file_b: ["t02"]},
+            }
+        }
+        self.f.contract["scenarios"]["T01"] = [{
+            "file": file_a, "group": "t01", "target": "core-test-regression",
+            "group_mode": "contract_replay", "replaces": orig,
+        }]
+        self.f.contract["scenarios"]["T02"] = [{
+            "file": file_b, "group": "t02", "target": "core-test-regression",
+            "group_mode": "contract_replay", "replaces": orig,
+        }]
+        self.f.save_contract()
+        self.assertEqual([], self.f.build()["errors"])
+
+        # Перестановка групп между разрешёнными файлами должна отклоняться.
+        self.f.contract["scenarios"]["T01"][0]["file"] = file_b
+        self.f.contract["scenarios"]["T02"][0]["file"] = file_a
+        self.f.save_contract()
+        errors = self.f.build()["errors"]
+        self.assertTrue(any(e["id"] == "T01" and "(file, group)" in e["error"] for e in errors))
+        self.assertTrue(any(e["id"] == "T02" and "(file, group)" in e["error"] for e in errors))
+
+    def test_real_acceptance_report_contract_passes_scenario_and_replay_validation(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        contract = report.read(repo_root / report.CONTRACT)
+        self.assertEqual({f"T{n:02}" for n in range(1, 49)}, set(contract["scenarios"]))
+        self.assertEqual(set(contract["scenarios"]), set(contract["scenario_group_names"]))
+        for scenario, bindings in contract["scenarios"].items():
+            self.assertTrue(bindings, f"{scenario} has empty bindings")
+            for binding in bindings:
+                self.assertEqual("core-test-regression", binding["target"])
+                self.assertEqual(contract["scenario_group_names"][scenario], binding["group"])
+                self.assertIn(binding["file"], contract["test_cases"])
+                if binding.get("group_mode") == "contract_replay":
+                    replacement = report.replay_binding(repo_root, contract, binding)
+                    self.assertIn(binding["group"], replacement["file_groups"][binding["file"]])
+                else:
+                    source = (repo_root / binding["file"]).read_text()
+                    self.assertRegex(
+                        source,
+                        r"->group\([^;]*['\"]" + report.re.escape(binding["group"]) + r"['\"]",
+                    )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import http.client
 import http.server
 import json
 from pathlib import Path
+import signal
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -165,5 +166,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             connection.close()
 
 
+def serve(address, role):
+    srv = FixtureServer(address, role)
+
+    def _shutdown_handler(_signum, _frame):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown_handler)
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+
+
 if __name__ == "__main__":
-    FixtureServer(("0.0.0.0", 8080), sys.argv[1]).serve_forever()
+    if len(sys.argv) != 2:
+        sys.stderr.write("Usage: server.py <http|proxy|gemini>\n")
+        raise SystemExit(2)
+    serve(("0.0.0.0", 8080), sys.argv[1])

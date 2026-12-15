@@ -78,13 +78,15 @@ final readonly class DownloadStorageRepository
     public function sends(ExecutionLease $lease): int
     {
         $tables = PackageSchema::tables();
-        if (! DB::getSchemaBuilder()->hasTable($tables['attempts'])) {
+        $attemptsTable = $tables['attempts'] ?? throw new \LogicException('Missing PackageSchema attempts table.');
+        $operationsTable = $tables['operations'] ?? throw new \LogicException('Missing PackageSchema operations table.');
+        if (! DB::getSchemaBuilder()->hasTable($attemptsTable)) {
             return 0;
         }
 
         return LedgerRow::one("SELECT count(DISTINCT a.physical_attempt_id) AS sends
-            FROM {$tables['attempts']} a
-            JOIN {$tables['operations']} o ON o.id=a.operation_id AND o.tenant_key=a.tenant_key
+            FROM {$attemptsTable} a
+            JOIN {$operationsTable} o ON o.id=a.operation_id AND o.tenant_key=a.tenant_key
             WHERE a.tenant_key=? AND ((o.owner_type='process_attempt' AND o.owner_id=? AND o.owner_generation=?) OR o.parent_attempt_id=?)",
             [TenantKey::SYSTEM, $lease->attemptId->value, $lease->generation, $lease->attemptId->value])?->int('sends') ?? 0;
     }

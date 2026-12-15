@@ -309,9 +309,11 @@ test('relay при недоступном Redis: delayMs даёт backoff по �
     $second = $relay->tick();
     $secondDelay = $relay->delayMs($second);
 
+    $cap1 = $policy->backoffMs(1);
+    $cap2 = $policy->backoffMs(2);
     expect([$first->errorCode, $second->errorCode])->toBe(['redis_publish_failed', 'redis_publish_failed'])
-        ->and($firstDelay)->toBe($policy->backoffMs(1))
-        ->and($secondDelay)->toBe($policy->backoffMs(2));
+        ->and($firstDelay)->toBeGreaterThanOrEqual(max(1, intdiv($cap1, 2)))->toBeLessThanOrEqual($cap1)
+        ->and($secondDelay)->toBeGreaterThanOrEqual(max(1, intdiv($cap2, 2)))->toBeLessThanOrEqual($cap2);
 
     envelopePublisher();
     $recovered = app(RelayDaemon::class)->tick();

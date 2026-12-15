@@ -49,14 +49,14 @@ final class ArchiveEntryValidator
                 throw new ArchiveValidationException('архив содержит запись с невозможным размером', ArchiveViolation::CorruptMetadata);
             }
             if (++$count > $budget->maxEntries) {
-                throw new ArchiveValidationException('превышен лимит числа записей архива');
+                throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
             }
             if ($entry->declaredSize > $budget->maxEntryBytes) {
-                throw new ArchiveValidationException('превышен лимит размера записи архива');
+                throw new ArchiveValidationException('превышен лимит размера записи архива', ArchiveViolation::ResourceLimit);
             }
             $totalBytes += $entry->declaredSize;
             if ($totalBytes > $budget->maxTotalBytes) {
-                throw new ArchiveValidationException('превышен суммарный размер архива');
+                throw new ArchiveValidationException('превышен суммарный размер архива', ArchiveViolation::ResourceLimit);
             }
             if ($entry->compressionBlock !== null) {
                 $block = $blocks[$entry->compressionBlock] ?? ['expanded' => 0, 'packed' => null];
@@ -86,8 +86,13 @@ final class ArchiveEntryValidator
 
         foreach ($blocks as $block) {
             $packed = $block['packed'] ?? 0;
-            if ($block['expanded'] > 0 && ($packed === 0 || $budget->maxCompressionRatio < $block['expanded'] / $packed)) {
-                throw new ArchiveValidationException('превышен коэффициент сжатия solid-блока 7z или неизвестен его Packed Size');
+            if ($block['expanded'] > 0) {
+                if ($packed === 0) {
+                    throw new ArchiveValidationException('неизвестен Packed Size solid-блока 7z', ArchiveViolation::CorruptMetadata);
+                }
+                if ($budget->maxCompressionRatio < $block['expanded'] / $packed) {
+                    throw new ArchiveValidationException('превышен коэффициент сжатия solid-блока 7z', ArchiveViolation::ResourceLimit);
+                }
             }
             $knownCompressedBytes += $packed;
         }
@@ -97,7 +102,7 @@ final class ArchiveEntryValidator
                 ? $archiveSizeBytes
                 : min($knownCompressedBytes, $archiveSizeBytes ?? $knownCompressedBytes);
             if ($denominator === null || $denominator <= 0 || $totalBytes / $denominator > $budget->maxCompressionRatio) {
-                throw new ArchiveValidationException('превышен суммарный коэффициент сжатия архива');
+                throw new ArchiveValidationException('превышен суммарный коэффициент сжатия архива', ArchiveViolation::ResourceLimit);
             }
         }
 
@@ -115,10 +120,10 @@ final class ArchiveEntryValidator
         }
         $compressed = $entry->compressedSize ?? $archiveSizeBytes;
         if ($compressed === null || $compressed === 0) {
-            throw new ArchiveValidationException('неизвестен физический размер архива для записи без Packed Size');
+            throw new ArchiveValidationException('неизвестен физический размер архива для записи без Packed Size', ArchiveViolation::CorruptMetadata);
         }
         if ($entry->declaredSize / $compressed > $budget->maxCompressionRatio) {
-            throw new ArchiveValidationException('превышен коэффициент сжатия записи архива');
+            throw new ArchiveValidationException('превышен коэффициент сжатия записи архива', ArchiveViolation::ResourceLimit);
         }
 
         return $entry->compressedSize === null;

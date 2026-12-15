@@ -74,7 +74,7 @@ final class WorkspaceLockHandle
         }
     }
 
-    public function release(bool $unlink = false): void
+    public function release(): void
     {
         if (is_resource($this->handle)) {
             flock($this->handle, LOCK_UN);
@@ -87,6 +87,6 @@ final class WorkspaceLockHandle
     {
         // On crash/destruction without explicit release, drop the lock without unlinking
         // so the reconciler observes an unlocked sentinel and cleans up durably.
-        $this->release(unlink: false);
+        $this->release();
     }
 }

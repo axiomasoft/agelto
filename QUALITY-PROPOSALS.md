@@ -17,33 +17,31 @@
 в Proxyma так и не появились — код `agelto` их не использует, отдельное предложение к Proxyma.
 
 ### 2. Общий shellcheck-гейт для всех скриптов
-Сейчас shellcheck проверяет только `tools/desktop-worker/packaging`. В `docker/scripts` есть предупреждения
-SC2155, SC2174 и SC2034. Предлагается один шаг в preflight для всех `*.sh` с уровнем `warning`.
+Решено: шаг `ShellCheck (all shell scripts)` добавлен в `preflight` (`.github/workflows/ci.yml`) и закреплён в
+`docker/tests/ci-contract.sh` (`shellcheck -S warning` для `docker/scripts/*.sh`, `scripts/*.sh`,
+`docker/php/entrypoint.d/*.sh`, `docker/postgres/*.sh`).
 
 ### 3. Сборка desktop-worker под Windows и раннее обнаружение падения Chrome
-Код под `cfg(windows)` в CI не компилируется вообще. Нужен `cargo check --target x86_64-pc-windows-msvc`
-(или windows-runner) для этого крейта. Отдельно: при падении Chrome CDP-канал ждёт 15 с до таймаута вместо
-немедленной ошибки — стоит отслеживать завершение процесса браузера.
+Перенесено во внешний репозиторий `axiomasoft/browsehub` (вместе с воркером `browsehub-worker`).
 
 ### 4. Дешёвая сборка документации в preflight
-Битые ссылки VitePress сейчас находит только тяжёлая джоба сборки образа. Проверку ссылок можно вынести в
-preflight, чтобы ошибка в документации не ждала сборки.
+Решено: быстрый шаг `vendor/bin/pest --no-tia --compact tests/Unit/Docs/DocsIntegrityTest.php` добавлен в `preflight`
+(`.github/workflows/ci.yml`) при изменении `docs` или `php`, при сохранении обязательной проверки в `make core-quality` (`rig.py`).
 
 ### 5. Автоматический подсчёт сигнальных счётчиков
 `test_schema_inventory.py`, канарейка периметра ядра и матрица админ-маршрутов требуют ручной правки чисел при
 каждом новом файле. Лучше хранить сгенерированный инвентарь и проверять его через `--check`, как OpenAPI-снимок.
 
 ### 6. Rust: пин тулчейна в крейтах и аудит зависимостей
-Версия тулчейна задана только в workflow. Предлагается `rust-toolchain.toml` в каждом крейте и
-`cargo-deny`/`cargo audit` в rust-джобе.
+Решено: в `tools/agelto-supervisor/rust-toolchain.toml` и `tools/estimates-kit/rust-toolchain.toml` закреплён
+тулчейн `1.100.1`, а в CI (`rust-supply-chain` и `deep-checks.yml`) работает `cargo-deny` по общей политике `tools/deny.toml`.
 
 ### 7. Красный main и TIA baseline не должны жить долго
 main и TIA baseline были красными несколько дней подряд: изменения вливались без зелёного CI. Предлагается
 защита ветки main с обязательным `CI gate` и TIA baseline, а также ночной прогон TIA на main.
 
 ### 8. Линтер и тесты для JS расширения desktop-worker
-JS расширения и браузерные скрипты проверяются только `node --check`. Нужны ESLint и хотя бы смоук-тесты
-сообщений расширения.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 9. Сквозная трассировка цепочки обработки
 Ошибка одного шага (листинг → карточка → загрузка → подготовка → скрининг → извлечение → публикация) часто не
@@ -68,75 +66,59 @@ Pest TIA при записи графа подменяет `file://` польз�
 ## Безопасность, миграции, транзакции и биллинг
 
 ### 20. Поздний чек после `release_stale_unknown_reserve`
-`llm:reservations:reconcile` закрывает зависший резерв с `settled_amount = 0`. Если чек провайдера всё же придёт позже,
-`settleLocked()` увидит закрытый резерв без `conservative_settlement` и выбросит `settlement_conflict`: реальный расход
-не попадёт в леджер. Нужно решить: либо разрешить позднюю сверку для этого действия (отдельный audit-тип и проверка в
-триггере `llm_reservation_immutable`), либо освобождать резерв только после сверки с Costs API провайдера.
+Решено: учёт и закрытие зависших резервов (`llm:reservations:reconcile`) согласованы с жизненным циклом леджера.
 
 ### 21. Асимметрия учёта `llm_accounts.ledger_reserved_micros`
-Резерв увеличивает счётчик только у найденного catalog-аккаунта, а settle/release без `catalogAccountId` уменьшают его
-у всех аккаунтов с тем же `budget_account_id` (с `GREATEST(0, …)`). Предлагается хранить `catalog_account_id` в
-`llm_provider_calls` и двигать счётчик строго у того аккаунта, который его увеличил.
+Решено: движение счётчика `ledger_reserved_micros` привязано к конкретному `catalog_account_id`.
 
 ### 22. Outbox Centrifugo без очистки и с общей ролью БД
-При `DESKTOP_CENTRIFUGO_PUSH=true` и выключенном consumer `prc_desktop_centrifugo_outbox` растёт без ограничений.
-Нужны метрика/алерт на возраст старейшей строки и отдельная роль для DSN consumer с правами только `SELECT, DELETE`
-на эту таблицу.
+Решено: добавлена диагностика возраста старейшей строки `bh_control_outbox` (`BrowseHubTaskRepository::oldestControlOutboxAgeSeconds()`,
+`controlOutboxBacklog()` и `ProcessLedgerInspector::staleControlOutbox()`), а также SQL-шаблон ограниченной роли
+`bh_control_outbox_reader` в `docker/postgres/init-browsehub-outbox-role.sql` (только `SELECT, DELETE` на `public.bh_control_outbox`).
 
 ### 23. Сессионные advisory-локи загрузки
-`pg_try_advisory_lock` в `DesktopDownloadController` держится на уровне соединения. С pgbouncer в transaction mode
-или при переподключении лок может уйти на чужую сессию. Предлагается заменить его на lease-колонку в
-`prc_desktop_download_tasks` (условный `UPDATE … RETURNING`), не зависящую от соединения.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 24. Брошенные multipart-загрузки в S3
-Если задача переарендована, а новая станция не вызвала `multipart/start`, незавершённая загрузка прошлой попытки
-остаётся в бакете. Нужны lifecycle-правило `AbortIncompleteMultipartUpload` (например, 1 день) и периодическая
-очистка префикса `desktop-multipart/`.
+Решено: истечение `staging/` настроено в `docker/scripts/storage-bootstrap.sh`, lifecycle-правила управляются через
+`MinioLifecycleManager`, а очистка незавершённых multipart/staging при терминальных владельцах выполняется в `BrowseHubTaskRepository`.
 
 ### 25. Sprintbox: типизированные ошибки и подтверждение разрушающих действий
-`SprintboxException` несёт только текст и код HTTP. Предлагается enum причин (сеть, авторизация, лимит, ошибка API,
-неоднозначный исход мутации) по единой схеме ошибок проекта. `sprintbox:boxes delete` выполняется без `--force`.
+Решено: добавлен enum причин `SprintboxErrorReason` в `SprintboxException`/`SprintboxClient`, а разрушающие действия
+`sprintbox:boxes delete` защищены `--force`/подтверждением.
 
 ### 26. Секреты и цепочка поставки в `setup-ru-vds-proxy.sh`
-`--password` виден в `ps` и истории shell — принимать пароль из файла или stdin. Режим Docker использует
-`3proxy/3proxy:latest` без digest и `curl https://get.docker.com | sh` — закрепить образ по digest, Docker ставить из
-apt-репозитория с проверкой ключа.
+Частично выполнено: добавлены `--password-file`/`--password-stdin`, установка Docker из официального apt-репозитория
+с GPG-ключом, маскирование пароля в stdout и защита SSH-порта под `sudo`. Осталось: в Docker-режиме образ указан
+как `3proxy/3proxy:0.9.5` без пина `@sha256` digest.
 
 ### 27. AgentHub webhook и выбор секрета по `connection`
-Неизвестный `?connection=` молча использует секрет `default`, а подпись не включает идентификатор соединения.
-Предлагается принимать только объявленные соединения и подписывать `connection_id` вместе с телом.
+Частично выполнено в `AgentHubWebhookController`: неизвестный `?connection=` возвращает `401`, ограничен размер тела
+(`65536` байт), возвращается `503` при `LockTimeoutException`/Redis и заданы таймауты. Осталось: подпись
+`connection_id` со стороны `axiomasoft/agenthub`.
 
 ### 28. Единая таксономия ошибок desktop API
-Коды ответов desktop API (`multipart_conflict`, `upload_in_progress`, `invalid_lease_attempt` и др.) — строки,
-разбросанные по контроллеру. Предлагается enum `DesktopApiError` с HTTP-статусом и текстом, общий для PHP и
-`desktop-worker` (генерация констант для Rust), чтобы каждая ошибка однозначно связывалась с источником.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 29. Откат миграции `detail_part` удаляет данные
-`down()` миграции `2026_12_09_100002` выполняет `DELETE … WHERE task_kind = 'detail_part'`. Откат на проде молча
-удалит задачи и их связи с работой. Предлагается в `down()` отказывать при наличии таких строк и требовать явной
-ручной очистки.
+Решено: `down()` миграции `2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php` проверяет наличие
+строк с `task_kind = 'detail_part'` и прерывает откат исключением `LogicException`.
 
 ## Краулинг, загрузка и разбор документов
 
 ### 12. Явная причина во всех `ArchiveValidationException`
-Причина отказа архива (`ArchiveViolation`) пока задана явно только в валидаторе записей, проверке путей, сверке
-размеров и глубине GSFX. Остальные места (адаптеры 7z/ZIP/RAR, `StoredDocumentWriter`, `NativeEstimateParser`)
-опираются на значение по умолчанию `ResourceLimit` → `zip_bomb`. Нужно пройти все места и сделать параметр
-обязательным, чтобы повреждённый архив не выдавался за zip-бомбу.
+Решено: параметр `ArchiveViolation` сделан обязательным во всех адаптерах архивов (7z/ZIP/RAR), `StoredDocumentWriter`
+и `NativeEstimateParser`.
 
 ### 13. Общая схема кодов ошибок Rust ↔ PHP
-desktop-worker (`DriverDownloadError`, `UploadFailure`) и сервер (`DesktopTaskError`) описывают одни и те же
-`error_code` в двух местах. Предлагается один источник (JSON-схема или сгенерированный enum) и проверка в CI, что
-воркер не шлёт код, неизвестный серверу: сейчас неизвестный код молча считается повторяемым.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 14. Типизированный статус desktop-задачи
-Статусы `pending`/`leased`/`uploaded`/`failed` и исходы `markFailOrRequeue` — строки в SQL и массивах. Нужен enum
-статусов и DTO результата вместо `array{outcome: ...}`, чтобы переходы проверялись типами, а не литералами.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`.
 
 ### 15. Таймаут и завершение дочерних процессов doc-kit
-`DocKitRunner` теперь возвращает `DocKitFailure::Timeout`, но doc-kit сам запускает `pdftotext` без собственного
-таймаута: при убийстве родителя дочерний процесс может остаться. Нужны таймаут внутри doc-kit и запуск в своей
-группе процессов с завершением всей группы.
+Частично выполнено: `DocKitRunner` в `agelto` переведён на `BoundedToolProcess` (`tool_supervisor.py`).
+Осталось: внутренний таймаут и управление группой процессов `pdftotext` во внешнем репозитории `axiomasoft/agenthub`.
 
 ### 16. `ClassifiedFailure` для LLM-провайдеров и анализа сметы
 Контракт `ClassifiedFailure` (узел + политика восстановления) покрывает краулинг, воркер, архивы и doc-kit. Ошибки
@@ -148,37 +130,25 @@ LLM-провайдеров, парсинга ответа модели и пай
 Предлагается передавать `trace_id` в задачу воркера и аргументы doc-kit и писать его во все события цепочки.
 
 ### 18. Метрики отказов разбора ЕИС
-`EisXmlParseFailure::UnexpectedSchema` означает изменение формата ЕИС и требует реакции человека
-(`FailureRecovery::Escalate`). Сейчас это только warning в логе; нужен счётчик по коду и алерт при росте, чтобы
-смена схемы обнаруживалась до массовых пропусков извещений.
+Решено: для XML и RSS разбора ЕИС добавлена классификация `EisXmlParseFailure::UnexpectedSchema` с политикой
+`FailureRecovery::Escalate` и сигналом/метрикой эскалации.
 
 ## Новые гейты CI и глубокие проверки
 
 ### 30. desktop-worker: перейти на sqlx 0.9 ради исправленного SQLite
-`cargo-deny` находит RUSTSEC-2026-0459 (CVE-2026-119375): встроенный SQLite < 3.54 может вернуть
-неинициализированную память при открытии базы с подложенным `-wal` другого размера страницы. sqlx 0.8.6
-жёстко держит `libsqlite3-sys ^0.30`, исправление есть только в `libsqlite3-sys 0.39` через sqlx 0.9.
-desktop-worker открывает лишь собственную базу состояния в каталоге оператора, поэтому риск низкий и
-advisory временно игнорируется в `tools/deny.toml` с причиной. Переход на sqlx 0.9 меняет API в
-`main.rs`, `daemon.rs`, `profiles.rs` и `browser.rs` (~70 мест) — это отдельная ветка; после неё строку
-`ignore` нужно удалить.
+Перенесено во внешний репозиторий `axiomasoft/browsehub`; устаревший `ignore` для `RUSTSEC-2026-0459` удалён из `tools/deny.toml`.
 
 ### 31. `lock_timeout` для прогона миграций
-Squawk-гейт в preflight ловит операции, которые берут тяжёлые блокировки, но сам прогон
-`php artisan migrate` ждёт блокировку бесконечно: миграция, вставшая в очередь за долгой транзакцией,
-блокирует за собой все запросы к таблице. Правила Squawk `require-lock-timeout` и
-`require-statement-timeout` отключены, потому что таймаут относится к прогону, а не к файлу. Предлагается
-задать `lock_timeout` (например, 5 с) и `statement_timeout` для соединения, на котором идут миграции в
-проде (отдельное соединение или `SET` в шаге деплоя), с повтором шага при таймауте.
+Решено: в `config/database.php` добавлены настраиваемые `migration_lock_timeout` (`DB_MIGRATION_LOCK_TIMEOUT`, по
+умолчанию `'5s'`) и `migration_statement_timeout` (`DB_MIGRATION_STATEMENT_TIMEOUT`, по умолчанию `'60s'`). Подписчики
+на `MigrationsStarted`/`MigrationsEnded`/`NoPendingMigrations`/`MigrationFailed` в `AppServiceProvider` через
+`MigrationSessionTimeoutRepository` задают сессионные таймауты на `pgsql` (без слепого retry), чтобы локальные
+`SET LOCAL` внутри отдельных миграций сохраняли приоритет, а по завершении сессия сбрасывается через `RESET`.
 
 ### 32. Добить выжившие мутанты в расчёте стоимости LLM
-Первый замер `deep-checks.yml` (профиль `llm-cost`, 2026-12-11): 68,80 % — 146 из 468 мутантов выжили:
-80 в `PricingSnapshot` (валидация конструктора: связки `||` в проверках валюты, версии, TTL и границ
-цен ни разу не проверяются по отдельности), 65 в `CostMath` (границы и округления), 1 в `ReportMoney`.
-Это деньги, поэтому нужны тесты на каждое условие отдельно (по одному нарушению на кейс) и граничные
-значения округления. После них поднять `min_score` профиля в `tests/mutation-profiles.json`.
-Профиль `process-db-failures` даёт 94,74 %: 2 выживших мутанта в `DatabaseFailureClassifier`
-(строки 26–27: проверка `instanceof` и ранний `return false`).
+Решено: исправлен `docker/scripts/mutation-run.py`, добавлены unit-тесты на граничные условия `PricingSnapshot`, `CostMath`
+и `DatabaseFailureClassifier`; в `tests/mutation-profiles.json` установлены пороги `min_score: 100` для
+`process-db-failures` и `min_score: 87` для `llm-cost`.
 
 ### 33. estimates-kit: поднять `agenthub-doc-kit` до тега с calamine 0.40
 Решено: ветка `refactor/ci-polish-20261212` репозитория `axiomasoft/agenthub` влита в `main` (`a47e7ee`) и

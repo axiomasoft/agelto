@@ -1,16 +1,18 @@
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio::sync::{Semaphore, watch};
+use tokio::task::{AbortHandle, JoinHandle};
 use tracing::warn;
 
 use crate::alerts::AlertManager;
 use crate::config::{CheckConfig, CheckKind};
 use crate::process::{
-    kill_process_group_now, read_disk_free_percent_async, reap_orphan_zombies_async, spawn_isolated,
+    kill_process_group_now, read_disk_free_percent, reap_orphan_zombies_async, spawn_isolated,
 };
 use crate::state::{SharedState, now_epoch_ms};
 
@@ -33,15 +35,26 @@ pub fn spawn_watchdog_tasks(
             let alerts = alerts.clone();
             let client = client.clone();
             let mut shutdown = shutdown.clone();
+            let disk_sem = Arc::new(Semaphore::new(1));
             tokio::spawn(async move {
                 let interval = Duration::from_secs(chk.interval_secs);
                 loop {
-                    run_single_check(&chk, &client, &state, &alerts).await;
                     tokio::select! {
-                        _ = tokio::time::sleep(interval) => {}
+                        biased;
+                        _ = crate::wait_shutdown(&mut shutdown) => {
+                            if matches!(chk.kind, CheckKind::Command { .. }) {
+                                reap_orphan_zombies_async().await;
+                            }
+                            break;
+                        }
+                        _ = run_single_check(&chk, &client, &state, &alerts, &disk_sem) => {}
+                    }
+                    tokio::select! {
+                        biased;
                         _ = crate::wait_shutdown(&mut shutdown) => {
                             break;
                         }
+                        _ = tokio::time::sleep(interval) => {}
                     }
                 }
             })
@@ -54,6 +67,7 @@ async fn run_single_check(
     client: &reqwest::Client,
     state: &SharedState,
     alerts: &AlertManager,
+    disk_sem: &Arc<Semaphore>,
 ) {
     let started = Instant::now();
     let timeout = Duration::from_millis(chk.timeout_ms);
@@ -79,26 +93,7 @@ async fn run_single_check(
         CheckKind::Disk {
             path,
             min_free_percent,
-        } => match read_disk_free_percent_async(path.clone()).await {
-            Ok((free_pct, avail, total)) => {
-                let details = serde_json::json!({
-                    "free_percent": (free_pct * 100.0).round() / 100.0,
-                    "available_bytes": avail,
-                    "total_bytes": total,
-                });
-                if free_pct >= *min_free_percent {
-                    Ok(Some(details))
-                } else {
-                    Err(format!(
-                        "disk free {:.2}% below threshold {:.2}% on {}",
-                        free_pct,
-                        min_free_percent,
-                        path.display()
-                    ))
-                }
-            }
-            Err(err) => Err(format!("disk check error: {err}")),
-        },
+        } => run_disk_check(path, *min_free_percent, timeout, disk_sem).await,
     };
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -136,6 +131,71 @@ async fn run_single_check(
     }
 }
 
+async fn run_disk_check(
+    path: &Path,
+    min_free_percent: f64,
+    timeout: Duration,
+    disk_sem: &Arc<Semaphore>,
+) -> Result<Option<Value>, String> {
+    let Ok(permit) = disk_sem.clone().try_acquire_owned() else {
+        return Err(format!(
+            "disk check still blocked from previous run on {}",
+            path.display()
+        ));
+    };
+
+    let path_owned = path.to_path_buf();
+    let handle = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        read_disk_free_percent(&path_owned)
+    });
+
+    match tokio::time::timeout(timeout, handle).await {
+        Ok(Ok(Ok((free_pct, avail, total)))) => {
+            let details = serde_json::json!({
+                "free_percent": (free_pct * 100.0).round() / 100.0,
+                "available_bytes": avail,
+                "total_bytes": total,
+            });
+            if free_pct >= min_free_percent {
+                Ok(Some(details))
+            } else {
+                Err(format!(
+                    "disk free {:.2}% below threshold {:.2}% on {}",
+                    free_pct,
+                    min_free_percent,
+                    path.display()
+                ))
+            }
+        }
+        Ok(Ok(Err(err))) => Err(format!("disk check error: {err}")),
+        Ok(Err(err)) => Err(format!("disk check task failed: {err}")),
+        Err(_) => Err(format!(
+            "disk check timed out after {}ms on {}",
+            timeout.as_millis(),
+            path.display()
+        )),
+    }
+}
+
+struct ProcessGroupGuard {
+    pid: u32,
+    stdout_abort: Option<AbortHandle>,
+    stderr_abort: Option<AbortHandle>,
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        kill_process_group_now(self.pid);
+        if let Some(h) = self.stdout_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.stderr_abort.take() {
+            h.abort();
+        }
+    }
+}
+
 async fn run_command_check(
     command: &[String],
     working_dir: Option<&std::path::Path>,
@@ -164,10 +224,20 @@ async fn run_command_check(
         buf
     });
 
+    let _pg_guard = ProcessGroupGuard {
+        pid,
+        stdout_abort: Some(stdout_task.abort_handle()),
+        stderr_abort: Some(stderr_task.abort_handle()),
+    };
+
     let deadline = Instant::now() + timeout;
     let wait_res = tokio::time::timeout(timeout, managed.child.wait()).await;
     let status = match wait_res {
-        Ok(Ok(status)) => status,
+        Ok(Ok(status)) => {
+            // Reap any surviving grandchildren before reading pipes so inherited FDs hit EOF.
+            kill_process_group_now(pid);
+            status
+        }
         Ok(Err(err)) => {
             kill_process_group_now(pid);
             stdout_task.abort();
@@ -206,6 +276,7 @@ async fn run_command_check(
             Vec::new()
         }
     };
+    reap_orphan_zombies_async().await;
 
     if !status.success() {
         let stderr_text = String::from_utf8_lossy(&stderr).trim().to_string();

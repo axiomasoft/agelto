@@ -1,11 +1,13 @@
 mod inspect;
 mod validate;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agenthub_doc_kit::{OutputFormat, excel, pdf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+
+const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Parser)]
 #[command(
@@ -130,19 +132,7 @@ fn main() -> Result<()> {
 
             if diagnostic_json {
                 let strict = match config.as_deref() {
-                    Some(path) => {
-                        let raw = std::fs::read_to_string(path).with_context(|| {
-                            format!("failed to read validator config {}", path.display())
-                        })?;
-                        let value: serde_json::Value =
-                            serde_json::from_str(&raw).with_context(|| {
-                                format!("invalid validator config JSON {}", path.display())
-                            })?;
-                        value
-                            .get("mode")
-                            .and_then(|m| m.as_str())
-                            .is_some_and(|m| m == "strict")
-                    }
+                    Some(path) => read_strict_config(path, MAX_CONFIG_BYTES)?,
                     None => false,
                 };
                 let diags = validate::to_diagnostics(&report, strict);
@@ -167,27 +157,83 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn reference_limits_are_independent_and_default_to_twenty_thousand_rows() {
-    for (extra, expected) in [(vec![], 20_000), (vec!["--max-rows", "17"], 17)] {
-        let args = [
-            "kit",
-            "prepare-reference",
-            "test.xlsx",
-            "--max-bytes",
-            "65536",
-        ]
-        .into_iter()
-        .chain(extra);
-        let Commands::PrepareReference {
-            max_bytes,
-            max_rows,
-            ..
-        } = Cli::parse_from(args).command
-        else {
-            panic!("unexpected command")
-        };
-        assert_eq!(max_rows, expected);
-        assert_eq!(max_bytes, 65_536);
+fn read_strict_config(path: &Path, max_bytes: u64) -> Result<bool> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("failed to read validator config {}", path.display()))?;
+    let raw = validate::read_bounded_utf8(file, max_bytes)
+        .with_context(|| format!("failed to read validator config {}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .with_context(|| format!("invalid validator config JSON {}", path.display()))?;
+    Ok(value
+        .get("mode")
+        .and_then(|m| m.as_str())
+        .is_some_and(|m| m == "strict"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempFileGuard(PathBuf);
+
+    impl TempFileGuard {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            let unique = format!(
+                "agelto-estimates-kit-{}-{}-{name}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            );
+            let path = std::env::temp_dir().join(unique);
+            std::fs::write(&path, bytes).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn reference_limits_are_independent_and_default_to_twenty_thousand_rows() {
+        for (extra, expected) in [(vec![], 20_000), (vec!["--max-rows", "17"], 17)] {
+            let args = [
+                "kit",
+                "prepare-reference",
+                "test.xlsx",
+                "--max-bytes",
+                "65536",
+            ]
+            .into_iter()
+            .chain(extra);
+            let Commands::PrepareReference {
+                max_bytes,
+                max_rows,
+                ..
+            } = Cli::parse_from(args).command
+            else {
+                panic!("unexpected command")
+            };
+            assert_eq!(max_rows, expected);
+            assert_eq!(max_bytes, 65_536);
+        }
+    }
+
+    #[test]
+    fn read_strict_config_handles_utf8_bom_and_enforces_size_limit() {
+        let strict_bom =
+            TempFileGuard::new("strict-bom.json", b"\xEF\xBB\xBF{\"mode\":\"strict\"}");
+        assert!(read_strict_config(&strict_bom.0, MAX_CONFIG_BYTES).unwrap());
+
+        let lenient = TempFileGuard::new("lenient.json", b"{\"mode\":\"default\"}");
+        assert!(!read_strict_config(&lenient.0, MAX_CONFIG_BYTES).unwrap());
+
+        let oversized = TempFileGuard::new("oversized.json", b"{\"mode\":\"strict\"}");
+        let err = read_strict_config(&oversized.0, 8).unwrap_err();
+        assert!(format!("{err:#}").contains("exceeds maximum size"));
     }
 }

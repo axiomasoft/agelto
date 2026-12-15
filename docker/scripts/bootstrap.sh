@@ -18,12 +18,12 @@ usage() {
 
 while (($#)); do
     case "$1" in
-        --root) root_dir="$2"; shift 2 ;;
-        --mode) mode="$2"; shift 2 ;;
-        --env-file) env_file="$2"; shift 2 ;;
-        --image-tag) image_tag="$2"; shift 2 ;;
-        --project-name) project_name="$2"; shift 2 ;;
-        --admin-password-file) admin_password_file="$2"; shift 2 ;;
+        --root) [[ $# -ge 2 ]] || { usage; exit 64; }; root_dir="$2"; shift 2 ;;
+        --mode) [[ $# -ge 2 ]] || { usage; exit 64; }; mode="$2"; shift 2 ;;
+        --env-file) [[ $# -ge 2 ]] || { usage; exit 64; }; env_file="$2"; shift 2 ;;
+        --image-tag) [[ $# -ge 2 ]] || { usage; exit 64; }; image_tag="$2"; shift 2 ;;
+        --project-name) [[ $# -ge 2 ]] || { usage; exit 64; }; project_name="$2"; shift 2 ;;
+        --admin-password-file) [[ $# -ge 2 ]] || { usage; exit 64; }; admin_password_file="$2"; shift 2 ;;
         *) usage; exit 64 ;;
     esac
 done

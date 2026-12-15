@@ -46,14 +46,15 @@ final class LlmAccountManifest
             $accounts[$alias] = ['provider' => $provider, 'key_env' => $var, 'local_router' => $local];
         }
 
+        $estimateModels = $data['estimate_models'];
         $purposes = ['screening', 'discovery', 'column_mapper', 'extraction', 'rows', 'attached_full', 'repair'];
-        if (array_diff($purposes, array_keys($data['estimate_models'])) !== []
-            || array_diff(array_keys($data['estimate_models']), $purposes) !== []) {
+        if (array_diff($purposes, array_keys($estimateModels)) !== []
+            || array_diff(array_keys($estimateModels), $purposes) !== []) {
             throw new InvalidArgumentException('Укажите список моделей для каждой стадии разбора смет.');
         }
         $modelsByPurpose = [];
         foreach ($purposes as $purpose) {
-            $models = $data['estimate_models'][$purpose];
+            $models = $estimateModels[$purpose] ?? null;
             if (! is_array($models) || ! array_is_list($models) || array_filter($models, 'is_string') !== $models) {
                 throw new InvalidArgumentException('В estimate_models требуются списки идентификаторов моделей.');
             }

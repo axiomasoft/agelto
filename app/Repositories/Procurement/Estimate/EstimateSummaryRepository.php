@@ -43,7 +43,11 @@ final readonly class EstimateSummaryRepository
             ->publicPlatform()
             ->with(['currentVersion.currentAnalysisRun'])
             ->where('procurement_id', $procurementId)
-            ->whereNull('removed_at');
+            ->whereNull('removed_at')
+            ->whereRaw(
+                'NOT EXISTS (SELECT 1 FROM prc_procurement_documents pd WHERE pd.procurement_id = ? AND pd.document_id = prc_documents.id AND pd.removed_at IS NOT NULL)',
+                [$procurementId],
+            );
     }
 
     /** @param array<int,int> $documentIds
@@ -66,9 +70,13 @@ final readonly class EstimateSummaryRepository
             ->primary()
             ->with(['documentVersion:id,document_id', 'analysisRun'])
             ->where('procurement_id', $procurementId)
-            ->whereHas('documentVersion.document', static function ($documents): void {
+            ->whereHas('documentVersion.document', static function ($documents) use ($procurementId): void {
                 $documents->whereNull('removed_at')
-                    ->whereColumn('prc_documents.current_version_id', 'prc_document_versions.id');
+                    ->whereColumn('prc_documents.current_version_id', 'prc_document_versions.id')
+                    ->whereRaw(
+                        'NOT EXISTS (SELECT 1 FROM prc_procurement_documents pd WHERE pd.procurement_id = ? AND pd.document_id = prc_documents.id AND pd.removed_at IS NOT NULL)',
+                        [$procurementId],
+                    );
             })
             ->orderBy('id')
             ->get();

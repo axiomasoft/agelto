@@ -1,6 +1,6 @@
 # agelto/docker/agenthub/Dockerfile — расширение официального образа AgentHub
 ARG AGENTHUB_IMAGE=agenthub:runtime-document-analysis
-FROM rust:1.99.1-bookworm AS kit
+FROM rust:1.100.1-bookworm AS kit
 WORKDIR /src
 COPY tools/estimates-kit .
 RUN cargo build --locked --release

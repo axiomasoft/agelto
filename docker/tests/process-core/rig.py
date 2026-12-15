@@ -168,9 +168,9 @@ def child_env():
                      "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"}}
 
 
-def run(argv, *, data=None, check=True):
+def run(argv, *, data=None, check=True, timeout=None):
     result = subprocess.run([str(a) for a in argv], cwd=ROOT, env=child_env(),
-                            input=data, capture_output=True, text=True)
+                            input=data, capture_output=True, text=True, timeout=timeout)
     if check and result.returncode:
         # Logs belong to the run report, not an unbounded terminal transcript.
         raise GuardError(f"command failed ({result.returncode}): {argv[0:4]} ... {argv[-3:]}\n"
@@ -318,9 +318,9 @@ def target_guard(proof, database="agelto_test", token=None):
     require(proof.get("environment") == "testing", "reset: not testing")
 
 
-def pg(sql, database="postgres"):
+def pg(sql, database="postgres", *, timeout=None):
     return compose("exec", "-T", "core-postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1",
-                   "-U", "core_test", "-d", database, "-Atq", data=sql).stdout.strip()
+                   "-U", "core_test", "-d", database, "-Atq", data=sql, timeout=timeout).stdout.strip()
 
 
 def destructive_guard():
@@ -884,16 +884,19 @@ def prepare_tia(folder):
 
 
 def export_tia(folder, home):
-    recorded = folder / "tia-recording"
-    compose("cp", f"app:{home}/.pest/tia", str(recorded))
-    graphs = list(recorded.glob("*/graph.json"))
-    require(len(graphs) == 1, "Pest TIA must record exactly one graph")
-    baseline = folder / "tia-baseline"
-    baseline.mkdir()
-    shutil.copy2(graphs[0], baseline / graphs[0].name)
-    coverage = graphs[0].with_name("coverage.bin.gz")
-    if coverage.is_file():
-        shutil.copy2(coverage, baseline / coverage.name)
+    try:
+        recorded = folder / "tia-recording"
+        compose("cp", f"app:{home}/.pest/tia", str(recorded))
+        graphs = list(recorded.glob("*/graph.json"))
+        require(len(graphs) == 1, "Pest TIA must record exactly one graph")
+        baseline = folder / "tia-baseline"
+        baseline.mkdir()
+        shutil.copy2(graphs[0], baseline / graphs[0].name)
+        coverage = graphs[0].with_name("coverage.bin.gz")
+        if coverage.is_file():
+            shutil.copy2(coverage, baseline / coverage.name)
+    finally:
+        compose("exec", "-T", "app", "rm", "-rf", f"{home}/git", check=False)
 
 
 def suite_budget(name):
@@ -907,9 +910,11 @@ def suite_budget(name):
 def record_blocked_sessions(folder):
     """Keep the PostgreSQL sessions of a run close to its budget: they name the blocked statement."""
     try:
-        snapshot = pg("SELECT pid, state, wait_event_type, wait_event, now() - xact_start, left(query, 300) "
+        snapshot = pg("SET statement_timeout = '5s';\n"
+                      "SELECT pid, state, wait_event_type, wait_event, now() - xact_start, left(query, 300) "
                       "FROM pg_stat_activity WHERE backend_type = 'client backend' "
-                      "AND pid <> pg_backend_pid() AND state <> 'idle' ORDER BY xact_start")
+                      "AND pid <> pg_backend_pid() AND state <> 'idle' ORDER BY xact_start",
+                      timeout=10)
     except (GuardError, OSError, subprocess.SubprocessError) as error:
         snapshot = f"unavailable: {error}"
     path = folder / "blocked-sessions.txt"
@@ -928,6 +933,7 @@ def bounded_pest(folder, name, command, log_path, options=()):
         result = compose("exec", "-T", *options, "app", *command, check=False)
     finally:
         snapshot.cancel()
+        snapshot.join(timeout=10)
     log_path.write_text(result.stdout + result.stderr)
     require(result.returncode not in SUITE_TIMEOUT_EXITS,
             f"{name} exceeded its {budget}s budget; see {log_path.name} and blocked-sessions.txt")
@@ -976,6 +982,7 @@ def suite(folder, name):
         base += ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
                  "-d", "pcov.exclude=~(vendor|storage|node_modules)~"]
     options = []
+    tia_home = None
     if name == "tia":
         tia_home = prepare_tia(folder)
         options += ["-e", "HOME=" + tia_home, "-e", "GIT_DIR=" + tia_home + "/git",
@@ -990,44 +997,48 @@ def suite(folder, name):
     results = []
     trees = []
     cases = []
-    for label, selection, workers in pest_passes(name, parallel, selected):
-        pass_options = options
-        junit = f"storage/app/testing/process-core/{folder.name}-{name}{label}.xml"
-        command = [*base, "./vendor/bin/pest", "--compact", "--log-junit=" + junit]
-        if workers is not None:
-            # Pest workers are separate PHP processes: the -d of the runner does not reach them and the
-            # CLI default of 256 MiB exhausts a worker that executes many heavy tests. The limit travels as
-            # an ini directory: Pest forwards unknown options such as --passthru-php to its own --shard
-            # listing run, which rejects them.
-            command += ["--parallel", f"--processes={workers}"]
-            pass_options = [*options, "-e", WORKER_INI_SCAN_DIR]
-        command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
-        if name == "shard":
-            # Fault tests kill real worker processes, so they never share a rig with parallel
-            # workers. The faults job runs them on its own rig.
-            command += ["--exclude-group=" + FAULTS_GROUP]
-        if shard is not None:
-            command += ["--ci", "--shard=" + shard]
-        command += selection
-        results.append(bounded_pest(folder, name, command, folder / (name + label + ".log"), pass_options))
-        junit_file = folder / f"junit{label}.xml"
-        copied = compose("cp", f"app:/var/www/html/{junit}", str(junit_file), check=False)
-        require(copied.returncode == 0 and junit_file.is_file() and junit_file.stat().st_size > 0,
-                f"{name} produced no JUnit report (Pest exit {results[-1].returncode}); see {name}{label}.log")
-        trees.append(ET.parse(junit_file))
-        cases += [{"class": c.get("classname"), "name": c.get("name"), "file": c.get("file"),
-                   "status": "failed" if c.find("failure") is not None or c.find("error") is not None
-                   else "skipped" if c.find("skipped") is not None else "passed"}
-                  for c in trees[-1].iter("testcase")]
-    result = next((item for item in results if item.returncode != 0), results[-1])
-    write_json(folder / "executed-scenarios.json", cases)
-    require(cases and any(c["status"] == "passed" for c in cases), "empty test selection")
-    require(result.returncode == 0, f"{name} failed; see {folder}")
-    require(all(c["status"] == "passed" for c in cases), "baseline contains failed/skipped scenarios")
-    require(sum(int(c.get("assertions", "0")) for tree in trees for c in tree.iter("testcase")) > 0,
-            "suite executed no assertions")
-    if name == "tia":
-        export_tia(folder, tia_home)
+    try:
+        for label, selection, workers in pest_passes(name, parallel, selected):
+            pass_options = options
+            junit = f"storage/app/testing/process-core/{folder.name}-{name}{label}.xml"
+            command = [*base, "./vendor/bin/pest", "--compact", "--log-junit=" + junit]
+            if workers is not None:
+                # Pest workers are separate PHP processes: the -d of the runner does not reach them and the
+                # CLI default of 256 MiB exhausts a worker that executes many heavy tests. The limit travels as
+                # an ini directory: Pest forwards unknown options such as --passthru-php to its own --shard
+                # listing run, which rejects them.
+                command += ["--parallel", f"--processes={workers}"]
+                pass_options = [*options, "-e", WORKER_INI_SCAN_DIR]
+            command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
+            if name == "shard":
+                # Fault tests kill real worker processes, so they never share a rig with parallel
+                # workers. The faults job runs them on its own rig.
+                command += ["--exclude-group=" + FAULTS_GROUP]
+            if shard is not None:
+                command += ["--ci", "--shard=" + shard]
+            command += selection
+            results.append(bounded_pest(folder, name, command, folder / (name + label + ".log"), pass_options))
+            junit_file = folder / f"junit{label}.xml"
+            copied = compose("cp", f"app:/var/www/html/{junit}", str(junit_file), check=False)
+            require(copied.returncode == 0 and junit_file.is_file() and junit_file.stat().st_size > 0,
+                    f"{name} produced no JUnit report (Pest exit {results[-1].returncode}); see {name}{label}.log")
+            trees.append(ET.parse(junit_file))
+            cases += [{"class": c.get("classname"), "name": c.get("name"), "file": c.get("file"),
+                       "status": "failed" if c.find("failure") is not None or c.find("error") is not None
+                       else "skipped" if c.find("skipped") is not None else "passed"}
+                      for c in trees[-1].iter("testcase")]
+        result = next((item for item in results if item.returncode != 0), results[-1])
+        write_json(folder / "executed-scenarios.json", cases)
+        require(cases and any(c["status"] == "passed" for c in cases), "empty test selection")
+        require(result.returncode == 0, f"{name} failed; see {folder}")
+        require(all(c["status"] == "passed" for c in cases), "baseline contains failed/skipped scenarios")
+        require(sum(int(c.get("assertions", "0")) for tree in trees for c in tree.iter("testcase")) > 0,
+                "suite executed no assertions")
+        if name == "tia":
+            export_tia(folder, tia_home)
+    finally:
+        if tia_home is not None:
+            compose("exec", "-T", "app", "rm", "-rf", f"{tia_home}/git", check=False)
     if small_load or name == "load":
         compose("cp", "app:/var/www/html/storage/app/testing/process-core/" + folder.name + "-load.json", str(folder / "load.json"))
     if name == "load":
@@ -1052,14 +1063,55 @@ def suite(folder, name):
             **({"shard": shard} if shard is not None else {})}
 
 
+STRICT_OFFSETS_DIRS = [
+    "app/Actions/Procurement/Process",
+    "app/Console/Commands/Process",
+    "app/Dto/Procurement/Process",
+    "app/Enums/Procurement/Process",
+    "app/Exceptions/Procurement/Process",
+    "app/Filament/Resources/Procurement/Process",
+    "app/Jobs/Procurement/Process",
+    "app/Models/Procurement/Process",
+    "app/Repositories/Procurement/Process",
+    "app/Services/Procurement/Process",
+    "app/Support/Process",
+    "app/Actions",
+    "app/Doctor",
+    "app/Services/Health",
+    "app/Services/Platforms/Eis",
+    "app/Services/Procurement/BrowseHub",
+    "app/Services/Procurement/Screening",
+    "app/Repositories/Procurement/Ai",
+    "app/Repositories/Procurement/Estimate",
+    "app/Repositories/Procurement/Document",
+    "app/Repositories/Procurement/Crawler",
+    "app/Support/Numbers",
+    "app/Support/Config",
+    "app/Support/Telemetry",
+]
+
+
+def verify_static_analysis_policy(root=ROOT):
+    for neon in ("phpstan.neon", "phpstan-strict-offsets.neon"):
+        path = root / neon
+        require(path.is_file(), f"missing static analysis config: {neon}")
+        config = path.read_text()
+        if neon == "phpstan.neon":
+            require("level: max" in config, "phpstan.neon must enforce level: max")
+        require(not re.search(r"ignoreErrors|excludePaths|baseline", config),
+                f"static baseline/ignores forbidden in {neon}")
+    require(not (root / "phpstan-baseline.neon").exists(), "static baseline/ignores forbidden")
+    ignores = [str(p.relative_to(root)) for p in sorted((root / "app").rglob("*.php"))
+               if "@phpstan-ignore" in p.read_text(encoding="utf-8", errors="ignore")]
+    require(not ignores, f"@phpstan-ignore forbidden in app/: {ignores[:10]}")
+
+
 def quality(folder):
     verify_composer_install()
     identity()
     verify_fixture_inputs()
     prepare_runtime()
-    config = (ROOT / "phpstan.neon").read_text()
-    require("level: max" in config and not re.search(r"ignoreErrors|excludePaths|baseline", config)
-            and not (ROOT / "phpstan-baseline.neon").exists(), "static baseline/ignores forbidden")
+    verify_static_analysis_policy()
     schema_tests = run(["env", "PROCESS_CORE_SCHEMA_RIG=1", sys.executable, "-B", "-m", "unittest", "discover", "-s",
                         "docker/tests/process-core", "-p", "test_schema_inventory.py", "-v"], check=False)
     (folder / "schema-tests.log").write_text(schema_tests.stdout + schema_tests.stderr)
@@ -1076,10 +1128,19 @@ def quality(folder):
         log_path = folder / (name + ".log")
         if "./vendor/bin/pest" in command:
             result = bounded_pest(folder, name, command, log_path)
+            returncode = result.returncode
         else:
             result = compose("exec", "-T", "app", *command, check=False)
-            log_path.write_text(result.stdout + result.stderr)
-        results[name] = result.returncode
+            output = result.stdout + result.stderr
+            returncode = result.returncode
+            if name == "phpstan" and compose("exec", "-T", "app", "test", "-f", "phpstan-strict-offsets.neon", check=False).returncode == 0:
+                strict = compose("exec", "-T", "app", "./vendor/bin/phpstan", "analyse",
+                                 "-c", "phpstan-strict-offsets.neon", "--memory-limit=1G", "--no-progress",
+                                 *STRICT_OFFSETS_DIRS, check=False)
+                output += "\n--- phpstan-strict-offsets.neon ---\n" + strict.stdout + strict.stderr
+                returncode = max(returncode, strict.returncode)
+            log_path.write_text(output)
+        results[name] = returncode
     results["composer-audit"] = composer_audit(folder)
     require(not any(results.values()), f"quality failed: {results}; see run logs")
     return results
@@ -1270,7 +1331,7 @@ def execute(command, name):
         else:
             raise GuardError("target has no implementation: " + command)
         result["exit"] = 0
-    except (GuardError, ValueError, OSError, ET.ParseError) as exc:
+    except (GuardError, ValueError, OSError, ET.ParseError, KeyError, subprocess.SubprocessError) as exc:
         result.update(exit=1, error=str(exc))
     write_json(folder / "result.json", result)
     print(json.dumps({"exit": result["exit"], "evidence": str(folder.relative_to(ROOT))}))

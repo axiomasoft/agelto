@@ -10,8 +10,10 @@ use App\Dto\Procurement\Document\Prepare\PrepareRange;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
@@ -100,6 +102,7 @@ final class PageBatchOcr implements PdfPreparationTools
         $ocr = $prefix.'-ocr.pdf';
         $sidecar = $prefix.'.sidecar';
         $subset = $prefix.'-layout.pdf';
+        $cleanupConfirmed = true;
 
         try {
             $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
@@ -188,10 +191,16 @@ final class PageBatchOcr implements PdfPreparationTools
             }
 
             return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9));
+        } catch (ToolCleanupUnconfirmed $exception) {
+            $cleanupConfirmed = false;
+
+            throw $exception;
         } finally {
-            foreach ([$pdf, $ocr, $sidecar, $subset] as $tempFile) {
-                if (is_file($tempFile) || is_link($tempFile)) {
-                    @unlink($tempFile);
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($directory)) {
+                foreach ([$pdf, $ocr, $sidecar, $subset] as $tempFile) {
+                    if (is_file($tempFile) || is_link($tempFile)) {
+                        @unlink($tempFile);
+                    }
                 }
             }
         }
@@ -227,6 +236,7 @@ final class PageBatchOcr implements PdfPreparationTools
         $batchPdf = $this->process->inputPath($batchPdf);
         $prefix = $dir.'/blank-'.bin2hex(random_bytes(4)).'-p'.$batchPageNumber;
         $pgmPath = $prefix.'.pgm';
+        $cleanupConfirmed = true;
 
         try {
             $this->run([
@@ -256,6 +266,10 @@ final class PageBatchOcr implements PdfPreparationTools
             } finally {
                 fclose($stream);
             }
+        } catch (ToolCleanupUnconfirmed $exception) {
+            $cleanupConfirmed = false;
+
+            throw $exception;
         } catch (ToolFailed $failure) {
             // Отказ самого рендера оставляет страницу для OCR. Лимиты и дедлайн обрабатывает стратегия.
             if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
@@ -264,7 +278,7 @@ final class PageBatchOcr implements PdfPreparationTools
 
             return null;
         } finally {
-            if (is_file($pgmPath) || is_link($pgmPath)) {
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($dir) && (is_file($pgmPath) || is_link($pgmPath))) {
                 @unlink($pgmPath);
             }
         }

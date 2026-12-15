@@ -354,4 +354,18 @@ test('сообщает типизированную причину отказа,
     'zero packed size' => [[archiveEntry('a.txt', size: 5, compressed: 0)], ArchiveViolation::CorruptMetadata, UnprocessableReason::UnreadableFormat],
     'too many entries' => [[archiveEntry('a'), archiveEntry('b'), archiveEntry('c')], ArchiveViolation::ResourceLimit, UnprocessableReason::ZipBomb],
     'compression ratio' => [[archiveEntry('a.txt', size: 10, compressed: 1)], ArchiveViolation::ResourceLimit, UnprocessableReason::ZipBomb],
+    'solid unknown packed size' => [[new ArchiveEntry('a.txt', declaredSize: 5, compressedSize: null, compressionBlock: 0)], ArchiveViolation::CorruptMetadata, UnprocessableReason::UnreadableFormat],
+    'solid compression ratio' => [[new ArchiveEntry('a.txt', declaredSize: 10, compressedSize: 1, compressionBlock: 0)], ArchiveViolation::ResourceLimit, UnprocessableReason::ZipBomb],
 ]);
+
+test('отсутствующий физический размер для записи без Packed Size даёт CorruptMetadata', function (): void {
+    $caught = null;
+    try {
+        app(ArchiveEntryValidator::class)->validate([archiveEntry('solid.txt', size: 4, compressed: null)], archiveBudget());
+    } catch (ArchiveValidationException $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(ArchiveValidationException::class)
+        ->and($caught?->violation)->toBe(ArchiveViolation::CorruptMetadata);
+});

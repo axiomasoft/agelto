@@ -8,7 +8,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 
-ROOT = Path.cwd()
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'docker/tests/process-core'))
 import rig  # noqa: E402
 
@@ -54,18 +54,22 @@ def merge(directory, head, root):
     (output / 'coverage.txt').write_text(''.join(
         (directory / f'release-quality-group-{head}-{group}' / f'{group}.txt').read_text()
         for group in groups.SHARDS))
-    rig.identity()
-    rig.readiness()
-    rig.destructive_guard()
-    target = '/var/www/html/storage/app/coverage-shards'
-    rig.compose('exec', '-T', 'app', 'mkdir', '-p', target)
-    for group in groups.SHARDS:
-        source = directory / f'release-quality-group-{head}-{group}' / f'{group}.php'
-        rig.compose('cp', str(source), f'app:{target}/{group}.php')
-    php = r"require 'vendor/autoload.php'; $r=(new SebastianBergmann\CodeCoverage\Serialization\Merger())->merge(array_slice($argv, 1)); SebastianBergmann\CodeCoverage\Report\Facade::fromSerializedData($r)->renderClover('/var/www/html/storage/app/coverage-shards/coverage-clover.xml');"
-    rig.compose('exec', '-T', 'app', 'php', '-d', 'memory_limit=2G', '-r', php,
-                *[f'{target}/{group}.php' for group in groups.SHARDS])
-    rig.compose('cp', f'app:{target}/coverage-clover.xml', str(output / 'coverage-clover.xml'))
+    with rig.project_lock():
+        rig.identity()
+        rig.readiness()
+        rig.destructive_guard()
+        target = '/var/www/html/storage/app/coverage-shards'
+        try:
+            rig.compose('exec', '-T', 'app', 'mkdir', '-p', target)
+            for group in groups.SHARDS:
+                source = directory / f'release-quality-group-{head}-{group}' / f'{group}.php'
+                rig.compose('cp', str(source), f'app:{target}/{group}.php')
+            php = r"require 'vendor/autoload.php'; $r=(new SebastianBergmann\CodeCoverage\Serialization\Merger())->merge(array_slice($argv, 1)); SebastianBergmann\CodeCoverage\Report\Facade::fromSerializedData($r)->renderClover('/var/www/html/storage/app/coverage-shards/coverage-clover.xml');"
+            rig.compose('exec', '-T', 'app', 'php', '-d', 'memory_limit=2G', '-r', php,
+                        *[f'{target}/{group}.php' for group in groups.SHARDS])
+            rig.compose('cp', f'app:{target}/coverage-clover.xml', str(output / 'coverage-clover.xml'))
+        finally:
+            rig.compose('exec', '-T', 'app', 'rm', '-rf', target, check=False)
     proof = {'format': 'release-quality-group/v1', 'group': 'coverage', 'candidate': head,
              'samples': groups.GROUPS['coverage'], 'dependencies': baseline[0],
              'manifest_sha256': baseline[1], 'runtime_inputs_sha256': baseline[2],

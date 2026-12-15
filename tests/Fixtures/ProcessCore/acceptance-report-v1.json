@@ -3572,7 +3572,18 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": [
+          "transport-and-work-budget"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php": [
+          "transport-and-work-budget"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ProxymaCallerParityTest.php": [
+          "transport-and-work-budget"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/LegacyOutboundClientTest.php": {
       "original_cases": {
@@ -3588,7 +3599,24 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "legacy-ownership-cutover"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "legacy-ownership-cutover"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "legacy-ownership-cutover"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/HttpTransportTest.php": {
       "original_cases": {
@@ -3610,7 +3638,54 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "network-admission-probes",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-bounds",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayTlsPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "network-admission-probes",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-bounds",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDestinationPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "network-admission-probes",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-bounds",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "network-admission-probes",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-bounds",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "network-admission-probes",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-bounds",
+          "response-decoding"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/HttpPolicyTest.php": {
       "original_cases": {
@@ -3628,7 +3703,30 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayExecutorPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRedirectPolicyTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-decoding"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy",
+          "outbound-http-safety",
+          "execution-deadlines",
+          "response-decoding"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/RouteHealthTest.php": {
       "original_cases": {
@@ -3643,7 +3741,21 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayCooldownSnapshotTest.php": [
+          "transport-and-work-budget",
+          "network-route-policy"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/TerminalHttpEvidenceTest.php": {
       "original_cases": {
@@ -3656,7 +3768,15 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php": [
+          "transport-and-work-budget"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedResponseTest.php": [
+          "transport-and-work-budget"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/ProviderOwnershipTest.php": {
       "original_cases": {
@@ -3669,7 +3789,15 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ProxymaOwnerAdapterTest.php": [
+          "network-route-policy"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php": [
+          "network-route-policy"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/HealthReducerTest.php": {
       "original_cases": {
@@ -3684,7 +3812,19 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthProjectionTest.php": [
+          "network-route-policy",
+          "work-controls-and-fences",
+          "route-health"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayHealthCompletionTest.php": [
+          "network-route-policy",
+          "work-controls-and-fences",
+          "route-health"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/ProbeOwnershipTest.php": {
       "original_cases": {
@@ -3697,7 +3837,13 @@
       ],
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayProbeOwnershipTest.php": [
+          "network-admission-probes",
+          "work-controls-and-fences"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/GcraConcurrencyTest.php": {
       "original_cases": {
@@ -3712,7 +3858,19 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand",
+          "provider-send-fencing"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand",
+          "provider-send-fencing"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/BoundedFifoDemandTest.php": {
       "original_cases": {
@@ -3728,7 +3886,25 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDemandFifoTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayGcraReservationTest.php": [
+          "quota-fair-queue",
+          "bounded-network-demand"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/ClaimSendFenceTest.php": {
       "original_cases": {
@@ -3743,7 +3919,21 @@
         "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayClaimSendFenceTest.php": [
+          "quota-fair-queue",
+          "provider-send-fencing"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayDispatchDeadlineTest.php": [
+          "quota-fair-queue",
+          "provider-send-fencing"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplaySealedWireTest.php": [
+          "quota-fair-queue",
+          "provider-send-fencing"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/StatusCapacityQuotaTest.php": {
       "original_cases": {
@@ -3756,7 +3946,15 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayQuotaWindowTest.php": [
+          "status-capacity-quota"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayMultiScopeReservationTest.php": [
+          "status-capacity-quota"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/NetworkReconcileCategoryTest.php": {
       "original_cases": {
@@ -3768,7 +3966,12 @@
       ],
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": [
+          "network-demand-recovery"
+        ]
+      }
     },
     "tests/Feature/ProcessCore/Network/NetworkDemandRecoveryTest.php": {
       "original_cases": {
@@ -3781,7 +3984,15 @@
       "files": [
         "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php",
         "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php"
-      ]
+      ],
+      "file_groups": {
+        "tests/Feature/Procurement/Network/Proxyma/ReplayRecoveryLifecycleTest.php": [
+          "network-demand-recovery"
+        ],
+        "tests/Feature/Procurement/Network/Proxyma/ReplayBoundedDemandTest.php": [
+          "network-demand-recovery"
+        ]
+      }
     }
   },
   "integration_cases": {

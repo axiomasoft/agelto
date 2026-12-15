@@ -164,7 +164,7 @@ final class ArchiveAdapterSupport
             unlink($targetPath);
 
             throw match ($exception->reason) {
-                BoundedStreamException::REASON_OVERFLOW => new ArchiveValidationException('фактические байты записи архива превысили бюджет', previous: $exception),
+                BoundedStreamException::REASON_OVERFLOW => new ArchiveValidationException('фактические байты записи архива превысили бюджет', ArchiveViolation::ResourceLimit, previous: $exception),
                 BoundedStreamException::REASON_READ => new ArchiveUnsupportedException('ошибка чтения записи архива', previous: $exception),
                 default => new RuntimeException('не удалось записать временный файл entry', previous: $exception),
             };
@@ -233,10 +233,10 @@ final class ArchiveAdapterSupport
                     throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
                 }
 
-                throw new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
+                throw new ArchiveValidationException('превышено время работы распаковщика', ArchiveViolation::ResourceLimit, previous: $exception);
             }
             if (in_array($exception->reason, ['tool_output_limit', 'tool_stderr_limit', 'tmp_limit'], true)) {
-                throw new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
+                throw new ArchiveValidationException('вывод распаковщика превысил бюджет', ArchiveViolation::ResourceLimit, previous: $exception);
             }
 
             self::rejectByOutput($exception->getMessage());

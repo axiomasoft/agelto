@@ -132,9 +132,19 @@ def git_environment():
     return {name: value for name, value in os.environ.items() if name not in GIT_REPOSITORY_SELECTORS}
 
 
-def git(root, *args, check=True):
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=git_environment())
-    require(not check or result.returncode == 0, "vendor Git operation failed")
+def git(root, *args, check=True, timeout=60):
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, env=git_environment(), timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"vendor Git operation timed out ({' '.join(args)})") from exc
+    detail = result.stderr.strip() or result.stdout.strip()
+    require(
+        not check or result.returncode == 0,
+        f"vendor Git operation failed ({' '.join(args)}): {detail}" if detail else f"vendor Git operation failed ({' '.join(args)})",
+    )
     return result
 
 
@@ -187,8 +197,12 @@ def package_files(checkout, row):
     """Read pinned blobs, never checkout-local secrets, symlinks or submodules."""
     argv = ["git", "-C", str(checkout), "ls-tree", "-rz", "--full-tree", row["commit"], "--",
             *[p["path"] for p in row["packages"]]]
-    result = subprocess.run(argv, capture_output=True, env=git_environment())
-    require(result.returncode == 0, "cannot read pinned package tree")
+    try:
+        result = subprocess.run(argv, capture_output=True, env=git_environment(), timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("cannot read pinned package tree: git ls-tree timed out") from exc
+    detail = result.stderr.decode("utf-8", "replace").strip()
+    require(result.returncode == 0, f"cannot read pinned package tree: {detail}" if detail else "cannot read pinned package tree")
     entries = []
     for entry in filter(None, result.stdout.split(b"\0")):
         meta, name = entry.split(b"\t", 1)
@@ -201,10 +215,16 @@ def package_files(checkout, row):
                         for part in path.parts), "package contains a forbidden credential/build path")
         entries.append((name.decode(), oid))
     # git archive applies export-ignore/export-subst; snapshots must match raw pinned source.
-    result = subprocess.run(["git", "-C", str(checkout), "cat-file", "--batch"],
-                            input=b"".join(oid + b"\n" for _, oid in entries), capture_output=True,
-                            env=git_environment())
-    require(result.returncode == 0, "cannot read pinned package blobs")
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "cat-file", "--batch"],
+            input=b"".join(oid + b"\n" for _, oid in entries), capture_output=True,
+            env=git_environment(), timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("cannot read pinned package blobs: git cat-file timed out") from exc
+    detail = result.stderr.decode("utf-8", "replace").strip()
+    require(result.returncode == 0, f"cannot read pinned package blobs: {detail}" if detail else "cannot read pinned package blobs")
     stream, files = io.BytesIO(result.stdout), {}
     for name, oid in entries:
         header = stream.readline().split()
@@ -258,7 +278,10 @@ def composer_command():
         php = shutil.which(candidate)
         if php is None:
             continue
-        result = subprocess.run([php, "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True)
+        try:
+            result = subprocess.run([php, "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            continue
         version = result.stdout.strip()
         # composer.json requires PHP ^8.6; the runtime images ship exactly that line.
         if result.returncode == 0 and version.isdecimal() and 80600 <= int(version) < 90000:
@@ -272,8 +295,11 @@ def run_composer_checks(root):
     environment = {**os.environ, "COMPOSER_IGNORE_PLATFORM_REQ": "php+"}
     for arguments in (["validate", "--no-check-all", "--strict"],
                       ["install", "--dry-run", "--no-dev", "--no-scripts", "--no-interaction", "--no-progress", "--prefer-dist"]):
-        require(subprocess.run([*command, *arguments], cwd=root, env=environment).returncode == 0,
-                "Composer check failed")
+        try:
+            result = subprocess.run([*command, *arguments], cwd=root, env=environment, timeout=180)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"Composer check timed out ({' '.join(arguments)})") from exc
+        require(result.returncode == 0, "Composer check failed")
 
 
 def main():
@@ -298,11 +324,17 @@ def main():
         if not args.check:
             if not path.exists():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                result = subprocess.run(["git", "clone", "--no-checkout", f"https://github.com/{row['repository']['path']}.git", str(path)],
-                                        capture_output=True, env=git_environment())
-                require(result.returncode == 0, "vendor clone failed")
+                try:
+                    result = subprocess.run(
+                        ["git", "clone", "--no-checkout", f"https://github.com/{row['repository']['path']}.git", str(path)],
+                        capture_output=True, env=git_environment(), timeout=180,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise ValueError(f"vendor clone timed out for {row['key']}") from exc
+                detail = result.stderr.decode("utf-8", "replace").strip()
+                require(result.returncode == 0, f"vendor clone failed: {detail}" if detail else "vendor clone failed")
             if git(path, "cat-file", "-e", row["commit"] + "^{commit}", check=False).returncode:
-                git(path, "fetch", "--quiet", "--no-tags", "origin", row["commit"])
+                git(path, "fetch", "--quiet", "--no-tags", "origin", row["commit"], timeout=180)
             git(path, "checkout", "--detach", row["commit"])
             check_checkout(path, row)
         print(f"Vendor {row['key']} verified at {row['commit']}")

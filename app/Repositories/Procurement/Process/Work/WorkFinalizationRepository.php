@@ -349,7 +349,7 @@ final readonly class WorkFinalizationRepository
                     continue;
                 }
                 $wokenLanes[$successorParentLane] = true;
-                $this->outbox->enqueueFeederWake(ProcessUuid::random(), $successorParentLane);
+                $this->outbox->enqueueFeederWake(ProcessUuid::derived('successor-feed-wake:'.$ids['feed']->value.':'.$successorParentLane), $successorParentLane);
             }
         }
         $this->outbox->wakeAdmittedForLane($parentLaneId);

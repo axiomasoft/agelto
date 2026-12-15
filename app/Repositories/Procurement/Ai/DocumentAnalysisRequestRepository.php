@@ -100,11 +100,24 @@ final readonly class DocumentAnalysisRequestRepository
     }
 
     /** @return list<LedgerRow> */
-    public function pending(): array
+    public function pending(?string $afterRequestedAt = null, ?string $afterId = null, int $limit = 50): array
     {
+        if (($afterRequestedAt === null) !== ($afterId === null)) {
+            throw new \InvalidArgumentException('Курсор списка ручных заявок требует оба значения (requested_at, id).');
+        }
+
+        $bindings = [self::TRIGGER_PREFIX.'%'];
+        $cursorSql = '';
+        if ($afterRequestedAt !== null && $afterId !== null) {
+            $cursorSql = ' AND (r.requested_at, r.id) > (?::timestamptz, ?::uuid)';
+            $bindings[] = $afterRequestedAt;
+            $bindings[] = $afterId;
+        }
+        $bindings[] = max(1, $limit);
+
         // Типы полей JSON проверяются по одной заявке. Ошибка приведения в SELECT
         // остановила бы все 50 команд. Документ берём из независимого ключа запуска.
-        return LedgerRow::all("SELECT r.id, r.trigger_key, r.requested_by, r.xmin::text, r.ctid::text,
+        return LedgerRow::all("SELECT r.id, r.requested_at::text AS requested_at, r.trigger_key, r.requested_by, r.xmin::text, r.ctid::text,
                 r.configuration_snapshot::text AS configuration, r.configuration_schema_version,
                 encode(r.configuration_hash, 'hex') AS configuration_hash,
                 d.id AS document_id, d.current_version_id, d.head_generation,
@@ -127,8 +140,8 @@ final readonly class DocumentAnalysisRequestRepository
               ) AND NOT EXISTS (
                   SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state IN ('active','pending')
-              )))
-            ORDER BY r.requested_at,r.id LIMIT 50", [self::TRIGGER_PREFIX.'%']);
+              ))){$cursorSql}
+            ORDER BY r.requested_at, r.id LIMIT ?", $bindings);
     }
 
     public function command(LedgerRow $request): ManualAnalysisCommand

@@ -2,8 +2,20 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Process\Execution\CheckpointResult;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Execution\LeaseRenewal;
+use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
+use App\Dto\Procurement\Process\Primitives\DbInstant;
+use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Enums\Procurement\Prepare\DocKitFailure;
+use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
+use App\Services\Procurement\Process\Contracts\LeaseKeeper;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
+use Tests\Support\ProcessCore\ToolContext;
 
 /** Подменяет `agelto-doc-kit` shell-скриптом, чтобы детерминированно воспроизвести отказы. */
 function makeFakeDocKitBinary(string $dir, string $body): string
@@ -56,10 +68,57 @@ test('битый документ и мусорный вывод различа�
     expect($blank->prepareReferenceBundle($this->docKitInput))->toBe(DocKitFailure::MalformedOutput);
 });
 
-test('код выхода 2 у validate-estimate возвращается как валидный отчёт', function (): void {
+test('код выхода 2 у validate-estimate возвращается как валидный отчёт, а exit 1 и невалидный JSON отклоняются', function (): void {
     $runner = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'echo \'{"ok": false, "errors": ["sum mismatch"]}\'; exit 2'));
-
     expect($runner->validateEstimateJson($this->docKitInput))->toBe(['ok' => false, 'errors' => ['sum mismatch']]);
+
+    $failing = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'echo \'{"ok": false}\'; exit 1'));
+    expect($failing->validateEstimateJson($this->docKitInput))->toBe(DocKitFailure::ExitFailure);
+
+    $malformed = new DocKitRunner(makeFakeDocKitBinary($this->docKitDir, 'echo "broken"; exit 2'));
+    expect($malformed->validateEstimateJson($this->docKitInput))->toBe(DocKitFailure::MalformedOutput);
+});
+
+test('ExecutionContext прерывания LeaseLost и SliceExhausted пробрасываются из DocKitRunner и не маскируются', function (): void {
+    $binary = makeFakeDocKitBinary($this->docKitDir, 'exec sleep 5');
+    $runner = new DocKitRunner($binary, timeoutSeconds: 10.0);
+
+    expect(fn () => $runner->prepareReferenceBundle($this->docKitInput, execution: ToolContext::make(true)))
+        ->toThrow(LeaseLost::class);
+
+    $ctx = ToolContext::make(false);
+    $sliceClock = new class implements ProcessClock
+    {
+        private int $calls = 0;
+
+        public function dbNow(): DbInstant
+        {
+            return new DbInstant(new DateTimeImmutable);
+        }
+
+        public function monotonicNs(): int
+        {
+            return (++$this->calls >= 2) ? 5_000_000_000 : 1_000_000;
+        }
+
+        public function sleep(Duration $duration): void {}
+    };
+    $keeper = new class implements LeaseKeeper
+    {
+        public function heartbeat(ExecutionLease $lease): LeaseRenewal
+        {
+            return LeaseRenewal::renewed(new DbInstant(new DateTimeImmutable('+360 seconds')));
+        }
+
+        public function checkpoint(ExecutionLease $lease, StageCheckpoint $checkpoint, int $expectedSeq): CheckpointResult
+        {
+            throw new LogicException('Not used');
+        }
+    };
+    $sliceCtx = new ExecutionContext($ctx->lease(), $keeper, $sliceClock, Duration::seconds(1), Duration::seconds(360), new Duration(100), Duration::seconds(30), Duration::seconds(30));
+
+    expect(fn () => $runner->inspect($this->docKitInput, execution: $sliceCtx))
+        ->toThrow(SliceExhausted::class);
 });
 
 test('prepare-reference передаёт точный лимит и отклоняет лишний байт даже для UTF-8', function (): void {

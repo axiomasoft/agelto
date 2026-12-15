@@ -10,6 +10,7 @@ use App\Enums\Procurement\Process\Projection\ProjectionMode;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
+use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -71,24 +72,30 @@ final readonly class MetricProjector
             $this->projections->seed($key, $this->registry->catalogHash($reducer));
         }
 
+        $gateAcquired = false;
         try {
             // maxAttempts=1: 55P03 при rebuild означает занятый gate и должен сразу вернуть Maintenance без 3x ретраев.
-            return $this->transaction->run(fn (): ProjectionApplyStatus => $this->applyLocked($reducer, $key, $eventId), maxAttempts: 1);
-        } catch (QueryException $failure) {
+            return $this->transaction->run(function () use ($reducer, $key, $eventId, &$gateAcquired): ProjectionApplyStatus {
+                $gateAcquired = false;
+
+                return $this->applyLocked($reducer, $key, $eventId, $gateAcquired);
+            }, maxAttempts: 1);
+        } catch (\PDOException $failure) {
             // Rebuild держит state FOR UPDATE на всю свою bounded tx: короткий lock_timeout (см. applyLocked)
             // означает «gate занят», а не сбой projector — событие остаётся unapplied и придёт позже.
-            if (($failure->errorInfo[0] ?? null) === self::LOCK_NOT_AVAILABLE) {
+            if (! $gateAcquired && self::isLockNotAvailable($failure)) {
                 return ProjectionApplyStatus::Maintenance;
             }
             throw $failure;
         }
     }
 
-    private function applyLocked(ProjectionReducer $reducer, string $key, ProcessUuid $eventId): ProjectionApplyStatus
+    private function applyLocked(ProjectionReducer $reducer, string $key, ProcessUuid $eventId, bool &$gateAcquired): ProjectionApplyStatus
     {
         // Переопределяет общий lock_timeout 2 s ProcessTransaction только для этой tx.
         DB::statement("SET LOCAL lock_timeout = '250ms'");
         $state = $this->projections->stateShared($key) ?? throw new \LogicException('Projection state vanished after seeding: '.$key);
+        $gateAcquired = true;
         if ($state->mode !== ProjectionMode::Active) {
             return ProjectionApplyStatus::Maintenance;
         }
@@ -124,5 +131,19 @@ final readonly class MetricProjector
         }
 
         return ProjectionApplyStatus::Applied;
+    }
+
+    private static function isLockNotAvailable(\PDOException $failure): bool
+    {
+        if (! DatabaseFailureClassifier::isContention($failure)) {
+            return false;
+        }
+        $state = $failure->errorInfo[0] ?? $failure->getCode();
+        if ($state === self::LOCK_NOT_AVAILABLE) {
+            return true;
+        }
+        $driver = $failure instanceof QueryException ? $failure->getPrevious() : $failure;
+
+        return $driver !== null && preg_match('/\bSQLSTATE\[55P03]/', $driver->getMessage()) === 1;
     }
 }

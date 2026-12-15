@@ -63,7 +63,7 @@ test('MinioLifecycleManager передаёт MC_HOST окружение при �
             'status' => 'success',
             'config' => [
                 'Rules' => [
-                    ['Filter' => ['Prefix' => 'ai/llm-calls/']],
+                    ['ID' => 'rule-llm', 'Filter' => ['Prefix' => 'ai/llm-calls/'], 'Expiration' => ['Days' => 30]],
                 ],
             ],
         ], JSON_THROW_ON_ERROR)),

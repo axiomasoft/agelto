@@ -36,22 +36,36 @@ PROXY_USER="agelto"
 PROXY_PASS=""
 PROXY_PASS_FILE=""
 PROXY_PASS_STDIN=0
+PRINT_PASSWORD=0
 INSTALL_DIR="/opt/agelto-proxy"
 MODE="auto"
 
+need_arg() {
+    if [[ "$1" -lt 2 ]]; then
+        echo "Параметр $2 требует значение." >&2
+        exit 2
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --prefix) PREFIX="$2"; shift 2 ;;
-        --allow-from) ALLOW_FROM="$2"; shift 2 ;;
-        --socks-port) SOCKS_PORT="$2"; shift 2 ;;
-        --http-port) HTTP_PORT="$2"; shift 2 ;;
-        --maxconn) MAXCONN="$2"; shift 2 ;;
-        --ips) EXPLICIT_IPS="$2"; shift 2 ;;
-        --user) PROXY_USER="$2"; shift 2 ;;
-        --password) PROXY_PASS="$2"; shift 2 ;;
-        --password-file) PROXY_PASS_FILE="$2"; shift 2 ;;
+        --prefix) need_arg $# "$1"; PREFIX="$2"; shift 2 ;;
+        --allow-from) need_arg $# "$1"; ALLOW_FROM="$2"; shift 2 ;;
+        --socks-port) need_arg $# "$1"; SOCKS_PORT="$2"; shift 2 ;;
+        --http-port) need_arg $# "$1"; HTTP_PORT="$2"; shift 2 ;;
+        --maxconn) need_arg $# "$1"; MAXCONN="$2"; shift 2 ;;
+        --ips) need_arg $# "$1"; EXPLICIT_IPS="$2"; shift 2 ;;
+        --user) need_arg $# "$1"; PROXY_USER="$2"; shift 2 ;;
+        --password)
+            need_arg $# "$1"
+            echo "[WARN] Передача --password через аргументы командной строки видна в списке процессов; используйте --password-file или --password-stdin." >&2
+            PROXY_PASS="$2"
+            shift 2
+            ;;
+        --password-file) need_arg $# "$1"; PROXY_PASS_FILE="$2"; shift 2 ;;
         --password-stdin) PROXY_PASS_STDIN=1; shift ;;
-        --mode) MODE="$2"; shift 2 ;;
+        --print-password) PRINT_PASSWORD=1; shift ;;
+        --mode) need_arg $# "$1"; MODE="$2"; shift 2 ;;
         --native) MODE="native"; shift ;;
         --docker) MODE="docker"; shift ;;
         *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
@@ -282,16 +296,45 @@ if [[ "$ALLOW_FROM" == "auto" ]]; then
     fi
 fi
 
-SSH_ALLOW_PORT="$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $4}')"
-if ! valid_port "$SSH_ALLOW_PORT" || [[ "$SSH_ALLOW_PORT" == "0" ]]; then
-    SSH_ALLOW_PORT="22"
+declare -a SSH_PORTS=()
+add_ssh_port() {
+    local p="$1" existing
+    if valid_port "$p" && [[ "$p" != "0" ]]; then
+        for existing in "${SSH_PORTS[@]+"${SSH_PORTS[@]}"}"; do
+            [[ "$existing" == "$p" ]] && return 0
+        done
+        SSH_PORTS+=("$p")
+    fi
+}
+
+conn_port="$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $4}')"
+add_ssh_port "$conn_port"
+if command -v sshd >/dev/null 2>&1; then
+    while IFS= read -r p; do
+        add_ssh_port "$p"
+    done < <(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' || true)
+fi
+if [[ -r /etc/ssh/sshd_config ]]; then
+    while IFS= read -r p; do
+        add_ssh_port "$p"
+    done < <(awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*Port[[:space:]]+[0-9]+/ {print $2}' /etc/ssh/sshd_config || true)
+fi
+if command -v ss >/dev/null 2>&1; then
+    while IFS= read -r p; do
+        add_ssh_port "$p"
+    done < <(ss -lntpH 2>/dev/null | awk '/"sshd"/ { n=split($4, a, ":"); print a[n] }' || true)
+fi
+if [[ "${#SSH_PORTS[@]}" -eq 0 ]]; then
+    SSH_PORTS+=("22")
 fi
 
 if command -v ufw >/dev/null 2>&1; then
     if [[ -n "$ALLOW_FROM" ]]; then
         ufw default deny incoming >/dev/null
         ufw default allow outgoing >/dev/null
-        ufw allow "${SSH_ALLOW_PORT}/tcp" >/dev/null
+        for ssh_p in "${SSH_PORTS[@]}"; do
+            ufw allow "${ssh_p}/tcp" >/dev/null
+        done
         IFS=',' read -r -a ALLOW_IPS <<< "$ALLOW_FROM"
         for src_ip in "${ALLOW_IPS[@]}"; do
             src_ip="$(echo "$src_ip" | tr -d '[:space:]')"
@@ -310,6 +353,10 @@ fi
 
 echo ""
 echo "=== Готово (режим: ${MODE}). Фрагмент для resources/proxies/list.json ==="
+display_pass="***"
+if [[ "$PRINT_PASSWORD" -eq 1 ]]; then
+    display_pass="$PROXY_PASS"
+fi
 idx=1
 for ip in "${IPS[@]}"; do
     proto="socks5"
@@ -325,12 +372,15 @@ for ip in "${IPS[@]}"; do
     "host": "${ip}",
     "port": ${port},
     "username": "${PROXY_USER}",
-    "password": "${PROXY_PASS}",
+    "password": "${display_pass}",
     "enabled": true
   },
 JSON
     idx=$((idx + 1))
 done
+if [[ "$PRINT_PASSWORD" -eq 0 ]]; then
+    echo "Пароль сохранён в ${CFG} (скрыт; для показа в stdout используйте --print-password или прочтите ${CFG})."
+fi
 echo ""
 echo "1. Проверьте каждый новый IP локально до ввода в пул:"
 echo "   python3 scripts/proxy-preflight.py --from-list resources/proxies/list.json --profile ${PREFIX}-1"

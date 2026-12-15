@@ -9,13 +9,9 @@ use RuntimeException;
 
 final class ArchiveValidationException extends RuntimeException
 {
-    /**
-     * По умолчанию — превышение лимитов: так исторически трактуются все места выброса;
-     * остальные причины указываются явно там, где они известны.
-     */
     public function __construct(
         string $message,
-        public readonly ArchiveViolation $violation = ArchiveViolation::ResourceLimit,
+        public readonly ArchiveViolation $violation,
         ?\Throwable $previous = null,
     ) {
         parent::__construct($message, 0, $previous);

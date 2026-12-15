@@ -543,8 +543,10 @@ final readonly class RecoveryRepository
                     [self::EXPIRED_PROVIDER_RECOVERY_SECONDS, $pinned->physicalCallId->value],
                 );
             } else {
-                DB::update('UPDATE prc_process_work SET updated_at = clock_timestamp() WHERE id = ? AND state = ?',
-                    [$snapshot->workId->value->value, $work->string('state')]);
+                DB::update(
+                    'UPDATE prc_process_work SET updated_at = clock_timestamp() + make_interval(secs => ?) WHERE id = ? AND state = ?',
+                    [self::PROVIDER_RECOVERY_SECONDS, $snapshot->workId->value->value, $work->string('state')],
+                );
             }
 
             return RecoveryOutcome::Skipped;

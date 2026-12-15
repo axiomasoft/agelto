@@ -11,6 +11,7 @@ use App\Dto\Procurement\Document\Storage\VerifiedStoredArtifact;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
@@ -133,10 +134,10 @@ final readonly class StoredDocumentWriter
                     $deltaEntries = $reservedRow !== null ? 0 : 1;
                     $deltaBytes = $reservedRow !== null ? max(0, $entrySizeBytes - $reservedRow->int('reserved_bytes')) : $entrySizeBytes;
                     if ($usedEntries + $deltaEntries > $rootBudget->maxEntries) {
-                        throw new ArchiveValidationException('превышен лимит числа записей архива');
+                        throw new ArchiveValidationException('превышен лимит числа записей архива', ArchiveViolation::ResourceLimit);
                     }
                     if ($usedBytes + $deltaBytes > $rootBudget->maxTotalBytes) {
-                        throw new ArchiveValidationException('превышен суммарный размер архива');
+                        throw new ArchiveValidationException('превышен суммарный размер архива', ArchiveViolation::ResourceLimit);
                     }
                 }
             }

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -110,14 +111,14 @@ def smoke(worker, chrome):
         environment = {"HOME": home, "XDG_STATE_HOME": home, "XDG_CONFIG_HOME": home,
                        "XDG_CACHE_HOME": home, "PATH": os.defpath}
         # Use a clean process environment even when the user service manager has an active account.
-        subprocess.run([
-            "systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
-            "-p", "RuntimeMaxSec=95s", "--working-directory=" + home, "/usr/bin/env", "-i",
-            *(f"{key}={value}" for key, value in environment.items()),
-            "BROWSEHUB_SYNC_TOKEN=local-fixture", "BROWSEHUB_ALLOW_PRIVATE_TARGETS=true",
-            *cli, "daemon", *driver, "--server", server.origin, "--interval-ms", "1000",
-        ], check=True, timeout=15)
         try:
+            subprocess.run([
+                "systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
+                "-p", "RuntimeMaxSec=95s", "--working-directory=" + home, "/usr/bin/env", "-i",
+                *(f"{key}={value}" for key, value in environment.items()),
+                "BROWSEHUB_SYNC_TOKEN=local-fixture", "BROWSEHUB_ALLOW_PRIVATE_TARGETS=true",
+                *cli, "daemon", *driver, "--server", server.origin, "--interval-ms", "1000",
+            ], check=True, timeout=15)
             completed = server.done.wait(70)
             doctor = subprocess.run([*cli, "doctor", *driver], capture_output=True, text=True,
                                     cwd=home, env=environment, timeout=10)
@@ -132,8 +133,14 @@ def smoke(worker, chrome):
                               "daemon_reported_profiles": status.get("checks", {}).get("cdp_ready_profiles")}))
             return completed and ready and server.results == dict.fromkeys(FIXTURES, True)
         finally:
-            subprocess.run(["systemctl", "--user", "stop", unit], check=False, timeout=15)
-            server.shutdown()
+            try:
+                subprocess.run(["systemctl", "--user", "stop", unit], check=False, timeout=15)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Failed to stop {unit}: {exc}", file=sys.stderr)
+            try:
+                server.shutdown()
+            except Exception as exc:
+                print(f"Failed to shutdown fixture server: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

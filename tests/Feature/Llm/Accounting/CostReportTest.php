@@ -7,6 +7,7 @@ use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Billing\LlmSpendReporter;
 use Database\Seeders\LlmCatalogSeeder;
+use Symfony\Component\Console\Command\Command;
 use Tests\Support\ProcessCore\ProviderReportFixtures;
 
 beforeEach(fn () => ProviderReportFixtures::reset());
@@ -96,3 +97,9 @@ test('--days влияет на нижнюю границу окна', function (
         ->assertSuccessful()
         ->expectsOutputToContain('gemini-2.5-flash-lite');
 });
+
+test('некорректный параметр --days отклоняется с кодом INVALID без молчаливого преобразования в 1', function (mixed $invalidDays): void {
+    $this->artisan('ai:cost-report', ['--days' => $invalidDays])
+        ->assertExitCode(Command::INVALID)
+        ->expectsOutputToContain('положительным целым числом');
+})->with(['abc', '0', 0, '-5', -1, '1.5', '']);

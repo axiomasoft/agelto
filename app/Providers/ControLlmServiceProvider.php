@@ -32,6 +32,7 @@ use App\Services\Procurement\ControLlm\Transport\AgeltoProxymaSendLockCoordinato
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\ProcessLlmIncidentGateway;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Configuration\ControLlmOptions;
@@ -102,6 +103,7 @@ final class ControLlmServiceProvider extends ServiceProvider
             options: $app->make(ControLlmOptions::class),
             agentHubOptions: $app->make(AgentHubOptions::class),
             credentials: $app->bound(CredentialResolver::class) ? $app->make(CredentialResolver::class) : null,
+            transactions: $app->make(ProcessTransaction::class),
         ));
         $this->app->bind(LlmAlertNotifier::class, TelegramLlmAlertNotifier::class);
         $this->app->bind(LlmIncidentGateway::class, ProcessLlmIncidentGateway::class);

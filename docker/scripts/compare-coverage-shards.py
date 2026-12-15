@@ -7,7 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 
-ROOT = Path.cwd()
+ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('release_quality', ROOT / 'docker/scripts/check-release-quality.py')
 quality = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(quality)

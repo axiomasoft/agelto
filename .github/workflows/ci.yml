@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   ENV_FILE: .env.example
@@ -139,6 +139,7 @@ jobs:
               - '.github/**'
             rust:
               - 'tools/**'
+              - 'docker/supervisor/**'
               - '.github/**'
 
   # Cheap gate (no Docker rig): workflow lint, CI contract, rig unit tests, Pint and PHPStan.
@@ -222,6 +223,11 @@ jobs:
           SQUAWK="$RUNNER_TEMP/squawk" bash docker/scripts/squawk-migrations.sh "${changed[@]}"
       - name: Check SQL repository boundaries
         run: php scripts/check-domain-boundaries.php
+      - name: ShellCheck (all shell scripts)
+        run: shellcheck -S warning docker/scripts/*.sh scripts/*.sh docker/php/entrypoint.d/*.sh docker/postgres/*.sh
+      - name: Documentation integrity
+        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.php == 'true'
+        run: vendor/bin/pest --no-tia --compact tests/Unit/Docs/DocsIntegrityTest.php
       - name: Rig and tooling unit tests
         run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
       - name: Pint
@@ -243,9 +249,9 @@ jobs:
       - name: PHPStan strict array offsets (directories already fixed)
         env:
           TMPDIR: ${{ runner.temp }}
-        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Actions/Procurement/Process app/Console/Commands/Process app/Dto/Procurement/Process app/Enums/Procurement/Process app/Exceptions/Procurement/Process app/Filament/Resources/Procurement/Process app/Jobs/Procurement/Process app/Models/Procurement/Process app/Repositories/Procurement/Process app/Services/Procurement/Process
+        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Actions/Procurement/Process app/Console/Commands/Process app/Dto/Procurement/Process app/Enums/Procurement/Process app/Exceptions/Procurement/Process app/Filament/Resources/Procurement/Process app/Jobs/Procurement/Process app/Models/Procurement/Process app/Repositories/Procurement/Process app/Services/Procurement/Process app/Support/Process app/Actions app/Doctor app/Services/Health app/Services/Platforms/Eis app/Services/Procurement/BrowseHub app/Services/Procurement/Screening app/Repositories/Procurement/Ai app/Repositories/Procurement/Estimate app/Repositories/Procurement/Document app/Repositories/Procurement/Crawler app/Support/Numbers app/Support/Config app/Support/Telemetry
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.phpstan-restore.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/phpstan
           key: ${{ steps.phpstan-restore.outputs.cache-primary-key }}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\InvariantRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
@@ -46,7 +47,7 @@ final class InvariantScan implements ReconcileCategory
         );
         $changed = 0;
         foreach ($violations as $violation) {
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
             // Stable IDs outside retry. No read transaction remains when control is mutated.
             $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
             if ($this->transaction->run(fn (): bool => $this->invariants->recordAndHold($violation, ...$ids))) {

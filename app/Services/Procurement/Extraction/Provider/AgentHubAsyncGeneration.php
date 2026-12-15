@@ -131,6 +131,7 @@ final readonly class AgentHubAsyncGeneration
             $execution->lease(),
             $receipt,
             consumeLinkage: $receipt->assessment->outcome === ReceiptOutcome::BilledError,
+            execution: $execution,
         );
 
         if ($receipt->assessment->outcome === ReceiptOutcome::Success) {
@@ -168,6 +169,7 @@ final readonly class AgentHubAsyncGeneration
             function (AuthorizedProviderOperation $authorized) use ($hub, $hash, $fileId): void {
                 $this->operations->create($authorized->physicalCallId, $hub->id, $hash, $fileId, $hub->maxWait);
             },
+            execution: $execution,
         );
         $response = $this->client->submitJob($operation, $wire, $gate);
         if ($response instanceof SendClaimResult) {
@@ -182,7 +184,7 @@ final readonly class AgentHubAsyncGeneration
             $call = $this->requests->get($operation->physicalCallId);
             $receipt = $this->putReceipt($call, $response->status, $body, $response->headers);
             $isNonbillableRetry = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry;
-            $this->coordinator->acceptAgentHubReceipt($lease, $receipt, consumeLinkage: ! $isNonbillableRetry);
+            $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, consumeLinkage: ! $isNonbillableRetry, execution: $execution);
             $this->notifySmartResolverFailure(
                 context: $llmContext,
                 run: $run,
@@ -473,7 +475,7 @@ final readonly class AgentHubAsyncGeneration
 
     public function consumeSettledLinkage(ExecutionContext $execution, VerifiedReceipt $receipt): void
     {
-        $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+        $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
     }
 
     public function knownFailureReason(VerifiedReceipt $receipt): BlockedReason
@@ -489,7 +491,7 @@ final readonly class AgentHubAsyncGeneration
 
     private function pinKnownRetry(ExecutionContext $execution, ProviderCall $call): null
     {
-        $hold = $this->coordinator->pinKnownRetry($execution->lease(), $call->authorization);
+        $hold = $this->coordinator->pinKnownRetry($execution->lease(), $call->authorization, execution: $execution);
         if ($hold !== null) {
             throw new OperationDenied($hold);
         }
@@ -651,7 +653,7 @@ final readonly class AgentHubAsyncGeneration
 
         if ($provenSafeFailure && $hopCount >= $maxHops) {
             if (! $linkageAlreadyConsumed) {
-                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
 
             throw new OperationDenied('max_failover_hops_reached');
@@ -659,7 +661,7 @@ final readonly class AgentHubAsyncGeneration
 
         if ($failoverOutcome instanceof ResolvedExecutionTarget) {
             if (! $linkageAlreadyConsumed) {
-                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
             $nextContext = AnalysisContextFactory::fromTarget($failoverOutcome);
             if ($nextContext->provider === 'agenthub'
@@ -687,7 +689,7 @@ final readonly class AgentHubAsyncGeneration
 
         if ($failoverOutcome instanceof AllTargetsExhausted) {
             if (! $linkageAlreadyConsumed) {
-                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
             $retryAfterSeconds = max(1, $failoverOutcome->nextRetryAt->getTimestamp() - time());
 

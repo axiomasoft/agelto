@@ -17,14 +17,14 @@ done
 
 docker run --rm -v "$root_dir:/workspace:ro" -w /workspace --entrypoint actionlint \
     rhysd/actionlint@sha256:ef8299f97635c4c30e2298f48f30763ab782a4ad2c95b744649439a039421e36 \
-    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml .github/workflows/deep-checks.yml
+    -no-color .github/workflows/ci.yml .github/workflows/tia-baseline.yml .github/workflows/deep-checks.yml .github/workflows/coverage-shards.yml
 
 grep -q '^  pull_request:$' "$ci_workflow"
 grep -q '^  push:$' "$ci_workflow"
 grep -q '^permissions:$' "$ci_workflow"
 grep -q '^  contents: read$' "$ci_workflow"
 grep -q '^concurrency:$' "$ci_workflow"
-grep -q '^  cancel-in-progress: true$' "$ci_workflow"
+grep -Fq '  cancel-in-progress: ${{ github.event_name == '\''pull_request'\'' }}' "$ci_workflow"
 if grep -rnE 'pull_request_target|write-all|continue-on-error|verify:[[:space:]]*false|secrets\.[A-Za-z_]+.*cache|cache.*secrets' .github/workflows; then
     echo 'Forbidden workflow configuration' >&2
     exit 1
@@ -139,7 +139,7 @@ assert 'check-sample-budget.py' in jobs['coverage-merge']
 assert 'release-quality-groups.py verify' in jobs['release-quality']
 assert '--require-coverage-shards' in jobs['release-quality']
 assert 'check-release-quality.py' in jobs['release-quality']
-for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'docker/scripts/squawk-migrations.sh', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
+for step in ('ci-contract.sh', 'zizmorcore/zizmor-action@', 'docker/scripts/squawk-migrations.sh', 'shellcheck -S warning', 'DocsIntegrityTest.php', 'unittest discover -s docker/tests/process-core', 'pint --test', 'phpstan analyse'):
     assert step in jobs['preflight'], f'preflight must run {step}'
 gate = jobs['ci-gate']
 assert '    if: always()' in gate and 'toJSON(needs)' in gate
@@ -166,6 +166,7 @@ assert all('timeout-minutes:' in body for body in jobs.values()), 'every job nee
 # Every Rust tool is formatted, linted with denied warnings and tested on its own path filter.
 rust_filter = jobs['changes'].split('            rust:\n', 1)[1]
 assert "'tools/**'" in rust_filter.split('\n\n', 1)[0]
+assert "'docker/supervisor/**'" in rust_filter.split('\n\n', 1)[0]
 assert re.search(r'^    needs: changes$', jobs['rust'], re.M)
 crates = re.search(r'^        crate: \[(.*)\]$', jobs['rust'], re.M).group(1).split(', ')
 assert sorted(crates) == sorted(p.parent.name for p in Path('tools').glob('*/Cargo.toml')), crates

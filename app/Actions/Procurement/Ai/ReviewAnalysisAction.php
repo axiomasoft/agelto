@@ -56,12 +56,15 @@ final readonly class ReviewAnalysisAction
             if ($analysis->document_type === null) {
                 return false;
             }
+            $content = array_key_exists('content', $correction)
+                ? $correction['content']
+                : throw new \InvalidArgumentException('Correction content is required.');
             $this->reviews->storeCorrectionLocked($analysis, $reviewerId, $correctionUuid, $correction);
             $this->reviews->update($analysis, [
                 'review_status' => ReviewStatus::Rejected,
                 'reviewed_by' => $reviewerId,
                 'reviewed_at' => now(),
-                'operator_comment' => $correction['content'],
+                'operator_comment' => $content,
             ]);
             $this->examples->revokeAnalysisVerification($analysis);
 

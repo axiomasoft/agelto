@@ -7,8 +7,8 @@ env_file=''
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --mode) mode="$2"; shift 2 ;;
-        --env-file) env_file="$2"; shift 2 ;;
+        --mode) [[ $# -ge 2 ]] || { echo '--mode requires a value' >&2; exit 64; }; mode="$2"; shift 2 ;;
+        --env-file) [[ $# -ge 2 ]] || { echo '--env-file requires a value' >&2; exit 64; }; env_file="$2"; shift 2 ;;
         *) echo "Unknown argument: $1" >&2; exit 64 ;;
     esac
 done

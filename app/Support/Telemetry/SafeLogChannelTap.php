@@ -43,8 +43,8 @@ final readonly class SafeLogChannelTap
             $psr ?? new PsrLogMessageProcessor,
         ];
 
-        for ($i = count($ordered) - 1; $i >= 0; $i--) {
-            $monolog->pushProcessor($ordered[$i]);
+        foreach (array_reverse($ordered) as $processor) {
+            $monolog->pushProcessor($processor);
         }
     }
 }

@@ -123,7 +123,9 @@ final readonly class EstimateBcMath
     private static function significantScale(string $normalized, int $significantDigits): ?int
     {
         $abs = str_starts_with($normalized, '-') ? substr($normalized, 1) : $normalized;
-        [$intPart, $fracPart] = str_contains($abs, '.') ? explode('.', $abs, 2) : [$abs, ''];
+        $parts = str_contains($abs, '.') ? explode('.', $abs, 2) : [$abs, ''];
+        $intPart = $parts[0];
+        $fracPart = $parts[1] ?? '';
         $intClean = ltrim($intPart, '0');
 
         if ($intClean !== '') {

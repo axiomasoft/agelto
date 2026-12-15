@@ -840,3 +840,363 @@ async fn external_heartbeat_routes_gate_readiness_and_validate_sidecar_toml() {
     let _ = tx.send(true);
     let _ = sup.handle.await;
 }
+
+#[tokio::test]
+async fn stale_stopping_and_late_heartbeat_from_old_instance_do_not_drop_new_instance() {
+    use std::os::unix::net::UnixDatagram;
+
+    let webhooks = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let hooks_ref = webhooks.clone();
+    let mock_app = Router::new().route(
+        "/webhook",
+        post(move |Json(body): Json<Value>| {
+            let hooks = hooks_ref.clone();
+            async move {
+                hooks.lock().await.push(body);
+                StatusCode::OK
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    let mock_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_app).await;
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = base_config(&dir, vec![], vec![]);
+    cfg.alerts.webhook_url = Some(format!("http://{mock_addr}/webhook"));
+    cfg.heartbeats = vec![
+        HeartbeatConfig {
+            name: "feed".to_string(),
+            service_name: Some("process-feeder".to_string()),
+            critical: true,
+            expiry_secs: 3,
+            startup_grace_secs: Some(5),
+        },
+        HeartbeatConfig {
+            name: "relay".to_string(),
+            service_name: Some("process-relay".to_string()),
+            critical: true,
+            expiry_secs: 3,
+            startup_grace_secs: Some(5),
+        },
+    ];
+
+    let sock_path = cfg.supervisor.socket_path.clone();
+    let (tx, rx) = watch::channel(false);
+    let sup = start_supervisor(cfg, rx).await.unwrap();
+    let client = reqwest::Client::new();
+    let base_url = format!("http://{}", sup.addr);
+    let sender = UnixDatagram::unbound().unwrap();
+
+    // Start instance 1 on both routes; relay simulates PID=1 container restart reuse.
+    for (daemon, pid, inst) in [("feed", 1001, "feed-1"), ("relay", 1, "relay-1")] {
+        let payload = serde_json::json!({
+            "event": "ready",
+            "daemon": daemon,
+            "pid": pid,
+            "instance_id": inst,
+        });
+        sender
+            .send_to(payload.to_string().as_bytes(), &sock_path)
+            .unwrap();
+    }
+
+    wait_until(Duration::from_secs(3), || async {
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::OK)
+    })
+    .await;
+
+    // Newer instances become active (feed gets new PID, relay reuses PID=1 with new instance_id).
+    for (daemon, pid, inst) in [("feed", 1002, "feed-2"), ("relay", 1, "relay-2")] {
+        let payload = serde_json::json!({
+            "event": "ready",
+            "daemon": daemon,
+            "pid": pid,
+            "instance_id": inst,
+        });
+        sender
+            .send_to(payload.to_string().as_bytes(), &sock_path)
+            .unwrap();
+    }
+
+    wait_until(Duration::from_secs(3), || async {
+        let Ok(resp) = client.get(format!("{base_url}/healthz")).send().await else {
+            return false;
+        };
+        let Ok(val) = resp.json::<Value>().await else {
+            return false;
+        };
+        val["services"]["process-feeder"]["active_pid"].as_u64() == Some(1002)
+    })
+    .await;
+
+    // Delayed stopping and late degraded heartbeat from old instances must be ignored.
+    for payload in [
+        serde_json::json!({"event": "stopping", "daemon": "feed", "pid": 1001, "instance_id": "feed-1"}),
+        serde_json::json!({"event": "stopping", "daemon": "relay", "pid": 1, "instance_id": "relay-1"}),
+        serde_json::json!({"event": "heartbeat", "daemon": "feed", "pid": 1001, "instance_id": "feed-1", "error_code": "stale_err"}),
+        serde_json::json!({"event": "heartbeat", "daemon": "relay", "pid": 1, "instance_id": "relay-1", "error_code": "stale_err"}),
+    ] {
+        sender
+            .send_to(payload.to_string().as_bytes(), &sock_path)
+            .unwrap();
+    }
+
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let health: Value = client
+        .get(format!("{base_url}/healthz"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        health["services"]["process-feeder"]["health"].as_str(),
+        Some("healthy")
+    );
+    assert_eq!(
+        health["services"]["process-feeder"]["active_pid"].as_u64(),
+        Some(1002)
+    );
+    assert!(health["services"]["process-feeder"]["last_error_code"].is_null());
+    assert_eq!(
+        health["services"]["process-relay"]["health"].as_str(),
+        Some("healthy")
+    );
+    assert!(health["services"]["process-relay"]["last_error_code"].is_null());
+    assert!(
+        webhooks.lock().await.is_empty(),
+        "unexpected alerts for stale stopping/heartbeat: {:?}",
+        *webhooks.lock().await
+    );
+
+    // Stopping from the active instance MUST transition to Down and fail /readyz.
+    let active_stop = serde_json::json!({
+        "event": "stopping",
+        "daemon": "feed",
+        "pid": 1002,
+        "instance_id": "feed-2",
+    });
+    sender
+        .send_to(active_stop.to_string().as_bytes(), &sock_path)
+        .unwrap();
+
+    wait_until(Duration::from_secs(3), || async {
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::SERVICE_UNAVAILABLE)
+    })
+    .await;
+
+    let _ = tx.send(true);
+    let _ = sup.handle.await;
+    mock_server.abort();
+}
+
+#[tokio::test]
+async fn green_survives_stall_timeout_during_slow_blue_drain() {
+    let dir = TempDir::new().unwrap();
+    let blue_sentinel = dir.path().join("blue_started");
+    let blue_drained = dir.path().join("blue_drained");
+
+    let script = format!(
+        r#"
+import json, os, signal, socket, time
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+addr = os.environ['AGELTO_SUPERVISOR_SOCK']
+role = os.environ['AGELTO_SUPERVISOR_ROLE']
+pid = os.getpid()
+is_blue = not os.path.exists({sentinel:?})
+if is_blue:
+    open({sentinel:?}, 'w').write('1')
+stopping = False
+def on_term(sig, frame):
+    global stopping
+    stopping = True
+signal.signal(signal.SIGTERM, on_term)
+sock.sendto(json.dumps({{"event": "ready", "daemon": role, "pid": pid}}).encode(), addr)
+while not stopping:
+    sock.sendto(json.dumps({{"event": "heartbeat", "daemon": role, "pid": pid}}).encode(), addr)
+    time.sleep(0.15)
+if is_blue:
+    # Drain longer than stall_timeout_secs=1 to verify monitor loop is not blocked.
+    time.sleep(1.4)
+    open({drained:?}, 'w').write(str(pid))
+"#,
+        sentinel = blue_sentinel.to_string_lossy().to_string(),
+        drained = blue_drained.to_string_lossy().to_string(),
+    );
+
+    let mut svc = base_service("relay", &script);
+    svc.max_runtime_secs = Some(2);
+    svc.stall_timeout_secs = Some(1);
+    svc.stop_grace_ms = 4000;
+    let cfg = base_config(&dir, vec![svc], vec![]);
+
+    let (tx, rx) = watch::channel(false);
+    let sup = start_supervisor(cfg, rx).await.unwrap();
+    let client = reqwest::Client::new();
+    let base_url = format!("http://{}", sup.addr);
+
+    wait_until(Duration::from_secs(6), || async {
+        let Ok(resp) = client.get(format!("{base_url}/healthz")).send().await else {
+            return false;
+        };
+        let Ok(val) = resp.json::<Value>().await else {
+            return false;
+        };
+        val["services"]["relay"]["rotations_total"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    })
+    .await;
+
+    let after_promote: Value = client
+        .get(format!("{base_url}/healthz"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let green_pid = after_promote["services"]["relay"]["active_pid"]
+        .as_u64()
+        .unwrap();
+
+    // Wait past stall_timeout_secs=1 while blue drains in background; green must stay healthy.
+    wait_until(Duration::from_secs(5), || async { blue_drained.exists() }).await;
+
+    let final_health: Value = client
+        .get(format!("{base_url}/healthz"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        final_health["services"]["relay"]["active_pid"].as_u64(),
+        Some(green_pid)
+    );
+    assert_eq!(
+        final_health["services"]["relay"]["stalls_total"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(
+        final_health["services"]["relay"]["restarts_total"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(
+        final_health["services"]["relay"]["health"].as_str(),
+        Some("healthy")
+    );
+
+    let _ = tx.send(true);
+    let _ = sup.handle.await;
+}
+
+#[tokio::test]
+async fn graceful_shutdown_during_boot_and_rotation_emits_no_fault_alert() {
+    let webhooks = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let hooks_ref = webhooks.clone();
+    let mock_app = Router::new().route(
+        "/webhook",
+        post(move |Json(body): Json<Value>| {
+            let hooks = hooks_ref.clone();
+            async move {
+                hooks.lock().await.push(body);
+                StatusCode::OK
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    let mock_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_app).await;
+    });
+
+    // Case 1: shutdown while service is still booting in Datagram mode.
+    let dir1 = TempDir::new().unwrap();
+    let boot_started = dir1.path().join("boot_started");
+    let boot_script = format!(
+        r#"
+import os, signal, sys, time
+open({boot_started:?}, 'w').write('1')
+signal.signal(signal.SIGTERM, lambda s, f: sys.exit(0))
+while True:
+    time.sleep(0.05)
+"#,
+        boot_started = boot_started.to_string_lossy().to_string()
+    );
+    let mut svc1 = base_service("booting", &boot_script);
+    svc1.ready_timeout_ms = 5000;
+    svc1.stop_grace_ms = 1000;
+    let mut cfg1 = base_config(&dir1, vec![svc1], vec![]);
+    cfg1.alerts.webhook_url = Some(format!("http://{mock_addr}/webhook"));
+
+    let (tx1, rx1) = watch::channel(false);
+    let sup1 = start_supervisor(cfg1, rx1).await.unwrap();
+    wait_until(Duration::from_secs(3), || async { boot_started.exists() }).await;
+    let _ = tx1.send(true);
+    let _ = sup1.handle.await;
+
+    // Case 2: shutdown while green is booting during blue-green rotation.
+    let dir2 = TempDir::new().unwrap();
+    let blue_marker = dir2.path().join("blue");
+    let green_marker = dir2.path().join("green");
+    let rot_script = format!(
+        r#"
+import json, os, signal, socket, sys, time
+signal.signal(signal.SIGTERM, lambda s, f: sys.exit(0))
+if not os.path.exists({blue:?}):
+    open({blue:?}, 'w').write('1')
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.sendto(json.dumps({{"event": "ready", "daemon": os.environ['AGELTO_SUPERVISOR_ROLE'], "pid": os.getpid()}}).encode(), os.environ['AGELTO_SUPERVISOR_SOCK'])
+else:
+    open({green:?}, 'w').write('1')
+while True:
+    time.sleep(0.05)
+"#,
+        blue = blue_marker.to_string_lossy().to_string(),
+        green = green_marker.to_string_lossy().to_string(),
+    );
+    let mut svc2 = base_service("rotating", &rot_script);
+    svc2.max_runtime_secs = Some(1);
+    svc2.ready_timeout_ms = 5000;
+    svc2.stop_grace_ms = 1000;
+    let mut cfg2 = base_config(&dir2, vec![svc2], vec![]);
+    cfg2.alerts.webhook_url = Some(format!("http://{mock_addr}/webhook"));
+
+    let (tx2, rx2) = watch::channel(false);
+    let sup2 = start_supervisor(cfg2, rx2).await.unwrap();
+    wait_until(Duration::from_secs(5), || async { green_marker.exists() }).await;
+    let _ = tx2.send(true);
+    let _ = sup2.handle.await;
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let events = webhooks.lock().await;
+    assert!(
+        events.is_empty(),
+        "expected no fault alerts on graceful shutdown, got: {events:?}"
+    );
+    mock_server.abort();
+}

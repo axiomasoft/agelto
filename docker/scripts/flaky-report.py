@@ -86,7 +86,11 @@ def analyze(root: Path) -> dict:
         reports = sorted(meta_path.parent.rglob("junit*.xml"))
         artifacts.append({**meta, "reports": len(reports)})
         for report in reports:
-            for case in ET.parse(report).iter("testcase"):
+            try:
+                tree = ET.parse(report)
+            except ET.ParseError as exc:
+                raise ValueError(f"Malformed JUnit XML in {report}: {exc}") from exc
+            for case in tree.iter("testcase"):
                 histories[testcase_id(case)].record(meta["head_sha"], testcase_outcome(case), meta["artifact_id"])
 
     flaky = []
@@ -126,6 +130,7 @@ def markdown(report: dict) -> str:
 
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_MEMBER_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_EXTRACTED_BYTES = 256 * 1024 * 1024
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -167,8 +172,20 @@ def collect(repo: str, workflow: str, branch: str | None, runs: int, prefixes: t
                        + urllib.parse.urlencode(query), token)
     stored = 0
     for run in listing["workflow_runs"][:runs]:
-        page = get_json(f"/repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100", token)
-        for artifact in page["artifacts"]:
+        artifacts_list = []
+        page_num = 1
+        while True:
+            page = get_json(
+                f"/repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100&page={page_num}",
+                token,
+            )
+            batch = page.get("artifacts") or []
+            artifacts_list.extend(batch)
+            total_count = page.get("total_count")
+            if len(batch) < 100 or (isinstance(total_count, int) and len(artifacts_list) >= total_count):
+                break
+            page_num += 1
+        for artifact in artifacts_list:
             if artifact["expired"] or not artifact["name"].startswith(prefixes):
                 continue
             target = out / str(artifact["id"])
@@ -182,6 +199,7 @@ def collect(repo: str, workflow: str, branch: str | None, runs: int, prefixes: t
             try:
                 staging.mkdir(parents=True)
                 with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                    total_extracted = 0
                     # Keep only regular JUnit XML reports; reject symlinks, traversal and oversized members.
                     for info in archive.infolist():
                         rel = Path(info.filename)
@@ -194,10 +212,17 @@ def collect(repo: str, workflow: str, branch: str | None, runs: int, prefixes: t
                             continue
                         if info.file_size > MAX_MEMBER_BYTES:
                             raise ValueError(f"JUnit member {info.filename} exceeds {MAX_MEMBER_BYTES} bytes")
+                        if total_extracted + info.file_size > MAX_TOTAL_EXTRACTED_BYTES:
+                            raise ValueError(
+                                f"Artifact {artifact['id']} total extracted JUnit size exceeds {MAX_TOTAL_EXTRACTED_BYTES} bytes"
+                            )
                         dest = staging / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         with archive.open(info, "r") as src:
-                            dest.write_bytes(_read_bounded(src, MAX_MEMBER_BYTES, info.filename))
+                            remaining = MAX_TOTAL_EXTRACTED_BYTES - total_extracted
+                            member_bytes = _read_bounded(src, min(MAX_MEMBER_BYTES, remaining), info.filename)
+                            total_extracted += len(member_bytes)
+                            dest.write_bytes(member_bytes)
                 (staging / "meta.json").write_text(json.dumps({
                     "artifact_id": artifact["id"], "name": artifact["name"], "run_id": run["id"],
                     "run_attempt": run.get("run_attempt"), "head_sha": run["head_sha"],

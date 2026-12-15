@@ -157,6 +157,10 @@ def curl_fetch(
             )
         except subprocess.TimeoutExpired:
             return {"ok": False, "rc": 124, "error": f"curl subprocess timed out after {timeout + 5}s"}
+        except FileNotFoundError as exc:
+            return {"ok": False, "rc": 127, "error": f"curl executable not found: {exc}"}
+        except OSError as exc:
+            return {"ok": False, "rc": 126, "error": f"curl execution failed: {exc}"}
         if proc.returncode != 0:
             return {
                 "ok": False,
@@ -165,7 +169,10 @@ def curl_fetch(
             }
         parts = proc.stdout.strip().split()
         code = int(parts[0]) if parts and parts[0].isdigit() else 0
-        elapsed = float(parts[1]) if len(parts) > 1 else 0.0
+        try:
+            elapsed = float(parts[1]) if len(parts) > 1 else 0.0
+        except ValueError:
+            elapsed = 0.0
         body = Path(bpath).read_text(encoding="utf-8", errors="replace")
         hdrs = Path(hpath).read_text(encoding="utf-8", errors="replace")
         return {
@@ -529,18 +536,26 @@ def load_from_list(list_path: Path, profile_filter: str | None) -> list[tuple[st
         label = item.get("browser_profile") or f"proxy-{idx + 1}"
         if profile_filter and label != profile_filter:
             continue
-        proto = str(item["protocol"]).lower()
-        user = urllib.parse.quote(str(item.get("username", "")), safe="")
-        pw = urllib.parse.quote(str(item.get("password", "")), safe="")
-        auth = f"{user}:{pw}@" if user else ""
-        url = f"{proto}://{auth}{item['host']}:{item['port']}"
+        proto = str(item.get("protocol") or "").strip().lower()
+        host = str(item.get("host") or "").strip()
+        port = item.get("port")
+        if not proto or not host or port is None:
+            raise ValueError(f"Proxy entry {label!r} in {list_path} is missing protocol, host, or port")
+        raw_user = item.get("username")
+        raw_pw = item.get("password")
+        user = urllib.parse.quote(str(raw_user), safe="") if raw_user is not None else ""
+        pw = urllib.parse.quote(str(raw_pw), safe="") if raw_pw is not None else ""
+        auth = f"{user}:{pw}@" if (user or pw) else ""
+        url = f"{proto}://{auth}{host}:{port}"
         out.append((label, url))
     return out
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Agelto EIS proxy preflight checker")
-    parser.add_argument("proxy_url", nargs="?", help="Proxy URL (http/https/socks5://user:pass@host:port)")
+    parser.add_argument("proxy_url", nargs="?", help="Proxy URL (http/https/socks5://user:pass@host:port) or '-' for stdin")
+    parser.add_argument("--proxy-file", type=Path, help="Read proxy URL from a file (0600 recommended)")
+    parser.add_argument("--proxy-env", help="Read proxy URL from the named environment variable")
     parser.add_argument("--from-list", type=Path, help="Read proxies from resources/proxies/list.json")
     parser.add_argument("--profile", help="Filter single browser_profile from --from-list")
     parser.add_argument("--ca", type=Path, default=DEFAULT_CA, help="Path to russian-trusted-ca.pem")
@@ -552,12 +567,40 @@ def main() -> int:
         return 2
 
     targets: list[tuple[str, str]] = []
-    if args.proxy_url:
+    if args.proxy_file:
+        try:
+            lines = [ln.strip() for ln in args.proxy_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        except OSError as exc:
+            print(f"ERROR: cannot read --proxy-file {args.proxy_file}: {exc}", file=sys.stderr)
+            return 2
+        if not lines:
+            print(f"ERROR: --proxy-file {args.proxy_file} is empty", file=sys.stderr)
+            return 2
+        targets.append(("proxy-file", lines[0]))
+    elif args.proxy_env:
+        val = os.environ.get(args.proxy_env, "").strip()
+        if not val:
+            print(f"ERROR: environment variable {args.proxy_env} is unset or empty", file=sys.stderr)
+            return 2
+        targets.append(("proxy-env", val))
+    elif args.proxy_url == "-":
+        val = sys.stdin.readline().strip()
+        if not val:
+            print("ERROR: stdin proxy URL is empty", file=sys.stderr)
+            return 2
+        targets.append(("stdin", val))
+    elif args.proxy_url:
+        if urllib.parse.urlsplit(args.proxy_url).password:
+            print(
+                "[WARN] Passing proxy credentials in CLI argv exposes them in process listings; "
+                "prefer --proxy-file, --proxy-env, or '-' (stdin).",
+                file=sys.stderr,
+            )
         targets.append(("cli", args.proxy_url))
     elif args.from_list:
         targets = load_from_list(args.from_list, args.profile)
     else:
-        parser.error("Specify proxy_url or --from-list")
+        parser.error("Specify proxy_url, --proxy-file, --proxy-env, or --from-list")
 
     if not targets:
         print("No matching proxies found.", file=sys.stderr)

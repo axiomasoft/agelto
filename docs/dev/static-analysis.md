@@ -11,7 +11,9 @@ status: living
 `phpstan.neon` анализирует `app/` на уровне `max` и включает дополнительные проверки (`checkMissingCallableSignature`,
 `checkTooWideReturnTypesInProtectedAndPublicMethods`, `reportWrongPhpDocTypeInVarTag`, `checkBenevolentUnionTypes`).
 В репозитории **нет** `phpstan-baseline.neon`, `ignoreErrors` и `excludePaths`: новую ошибку исправляют в реальном
-контракте кода. Тест стенда (`rig.py`) проверяет отсутствие baseline и послаблений.
+контракте кода. Тест стенда (`rig.py`) автоматически проверяет отсутствие baseline и послаблений в `phpstan.neon` и
+`phpstan-strict-offsets.neon`, а также запрещает директивы `@phpstan-ignore` во всех файлах `app/**/*.php` при
+запуске `make core-quality`.
 
 Pint и PHPStan запускает `make core-quality` в изолированном стенде; в CI это задача `Quality and static analysis`, а
 быстрая проверка (Pint, PHPStan, строгие смещения) идёт в задаче `preflight` ([CI](ci.md)).
@@ -36,9 +38,12 @@ Pint и PHPStan запускает `make core-quality` в изолированн
 Глобально флаги дают около 420 замечаний, поэтому они включаются по каталогам: список каталогов
 задан аргументами команды в шаге `PHPStan strict array offsets` job `preflight`.
 
-Сейчас проверяются все каталоги `Process` в `app/` (сервисы, репозитории, DTO, консольные команды,
-задания, действия, модели, перечисления, исключения, Filament). Замечания там сняты без
-`ignoreErrors`:
+Сейчас проверяются 24 каталога в `app/` (все 10 каталогов `Process`, а также `app/Support/Process`,
+`app/Actions`, `app/Doctor`, `app/Services/Health`, `app/Services/Platforms/Eis`,
+`app/Services/Procurement/BrowseHub`, `app/Services/Procurement/Screening`, `app/Repositories/Procurement/Ai`,
+`app/Repositories/Procurement/Estimate`, `app/Repositories/Procurement/Document`,
+`app/Repositories/Procurement/Crawler`, `app/Support/Numbers`, `app/Support/Config`, `app/Support/Telemetry`).
+Замечания там сняты без `ignoreErrors`:
 
 - конфигурация читается как `$section['key'] ?? null` после проверки закрытого набора ключей,
   затем значение проверяется по типу; отсутствующий ключ даёт то же исключение с путём конфигурации;

@@ -11,14 +11,28 @@ use Illuminate\Support\Facades\DB;
 final readonly class DocumentSiblingRepository
 {
     /** @return list<LedgerRow> */
-    public function procurementsWithSuppressions(): array
+    public function procurementsWithSuppressions(?int $afterProcurementId = null, ?int $limit = null): array
     {
+        $bindings = [DocumentStatus::DeduplicatedSibling->value];
+        $cursorSql = '';
+        if ($afterProcurementId !== null) {
+            $cursorSql = ' AND procurement_id > ?';
+            $bindings[] = $afterProcurementId;
+        }
+        $limitSql = '';
+        if ($limit !== null) {
+            $limitSql = ' LIMIT ?';
+            $bindings[] = max(1, $limit);
+        }
+
         return LedgerRow::all(
-            'SELECT DISTINCT procurement_id
+            "SELECT DISTINCT procurement_id
              FROM prc_documents
              WHERE procurement_id IS NOT NULL
-               AND (status = ? OR deduplicated_by_document_id IS NOT NULL)',
-            [DocumentStatus::DeduplicatedSibling->value],
+               AND (status = ? OR deduplicated_by_document_id IS NOT NULL)
+               {$cursorSql}
+             ORDER BY procurement_id ASC{$limitSql}",
+            $bindings,
         );
     }
 

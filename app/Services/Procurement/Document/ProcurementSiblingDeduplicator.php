@@ -9,6 +9,7 @@ use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Document\Dedup\DocumentSiblingRepository;
 use App\Repositories\Procurement\Estimate\Dedup\EstimateSiblingRepository;
@@ -39,6 +40,8 @@ final readonly class ProcurementSiblingDeduplicator
     private const float SCANNED_PDF_OCR_RATIO_THRESHOLD = 0.5;
 
     private const int IDENTITY_PEEK_BYTES = 16384;
+
+    private const int SUPPRESSION_RECONCILE_BATCH_SIZE = 200;
 
     /** @var list<string> */
     private const array GENERIC_STEM_TOKENS = [
@@ -177,17 +180,35 @@ final readonly class ProcurementSiblingDeduplicator
     /**
      * Restores any version-bound Barrier 1 suppressions whose matched heads changed or whose canonical
      * document was removed/invalidated.
+     *
+     * @param  (\Closure(bool=): void)|null  $heartbeat
      */
-    public function restoreStaleSuppressions(): int
+    public function restoreStaleSuppressions(?\Closure $heartbeat = null): int
     {
-        $procurementRows = $this->documents->procurementsWithSuppressions();
-
         $transactions = $this->transactions ?? app(ProcessTransaction::class);
         $restored = 0;
+        $afterProcurementId = null;
 
-        foreach ($procurementRows as $row) {
-            $procurementId = $row->int('procurement_id');
-            $restored += $transactions->run(fn (): int => $this->restoreStaleSuppressionsForProcurementLocked($procurementId));
+        while (true) {
+            DaemonStopRequested::checkpoint($heartbeat);
+            $procurementRows = $this->documents->procurementsWithSuppressions(
+                $afterProcurementId,
+                self::SUPPRESSION_RECONCILE_BATCH_SIZE,
+            );
+            if ($procurementRows === []) {
+                break;
+            }
+
+            foreach ($procurementRows as $row) {
+                DaemonStopRequested::checkpoint($heartbeat);
+                $procurementId = $row->int('procurement_id');
+                $restored += $transactions->run(fn (): int => $this->restoreStaleSuppressionsForProcurementLocked($procurementId));
+                $afterProcurementId = $procurementId;
+            }
+
+            if (count($procurementRows) < self::SUPPRESSION_RECONCILE_BATCH_SIZE) {
+                break;
+            }
         }
 
         return $restored;
@@ -254,16 +275,39 @@ final readonly class ProcurementSiblingDeduplicator
     public function deduplicateEstimatesForProcurementLocked(int $procurementId): int
     {
         CallerTransaction::require('Procurement estimate deduplication');
-        if (! $this->isEnabled() || $procurementId < 1) {
+        if ($procurementId < 1) {
             return 0;
+        }
+
+        $enabled = $this->isEnabled();
+        $candidates = $this->estimates->lockEstimateCandidates($procurementId);
+
+        /** @var array<int, ?int> $current */
+        $current = [];
+        foreach ($candidates as $row) {
+            $current[$row->int('id')] = $row->nullableInt('duplicate_of_estimate_id');
+        }
+
+        if (! $enabled) {
+            // При отключённой дедупликации не создаём новых связей, но очищаем
+            // устаревшие/оборванные ссылки на удалённые, замещённые или дублирующие сметы.
+            $changes = [];
+            foreach ($current as $id => $previous) {
+                if ($previous === null) {
+                    continue;
+                }
+                if ($previous === $id || ! array_key_exists($previous, $current) || $current[$previous] !== null) {
+                    $changes[$id] = null;
+                }
+            }
+
+            return $changes === [] ? 0 : $this->estimates->updateDuplicates($changes);
         }
 
         /** @var array<array-key, array<array-key, list<EstimateCandidate>>> $groups */
         $groups = [];
-        $current = [];
-        foreach ($this->estimates->lockEstimateCandidates($procurementId) as $row) {
+        foreach ($candidates as $row) {
             $id = $row->int('id');
-            $current[$id] = $row->nullableInt('duplicate_of_estimate_id');
             $amount = $this->normalizeDecimal($row->nullableString('total_amount'));
             if ($amount === null) {
                 continue;

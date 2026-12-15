@@ -33,7 +33,15 @@ final class CostReportCommand extends Command
 
     public function handle(): int
     {
-        $days = max(1, (int) $this->option('days'));
+        $rawDays = $this->option('days');
+        $days = is_numeric($rawDays)
+            ? filter_var($rawDays, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            : false;
+        if ($days === false) {
+            $this->error('Параметр --days должен быть положительным целым числом.');
+
+            return self::INVALID;
+        }
         $to = CarbonImmutable::now();
         $since = $to->subDays($days);
 

@@ -144,7 +144,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 continue;
             }
             $seen[$identityKey] = true;
-            $locked = $publication->locked[$i];
+            $locked = $publication->locked[$i] ?? throw new \LogicException("Missing locked procurement at index {$i}.");
             $head = $locked->procurement;
             $facts = $summary->facts;
             $extension = $head === null ? null : $this->heads->make($head, $summary->identity)->extension;

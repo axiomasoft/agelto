@@ -12,14 +12,6 @@ all-features = true
 # because a yanked release is usually pulled for a correctness or security bug.
 yanked = "deny"
 unmaintained = "all"
-ignore = [
-    # Bundled SQLite < 3.54 can leak page-cache bytes when it opens a database together with a
-    # crafted -wal file of another page size. desktop-worker only opens its own state database
-    # under the operator's profile directory, never files from a less trusted party. The fix
-    # needs sqlx 0.9 (libsqlite3-sys 0.39), a breaking upgrade of the storage layer tracked as
-    # proposal 30 in QUALITY-PROPOSALS.md; remove this entry with that upgrade.
-    { id = "RUSTSEC-2026-0459", reason = "desktop-worker opens only its own SQLite files; fix needs sqlx 0.9" },
-]
 
 [licenses]
 # Permissive licenses only: the tools are distributed with the commercial product.
@@ -35,7 +27,7 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
-# One policy for three lock files: a license allowed for one tool need not appear in each.
+# One policy for two lock files: a license allowed for one tool need not appear in each.
 unused-allowed-license = "allow"
 
 [licenses.private]

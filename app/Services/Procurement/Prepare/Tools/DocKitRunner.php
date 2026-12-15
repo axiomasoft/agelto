@@ -4,21 +4,25 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Prepare\DocKitFailure;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
-use Symfony\Component\Process\Process;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Exceptions\Procurement\Process\ExecutionInterrupted;
+use App\Support\Time\Monotonic;
+use Symfony\Component\Process\Exception\RuntimeException as SymfonyProcessRuntimeException;
 
 /**
- * Thin PHP wrapper around the compiled Rust CLI `agelto-doc-kit` (`tools/doc-kit`).
- * Used both for deterministic document pre-inspection and for generating compact
- * `role: reference` bundles attached alongside raw PDF/Excel files in AgentHub CLI jobs.
- *
- * Каждый вызов возвращает результат или {@see DocKitFailure}: таймаут больше не
- * пробрасывается исключением, а причина отказа доступна вызывающему для журнала.
+ * Thin PHP wrapper around the compiled Rust CLI `agelto-estimates-kit` (`tools/estimates-kit`,
+ * fallback `tools/doc-kit`). Runs inside {@see BoundedToolProcess} (`tool_supervisor.py`) for
+ * process-group reaping, sanitized environment, bounded stdout, and cooperative cancellation.
  */
 final readonly class DocKitRunner
 {
     public const int DEFAULT_REFERENCE_BYTES = 2_097_152;
+
+    private const int DEFAULT_JSON_OUTPUT_BYTES = 8_388_608;
 
     /** Код выхода `validate-estimate`, когда отчёт сформирован, но смета невалидна. */
     private const int VALIDATION_FAILED_EXIT = 2;
@@ -26,8 +30,10 @@ final readonly class DocKitRunner
     public function __construct(
         private ?string $binaryPath = null,
         private float $timeoutSeconds = 30.0,
+        private ?BoundedToolProcess $tools = null,
     ) {}
 
+    /** @return non-empty-string|null */
     public function binary(): ?string
     {
         $configured = $this->binaryPath ?? config('llm.agenthub.doc_kit_binary');
@@ -41,6 +47,14 @@ final readonly class DocKitRunner
 
         foreach ($candidates as $path) {
             if (is_file($path) && is_executable($path)) {
+                if (str_starts_with($path, '/')) {
+                    return $path;
+                }
+                $resolved = realpath($path);
+                if (is_string($resolved)) {
+                    return $resolved;
+                }
+
                 return $path;
             }
         }
@@ -54,28 +68,33 @@ final readonly class DocKitRunner
     }
 
     /** @return array<string, mixed>|DocKitFailure */
-    public function inspect(string $filePath): array|DocKitFailure
+    public function inspect(string $filePath, ?ExecutionContext $execution = null): array|DocKitFailure
     {
         $resolved = $this->resolveInput($filePath);
         if ($resolved instanceof DocKitFailure) {
             return $resolved;
         }
+        [$binary, $inputPath] = $resolved;
 
-        $process = $this->run(['inspect', $resolved]);
-        if ($process instanceof DocKitFailure) {
-            return $process;
-        }
-        if (! $process->isSuccessful()) {
-            return DocKitFailure::ExitFailure;
+        $output = $this->runBounded(
+            binary: $binary,
+            args: ['inspect', $inputPath],
+            inputPath: $inputPath,
+            maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
+            execution: $execution,
+        );
+        if ($output instanceof DocKitFailure) {
+            return $output;
         }
 
-        return self::decodeObject($process->getOutput());
+        return self::decodeObject($output);
     }
 
     public function prepareReferenceBundle(
         string $filePath,
         ?string $pages = null,
         int $maxBytes = self::DEFAULT_REFERENCE_BYTES,
+        ?ExecutionContext $execution = null,
     ): string|DocKitFailure {
         if ($maxBytes < 1) {
             return DocKitFailure::MalformedOutput;
@@ -85,8 +104,9 @@ final readonly class DocKitRunner
         if ($resolved instanceof DocKitFailure) {
             return $resolved;
         }
+        [$binary, $inputPath] = $resolved;
 
-        $args = ['prepare-reference', $resolved, '--max-bytes', (string) $maxBytes];
+        $args = ['prepare-reference', $inputPath, '--max-bytes', (string) $maxBytes];
         if ($pages !== null && trim($pages) !== '') {
             $cleanPages = trim($pages);
             if (str_starts_with($cleanPages, '-')) {
@@ -96,41 +116,49 @@ final readonly class DocKitRunner
             $args[] = $cleanPages;
         }
 
-        $process = $this->run($args);
-        if ($process instanceof DocKitFailure) {
-            return $process;
+        $output = $this->runBounded(
+            binary: $binary,
+            args: $args,
+            inputPath: $inputPath,
+            maxOutputBytes: $maxBytes,
+            execution: $execution,
+        );
+        if ($output instanceof DocKitFailure) {
+            return $output;
         }
-        if (! $process->isSuccessful()) {
-            return DocKitFailure::ExitFailure;
-        }
-
-        $output = $process->getOutput();
 
         return strlen($output) <= $maxBytes && trim($output) !== '' ? $output : DocKitFailure::MalformedOutput;
     }
 
     /** @return array<string, mixed>|DocKitFailure */
-    public function validateEstimateJson(string $jsonFilePath): array|DocKitFailure
+    public function validateEstimateJson(string $jsonFilePath, ?ExecutionContext $execution = null): array|DocKitFailure
     {
         $resolved = $this->resolveInput($jsonFilePath);
         if ($resolved instanceof DocKitFailure) {
             return $resolved;
         }
+        [$binary, $inputPath] = $resolved;
 
-        $process = $this->run(['validate-estimate', $resolved]);
-        if ($process instanceof DocKitFailure) {
-            return $process;
-        }
-        if (! $process->isSuccessful() && $process->getExitCode() !== self::VALIDATION_FAILED_EXIT) {
-            return DocKitFailure::ExitFailure;
+        $output = $this->runBounded(
+            binary: $binary,
+            args: ['validate-estimate', $inputPath],
+            inputPath: $inputPath,
+            maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
+            execution: $execution,
+            allowedExitCodes: [0, self::VALIDATION_FAILED_EXIT],
+        );
+        if ($output instanceof DocKitFailure) {
+            return $output;
         }
 
-        return self::decodeObject($process->getOutput());
+        return self::decodeObject($output);
     }
 
-    private function resolveInput(string $input): string|DocKitFailure
+    /** @return array{0: non-empty-string, 1: non-empty-string}|DocKitFailure */
+    private function resolveInput(string $input): array|DocKitFailure
     {
-        if ($this->binary() === null) {
+        $binary = $this->binary();
+        if ($binary === null) {
             return DocKitFailure::Unavailable;
         }
         $resolved = realpath($input);
@@ -138,26 +166,56 @@ final readonly class DocKitRunner
             return DocKitFailure::MissingInput;
         }
 
-        return $resolved;
+        return [$binary, $resolved];
     }
 
-    /** @param list<string> $args */
-    private function run(array $args): Process|DocKitFailure
-    {
-        $binary = $this->binary();
-        if ($binary === null) {
+    /**
+     * @param  non-empty-string  $binary
+     * @param  list<string>  $args
+     * @param  non-empty-string  $inputPath
+     * @param  non-empty-list<int>  $allowedExitCodes
+     */
+    private function runBounded(
+        string $binary,
+        array $args,
+        string $inputPath,
+        int $maxOutputBytes,
+        ?ExecutionContext $execution = null,
+        array $allowedExitCodes = [0],
+    ): string|DocKitFailure {
+        $tools = $this->tools ?? new BoundedToolProcess;
+        $deadline = Monotonic::seconds() + $this->timeoutSeconds;
+        $cpuSeconds = max(200, (int) ceil(max(1.0, $this->timeoutSeconds)) + 10);
+
+        try {
+            return $tools->inWorkspace(
+                prefix: 'dockit_',
+                operation: static fn (string $directory): string => $tools->run(
+                    command: [$binary, ...$args],
+                    directory: $directory,
+                    execution: $execution,
+                    deadline: $deadline,
+                    cpuSeconds: $cpuSeconds,
+                    inputPath: $inputPath,
+                    maxOutputBytes: $maxOutputBytes,
+                    allowedExitCodes: $allowedExitCodes,
+                ),
+            );
+        } catch (ExecutionInterrupted|ToolCleanupUnconfirmed $exception) {
+            throw $exception;
+        } catch (ToolUnavailable) {
+            return DocKitFailure::Unavailable;
+        } catch (ToolFailed $exception) {
+            return match ($exception->reason) {
+                'page_timeout' => DocKitFailure::Timeout,
+                'invalid_converter_input' => DocKitFailure::MissingInput,
+                'tool_output_limit', 'invalid_output' => DocKitFailure::MalformedOutput,
+                'converter_unavailable' => DocKitFailure::Unavailable,
+                default => DocKitFailure::ExitFailure,
+            };
+        } catch (SymfonyProcessRuntimeException) {
             return DocKitFailure::Unavailable;
         }
-
-        $process = new Process([$binary, ...$args]);
-        $process->setTimeout($this->timeoutSeconds);
-        try {
-            $process->run();
-        } catch (ProcessTimedOutException) {
-            return DocKitFailure::Timeout;
-        }
-
-        return $process;
     }
 
     /** @return array<string, mixed>|DocKitFailure */

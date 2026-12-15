@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 readonly HOST_DIR="${SCRIPT_DIR%/scripts}/host"
 readonly SSH_FRAGMENT_SOURCE="$HOST_DIR/sshd_config.d/90-agelto.conf"
 readonly DAEMON_SOURCE="$HOST_DIR/docker-daemon.json"
@@ -23,7 +24,7 @@ pass() { printf '[PASS] %s\n' "$*"; }
 while (($#)); do
     case "$1" in
         check|apply) [[ -z "$mode" ]] || fail 'choose one mode'; mode="$1" ;;
-        --profile) profile="${2:-}"; shift ;;
+        --profile) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; profile="$2"; shift ;;
         --confirm) confirm=1 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -49,16 +50,27 @@ check_sources() {
 }
 
 check_docker_tcp() {
-    ss -lntH | awk '{print $4}' | grep -Eq '(:2375|:2376)$' && fail 'Docker TCP API listener detected'
-    docker context inspect default --format '{{.Endpoints.docker.Host}}' 2>/dev/null | grep -Eq '^tcp://' && fail 'Docker context uses TCP'
+    local ss_out ctx_out
+    ss_out=$(ss -lntH) || fail 'failed to inspect TCP listeners with ss'
+    if [[ -n "$ss_out" ]] && grep -Eq '(:2375|:2376)$' < <(printf '%s\n' "$ss_out" | awk 'NF >= 4 {print $4}'); then
+        fail 'Docker TCP API listener detected'
+    fi
+    ctx_out=$(docker context inspect default --format '{{.Endpoints.docker.Host}}') || fail 'failed to inspect default Docker context'
+    if grep -Eq '^tcp://' <<< "$ctx_out"; then
+        fail 'Docker context uses TCP'
+    fi
     pass 'DOCKER-TCP no TCP Docker API listener'
 }
 
 check_public_ports() {
+    local ss_out
     local ssh_port=$((10#${PROFILE[SSH_PORT]}))
     local http_port=$((10#${PROFILE[PUBLIC_HTTP_PORT]}))
     local https_port=$((10#${PROFILE[PUBLIC_HTTPS_PORT]}))
-    ss -lntH | awk '$4 !~ /^(127\.0\.0\.1|\[::1\]|::1):/ {print $4}' | awk -F: '{print $NF}' | grep -Ev "^(${ssh_port}|${http_port}|${https_port})$" >/dev/null && fail 'unexpected public TCP listener'
+    ss_out=$(ss -lntH) || fail 'failed to inspect public TCP listeners with ss'
+    if [[ -n "$ss_out" ]] && printf '%s\n' "$ss_out" | awk 'NF >= 4 && $4 !~ /^(127\.0\.0\.1|\[::1\]|::1):/ {print $4}' | awk -F: '{print $NF}' | grep -Ev "^(${ssh_port}|${http_port}|${https_port})$" >/dev/null; then
+        fail 'unexpected public TCP listener'
+    fi
     pass 'PORTS only SSH/HTTP/HTTPS may listen publicly'
 }
 
@@ -79,7 +91,13 @@ EOF
     apt-get update
     apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
     install -d -m 0755 /etc/docker
-    sed "s#\"/var/lib/docker\"#\"${PROFILE[DOCKER_DATA_ROOT]}\"#" "$DAEMON_SOURCE" > /etc/docker/daemon.json
+    local data_root="${PROFILE[DOCKER_DATA_ROOT]}"
+    [[ "$data_root" = /* ]] || fail 'DOCKER_DATA_ROOT must be an absolute path'
+    case "$data_root" in
+        ..|*/..|../*|*/..*) fail 'DOCKER_DATA_ROOT must not contain parent directory traversal' ;;
+    esac
+    [[ "$data_root" != *[[:space:]#\&\"\\]* ]] || fail 'DOCKER_DATA_ROOT contains unsafe characters'
+    sed "s#\"/var/lib/docker\"#\"${data_root}\"#" "$DAEMON_SOURCE" > /etc/docker/daemon.json
     grep -q '"log-driver": "local"' /etc/docker/daemon.json || fail 'Docker daemon configuration was not written'
     systemctl enable --now docker
     systemctl restart docker
@@ -99,7 +117,8 @@ EOF
 
 install_backup_service() {
     local backup="$HOST_DIR/backup" destination source name permissions
-    mkdir -p -m 0755 /srv/agelto/bin /etc/agelto
+    mkdir -p /srv/agelto/bin /etc/agelto
+    chmod 0755 /srv/agelto/bin /etc/agelto
     install -d -m 0700 -o deploy -g deploy /srv/agelto/backups /srv/agelto/backups/local
     [[ ! -L /srv/agelto/.release.lock ]] || fail 'release lock must not be a symlink'
     if [[ ! -e /srv/agelto/.release.lock ]]; then

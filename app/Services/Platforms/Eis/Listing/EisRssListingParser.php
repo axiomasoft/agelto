@@ -195,7 +195,7 @@ final readonly class EisRssListingParser
     {
         $quoted = preg_quote($label, '/');
         if (preg_match('/'.$quoted.'\s*:\s*([^\r\n]+)/ui', $plainText, $m) === 1) {
-            $value = trim($m[1]);
+            $value = trim($m[1] ?? '');
 
             return $value === '' ? null : $value;
         }

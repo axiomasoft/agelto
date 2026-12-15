@@ -33,6 +33,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
 use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -44,6 +45,7 @@ use App\Enums\Procurement\Platform\TerminalProof;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
+use App\Services\Platforms\Eis\Card\CardDomHelper;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
 use App\Services\Platforms\Eis\Csv\EisSummaryParser;
 use App\Services\Platforms\Eis\Listing\EisRssListingParser;
@@ -259,10 +261,19 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             }
             $rssResult = (new EisRssListingParser)->parseDetailed($body);
             if ($rssResult instanceof EisXmlParseFailure) {
+                $isUnexpectedSchema = $rssResult->recovery() === FailureRecovery::Escalate;
+                if ($isUnexpectedSchema) {
+                    CardDomHelper::logWarning('RSS-лента ЕИС не соответствует ожидаемой схеме', [
+                        'reason' => FailureNode::code($rssResult),
+                        'recovery' => $rssResult->recovery()->value,
+                        'alert_signal' => 'eis_xml_unexpected_schema',
+                    ]);
+                }
+
                 return $invalid(
                     $rssResult->assessmentReason(),
                     0,
-                    $rssResult->recovery() === FailureRecovery::Escalate ? FailureScope::Adapter : FailureScope::Origin,
+                    $isUnexpectedSchema ? FailureScope::Adapter : FailureScope::Origin,
                 );
             }
             if ($rssResult->hasDefects()) {
@@ -346,7 +357,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
 
                     continue;
                 }
-                $dateValue = $row[$dateColumn];
+                $dateValue = $row[$dateColumn] ?? '';
                 $priceMatches = true;
                 if ($summary->initialPrice !== null) {
                     $priceMatches = $this->priceWithinCursorBounds($summary->initialPrice, $cursor->lowCents, $cursor->highCents);

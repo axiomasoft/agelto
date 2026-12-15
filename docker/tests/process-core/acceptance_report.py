@@ -120,9 +120,18 @@ def case_inventory(cases):
 def replay_binding(root, contract, binding):
     original = binding["replaces"]
     replacement = contract["replay_replacements"][original]
+    file_groups = replacement.get("file_groups")
+    need(isinstance(file_groups, dict) and file_groups, "missing replay file_groups mapping")
+    need(set(file_groups) == set(replacement["files"]), "replay file_groups files mismatch")
+    need(all(isinstance(groups, list) and groups for groups in file_groups.values()),
+         "empty replay file_groups entry")
+    need(set().union(*file_groups.values()) == set(replacement["groups"]),
+         "replay file_groups groups mismatch")
     need(binding["file"] in replacement["files"], "undeclared replay replacement")
     need((root / binding["file"]).is_file(), "missing replay replacement file: " + binding["file"])
     need(binding["group"] in replacement["groups"], "missing replay scenario group")
+    need(binding["group"] in file_groups[binding["file"]],
+         "undeclared replay (file, group) pair: " + binding["file"] + ":" + binding["group"])
     if "archive" in replacement:
         archive = root / replacement["archive"]
         need(sha(archive) == replacement["source_sha256"], "modified historical scenario source")
@@ -216,18 +225,23 @@ def build(root, reports, folder, validate_load, candidate):
     need(set(contract["scenario_group_names"]) == set(contract["scenarios"]), "incomplete scenario group mapping")
     for scenario, bindings in contract["scenarios"].items():
         trace[scenario] = []
+        if not isinstance(bindings, list) or not bindings:
+            errors.append({"id": scenario, "error": "empty scenario bindings"})
+            continue
         for binding in bindings:
             try:
                 path, group, target = binding["file"], binding["group"], binding["target"]
+                mode = binding.get("group_mode")
+                need(mode in {None, "contract_replay", "case_prefix"}, "unknown scenario group_mode")
                 need(target == "core-test-regression", "scenario evidence target mismatch")
                 need(group == contract["scenario_group_names"][scenario], "scenario group mapping mismatch")
-                if binding.get("group_mode") == "contract_replay":
-                    replay_binding(root, contract, binding)
-                    grouped = True
+                if mode == "contract_replay":
+                    replacement = replay_binding(root, contract, binding)
+                    grouped = group in replacement["file_groups"][path]
                 else:
                     source = (root / path).read_text()
                     grouped = re.search(r"->group\([^;]*['\"]" + re.escape(group) + r"['\"]", source)
-                    if binding.get("group_mode") == "case_prefix":
+                    if mode == "case_prefix":
                         grouped = re.search(r"test\(['\"]" + scenario + r" ", source)
                 need(grouped,
                      "missing declared group: " + path + ":" + group)
@@ -237,7 +251,7 @@ def build(root, reports, folder, validate_load, candidate):
                      "missing/unexpected scenario cases: " + path)
                 trace[scenario].append({**binding, "sha256": sha(root / path),
                                         "evidence_validation": "V6", "cases": [c["name"] for c in observed]})
-            except (ValueError, OSError, KeyError) as error:
+            except (ValueError, OSError, KeyError, TypeError) as error:
                 errors.append({"id": scenario, "error": str(error)})
     baseline = root / "tests/Unit/Architecture/platforms-dependency-baseline.php"
     if baseline.exists() or baseline.is_symlink():

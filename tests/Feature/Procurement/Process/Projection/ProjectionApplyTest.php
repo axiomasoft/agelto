@@ -244,3 +244,39 @@ test('seed state: generation 1, active, catalog_hash из registry; повтор
         ->and((int) $states['work_transitions']->active_generation)->toBe(1)
         ->and($states['work_transitions']->mode)->toBe('active');
 });
+
+test('MetricProjector различает 55P03 на захвате gate (Maintenance) и 55P03 при записи метрики (исключение)', function (): void {
+    ['work' => $work] = Fixture::workInRun();
+    $event = Fixture::transition($work, 'succeeded', null, 'running');
+    app(MetricProjector::class)->ensureStates();
+
+    $failOnGate = true;
+    DB::beforeExecuting(function (string $query) use (&$failOnGate): void {
+        if ($failOnGate && str_contains($query, 'FROM prc_process_projection_states') && str_contains($query, 'FOR SHARE')) {
+            $failOnGate = false;
+            throw new PDOException('SQLSTATE[55P03]: Lock not available: 7 ERROR: could not obtain lock on row in relation "prc_process_projection_states"');
+        }
+    });
+    try {
+        expect(app(MetricProjector::class)->apply($event))
+            ->toBe(['work_transitions' => ProjectionApplyStatus::Maintenance]);
+    } finally {
+        $failOnGate = false;
+    }
+
+    $failOnAggregate = true;
+    DB::beforeExecuting(function (string $query) use (&$failOnAggregate): void {
+        if ($failOnAggregate && str_contains($query, 'INSERT INTO prc_process_metric_totals')) {
+            $failOnAggregate = false;
+            throw new PDOException('SQLSTATE[55P03]: Lock not available: 7 ERROR: could not obtain lock on row in relation "prc_process_metric_totals"');
+        }
+    });
+    try {
+        expect(fn () => app(MetricProjector::class)->apply($event))
+            ->toThrow(PDOException::class, '55P03');
+    } finally {
+        $failOnAggregate = false;
+    }
+
+    expect(DB::table('prc_process_projection_receipts')->where('event_id', $event->value)->count())->toBe(0);
+});

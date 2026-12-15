@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5,14 +6,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::alerts::AlertManager;
 use crate::config::{HeartbeatConfig, ReadyMode, ServiceConfig};
 use crate::dgram::DaemonEvent;
 use crate::process::{
-    ManagedChild, read_proc_rss_bytes_async, reap_orphan_zombies_async, spawn_isolated,
-    terminate_process_group,
+    ManagedChild, kill_process_group_now, read_proc_rss_bytes_async, reap_orphan_zombies_async,
+    spawn_isolated, terminate_process_group,
 };
 use crate::state::{ServiceHealth, SharedState, now_epoch_ms};
 
@@ -213,12 +214,19 @@ async fn wait_initial_ready(
         ReadyMode::Process => {
             let min_up = Duration::from_millis(svc.ready_min_uptime_ms);
             tokio::select! {
+                biased;
                 _ = crate::wait_shutdown(shutdown) => {
                     terminate_process_group(&mut managed, Duration::from_millis(svc.stop_grace_ms)).await;
                     ReadyOutcome::Shutdown
                 }
                 status = managed.child.wait() => {
-                    ReadyOutcome::Failed(format!("exited before min uptime: {status:?}"))
+                    kill_process_group_now(target_pid);
+                    reap_orphan_zombies_async().await;
+                    if *shutdown.borrow() {
+                        ReadyOutcome::Shutdown
+                    } else {
+                        ReadyOutcome::Failed(format!("exited before min uptime: {status:?}"))
+                    }
                 }
                 _ = tokio::time::sleep(min_up) => {
                     ReadyOutcome::Ready(Box::new(managed), ServiceHealth::Healthy, None)
@@ -231,6 +239,7 @@ async fn wait_initial_ready(
 
             loop {
                 tokio::select! {
+                    biased;
                     _ = crate::wait_shutdown(shutdown) => {
                         terminate_process_group(&mut managed, Duration::from_millis(svc.stop_grace_ms)).await;
                         return ReadyOutcome::Shutdown;
@@ -240,10 +249,19 @@ async fn wait_initial_ready(
                         return ReadyOutcome::Failed(format!("ready timeout after {}ms", svc.ready_timeout_ms));
                     }
                     status = managed.child.wait() => {
+                        kill_process_group_now(target_pid);
+                        reap_orphan_zombies_async().await;
+                        if *shutdown.borrow() {
+                            return ReadyOutcome::Shutdown;
+                        }
                         return ReadyOutcome::Failed(format!("exited during boot: {status:?}"));
                     }
                     maybe_evt = rx.recv() => {
                         let Some(evt) = maybe_evt else {
+                            if *shutdown.borrow() {
+                                terminate_process_group(&mut managed, Duration::from_millis(svc.stop_grace_ms)).await;
+                                return ReadyOutcome::Shutdown;
+                            }
                             terminate_process_group(&mut managed, Duration::from_secs(2)).await;
                             return ReadyOutcome::Failed("datagram channel closed".to_string());
                         };
@@ -279,6 +297,7 @@ async fn rotate_blue_green(
             };
         }
     };
+    let blue_pid = blue.managed.pid;
     let green_pid = green.pid;
     let ready_timeout = Duration::from_millis(svc.ready_timeout_ms);
 
@@ -287,8 +306,10 @@ async fn rotate_blue_green(
             let min_up = Duration::from_millis(svc.ready_min_uptime_ms);
             let sleep = tokio::time::sleep(min_up);
             tokio::pin!(sleep);
+            let mut rx_closed = false;
             loop {
                 tokio::select! {
+                    biased;
                     _ = crate::wait_shutdown(shutdown) => {
                         return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
                     }
@@ -307,19 +328,37 @@ async fn rotate_blue_green(
                         };
                     }
                     status = green.child.wait() => {
+                        kill_process_group_now(green_pid);
+                        reap_orphan_zombies_async().await;
+                        if *shutdown.borrow() {
+                            return RotationResult::Shutdown { blue: blue.managed, green: None };
+                        }
                         return RotationResult::GreenFailed {
                             blue,
                             reason: format!("green exited early: {status:?}"),
                         };
                     }
                     status = blue.managed.child.wait() => {
+                        kill_process_group_now(blue_pid);
+                        reap_orphan_zombies_async().await;
+                        if *shutdown.borrow() {
+                            return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
+                        }
                         return RotationResult::BlueDiedWhileGreenBooting {
                             green: Some(green),
                             reason: format!("blue exited during rotation: {status:?}"),
                         };
                     }
-                    Some(evt) = rx.recv() => {
-                        apply_event_for_pid(&svc.name, &mut blue, &evt, state).await;
+                    maybe_evt = rx.recv(), if !rx_closed => {
+                        match maybe_evt {
+                            Some(evt) => apply_event_for_pid(&svc.name, &mut blue, &evt, state).await,
+                            None if *shutdown.borrow() => {
+                                return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
+                            }
+                            None => {
+                                rx_closed = true;
+                            }
+                        }
                     }
                 }
             }
@@ -330,6 +369,7 @@ async fn rotate_blue_green(
 
             loop {
                 tokio::select! {
+                    biased;
                     _ = crate::wait_shutdown(shutdown) => {
                         return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
                     }
@@ -341,12 +381,22 @@ async fn rotate_blue_green(
                         };
                     }
                     status = green.child.wait() => {
+                        kill_process_group_now(green_pid);
+                        reap_orphan_zombies_async().await;
+                        if *shutdown.borrow() {
+                            return RotationResult::Shutdown { blue: blue.managed, green: None };
+                        }
                         return RotationResult::GreenFailed {
                             blue,
                             reason: format!("green exited before ready: {status:?}"),
                         };
                     }
                     status = blue.managed.child.wait() => {
+                        kill_process_group_now(blue_pid);
+                        reap_orphan_zombies_async().await;
+                        if *shutdown.borrow() {
+                            return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
+                        }
                         return RotationResult::BlueDiedWhileGreenBooting {
                             green: Some(green),
                             reason: format!("blue exited during rotation: {status:?}"),
@@ -354,6 +404,9 @@ async fn rotate_blue_green(
                     }
                     maybe_evt = rx.recv() => {
                         let Some(evt) = maybe_evt else {
+                            if *shutdown.borrow() {
+                                return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
+                            }
                             terminate_process_group(&mut green, Duration::from_secs(2)).await;
                             return RotationResult::GreenFailed {
                                 blue,
@@ -403,10 +456,12 @@ async fn run_service_loop(
     let stall_dur = svc.stall_timeout_secs.map(Duration::from_secs);
     let max_rss_bytes = svc.max_rss_mb.map(|mb| mb.saturating_mul(1024 * 1024));
     let alert_key = format!("service:{}", svc.name);
+    let mut drain_tasks: Vec<JoinHandle<()>> = Vec::new();
 
-    loop {
+    'outer: loop {
+        drain_tasks.retain(|h| !h.is_finished());
         if *shutdown.borrow() {
-            break;
+            break 'outer;
         }
 
         // Drain stale datagrams before spawning new instance.
@@ -430,8 +485,9 @@ async fn run_service_loop(
                 alerts.notify_fault(&alert_key, &msg).await;
                 let backoff = equal_jitter_backoff(&svc, consecutive_failures);
                 tokio::select! {
+                    biased;
+                    _ = crate::wait_shutdown(&mut shutdown) => break 'outer,
                     _ = tokio::time::sleep(backoff) => continue,
-                    _ = crate::wait_shutdown(&mut shutdown) => break,
                 }
             }
         };
@@ -447,7 +503,7 @@ async fn run_service_loop(
 
         let (mut active, initial_health, initial_err) =
             match wait_initial_ready(&svc, managed, &mut rx, &mut shutdown).await {
-                ReadyOutcome::Shutdown => break,
+                ReadyOutcome::Shutdown => break 'outer,
                 ReadyOutcome::Failed(reason) => {
                     consecutive_failures = consecutive_failures.saturating_add(1);
                     warn!(service = %svc.name, %reason, "service failed before becoming ready");
@@ -463,8 +519,9 @@ async fn run_service_loop(
                     alerts.notify_fault(&alert_key, &reason).await;
                     let backoff = equal_jitter_backoff(&svc, consecutive_failures);
                     tokio::select! {
+                        biased;
+                        _ = crate::wait_shutdown(&mut shutdown) => break 'outer,
                         _ = tokio::time::sleep(backoff) => continue,
-                        _ = crate::wait_shutdown(&mut shutdown) => break,
                     }
                 }
                 ReadyOutcome::Ready(child, health, err) => {
@@ -506,11 +563,17 @@ async fn run_service_loop(
 
         'monitor: loop {
             tokio::select! {
+                biased;
                 _ = crate::wait_shutdown(&mut shutdown) => {
                     terminate_process_group(&mut active.managed, Duration::from_millis(svc.stop_grace_ms)).await;
-                    return;
+                    break 'outer;
                 }
                 status = active.managed.child.wait() => {
+                    kill_process_group_now(active.managed.pid);
+                    reap_orphan_zombies_async().await;
+                    if *shutdown.borrow() {
+                        break 'outer;
+                    }
                     let lived = active.managed.started_at.elapsed();
                     if lived >= Duration::from_secs(svc.stable_secs) {
                         consecutive_failures = 0;
@@ -533,18 +596,20 @@ async fn run_service_loop(
                     alerts.notify_fault(&alert_key, &msg).await;
                     let backoff = equal_jitter_backoff(&svc, consecutive_failures);
                     tokio::select! {
+                        biased;
+                        _ = crate::wait_shutdown(&mut shutdown) => break 'outer,
                         _ = tokio::time::sleep(backoff) => break 'monitor,
-                        _ = crate::wait_shutdown(&mut shutdown) => return,
                     }
                 }
                 maybe_evt = rx.recv() => {
                     let Some(evt) = maybe_evt else {
                         terminate_process_group(&mut active.managed, Duration::from_millis(svc.stop_grace_ms)).await;
-                        return;
+                        break 'outer;
                     };
                     apply_event_for_pid(&svc.name, &mut active, &evt, &state).await;
                 }
                 _ = poll_ticker.tick() => {
+                    drain_tasks.retain(|h| !h.is_finished());
                     reap_orphan_zombies_async().await;
                     let pid = active.managed.pid;
                     let rss = read_proc_rss_bytes_async(pid).await.unwrap_or(0);
@@ -591,8 +656,9 @@ async fn run_service_loop(
                             }
                             let backoff = equal_jitter_backoff(&svc, consecutive_failures);
                             tokio::select! {
+                                biased;
+                                _ = crate::wait_shutdown(&mut shutdown) => break 'outer,
                                 _ = tokio::time::sleep(backoff) => break 'monitor,
-                                _ = crate::wait_shutdown(&mut shutdown) => return,
                             }
                         }
                     }
@@ -626,11 +692,20 @@ async fn run_service_loop(
                                         entry.last_progress_epoch_ms = Some(now_epoch_ms());
                                     }
                                 }
-                                // Release rotation slot once green is live; draining blue can proceed without blocking peers.
+                                // Release rotation slot once green is live; drain blue in background so green
+                                // keeps receiving heartbeats, stall checks, and shutdown handling.
                                 drop(permit);
                                 let grace = Duration::from_millis(svc.stop_grace_ms);
-                                terminate_process_group(&mut blue, grace).await;
-                                info!(service = %svc.name, new_pid, "blue-green rotation complete");
+                                let drain_svc = svc.name.clone();
+                                let blue_pid = blue.pid;
+                                drain_tasks.push(tokio::spawn(async move {
+                                    terminate_process_group(&mut blue, grace).await;
+                                    info!(service = %drain_svc, blue_pid, "previous blue instance drained");
+                                }));
+                                alerts
+                                    .notify_resolved(&format!("rotation:{}", svc.name), "blue-green rotation succeeded")
+                                    .await;
+                                info!(service = %svc.name, new_pid, "blue-green rotation promoted green");
                             }
                             RotationResult::GreenFailed { blue, reason } => {
                                 drop(permit);
@@ -666,24 +741,33 @@ async fn run_service_loop(
                                 alerts.notify_fault(&alert_key, &reason).await;
                                 let backoff = equal_jitter_backoff(&svc, consecutive_failures);
                                 tokio::select! {
+                                    biased;
+                                    _ = crate::wait_shutdown(&mut shutdown) => break 'outer,
                                     _ = tokio::time::sleep(backoff) => break 'monitor,
-                                    _ = crate::wait_shutdown(&mut shutdown) => return,
                                 }
                             }
                             RotationResult::Shutdown { mut blue, green } => {
                                 drop(permit);
                                 let grace = Duration::from_millis(svc.stop_grace_ms);
                                 if let Some(mut g) = green {
-                                    terminate_process_group(&mut g, Duration::from_secs(2)).await;
+                                    tokio::join!(
+                                        terminate_process_group(&mut g, grace),
+                                        terminate_process_group(&mut blue, grace),
+                                    );
+                                } else {
+                                    terminate_process_group(&mut blue, grace).await;
                                 }
-                                terminate_process_group(&mut blue, grace).await;
-                                return;
+                                break 'outer;
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    for handle in drain_tasks {
+        let _ = handle.await;
     }
 }
 
@@ -711,6 +795,27 @@ pub fn spawn_external_heartbeat_monitors(
         .collect()
 }
 
+#[derive(Clone, Debug)]
+struct ExternalInstance {
+    pid: u32,
+    instance_id: Option<String>,
+}
+
+fn normalize_instance_id(id: Option<&str>) -> Option<String> {
+    id.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn matches_external_instance(active: &ExternalInstance, evt: &DaemonEvent) -> bool {
+    let evt_id = normalize_instance_id(evt.instance_id.as_deref());
+    match (active.instance_id.as_deref(), evt_id.as_deref()) {
+        (Some(cur_id), Some(ev_id)) => cur_id == ev_id,
+        (Some(_), None) => false,
+        (None, _) => active.pid == evt.pid,
+    }
+}
+
 async fn run_external_heartbeat_loop(
     hb: HeartbeatConfig,
     rss_poll_ms: u64,
@@ -726,12 +831,15 @@ async fn run_external_heartbeat_loop(
     let poll_interval = Duration::from_millis(rss_poll_ms.clamp(50, 1000));
     let started_at = Instant::now();
     let mut last_seen: Option<Instant> = None;
+    let mut active_instance: Option<ExternalInstance> = None;
+    let mut stopped_instance_ids: VecDeque<String> = VecDeque::with_capacity(16);
     let mut fault_active = false;
     let mut poll_ticker = tokio::time::interval(poll_interval);
     poll_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
+            biased;
             _ = crate::wait_shutdown(&mut shutdown) => {
                 return;
             }
@@ -741,7 +849,29 @@ async fn run_external_heartbeat_loop(
                 };
                 let now = Instant::now();
                 let epoch_ms = now_epoch_ms();
+                let evt_id = normalize_instance_id(evt.instance_id.as_deref());
+
                 if evt.event == "stopping" {
+                    if let Some(ref cur) = active_instance
+                        && !matches_external_instance(cur, &evt)
+                    {
+                        debug!(
+                            daemon = %display_name,
+                            evt_pid = evt.pid,
+                            active_pid = cur.pid,
+                            "ignored stale stopping event from inactive external instance"
+                        );
+                        continue;
+                    }
+                    if let Some(id) = evt_id
+                        && !stopped_instance_ids.iter().any(|s| s == &id)
+                    {
+                        if stopped_instance_ids.len() >= 16 {
+                            stopped_instance_ids.pop_front();
+                        }
+                        stopped_instance_ids.push_back(id);
+                    }
+                    active_instance = None;
                     last_seen = None;
                     {
                         let mut guard = state.write().await;
@@ -753,14 +883,47 @@ async fn run_external_heartbeat_loop(
                             entry.last_progress_epoch_ms = Some(epoch_ms);
                         }
                     }
-                    if !fault_active {
-                        fault_active = true;
-                        alerts.notify_fault(&alert_key, "external daemon reported stopping").await;
-                    }
+                    fault_active = true;
+                    alerts.notify_fault(&alert_key, "external daemon reported stopping").await;
                     continue;
                 }
 
+                if evt.event != "ready" {
+                    if let Some(ref id) = evt_id
+                        && stopped_instance_ids.iter().any(|s| s == id)
+                    {
+                        debug!(
+                            daemon = %display_name,
+                            instance_id = %id,
+                            event = %evt.event,
+                            "ignored late event from stopped external instance"
+                        );
+                        continue;
+                    }
+                    if let Some(ref cur) = active_instance
+                        && !matches_external_instance(cur, &evt)
+                    {
+                        debug!(
+                            daemon = %display_name,
+                            evt_pid = evt.pid,
+                            active_pid = cur.pid,
+                            event = %evt.event,
+                            "ignored late event from non-active external instance"
+                        );
+                        continue;
+                    }
+                }
+
                 let recovered = if matches!(evt.event.as_str(), "ready" | "tick_done" | "heartbeat") {
+                    if evt.event == "ready"
+                        && let Some(ref id) = evt_id
+                    {
+                        stopped_instance_ids.retain(|s| s != id);
+                    }
+                    active_instance = Some(ExternalInstance {
+                        pid: evt.pid,
+                        instance_id: evt_id,
+                    });
                     last_seen = Some(now);
                     let next_health = if evt.error_code.is_some() {
                         ServiceHealth::Degraded
@@ -797,7 +960,7 @@ async fn run_external_heartbeat_loop(
             _ = poll_ticker.tick() => {
                 match last_seen {
                     Some(ts) if ts.elapsed() > expiry => {
-                        let mut should_alert = false;
+                        active_instance = None;
                         {
                             let mut guard = state.write().await;
                             if let Some(entry) = guard.services.get_mut(&display_name)
@@ -806,18 +969,28 @@ async fn run_external_heartbeat_loop(
                                 entry.health = ServiceHealth::Down;
                                 entry.last_error_code = Some("heartbeat_expired".to_string());
                                 entry.stalls_total += 1;
-                                should_alert = true;
                             }
                         }
-                        if should_alert || !fault_active {
-                            fault_active = true;
-                            alerts
-                                .notify_fault(&alert_key, &format!("heartbeat expired after {}s", hb.expiry_secs))
-                                .await;
-                        }
+                        fault_active = true;
+                        alerts
+                            .notify_fault(&alert_key, &format!("heartbeat expired after {}s", hb.expiry_secs))
+                            .await;
+                    }
+                    None if fault_active => {
+                        let summary = {
+                            let guard = state.read().await;
+                            match guard
+                                .services
+                                .get(&display_name)
+                                .and_then(|entry| entry.last_error_code.as_deref())
+                            {
+                                Some("stopping") => "external daemon reported stopping".to_string(),
+                                _ => format!("no heartbeat within {}s", grace.as_secs()),
+                            }
+                        };
+                        alerts.notify_fault(&alert_key, &summary).await;
                     }
                     None if started_at.elapsed() > grace => {
-                        let mut should_alert = false;
                         {
                             let mut guard = state.write().await;
                             if let Some(entry) = guard.services.get_mut(&display_name)
@@ -825,15 +998,12 @@ async fn run_external_heartbeat_loop(
                             {
                                 entry.health = ServiceHealth::Down;
                                 entry.last_error_code = Some("heartbeat_missing".to_string());
-                                should_alert = true;
                             }
                         }
-                        if should_alert && !fault_active {
-                            fault_active = true;
-                            alerts
-                                .notify_fault(&alert_key, &format!("no heartbeat within {}s", grace.as_secs()))
-                                .await;
-                        }
+                        fault_active = true;
+                        alerts
+                            .notify_fault(&alert_key, &format!("no heartbeat within {}s", grace.as_secs()))
+                            .await;
                     }
                     _ => {}
                 }

@@ -909,12 +909,10 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
     expect($parsedCap)->toBe('99999999.12345678')
         ->and(bcadd($parsedCap, '0', 8))->toBe('99999999.12345678');
 
-    // 2. Конвертация 1-based PageRange -> 0-based строго 1 раз и точечная замена только окна 2:
+    // 2. Конвертация 1-based PageRange -> 0-based строго 1 раз:
     $command = app(ParseEstimateCommand::class);
     $resolveRange = (new ReflectionClass($command))->getMethod('resolveRepairRange');
     $resolveRange->setAccessible(true);
-    $applyRepaired = (new ReflectionClass($command))->getMethod('applyRepairedChunk');
-    $applyRepaired->setAccessible(true);
 
     $window1 = new PageRange(0, 2);
     $window2 = new PageRange(2, 4);
@@ -933,16 +931,6 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
 
     $selectedRange = $resolveRange->invoke($command, [$targetInWindow2], [$window1, $window2]);
     expect($selectedRange)->toEqual($window2);
-
-    $updatedChunks = $applyRepaired->invoke(
-        $command,
-        [['rows' => [['name' => 'window-1-untouched']]], ['rows' => [['name' => 'window-2-broken']]]],
-        [$window1, $window2],
-        $selectedRange,
-        ['rows' => [['name' => 'window-2-repaired']]],
-    );
-    expect($updatedChunks[0]['rows'][0]['name'])->toBe('window-1-untouched')
-        ->and($updatedChunks[1]['rows'][0]['name'])->toBe('window-2-repaired');
 
     // 3. Финализация CLI summary на аварийных выходах (cap / send denied / failed receipt / invalid repair response):
     $finalizeSummary = (new ReflectionClass($command))->getMethod('finalizeTerminalCliSummary');

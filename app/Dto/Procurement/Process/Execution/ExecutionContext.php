@@ -6,6 +6,7 @@ namespace App\Dto\Procurement\Process\Execution;
 
 use App\Dto\Procurement\Network\AdapterValidation\AdapterValidationClaim;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
+use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -202,6 +203,15 @@ final class ExecutionContext
         $this->lastRenewalNs = $now;
 
         return $result;
+    }
+
+    /**
+     * Синхронизирует локальный checkpoint_seq и envelope с авторитетным результатом БД
+     * после успешного commit транзакции изменения provider recovery plan.
+     */
+    public function syncCheckpoint(int $checkpointSeq, ?WorkCheckpointEnvelope $checkpoint): void
+    {
+        $this->lease = $this->lease->syncedCheckpoint($checkpointSeq, $checkpoint);
     }
 
     public function lease(): ExecutionLease

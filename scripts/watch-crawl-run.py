@@ -15,24 +15,38 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 
-def read_snapshot(command, run_id):
+def _kill_process_group(pid: int) -> None:
     try:
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              start_new_session=True) as process:
-            try:
-                stdout, _ = process.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                # The dev entry point starts Compose through make and a shell.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.communicate()
-                return None, "command_timeout"
-            if process.returncode:
-                return None, f"command_exit_{process.returncode}"
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def read_snapshot(command, run_id):
+    process = None
+    try:
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            stdout, _ = process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            # The dev entry point starts Compose through make and a shell.
+            _kill_process_group(process.pid)
+            process.communicate()
+            return None, "command_timeout"
+        if process.returncode:
+            return None, f"command_exit_{process.returncode}"
     except OSError as error:
         return None, f"command_os_error_{error.errno}"
+    finally:
+        if process is not None:
+            if process.poll() is None:
+                _kill_process_group(process.pid)
+                process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
     try:
         snapshot = json.loads(stdout)
     except ValueError:
@@ -61,9 +75,16 @@ def record_daily(directory, zone, current, previous):
         stream.write(f"\n{local:%H:%M:%S} Наблюдатель {current['run_id']}. {summary} Свободно {free:.2f} ГиБ.\n")
 
 
+def _handle_sigterm(_signum, _frame):
+    raise SystemExit(143)
+
+
 def main():
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--interval", type=int, default=300, help="seconds between reads (default 300)")
+    parser.add_argument("--max-errors", type=int, default=10,
+                        help="maximum consecutive read errors before exiting (default 10)")
     parser.add_argument("--report-timezone", type=ZoneInfo, help="append changed snapshots to daily Markdown reports in this time zone")
     parser.add_argument("run_id", type=UUID)
     parser.add_argument("directory", type=Path, help="local checkpoint directory for this operation")
@@ -71,6 +92,8 @@ def main():
     args = parser.parse_args()
     if args.interval < 1:
         parser.error("--interval must be positive")
+    if args.max_errors < 1:
+        parser.error("--max-errors must be positive")
 
     run_id = str(args.run_id)
     command = [*args.artisan, "process:run-status", run_id] if args.artisan else [
@@ -95,8 +118,13 @@ def main():
         lock.truncate()
         lock.write(str(os.getpid()) + "\n")
         lock.flush()
+        consecutive_errors = 0
         while True:
             snapshot, error = read_snapshot(command, run_id)
+            if error is None:
+                consecutive_errors = 0
+            else:
+                consecutive_errors += 1
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             changed = snapshot is not None and snapshot != previous.get("snapshot")
             current = {
@@ -116,6 +144,8 @@ def main():
             pending.replace(path)
             if snapshot is not None and snapshot["terminal"]:
                 return
+            if consecutive_errors >= args.max_errors:
+                parser.exit(1, f"Stopping after {consecutive_errors} consecutive read errors ({error}).\n")
             previous = current
             time.sleep(args.interval)
 

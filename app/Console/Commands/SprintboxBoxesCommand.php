@@ -22,6 +22,7 @@ class SprintboxBoxesCommand extends Command
         {--desc= : Box description for add}
         {--pubkey= : SSH public key for add}
         {--wait : Wait for async task completion}
+        {--force : Confirm destructive delete without prompt}
         {--json : Output as JSON}';
 
     protected $description = 'Manage Sprintbox VDS boxes via Sprintbox Customer API';
@@ -131,6 +132,15 @@ class SprintboxBoxesCommand extends Command
     {
         if ($boxName === '') {
             return $this->failAction("Box name is required for {$action}.");
+        }
+
+        if ($action === 'delete' && ! (bool) $this->option('force')) {
+            if (! $this->input->isInteractive()) {
+                return $this->failAction('Refusing to delete box without --force in non-interactive mode.');
+            }
+            if (! $this->confirm("Delete Sprintbox VDS '{$boxName}'? This action is irreversible.", false)) {
+                return $this->failAction('Delete aborted.');
+            }
         }
 
         $task = match ($action) {

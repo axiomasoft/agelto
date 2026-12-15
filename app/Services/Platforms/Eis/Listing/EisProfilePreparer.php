@@ -84,7 +84,8 @@ final readonly class EisProfilePreparer implements CoverageAwareProfilePreparer
         $low = (string) ($filter->priceFrom ?? 0);
         $high = $filter->priceTo === null ? null : (string) $filter->priceTo;
         $first = $partitioner->plan($typed, $start, $start, $axis, $low, $high, $this->policy->blockSize);
-        $stream = $partitioner->streamKey($registry->id, $first->windows[0]->cursor, $access, '1');
+        $firstWindow = $first->windows[0] ?? throw new \LogicException('Expected at least one EIS listing window.');
+        $stream = $partitioner->streamKey($registry->id, $firstWindow->cursor, $access, '1');
         if ($kind !== AcquisitionKind::Archive && $from === null) {
             if ($this->canVerifyCoverage()) {
                 $resumed = $this->coverage->read($stream)->resumeFrom($start);

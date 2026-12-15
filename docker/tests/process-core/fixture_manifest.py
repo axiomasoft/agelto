@@ -109,6 +109,8 @@ def sync_gold(root):
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--sync"]):
+            raise ValueError("fixture_manifest: usage: fixture_manifest.py <root> [--sync]")
         sync = sys.argv[2:] == ["--sync"]
         proof = verify(sys.argv[1], sync=sync)
         if sync:

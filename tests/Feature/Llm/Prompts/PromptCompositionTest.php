@@ -7,6 +7,8 @@ use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Models\Llm\ParsingDictionary;
+use App\Models\Llm\ParsingDictionaryEntry;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
@@ -232,4 +234,29 @@ test('все 11 промптов 2026 года содержат обязател
     expect($repair)->toContain('ReaskPolicy')
         ->toContain('EstimateArithmeticVerifier')
         ->toContain('source_author_discrepancy');
+});
+
+test('PromptComposer при пустых синонимах словарей не добавляет лишний разделитель', function (): void {
+    $step = EstimatePromptStep::ExtractionGlobal;
+    $dictionary = ParsingDictionary::factory()->create([
+        'code' => 'empty_synonyms_dict',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [$step->value],
+        'is_active' => true,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $dictionary->id,
+        'canonical_key' => 'empty_field',
+        'aliases' => [],
+        'is_active' => true,
+    ]);
+    app(ParsingDictionaryRepository::class)->invalidateAll();
+
+    $composer = app(PromptComposer::class);
+    $withContext = $composer->compose(step: $step);
+    $rulesOnly = $composer->compose(step: $step, includeContextProviders: false);
+
+    expect($withContext->systemPart)->toBe($rulesOnly->systemPart)
+        ->and($withContext->systemPart)->not->toContain('Словари синонимов.')
+        ->and(str_ends_with($withContext->systemPart, "\n\n---\n\n"))->toBeFalse();
 });

@@ -10,8 +10,10 @@ is_prepare_role=0
 if [ "${HORIZON_ROLE:-}" = "prepare" ] || [ "${HORIZON_ENV:-}" = "prepare" ]; then
     is_prepare_role=1
     for forbidden_var in \
-        GEMINI_API_KEY OPENAI_API_KEY OPENAI_ADMIN_KEY OPENAI_COMPATIBLE_API_KEY \
-        TELEGRAM_BOT_TOKEN TELEGRAM_BOT_TOKEN_FILE TELEGRAM_CHAT_ID AGENTHUB_CLIENT_TOKEN AGENTHUB_WEBHOOK_SECRET \
+        GEMINI_API_KEY GEMINI_API_KEY_FILE OPENAI_API_KEY OPENAI_API_KEY_FILE \
+        OPENAI_ADMIN_KEY OPENAI_ADMIN_KEY_FILE OPENAI_COMPATIBLE_API_KEY OPENAI_COMPATIBLE_API_KEY_FILE \
+        TELEGRAM_BOT_TOKEN TELEGRAM_BOT_TOKEN_FILE TELEGRAM_CHAT_ID \
+        AGENTHUB_CLIENT_TOKEN AGENTHUB_CLIENT_TOKEN_FILE AGENTHUB_WEBHOOK_SECRET AGENTHUB_WEBHOOK_SECRET_FILE \
         PROXYMA_WIRE_DIGEST_KEY PROXYMA_WIRE_DIGEST_KEY_FILE MINIO_ROOT_PASSWORD MINIO_ROOT_PASSWORD_FILE; do
         eval "forbidden_val=\${$forbidden_var:-}"
         if [ -n "$forbidden_val" ]; then
@@ -19,7 +21,11 @@ if [ "${HORIZON_ROLE:-}" = "prepare" ] || [ "${HORIZON_ENV:-}" = "prepare" ]; th
             exit 1
         fi
     done
-    for forbidden_secret in /run/secrets/minio_root_password /run/secrets/proxyma_wire_digest_key; do
+    for forbidden_secret in \
+        /run/secrets/minio_root_password \
+        /run/secrets/proxyma_wire_digest_key \
+        /run/secrets/telegram_bot_token \
+        /run/secrets/browsehub_centrifugo_proxy_token; do
         if [ -e "$forbidden_secret" ]; then
             echo "forbidden secret mount $forbidden_secret detected in horizon-prepare runtime" >&2
             exit 1
@@ -78,7 +84,7 @@ for secret_var in APP_KEY PROXYMA_WIRE_DIGEST_KEY DB_PASSWORD REDIS_PASSWORD RED
     [ -r "$file_path" ] || { echo "${secret_var}_FILE is not readable by uid $(id -u)" >&2; exit 1; }
     [ -s "$file_path" ] || { echo "${secret_var}_FILE points to an empty secret file" >&2; exit 1; }
     runtime_file="$runtime_dir/$secret_var"
-    cp "$file_path" "$runtime_file"
+    (umask 077 && cp "$file_path" "$runtime_file")
     if [ "$(id -u)" = "0" ]; then
         chown www-data:www-data "$runtime_file"
     fi
@@ -113,7 +119,7 @@ if [ "${AGELTO_ENTRYPOINT_PRELOAD:-0}" = "1" ]; then
         done
         for extra_secret in initial_admin_password e2e_password; do
             if [ -f "/run/secrets/$extra_secret" ] && [ ! -L "/run/secrets/$extra_secret" ]; then
-                cp "/run/secrets/$extra_secret" "$runtime_dir/$extra_secret"
+                (umask 077 && cp "/run/secrets/$extra_secret" "$runtime_dir/$extra_secret")
                 chown www-data:www-data "$runtime_dir/$extra_secret"
                 chmod 0600 "$runtime_dir/$extra_secret"
             fi

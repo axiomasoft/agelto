@@ -856,3 +856,26 @@ test('retention: apply события держит state FOR SHARE, prune ждё
         ->and((bool) projConcState()->history_complete)->toBeTrue()
         ->and(Fixture::total('work_transitions', 'work_transition_total', Fixture::workDimension('listing', 'succeeded')))->toBe(1);
 });
+
+test('rebuild: обрыв БД в outermost tx до deadline делает DB::purge, пробрасывает исключение и снимает maintenance gate в finally', function (): void {
+    projConcScenario();
+    $armed = true;
+    DB::beforeExecuting(function (string $query) use (&$armed): void {
+        if ($armed && str_contains($query, 'INSERT INTO prc_process_metric_totals')) {
+            $armed = false;
+            throw new PDOException('SQLSTATE[08006] [7] terminating connection due to administrator command');
+        }
+    });
+
+    try {
+        expect(fn () => app(ProjectionRebuilder::class)->rebuild('work_transitions'))
+            ->toThrow(PDOException::class, '08006');
+    } finally {
+        $armed = false;
+    }
+
+    expect(DB::connection()->transactionLevel())->toBe(0)
+        ->and(projConcState()->mode)->toBe('active')
+        ->and(projConcState()->maintenance_token)->toBeNull()
+        ->and(Fixture::generation('work_transitions'))->toBe(1);
+});

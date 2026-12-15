@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -27,6 +28,12 @@ use League\Flysystem\FilesystemException;
 /** An operator selects a model once. The existing document pipeline supplies the analysis input. */
 final readonly class ManualDocumentAnalysis implements ReconcileCategory
 {
+    private const int PAGE_SIZE = 50;
+
+    private const int MAX_PAGES = 20;
+
+    private const int MAX_CHANGES = 50;
+
     public function __construct(
         private DocumentAnalysisRequestRepository $requests,
         private DocumentWorkRepository $documents,
@@ -75,24 +82,49 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
     public function reconcile(?\Closure $heartbeat = null): int
     {
         $changes = 0;
-        foreach ($this->requests->pending() as $request) {
-            $heartbeat?->__invoke();
-            try {
-                $command = $this->requests->command($request);
-            } catch (\JsonException|InvalidArgumentException $failure) {
-                $changes += (int) $this->rejectInvalid($request, $failure);
+        $afterRequestedAt = null;
+        $afterId = null;
 
-                continue;
-            }
-            try {
-                $hasFile = $this->hasFile($request, $command->restoreVersionId);
-            } catch (FilesystemException $failure) {
-                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
-
-                continue;
+        for ($page = 0; $page < self::MAX_PAGES; $page++) {
+            DaemonStopRequested::checkpoint($heartbeat);
+            $requests = $this->requests->pending($afterRequestedAt, $afterId, self::PAGE_SIZE);
+            if ($requests === []) {
+                break;
             }
 
-            $changes += (int) $this->advance($request, $command, $hasFile);
+            foreach ($requests as $request) {
+                DaemonStopRequested::checkpoint($heartbeat);
+                try {
+                    $command = $this->requests->command($request);
+                } catch (\JsonException|InvalidArgumentException $failure) {
+                    $changes += (int) $this->rejectInvalid($request, $failure);
+                    if ($changes >= self::MAX_CHANGES) {
+                        return $changes;
+                    }
+
+                    continue;
+                }
+                try {
+                    $hasFile = $this->hasFile($request, $command->restoreVersionId);
+                } catch (FilesystemException $failure) {
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+
+                    continue;
+                }
+
+                $changes += (int) $this->advance($request, $command, $hasFile);
+                if ($changes >= self::MAX_CHANGES) {
+                    return $changes;
+                }
+            }
+
+            if (count($requests) < self::PAGE_SIZE) {
+                break;
+            }
+
+            $last = $requests[count($requests) - 1];
+            $afterRequestedAt = $last->string('requested_at');
+            $afterId = $last->string('id');
         }
 
         return $changes;

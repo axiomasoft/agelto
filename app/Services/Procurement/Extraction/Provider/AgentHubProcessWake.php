@@ -16,7 +16,10 @@ use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use App\Support\Database\TransactionGuard;
+use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Contracts\Async\AsyncOperationWake;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Wakes deferred or blocked-unknown Process Core work associated with an AgentHub async call
@@ -29,11 +32,13 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
         private OutboxRepository $outbox,
         private ProcessPolicy $policy,
         private AnalysisWorkRepository $work = new AnalysisWorkRepository,
+        private ControLlmOptions $options = new ControLlmOptions,
     ) {}
 
     public function wakeForPhysicalCall(string $physicalCallId): bool
     {
         CallerTransaction::require('AgentHub webhook process wake');
+        TransactionGuard::requireActive('AgentHub webhook process wake', DB::connection($this->options->connection));
 
         $work = $this->work->lockForRecovery($physicalCallId);
 

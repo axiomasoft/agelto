@@ -7,6 +7,7 @@ namespace App\Repositories\Procurement\Process\Work;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\CheckpointResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Execution\ProviderCheckpointSync;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Governance\TransitionData;
@@ -54,7 +55,7 @@ final readonly class WorkStoreSqlHelper
         private StageRegistry $registry,
     ) {}
 
-    public function pinProviderOperationLocked(ExecutionLease $lease, ProviderRecoveryPlan $plan): void
+    public function pinProviderOperationLocked(ExecutionLease $lease, ProviderRecoveryPlan $plan): ProviderCheckpointSync
     {
         CallerTransaction::require('Provider operation checkpoint linkage');
         $row = LedgerRow::one(
@@ -65,16 +66,17 @@ final readonly class WorkStoreSqlHelper
         $current = $this->lockedCheckpoint($row);
         $envelope = new WorkCheckpointEnvelope($current->stageProgress ?? $this->registry->initialProgress($lease->stage), $plan);
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope);
-        if (DB::update(
+        $updated = LedgerRow::one(
             "UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1
-             WHERE id=? AND generation=? AND owner_token=? AND state='running' AND checkpoint_seq=? AND lease_until > clock_timestamp()",
+             WHERE id=? AND generation=? AND owner_token=? AND state='running' AND checkpoint_seq=? AND lease_until > clock_timestamp()
+             RETURNING checkpoint_seq",
             [$payload->json, $payload->schemaVersion, $lease->workId->value->value, $lease->generation, $lease->token->value, $row->int('checkpoint_seq')],
-        ) !== 1) {
-            throw LeaseLost::forWork($lease->workId->value->value);
-        }
+        ) ?? throw LeaseLost::forWork($lease->workId->value->value);
+
+        return new ProviderCheckpointSync($updated->int('checkpoint_seq'), $envelope);
     }
 
-    public function consumeProviderRetryLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    public function consumeProviderRetryLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): ProviderCheckpointSync
     {
         CallerTransaction::require('Provider retry directive consumption');
         $envelope = $this->lockedCheckpoint($work);
@@ -83,33 +85,35 @@ final readonly class WorkStoreSqlHelper
             || $plan->physicalCallId != $physical || $plan->mode !== ProviderRecoveryMode::KnownRetryEligible) {
             throw new \LogicException('Retry requires the exact known-safe recovery directive.');
         }
-        $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope->withoutProviderRecovery());
-        if (DB::update(
-            'UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1 WHERE id=? AND checkpoint_seq=?',
+        $nextEnvelope = $envelope->withoutProviderRecovery();
+        $payload = $this->registry->payloadCodec()->encodeCheckpoint($nextEnvelope);
+        $updated = LedgerRow::one(
+            'UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1 WHERE id=? AND checkpoint_seq=? RETURNING checkpoint_seq',
             [$payload->json, $payload->schemaVersion, $workId->value->value, $work->int('checkpoint_seq')],
-        ) !== 1) {
-            throw new \LogicException('Provider retry checkpoint conflict.');
-        }
+        ) ?? throw new \LogicException('Provider retry checkpoint conflict.');
+
+        return new ProviderCheckpointSync($updated->int('checkpoint_seq'), $nextEnvelope);
     }
 
-    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): ProviderCheckpointSync
     {
         CallerTransaction::require('Provider settled operation checkpoint cleanup');
         $envelope = $this->lockedCheckpoint($work);
         $plan = $envelope?->providerRecoveryPlan;
         if (! $plan instanceof ProviderRecoveryPlan) {
-            return;
+            return new ProviderCheckpointSync($work->int('checkpoint_seq'), $envelope);
         }
         if ($plan->physicalCallId != $physical) {
             throw new \LogicException('Settled cleanup cannot clear a different pinned provider operation.');
         }
-        $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope->withoutProviderRecovery());
-        if (DB::update(
-            'UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1 WHERE id=? AND checkpoint_seq=?',
+        $nextEnvelope = $envelope->withoutProviderRecovery();
+        $payload = $this->registry->payloadCodec()->encodeCheckpoint($nextEnvelope);
+        $updated = LedgerRow::one(
+            'UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1 WHERE id=? AND checkpoint_seq=? RETURNING checkpoint_seq',
             [$payload->json, $payload->schemaVersion, $workId->value->value, $work->int('checkpoint_seq')],
-        ) !== 1) {
-            throw new \LogicException('Provider settled cleanup checkpoint conflict.');
-        }
+        ) ?? throw new \LogicException('Provider settled cleanup checkpoint conflict.');
+
+        return new ProviderCheckpointSync($updated->int('checkpoint_seq'), $nextEnvelope);
     }
 
     /**

@@ -111,7 +111,7 @@ final class RelayDaemon implements ProcessDaemon
     {
         // Недоступный Redis: backoff, даже если часть batch уже опубликована.
         if ($last->errorCode === 'redis_publish_failed') {
-            return $this->policy->backoffMs($this->publishFailures);
+            return $this->policy->backoffJitteredMs($this->publishFailures);
         }
 
         return $last->processed > 0 ? 0 : random_int($this->policy->relayIdleMinMs, $this->policy->relayIdleMaxMs);

@@ -32,7 +32,9 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -770,7 +772,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $tmpSource = PipelineTemporaryFile::create('dockit_src_', $ext);
                     $this->streamSourcePdfToTempFile($blob, $tmpSource, $execution, $ext === 'pdf');
                     $pageRange = $startPage === null ? null : sprintf('%d..%d', $startPage, $endPage);
-                    $rawBundle = $runner->prepareReferenceBundle($tmpSource, $pageRange, $maxBytes);
+                    $rawBundle = $runner->prepareReferenceBundle($tmpSource, $pageRange, $maxBytes, $execution);
                     if ($rawBundle instanceof DocKitFailure) {
                         ProcessLog::deliveryWarning('reference_bundle_skipped', [
                             'analysis_run_id' => $input->analysisRunId->value,
@@ -797,6 +799,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                             'reason' => 'pinned_representation_unavailable',
                         ]);
                     }
+                } catch (ExecutionInterrupted|ToolCleanupUnconfirmed $failure) {
+                    throw $failure;
                 } catch (\Throwable $failure) {
                     ProcessLog::deliveryWarning('reference_bundle_ocr_skipped', [
                         'analysis_run_id' => $input->analysisRunId->value,
@@ -827,6 +831,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             );
 
             return [$refFileId, $refFilename, $refBytes, $refSha256];
+        } catch (ExecutionInterrupted|ToolCleanupUnconfirmed $failure) {
+            throw $failure;
         } catch (\Throwable $failure) {
             // Reference bundle is strictly a best-effort accelerator; never block primary extraction,
             // but keep the failure visible: a silent skip hides a broken doc-kit or AgentHub upload.

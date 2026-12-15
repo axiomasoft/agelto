@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly script_dir
 readonly profile_checker="$script_dir/production-profile-check.sh"
 
 fail() {
@@ -46,12 +47,12 @@ retention=2
 
 while (($#)); do
     case "$1" in
-        --fixture-root) fixture_root=${2:-}; shift ;;
-        --profile) profile=${2:-}; shift ;;
-        --adapter) adapter=${2:-}; shift ;;
-        --lock-file) lock_file=${2:-}; shift ;;
-        --backup-id) backup_id=${2:-}; shift ;;
-        --retention) retention=${2:-}; shift ;;
+        --fixture-root) [[ $# -ge 2 ]] || { usage; exit 2; }; fixture_root=${2:-}; shift ;;
+        --profile) [[ $# -ge 2 ]] || { usage; exit 2; }; profile=${2:-}; shift ;;
+        --adapter) [[ $# -ge 2 ]] || { usage; exit 2; }; adapter=${2:-}; shift ;;
+        --lock-file) [[ $# -ge 2 ]] || { usage; exit 2; }; lock_file=${2:-}; shift ;;
+        --backup-id) [[ $# -ge 2 ]] || { usage; exit 2; }; backup_id=${2:-}; shift ;;
+        --retention) [[ $# -ge 2 ]] || { usage; exit 2; }; retention=${2:-}; shift ;;
         *) usage; exit 2 ;;
     esac
     shift
@@ -96,6 +97,10 @@ local_copy="$resolved_root/local/$backup_id"
 offhost_copy="$resolved_root/offhost/$backup_id"
 offhost_staging="$resolved_root/offhost/.staging-$backup_id.$$"
 [[ ! -e $staging && ! -e $local_copy && ! -e $offhost_copy && ! -e $offhost_staging ]] || fail 'backup ID already exists'
+cleanup_fixture() {
+    rm -rf "$staging" "$offhost_staging" 2>/dev/null || :
+}
+trap cleanup_fixture EXIT
 mkdir -m 0700 "$staging"
 
 "$adapter" postgres-custom-dump "$staging/postgres.dump"

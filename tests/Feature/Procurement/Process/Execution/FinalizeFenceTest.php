@@ -13,6 +13,7 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
@@ -31,6 +32,9 @@ use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
+use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
+use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -242,6 +246,52 @@ test('checkpoint: merged envelope, CAS seq и lease до domain progress; stale 
 
     $next = $store->checkpoint($lease, new FixtureStageCheckpoint(6), 1);
     expect([$next->status, $next->checkpointSeq, json_decode(finalizeBlock($work)->cursor, true)])->toBe([CheckpointStatus::Saved, 2, ['position' => 6]]);
+});
+
+test('WorkFinalizationRepository формирует детерминированный message_id для successor feeder_wake при повторе', function (): void {
+    $results = FinalizeFixtures::authority([StageCode::Detail, StageCode::Download]);
+    $detail = ExecutionFixtures::detailWork();
+    $lease = FinalizeFixtures::running($detail);
+    $document = Document::factory()->create();
+    $payload = json_decode((string) DB::table('prc_process_work')->where('id', $detail->value->value)->soleValue('input_payload'), true, flags: JSON_THROW_ON_ERROR);
+    $intentId = new ProcessUuid((string) $payload['intent_id']);
+    $results['detail']->successors = [LedgerFixtures::downloadInput($document->id, $intentId)];
+
+    $snapshot = app(AuthorityRepository::class)->readAuthoritySnapshot($detail);
+    $ids = [
+        'event' => LedgerFixtures::uuid(),
+        'projection' => LedgerFixtures::uuid(),
+        'feed' => LedgerFixtures::uuid(),
+        'incident' => LedgerFixtures::uuid(),
+        'incident_event' => LedgerFixtures::uuid(),
+        'incident_projection' => LedgerFixtures::uuid(),
+    ];
+    $successorIds = [
+        'work' => LedgerFixtures::uuid(),
+        'event' => LedgerFixtures::uuid(),
+        'projection' => LedgerFixtures::uuid(),
+    ];
+    $expectedWakeId = ProcessUuid::derived('successor-feed-wake:'.$ids['feed']->value.':download')->value;
+    $repo = app(WorkFinalizationRepository::class);
+    $outcome = FinalizeFixtures::succeeded(StageCode::Detail, 'det-wake');
+
+    DB::beginTransaction();
+    try {
+        $repo->finishLocked($snapshot, $lease, $outcome, $ids, fn (int $i): array => $successorIds);
+        $firstWake = DB::table('prc_process_outbox')->where('kind', 'feeder_wake')->where('dedup_key', 'like', 'feed:download:%')->sole();
+        expect($firstWake->message_id)->toBe($expectedWakeId);
+    } finally {
+        DB::rollBack();
+    }
+
+    DB::beginTransaction();
+    try {
+        $repo->finishLocked($snapshot, $lease, $outcome, $ids, fn (int $i): array => $successorIds);
+        $secondWake = DB::table('prc_process_outbox')->where('kind', 'feeder_wake')->where('dedup_key', 'like', 'feed:download:%')->sole();
+        expect($secondWake->message_id)->toBe($expectedWakeId);
+    } finally {
+        DB::rollBack();
+    }
 });
 
 test('пять closed outcomes: partial ready с merged recovery plan, deferred не раньше RetryAt с jitter, blocked без due, provider unknown только с pinned plan', function (): void {
