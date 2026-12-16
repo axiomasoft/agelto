@@ -193,7 +193,8 @@ ensure_policy() {
 ensure_app_user() {
     app_secret=$(read_secret "$AWS_SECRET_ACCESS_KEY_FILE")
     # mc admin user add only accepts SECRETKEY as a positional argument (no stdin/file flag).
-    mc_step "creating the application user" admin user add "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" "$app_secret"
+    # "--": base64url secrets (secrets-init.sh) may start with "-"; without it mcli parses them as flags.
+    mc_step "creating the application user" admin user add -- "$ADMIN_ALIAS" "$AWS_ACCESS_KEY_ID" "$app_secret"
 }
 
 # The user can already have other policies. Compare direct policy names from mc's

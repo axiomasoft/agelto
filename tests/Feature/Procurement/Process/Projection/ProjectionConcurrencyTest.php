@@ -462,7 +462,13 @@ function projConcLateProducerCode(string $workId): string
             );
             \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(?)', [$fx::SIGNAL]);
             $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
-            while ((int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND wait_event = 'advisory'")->n < 1) {
+            while (true) {
+                // PostgreSQL снимает pg_stat_activity один раз на транзакцию; сбрасываем snapshot, чтобы
+                // видеть waiter backend, подключившийся после первого опроса.
+                \Illuminate\Support\Facades\DB::selectOne('SELECT pg_stat_clear_snapshot()');
+                if ((int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND wait_event = 'advisory'")->n >= 1) {
+                    break;
+                }
                 if (hrtime(true) > $deadline) {
                     throw new \RuntimeException('Process barrier timed out.');
                 }
