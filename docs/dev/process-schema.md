@@ -221,6 +221,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_020000_add_process_failure_diagnostics.php` | keep | Диагностика попыток, карантин и ожидание прокси. |
 | `2026_12_12_020100_create_prc_estimate_patches.php` | keep | Версии исправлений смет. |
 | `2026_12_12_020200_archive_expired_document_representations.php` | keep | Архив метаданных заменённых представлений. |
+| `2026_12_15_100000_create_prc_direct_batches_tables.php` | keep | Таблицы партий DirectBatch и подтверждений биллинга провайдеров. |
 
 ### Legacy tables
 
@@ -7475,5 +7476,169 @@ Constraints:
 
 Indexes:
 - `prc_document_representation_retirements_pkey`: `CREATE UNIQUE INDEX prc_document_representation_retirements_pkey ON public.prc_document_representation_retirements USING btree (id)`
+
+#### prc_direct_batches
+
+Retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| compatibility_key | character / bpchar | NO | character(64) NOT NULL |
+| provider | text / text | NO | text NOT NULL |
+| account_id | text / text | NO | text NOT NULL |
+| catalog_account_id | uuid / uuid | YES | uuid |
+| model | text / text | NO | text NOT NULL |
+| api_version | text / text | NO | text NOT NULL |
+| origin | text / text | NO | text NOT NULL |
+| context_json | jsonb / jsonb | NO | jsonb NOT NULL |
+| prompt_family | text / text | NO | text NOT NULL |
+| state | text / text | NO | text NOT NULL |
+| revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
+| processor_token | uuid / uuid | YES | uuid |
+| processor_lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| manifest_hash | character / bpchar | YES | character(64) |
+| submit_attempt_id | uuid / uuid | YES | uuid |
+| item_count | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| total_wire_bytes | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| remote_input_file_id | text / text | YES | text |
+| remote_job_id | text / text | YES | text |
+| remote_status | text / text | YES | text |
+| remote_output_file_id | text / text | YES | text |
+| remote_error_file_id | text / text | YES | text |
+| remote_job_artifact_disk | text / text | YES | text |
+| remote_job_artifact_key | text / text | YES | text |
+| remote_job_artifact_sha256 | character / bpchar | YES | character(64) |
+| remote_output_artifact_disk | text / text | YES | text |
+| remote_output_artifact_key | text / text | YES | text |
+| remote_output_artifact_sha256 | character / bpchar | YES | character(64) |
+| remote_error_artifact_disk | text / text | YES | text |
+| remote_error_artifact_key | text / text | YES | text |
+| remote_error_artifact_sha256 | character / bpchar | YES | character(64) |
+| submit_started_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| submitted_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| next_poll_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| provider_deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| work_wait_deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| financial_recovery_deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| poll_attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| reconcile_attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| last_http_status | smallint / int2 | YES | smallint |
+| last_error_code | text / text | YES | text |
+| sealed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| completed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_direct_batches_item_count_check`: `CHECK (((item_count >= 0) AND (item_count <= 1000)))`
+- `prc_direct_batches_pkey`: `PRIMARY KEY (id)`
+- `prc_direct_batches_poll_attempts_check`: `CHECK ((poll_attempts >= 0))`
+- `prc_direct_batches_provider_check`: `CHECK ((provider = ANY (ARRAY['openai'::text, 'gemini'::text])))`
+- `prc_direct_batches_reconcile_attempts_check`: `CHECK ((reconcile_attempts >= 0))`
+- `prc_direct_batches_revision_check`: `CHECK ((revision >= 1))`
+- `prc_direct_batches_state_check`: `CHECK ((state = ANY (ARRAY['collecting'::text, 'sealed'::text, 'uploading'::text, 'uploaded'::text, 'submitting'::text, 'submit_reconciling'::text, 'polling'::text, 'downloading'::text, 'settling'::text, 'completed'::text, 'failed'::text, 'expired'::text, 'cancelled_before_submit'::text, 'ambiguous_unknown'::text])))`
+- `prc_direct_batches_total_wire_bytes_check`: `CHECK ((total_wire_bytes >= 0))`
+
+Indexes:
+- `prc_direct_batches_account_state_idx`: `CREATE INDEX prc_direct_batches_account_state_idx ON public.prc_direct_batches USING btree (provider, account_id, state)`
+- `prc_direct_batches_collecting_unique`: `CREATE UNIQUE INDEX prc_direct_batches_collecting_unique ON public.prc_direct_batches USING btree (compatibility_key) WHERE (state = 'collecting'::text)`
+- `prc_direct_batches_pkey`: `CREATE UNIQUE INDEX prc_direct_batches_pkey ON public.prc_direct_batches USING btree (id)`
+- `prc_direct_batches_poll_idx`: `CREATE INDEX prc_direct_batches_poll_idx ON public.prc_direct_batches USING btree (state, next_poll_at)`
+- `prc_direct_batches_remote_job_unique`: `CREATE UNIQUE INDEX prc_direct_batches_remote_job_unique ON public.prc_direct_batches USING btree (provider, account_id, remote_job_id) WHERE (remote_job_id IS NOT NULL)`
+
+#### prc_direct_batch_items
+
+Retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| batch_id | uuid / uuid | NO | uuid NOT NULL |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| logical_request_id | uuid / uuid | NO | uuid NOT NULL |
+| reservation_id | uuid / uuid | NO | uuid NOT NULL |
+| work_id | uuid / uuid | NO | uuid NOT NULL |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| owner_attempt_id | uuid / uuid | NO | uuid NOT NULL |
+| authorized_work_generation | bigint / int8 | NO | bigint NOT NULL |
+| request_epoch | bigint / int8 | NO | bigint NOT NULL |
+| recipe_hash | bytea / bytea | NO | bytea NOT NULL |
+| expected_input_hash | bytea / bytea | NO | bytea NOT NULL |
+| logical_key | character / bpchar | NO | character(64) NOT NULL |
+| wire_fingerprint | character / bpchar | NO | character(64) NOT NULL |
+| wire_disk | text / text | NO | text NOT NULL |
+| wire_key | text / text | NO | text NOT NULL |
+| wire_sha256 | character / bpchar | NO | character(64) NOT NULL |
+| wire_bytes | integer / int4 | NO | integer NOT NULL |
+| wire_meta_json | jsonb / jsonb | NO | jsonb NOT NULL |
+| financial_state | text / text | NO | text NOT NULL |
+| consumer_state | text / text | NO | text NOT NULL |
+| receipt_outcome | text / text | YES | text |
+| settled_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_direct_batch_items_analysis_run_id_fkey`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE RESTRICT`
+- `prc_direct_batch_items_authorized_work_generation_check`: `CHECK ((authorized_work_generation >= 1))`
+- `prc_direct_batch_items_batch_id_fkey`: `FOREIGN KEY (batch_id) REFERENCES prc_direct_batches(id) ON DELETE RESTRICT`
+- `prc_direct_batch_items_batch_id_logical_key_key`: `UNIQUE (batch_id, logical_key)`
+- `prc_direct_batch_items_consumer_state_check`: `CHECK ((consumer_state = ANY (ARRAY['waiting'::text, 'woken'::text, 'consumed'::text, 'superseded'::text, 'cancelled'::text])))`
+- `prc_direct_batch_items_expected_input_hash_check`: `CHECK ((octet_length(expected_input_hash) = 32))`
+- `prc_direct_batch_items_financial_state_check`: `CHECK ((financial_state = ANY (ARRAY['queued'::text, 'claimed'::text, 'receipt_recorded'::text, 'not_sent'::text, 'unknown_unresolved'::text])))`
+- `prc_direct_batch_items_logical_request_id_fkey`: `FOREIGN KEY (logical_request_id) REFERENCES llm_provider_requests(logical_request_id) ON DELETE RESTRICT`
+- `prc_direct_batch_items_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES prc_analysis_llm_requests(physical_call_id) ON DELETE RESTRICT`
+- `prc_direct_batch_items_physical_call_id_key`: `UNIQUE (physical_call_id)`
+- `prc_direct_batch_items_physical_call_id_logical_request_id_fkey`: `FOREIGN KEY (physical_call_id, logical_request_id) REFERENCES llm_provider_calls(physical_call_id, logical_request_id)`
+- `prc_direct_batch_items_pkey`: `PRIMARY KEY (id)`
+- `prc_direct_batch_items_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
+- `prc_direct_batch_items_request_epoch_check`: `CHECK ((request_epoch >= 1))`
+- `prc_direct_batch_items_reservation_id_fkey`: `FOREIGN KEY (reservation_id) REFERENCES llm_budget_reservations(id) ON DELETE RESTRICT`
+- `prc_direct_batch_items_reservation_id_key`: `UNIQUE (reservation_id)`
+- `prc_direct_batch_items_wire_bytes_check`: `CHECK ((wire_bytes > 0))`
+- `prc_direct_batch_items_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT`
+
+Indexes:
+- `prc_direct_batch_items_batch_financial_idx`: `CREATE INDEX prc_direct_batch_items_batch_financial_idx ON public.prc_direct_batch_items USING btree (batch_id, financial_state)`
+- `prc_direct_batch_items_batch_id_logical_key_key`: `CREATE UNIQUE INDEX prc_direct_batch_items_batch_id_logical_key_key ON public.prc_direct_batch_items USING btree (batch_id, logical_key)`
+- `prc_direct_batch_items_physical_call_id_key`: `CREATE UNIQUE INDEX prc_direct_batch_items_physical_call_id_key ON public.prc_direct_batch_items USING btree (physical_call_id)`
+- `prc_direct_batch_items_pkey`: `CREATE UNIQUE INDEX prc_direct_batch_items_pkey ON public.prc_direct_batch_items USING btree (id)`
+- `prc_direct_batch_items_reservation_id_key`: `CREATE UNIQUE INDEX prc_direct_batch_items_reservation_id_key ON public.prc_direct_batch_items USING btree (reservation_id)`
+- `prc_direct_batch_items_work_consumer_idx`: `CREATE INDEX prc_direct_batch_items_work_consumer_idx ON public.prc_direct_batch_items USING btree (work_id, consumer_state)`
+
+#### prc_llm_billing_confirmations
+
+Retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| source | text / text | NO | text NOT NULL |
+| provider | text / text | NO | text NOT NULL |
+| account_id | text / text | NO | text NOT NULL |
+| project_id | text / text | YES | text |
+| period_start | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| period_end | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| currency | text / text | NO | text NOT NULL |
+| confirmed_micros | bigint / int8 | NO | bigint NOT NULL |
+| import_version | integer / int4 | NO | integer DEFAULT 1 NOT NULL |
+| import_fingerprint | character / bpchar | NO | character(64) NOT NULL |
+| details_json | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| confirmed_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_llm_billing_confirmations_check`: `CHECK ((period_end > period_start))`
+- `prc_llm_billing_confirmations_confirmed_micros_check`: `CHECK ((confirmed_micros >= 0))`
+- `prc_llm_billing_confirmations_import_version_check`: `CHECK ((import_version >= 1))`
+- `prc_llm_billing_confirmations_pkey`: `PRIMARY KEY (id)`
+- `prc_llm_billing_confirmations_source_check`: `CHECK ((source = ANY (ARRAY['openai_costs_api'::text, 'billing_csv_export'::text, 'gemini_billing_export'::text])))`
+
+Indexes:
+- `prc_llm_billing_confirmations_dedup_unique`: `CREATE UNIQUE INDEX prc_llm_billing_confirmations_dedup_unique ON public.prc_llm_billing_confirmations USING btree (source, provider, account_id, COALESCE(project_id, ''::text), period_start, period_end, currency, import_fingerprint)`
+- `prc_llm_billing_confirmations_lookup_idx`: `CREATE INDEX prc_llm_billing_confirmations_lookup_idx ON public.prc_llm_billing_confirmations USING btree (provider, account_id, period_start, period_end)`
+- `prc_llm_billing_confirmations_pkey`: `CREATE UNIQUE INDEX prc_llm_billing_confirmations_pkey ON public.prc_llm_billing_confirmations USING btree (id)`
 
 <!-- schema-inventory:end -->

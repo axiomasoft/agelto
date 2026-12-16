@@ -39,6 +39,8 @@ use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator;
+use App\Services\Procurement\Extraction\Batch\DirectBatchPolicy;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
@@ -109,6 +111,8 @@ final readonly class AnalysisGeneration
         private ?AssetRepository $assets = null,
         private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository,
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+        private ?DirectBatchCoordinator $directBatch = null,
+        private ?DirectBatchPolicy $directBatchPolicy = null,
     ) {}
 
     /** @param StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $task */
@@ -333,6 +337,15 @@ final readonly class AnalysisGeneration
         $isGeminiInteractions = $llmContext->provider === 'gemini'
             && ($llmContext->options['api_surface'] ?? null) === 'interactions';
         $interactionScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
+        $batchReceipt = ($this->directBatch ?? app(DirectBatchCoordinator::class))->resume(
+            run: $run,
+            execution: $context,
+            inputHash: $inputHash,
+            purpose: $purpose,
+        );
+        if ($batchReceipt !== null) {
+            return $batchReceipt;
+        }
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
             : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $purpose, execution: $context);
         if ($receipt !== null) {
@@ -534,6 +547,16 @@ final readonly class AnalysisGeneration
         );
         if ($agentHub) {
             $this->agentHub->submit($run, $context, $wire);
+        }
+        $batchPolicy = $this->directBatchPolicy ?? app(DirectBatchPolicy::class);
+        if ($batchPolicy->isEligible($wire)) {
+            ($this->directBatch ?? app(DirectBatchCoordinator::class))->enqueue(
+                run: $run,
+                execution: $context,
+                plan: $plan,
+                wire: $wire,
+                purpose: $purpose,
+            );
         }
         $target = $this->targets->targetForCall(
             platformId: null,

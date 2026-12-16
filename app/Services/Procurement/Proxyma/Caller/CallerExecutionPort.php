@@ -149,6 +149,13 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
             && $path === '/v1/organization/costs'
             && $this->records->isCaller($lease->id->value, 'llm.openai.costs');
+        $directBatchCaller = $source->capability === 'provider'
+            && $lease instanceof OutboundOperationHandle
+            && in_array($lease->kind, [E\OutboundOperationKind::Diagnostic, E\OutboundOperationKind::Probe], true)
+            ? $this->resolveDirectBatchCaller($source->provider_key, $plan, $path)
+            : null;
+        $directBatchService = $directBatchCaller !== null
+            && $this->records->isCaller($lease->id->value, $directBatchCaller);
         $evalStandalone = $source->capability === 'provider'
             && $lease instanceof OutboundOperationHandle
             && $lease->kind === E\OutboundOperationKind::Standalone
@@ -166,7 +173,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                     && $path === '/v1/files'
                     && $this->records->isCaller($lease->id->value, 'eval.agenthub.upload'))
             );
-        if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService && ! $evalStandalone
+        if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService && ! $directBatchService && ! $evalStandalone
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
                 && $this->records->isCaller($lease->id->value, 'network.probe'))) {
             throw new AdmissionRejected('provider_owner_required');
@@ -443,5 +450,88 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             : ['/v1/jobs/'.$job, '/v1/jobs/'.$job.'/receipt', '/v1/jobs/'.$job.'/result'];
 
         return in_array($path, $allowedPaths, true);
+    }
+
+    private function resolveDirectBatchCaller(?string $providerKey, OutboundRequestPlan $plan, string $path): ?string
+    {
+        if (! in_array($providerKey, ['openai', 'gemini'], true)) {
+            return null;
+        }
+
+        $rawUrl = $plan->url->reveal();
+        $query = parse_url($rawUrl, PHP_URL_QUERY);
+        $hasNoQuery = $query === null && ! str_contains($rawUrl, '?');
+
+        if ($providerKey === 'openai'
+            && $plan->method === 'POST'
+            && $plan->bodyHash !== null
+            && $hasNoQuery
+            && $path === '/v1/files') {
+            return 'llm.direct_batch.upload';
+        }
+
+        if ($plan->method !== 'GET' || $plan->bodyHash !== null) {
+            return null;
+        }
+
+        if ($hasNoQuery) {
+            if (($providerKey === 'openai' && preg_match('~^/v1/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)
+                || ($providerKey === 'gemini' && preg_match('~^/v1(?:beta)?/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)) {
+                return 'llm.direct_batch.poll';
+            }
+
+            if ($providerKey === 'openai' && preg_match('~^/v1/files/[A-Za-z0-9_-]{1,160}/content$~D', $path) === 1) {
+                return 'llm.direct_batch.download';
+            }
+
+            return null;
+        }
+
+        if (is_string($query) && $query !== '' && $this->isValidDirectBatchReconcileRequest($providerKey, $path, $query)) {
+            return 'llm.direct_batch.reconcile';
+        }
+
+        return null;
+    }
+
+    private function isValidDirectBatchReconcileRequest(string $providerKey, string $path, string $query): bool
+    {
+        $isOpenAi = $providerKey === 'openai' && $path === '/v1/batches';
+        $isGemini = $providerKey === 'gemini' && preg_match('~^/v1(?:beta)?/batches$~D', $path) === 1;
+        if (! $isOpenAi && ! $isGemini) {
+            return false;
+        }
+
+        $params = [];
+        foreach (explode('&', $query) as $pair) {
+            if ($pair === '' || ! str_contains($pair, '=')) {
+                return false;
+            }
+            [$rawKey, $rawValue] = explode('=', $pair, 2);
+            if ($rawKey === '' || preg_match('/^[A-Za-z]+$/D', $rawKey) !== 1 || isset($params[$rawKey])) {
+                return false;
+            }
+            $params[$rawKey] = rawurldecode($rawValue);
+        }
+
+        if ($isOpenAi) {
+            if (array_diff(array_keys($params), ['limit', 'after']) !== [] || ! isset($params['limit'])) {
+                return false;
+            }
+            if (preg_match('/^[1-9][0-9]{0,2}$/D', $params['limit']) !== 1 || (int) $params['limit'] < 1 || (int) $params['limit'] > 100) {
+                return false;
+            }
+
+            return ! isset($params['after']) || preg_match('/^[A-Za-z0-9_-]{1,160}$/D', $params['after']) === 1;
+        }
+
+        if (array_diff(array_keys($params), ['pageSize', 'pageToken']) !== [] || ! isset($params['pageSize'])) {
+            return false;
+        }
+        if (preg_match('/^[1-9][0-9]{0,2}$/D', $params['pageSize']) !== 1 || (int) $params['pageSize'] < 1 || (int) $params['pageSize'] > 100) {
+            return false;
+        }
+
+        return ! isset($params['pageToken']) || preg_match('/^[A-Za-z0-9_.~+\/=-]{1,512}$/D', $params['pageToken']) === 1;
     }
 }

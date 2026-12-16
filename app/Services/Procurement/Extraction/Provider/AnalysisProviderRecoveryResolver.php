@@ -9,7 +9,10 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
+use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
+use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
@@ -18,6 +21,7 @@ use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\Batch\DirectBatchRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisWorkRepository;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
@@ -41,6 +45,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
         private ReceiptStore $receipts,
         private AsyncOperationRepository $async = new AsyncOperationRepository,
         private AnalysisWorkRepository $work = new AnalysisWorkRepository,
+        private DirectBatchRepository $directBatches = new DirectBatchRepository,
     ) {}
 
     public function inspect(WorkId $workId, ?ProviderRecoveryPlan $pinned): ?ProviderRecoveryPlan
@@ -64,6 +69,8 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             throw new ProviderLinkageUnavailable('Pinned provider operation drift.');
         }
         $async = $call->context->provider === 'agenthub' ? $this->async->get($mapping->physicalCallId) : null;
+        $directBatchItem = $this->directBatches->findItemByPhysicalCall($mapping->physicalCallId);
+        $directBatch = $directBatchItem !== null ? $this->directBatches->findBatch($directBatchItem->batchId) : null;
         $remoteRecovery = false;
         try {
             $receipt = $this->receipts->inspect($call);
@@ -98,7 +105,27 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             $receipt = null;
         }
         $mode = ProviderRecoveryMode::BlockedUnknown;
-        if (! $call->claimed || $call->outcome === 'not_sent') {
+        $batchRecoveryExpired = false;
+        if ($directBatchItem !== null && $directBatch !== null) {
+            if ($directBatchItem->financialState === DirectBatchItemFinancialState::NotSent) {
+                $mode = ProviderRecoveryMode::KnownRetryEligible;
+            } elseif (in_array($directBatchItem->financialState, [DirectBatchItemFinancialState::Queued, DirectBatchItemFinancialState::Claimed], true)
+                && ! $directBatch->state->isTerminal()) {
+                $mode = ProviderRecoveryMode::ResumeAsyncOperation;
+            } elseif ($receipt !== null) {
+                $mode = match ($receipt->assessment->outcome) {
+                    ReceiptOutcome::Success => $call->purpose === OperationPurpose::Generate ? ProviderRecoveryMode::ResumeFromReceipt : ProviderRecoveryMode::ResumeProviderAsset,
+                    ReceiptOutcome::NonbillableCacheMiss, ReceiptOutcome::NonbillableRetry => ProviderRecoveryMode::KnownRetryEligible,
+                    // Billed/terminal errors cannot become model output or a transport retry.
+                    ReceiptOutcome::BilledError, ReceiptOutcome::Unknown => ProviderRecoveryMode::BlockedUnknown,
+                };
+            } elseif ($directBatchItem->financialState === DirectBatchItemFinancialState::UnknownUnresolved) {
+                $mode = ProviderRecoveryMode::BlockedUnknown;
+                $batchRecoveryExpired = true;
+            } elseif (! $call->claimed || $call->outcome === 'not_sent') {
+                $mode = ProviderRecoveryMode::KnownRetryEligible;
+            }
+        } elseif (! $call->claimed || $call->outcome === 'not_sent') {
             $mode = ProviderRecoveryMode::KnownRetryEligible;
         } elseif ($receipt !== null) {
             $mode = match ($receipt->assessment->outcome) {
@@ -111,9 +138,10 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             $mode = ProviderRecoveryMode::ResumeAsyncOperation;
         }
         $ref = $receipt === null ? null : new ReceiptRef(new ProcessUuid($call->receiptId), $call->receiptDisk, $call->receiptUploadKey, new ContentHash($receipt->hash), 1);
-        $recoveryExpired = ($receipt === null || $receipt->assessment->outcome === ReceiptOutcome::Unknown)
-            && $async !== null
-            && $async->bool('recovery_expired');
+        $recoveryExpired = $batchRecoveryExpired
+            || (($receipt === null || $receipt->assessment->outcome === ReceiptOutcome::Unknown)
+                && $async !== null
+                && $async->bool('recovery_expired'));
 
         return new ProviderRecoveryPlan(
             mode: $mode,
@@ -164,6 +192,16 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             return;
         }
         $call = $this->requests->lock($this->requests->get($mapping->physicalCallId));
+        $directBatchItem = $this->directBatches->lockItemByPhysicalCall($call->authorization->physicalCallId);
+        $workRow = $directBatchItem !== null ? $this->work->lockWorkStateForRevoke($workId->value->value) : null;
+        $intentActive = $workRow !== null && ($workRow->nullableString('intent_id') === null || $workRow->nullableString('intent_state') === IntentState::Active->value);
+        $isCancelledOrSuperseded = $directBatchItem !== null && (
+            $workRow === null
+            || in_array($workRow->string('state'), [WorkState::Cancelled->value, WorkState::Superseded->value], true)
+            || $workRow->string('work_input_hash') !== $mapping->expectedWorkInputHash->hex
+            || ! $intentActive
+        );
+
         $receipt = $this->matchedReceipt($finding, $call->authorization->physicalCallId);
         if ($receipt !== null) {
             $this->requests->acceptReceiptLocked($receipt);
@@ -172,6 +210,34 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
                 if ($this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
                     $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
                 }
+            }
+            if ($directBatchItem !== null && $isCancelledOrSuperseded
+                && in_array($directBatchItem->consumerState, [DirectBatchItemConsumerState::Waiting, DirectBatchItemConsumerState::Woken], true)) {
+                $this->directBatches->updateItemConsumerStateLocked($directBatchItem->id, DirectBatchItemConsumerState::Superseded);
+            }
+
+            return;
+        }
+        if ($directBatchItem !== null) {
+            if (! $isCancelledOrSuperseded && $finding?->mode === ProviderRecoveryMode::ResumeAsyncOperation) {
+                return;
+            }
+
+            if ($directBatchItem->financialState === DirectBatchItemFinancialState::Queued) {
+                $this->requests->interruptLocked($call, provedNotSent: true);
+                $this->directBatches->updateItemFinancialStateLocked($directBatchItem->id, DirectBatchItemFinancialState::NotSent);
+                $this->directBatches->updateItemConsumerStateLocked($directBatchItem->id, DirectBatchItemConsumerState::Cancelled);
+
+                return;
+            }
+
+            if ($isCancelledOrSuperseded
+                && in_array($directBatchItem->consumerState, [DirectBatchItemConsumerState::Waiting, DirectBatchItemConsumerState::Woken], true)) {
+                $this->directBatches->updateItemConsumerStateLocked($directBatchItem->id, DirectBatchItemConsumerState::Superseded);
+            }
+
+            if ($call->receiptHash === null) {
+                $this->requests->interruptLocked($call, provedNotSent: false);
             }
 
             return;

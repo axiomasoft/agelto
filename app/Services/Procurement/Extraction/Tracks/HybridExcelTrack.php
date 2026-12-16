@@ -36,6 +36,7 @@ use App\Enums\Procurement\Estimate\TotalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Llm\ParsingDictionaryRepository;
@@ -341,7 +342,7 @@ final readonly class HybridExcelTrack
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['column_mapper']));
             }
             $receipt = $this->generation->columnMapperReceipt($run, $progress->columnMapperReaskOrdinal, $task, $execution);
-        } catch (AgentHubPending $pending) {
+        } catch (AgentHubPending|DirectBatchPending $pending) {
             return $pending->outcome;
         } catch (OutboundUnavailable $unavailable) {
             return $this->sendPolicy->networkOutcome($unavailable->outcome);
@@ -688,6 +689,16 @@ final readonly class HybridExcelTrack
                 ? bcdiv((string) $unparsedCount, (string) $evaluated, 6)
                 : '0.000000';
 
+            $layoutShiftDetected = ($sheetData['layout_shift_detected'] ?? false) === true;
+            $layoutShiftRows = [];
+            if (is_array($sheetData['layout_shift_rows'] ?? null)) {
+                foreach ($sheetData['layout_shift_rows'] as $shiftRow) {
+                    if (is_int($shiftRow)) {
+                        $layoutShiftRows[] = $shiftRow;
+                    }
+                }
+            }
+
             $sheetTelemetry[$mappedSheet->sheet_name] = [
                 'rows_extracted' => $itemCount,
                 'unparsed_rows' => $unparsedCount,
@@ -697,6 +708,8 @@ final readonly class HybridExcelTrack
                 'error_rate' => $sheetErrorRate,
                 'column10_swap_corrected' => ($sheetData['column10_swap_corrected'] ?? false) === true,
                 'column10_ambiguous' => ($sheetData['column10_ambiguous'] ?? false) === true,
+                'layout_shift_detected' => $layoutShiftDetected,
+                'layout_shift_rows' => $layoutShiftRows,
                 'row_diagnostics' => $sheetDiagnostics,
             ];
 
@@ -707,6 +720,10 @@ final readonly class HybridExcelTrack
                         $anomalousRowLocations[] = $diag['source_location'];
                     }
                 }
+            }
+
+            if ($layoutShiftDetected) {
+                $triggers[] = 'mid_sheet_layout_shift';
             }
 
             if ($itemCount === 0) {

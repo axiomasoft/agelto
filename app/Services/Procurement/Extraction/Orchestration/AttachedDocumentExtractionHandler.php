@@ -33,6 +33,7 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
@@ -221,7 +222,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $extraAttachmentDigests,
                 );
             }
-        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+        } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             $declined = AssembledRepairGuard::declineBeforeSend($input->repairKey, $execution->lease()->checkpoint, $failure);
             if ($declined !== null) {
                 return new StageSucceeded($declined);
@@ -430,7 +431,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $filename = $extension === '' ? 'document' : 'document.'.$extension;
             try {
                 $this->submitAttachedOperation($run, $execution, $llmContext, $schema, $blob, $filename, $fileId, $system, $user, $nextProgress);
-            } catch (AgentHubPending $pending) {
+            } catch (AgentHubPending|DirectBatchPending $pending) {
                 return $pending->outcome;
             } catch (AnalysisSendDenied $denied) {
                 return $this->sendPolicy->outcome($denied, $nextProgress);

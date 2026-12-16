@@ -259,6 +259,127 @@ final readonly class AuthorityRepository
         );
     }
 
+    /**
+     * Блокирует в одной транзакции общий канонический prefix для набора работ:
+     * control scopes -> handler holds -> lanes (FOR SHARE) -> storage domains -> subjects -> works.
+     *
+     * @param  list<AuthoritySnapshot>  $snapshots
+     * @param  list<string>  $extraControlScopeKeys
+     * @return array<string, LockedPrefix>|PrefixFailure keyed by work_id
+     */
+    public function lockMultiWorkPrefix(array $snapshots, array $extraControlScopeKeys = []): array|PrefixFailure
+    {
+        CallerTransaction::require('Process multi-work lock prefix');
+        if ($snapshots === []) {
+            throw new \InvalidArgumentException('Multi-work lock prefix requires at least one snapshot.');
+        }
+
+        $snapshotsByWorkId = [];
+        foreach ($snapshots as $snapshot) {
+            $workId = $snapshot->workId->value->value;
+            if (isset($snapshotsByWorkId[$workId])) {
+                throw new \InvalidArgumentException("Duplicate work snapshot in lockMultiWorkPrefix: {$workId}.");
+            }
+            $snapshotsByWorkId[$workId] = $snapshot;
+        }
+        ksort($snapshotsByWorkId, SORT_STRING);
+        $orderedSnapshots = array_values($snapshotsByWorkId);
+
+        $tier1 = $this->loader()->lockControlAndHandlerTiers($orderedSnapshots, $extraControlScopeKeys);
+        if ($tier1 instanceof PrefixFailure) {
+            return $tier1;
+        }
+        $enabledKeys = $tier1['enabledKeys'];
+        $healthyIds = $tier1['healthyIds'];
+        $capacity = $tier1['capacity'];
+
+        $lanes = $this->loader()->lockLaneTier($capacity, readOnly: true);
+        if ($lanes instanceof PrefixFailure) {
+            return $lanes;
+        }
+
+        $storageDomains = [];
+        foreach ($capacity as $member) {
+            if ($member->kind === CapacityKind::Storage) {
+                $storageDomains[] = $member->id;
+            }
+        }
+        $this->loader()->lockStorageDomains($storageDomains);
+
+        $subjectsByWork = $this->loader()->lockSubjectsMulti($orderedSnapshots);
+        if ($subjectsByWork instanceof PrefixFailure) {
+            return $subjectsByWork;
+        }
+
+        $workIds = array_keys($snapshotsByWorkId);
+        $workRows = LedgerRow::all(
+            "SELECT id, state, reason_code, cohort_key, platform_id, origin_run_id, priority, input_revision, encode(input_hash, 'hex') AS input_hash,
+                    intent_id, generation, owner_token, item_failures, quarantine_tier, consecutive_deferrals, infrastructure_interruptions, dispatch_generation, transition_seq,
+                    checkpoint::text AS checkpoint, checkpoint_schema_version, checkpoint_seq,
+                    COALESCE(dispatch_claim_until <= clock_timestamp(), false) AS claim_expired,
+                    COALESCE(lease_until <= clock_timestamp(), false) AS lease_expired,
+                    COALESCE(state = 'deferred' AND due_at <= clock_timestamp(), false) AS due
+             FROM prc_process_work
+             WHERE id IN (".LedgerRow::placeholders(count($workIds)).')
+             ORDER BY id FOR NO KEY UPDATE',
+            $workIds,
+        );
+        if (count($workRows) !== count($workIds)) {
+            return PrefixFailure::WorkMissing;
+        }
+
+        $worksById = [];
+        foreach ($workRows as $row) {
+            $worksById[$row->string('id')] = $row;
+        }
+
+        $prefixes = [];
+        foreach ($snapshotsByWorkId as $workId => $snapshot) {
+            $work = $worksById[$workId] ?? null;
+            if ($work === null) {
+                return PrefixFailure::WorkMissing;
+            }
+            if ($work->int('input_revision') !== $snapshot->inputRevision || $work->string('input_hash') !== $snapshot->inputHash->hex) {
+                return PrefixFailure::SnapshotChanged;
+            }
+            if (! $this->sameAnalysisStorage($snapshot)) {
+                return PrefixFailure::SnapshotChanged;
+            }
+
+            $intentId = $work->nullableString('intent_id');
+            $intent = $intentId === null ? null : LedgerRow::one('SELECT state FROM prc_operation_intents WHERE id = ?', [$intentId]);
+            $group = LedgerRow::one(
+                "SELECT id, state, dispatch_generation, version, encode(required_lane_set_hash, 'hex') AS lane_set_hash, attempt_id
+                 FROM prc_admission_groups WHERE work_id = ? AND state <> 'released'",
+                [$workId],
+            );
+            $members = [];
+            if ($group !== null) {
+                foreach (LedgerRow::all('SELECT lane_id, work_id, stage, state FROM prc_process_reservations WHERE admission_group_id = ? ORDER BY lane_id', [$group->string('id')]) as $member) {
+                    $members[$member->string('lane_id')] = $member;
+                }
+            }
+
+            $subjects = $subjectsByWork[$workId] ?? throw new \LogicException("Missing locked subjects for work: {$workId}.");
+
+            $prefixes[$workId] = new LockedPrefix(
+                controlsEnabled: array_diff(array_map(static fn (ControlSnapshot $scope): string => $scope->scopeKey, $snapshot->controls), $enabledKeys) === [],
+                handlerHealthy: in_array($snapshot->handler->id->value, $healthyIds, true),
+                lanes: $lanes,
+                subjects: $subjects,
+                work: $work,
+                intentActive: $intent === null ? $intentId === null : $intent->string('state') === 'active',
+                group: $group,
+                members: $members,
+                enabledScopeKeys: $enabledKeys,
+                healthyHandlerIds: $healthyIds,
+                intentPending: $intent?->string('state') === 'pending',
+            );
+        }
+
+        return $prefixes;
+    }
+
     /** @return array<string, LockedSubject>|PrefixFailure keyed by SubjectKey::key() */
     public function lockSubjects(AuthoritySnapshot $snapshot): array|PrefixFailure
     {

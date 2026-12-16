@@ -97,6 +97,15 @@ final class OutboundExecutionContext
         return ! $this->lost && Monotonic::nanoseconds() + $needed->nanos() + $this->headroomSeconds * 1_000_000_000 <= $this->deadlineNs;
     }
 
+    public function waitBudgetFor(Duration $needed): Duration
+    {
+        if ($this->lost) {
+            return Duration::nanoseconds(0);
+        }
+
+        return Duration::nanoseconds(max(0, $this->deadlineNs - Monotonic::nanoseconds() - $needed->nanos() - $this->headroomSeconds * 1_000_000_000));
+    }
+
     /** @throws OutboundOwnershipLost */
     public function tick(): void
     {

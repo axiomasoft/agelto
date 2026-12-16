@@ -34,6 +34,7 @@ use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -154,7 +155,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
             $receipt = $isRepair
                 ? $this->generation->repairReceipt($window, $range, $ordinal, $task, $execution, $progress->repairPayload ?? [])
                 : $this->generation->receipt($window, $range, $ordinal, $task, $execution);
-        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+        } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             $declined = AssembledRepairGuard::declineBeforeSend($input->repairKey, $execution->lease()->checkpoint, $failure);
             if ($declined !== null) {
                 return new StageSucceeded($declined);

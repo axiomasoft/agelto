@@ -167,9 +167,10 @@ final readonly class SubjectRowLoader
      * Tier 1 (control closure FOR SHARE) и Tier 1b (handler-version eligibility FOR SHARE).
      *
      * @param  list<AuthoritySnapshot|EligibilityAuthority>  $snapshots
+     * @param  list<string>  $extraControlScopeKeys
      * @return array{enabledKeys: list<string>, healthyIds: list<string>, capacity: array<string, CapacityAuthority>}|PrefixFailure
      */
-    public function lockControlAndHandlerTiers(array $snapshots): array|PrefixFailure
+    public function lockControlAndHandlerTiers(array $snapshots, array $extraControlScopeKeys = []): array|PrefixFailure
     {
         $expectedControls = [];
         $expectedHandlers = [];
@@ -184,6 +185,22 @@ final readonly class SubjectRowLoader
             $expectedHandlers[$handler->id->value] = $handler;
             foreach ($members as $member) {
                 $capacity[$member->key()] = $member;
+            }
+        }
+        $missingExtra = [];
+        foreach ($extraControlScopeKeys as $scopeKey) {
+            if ($scopeKey !== '' && ! isset($expectedControls[$scopeKey])) {
+                $missingExtra[] = $scopeKey;
+            }
+        }
+        $missingExtra = array_values(array_unique($missingExtra));
+        if ($missingExtra !== []) {
+            $loadedExtra = $this->readControlSnapshotsByKey($missingExtra);
+            if (count($loadedExtra) !== count($missingExtra)) {
+                return PrefixFailure::SnapshotChanged;
+            }
+            foreach ($loadedExtra as $scopeKey => $snapshot) {
+                $expectedControls[$scopeKey] = $snapshot->id->value;
             }
         }
         ksort($expectedControls, SORT_STRING);
@@ -277,43 +294,123 @@ final readonly class SubjectRowLoader
         CallerTransaction::require('Process subject locks');
         $subjects = [];
         foreach ($snapshot->subjects->subjects as $expected) {
-            $revision = $expected->subject->kind === SubjectKind::CrawlBlock ? 'input_revision' : 'NULL::bigint';
-            $headColumn = self::headColumn($expected->subject->kind);
-            $currentVersion = $expected->subject->kind === SubjectKind::Document ? 'current_version_id' : 'NULL::bigint';
-            $extra = match ($expected->subject->kind) {
-                SubjectKind::DocumentVersion => "analysis_generation,current_analysis_run_id,
+            $locked = $this->lockSingleSubject($expected);
+            if ($locked instanceof PrefixFailure) {
+                return $locked;
+            }
+            $subjects[$expected->subject->key()] = $locked;
+        }
+
+        if (! $this->validateSnapshotSubjects($snapshot, $subjects)) {
+            return PrefixFailure::SnapshotChanged;
+        }
+
+        return $subjects;
+    }
+
+    /**
+     * Блокирует уникальные subjects всех snapshots в детерминированном порядке (kind, id).
+     *
+     * @param  non-empty-list<AuthoritySnapshot>  $snapshots
+     * @return array<string, array<string, LockedSubject>>|PrefixFailure keyed by work_id -> SubjectKey::key()
+     */
+    public function lockSubjectsMulti(array $snapshots): array|PrefixFailure
+    {
+        CallerTransaction::require('Process multi-work subject locks');
+        $unique = [];
+        foreach ($snapshots as $snapshot) {
+            foreach ($snapshot->subjects->subjects as $expected) {
+                $key = $expected->subject->key();
+                if (isset($unique[$key])) {
+                    if ($unique[$key]->headGeneration !== $expected->headGeneration) {
+                        return PrefixFailure::SnapshotChanged;
+                    }
+
+                    continue;
+                }
+                $unique[$key] = $expected;
+            }
+        }
+        $ordered = array_values($unique);
+        usort($ordered, static function (SubjectAuthoritySnapshot $a, SubjectAuthoritySnapshot $b): int {
+            $table = $a->subject->kind->value <=> $b->subject->kind->value;
+            if ($table !== 0) {
+                return $table;
+            }
+            $left = $a->subject->id;
+            $right = $b->subject->id;
+
+            return is_int($left) && is_int($right) ? $left <=> $right : $a->subject->key() <=> $b->subject->key();
+        });
+
+        $lockedByKey = [];
+        foreach ($ordered as $expected) {
+            $locked = $this->lockSingleSubject($expected);
+            if ($locked instanceof PrefixFailure) {
+                return $locked;
+            }
+            $lockedByKey[$expected->subject->key()] = $locked;
+        }
+
+        $byWork = [];
+        foreach ($snapshots as $snapshot) {
+            $subjects = [];
+            foreach ($snapshot->subjects->subjects as $expected) {
+                $key = $expected->subject->key();
+                $subjects[$key] = $lockedByKey[$key] ?? throw new \LogicException("Missing locked subject: {$key}.");
+            }
+            if (! $this->validateSnapshotSubjects($snapshot, $subjects)) {
+                return PrefixFailure::SnapshotChanged;
+            }
+            $byWork[$snapshot->workId->value->value] = $subjects;
+        }
+
+        return $byWork;
+    }
+
+    private function lockSingleSubject(SubjectAuthoritySnapshot $expected): LockedSubject|PrefixFailure
+    {
+        $revision = $expected->subject->kind === SubjectKind::CrawlBlock ? 'input_revision' : 'NULL::bigint';
+        $headColumn = self::headColumn($expected->subject->kind);
+        $currentVersion = $expected->subject->kind === SubjectKind::Document ? 'current_version_id' : 'NULL::bigint';
+        $extra = match ($expected->subject->kind) {
+            SubjectKind::DocumentVersion => "analysis_generation,current_analysis_run_id,
                     (SELECT r.expected_document_head_generation FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS expected_document_head_generation,
                     (SELECT encode(r.recipe_hash,'hex') FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS current_recipe_hex,
                     (SELECT encode(r.representation_hash,'hex') FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS current_representation_hex",
-                SubjectKind::AnalysisRun => "encode(recipe_hash,'hex') AS recipe_hex,run_role,input_mode,expected_document_head_generation,expected_analysis_generation",
-                default => 'NULL::bigint AS analysis_generation',
-            };
-            $row = LedgerRow::one(
-                "SELECT {$headColumn}, {$revision} AS input_revision, {$currentVersion} AS current_version_id,{$extra} FROM {$expected->subject->kind->value} WHERE id = ? FOR NO KEY UPDATE",
-                [self::subjectId($expected->subject)],
-            );
-            if ($row === null || $row->int('head_generation') !== $expected->headGeneration) {
-                return PrefixFailure::SnapshotChanged;
-            }
-            $kind = $expected->subject->kind;
-            $currentRun = $kind === SubjectKind::DocumentVersion ? $row->nullableString('current_analysis_run_id') : null;
-            $subjects[$expected->subject->key()] = new LockedSubject(
-                $expected->subject,
-                $row->int('head_generation'),
-                $row->nullableInt('input_revision'),
-                $row->nullableInt('current_version_id'),
-                $kind === SubjectKind::DocumentVersion ? $row->int('analysis_generation') : null,
-                $currentRun === null ? null : new ProcessUuid($currentRun),
-                $kind === SubjectKind::AnalysisRun ? new ContentHash($row->string('recipe_hex')) : null,
-                in_array($kind, [SubjectKind::AnalysisRun, SubjectKind::DocumentVersion], true) ? $row->nullableInt('expected_document_head_generation') : null,
-                $kind === SubjectKind::AnalysisRun ? $row->int('expected_analysis_generation') : null,
-                ($hash = $row->nullableString('current_recipe_hex')) === null ? null : new ContentHash($hash),
-                ($hash = $row->nullableString('current_representation_hex')) === null ? null : new ContentHash($hash),
-                $kind === SubjectKind::AnalysisRun ? AnalysisRunRole::from($row->string('run_role')) : AnalysisRunRole::Default,
-                $kind === SubjectKind::AnalysisRun ? AnalysisInputMode::from($row->string('input_mode')) : null,
-            );
+            SubjectKind::AnalysisRun => "encode(recipe_hash,'hex') AS recipe_hex,run_role,input_mode,expected_document_head_generation,expected_analysis_generation",
+            default => 'NULL::bigint AS analysis_generation',
+        };
+        $row = LedgerRow::one(
+            "SELECT {$headColumn}, {$revision} AS input_revision, {$currentVersion} AS current_version_id,{$extra} FROM {$expected->subject->kind->value} WHERE id = ? FOR NO KEY UPDATE",
+            [self::subjectId($expected->subject)],
+        );
+        if ($row === null || $row->int('head_generation') !== $expected->headGeneration) {
+            return PrefixFailure::SnapshotChanged;
         }
+        $kind = $expected->subject->kind;
+        $currentRun = $kind === SubjectKind::DocumentVersion ? $row->nullableString('current_analysis_run_id') : null;
 
+        return new LockedSubject(
+            $expected->subject,
+            $row->int('head_generation'),
+            $row->nullableInt('input_revision'),
+            $row->nullableInt('current_version_id'),
+            $kind === SubjectKind::DocumentVersion ? $row->int('analysis_generation') : null,
+            $currentRun === null ? null : new ProcessUuid($currentRun),
+            $kind === SubjectKind::AnalysisRun ? new ContentHash($row->string('recipe_hex')) : null,
+            in_array($kind, [SubjectKind::AnalysisRun, SubjectKind::DocumentVersion], true) ? $row->nullableInt('expected_document_head_generation') : null,
+            $kind === SubjectKind::AnalysisRun ? $row->int('expected_analysis_generation') : null,
+            ($hash = $row->nullableString('current_recipe_hex')) === null ? null : new ContentHash($hash),
+            ($hash = $row->nullableString('current_representation_hex')) === null ? null : new ContentHash($hash),
+            $kind === SubjectKind::AnalysisRun ? AnalysisRunRole::from($row->string('run_role')) : AnalysisRunRole::Default,
+            $kind === SubjectKind::AnalysisRun ? AnalysisInputMode::from($row->string('input_mode')) : null,
+        );
+    }
+
+    /** @param array<string, LockedSubject> $subjects */
+    private function validateSnapshotSubjects(AuthoritySnapshot $snapshot, array $subjects): bool
+    {
         if ($snapshot->input instanceof PrepareInput || $snapshot->input instanceof ScreeningInput) {
             $version = LedgerRow::one('SELECT v.document_id,d.current_version_id FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id WHERE v.id=?', [$snapshot->input->documentVersionId]);
             $parent = null;
@@ -323,25 +420,25 @@ final readonly class SubjectRowLoader
                 }
             }
             if ($version === null || $version->int('document_id') !== $parent) {
-                return PrefixFailure::SnapshotChanged;
+                return false;
             }
         }
 
         if ($snapshot->input instanceof ExtractionWindowInput || $snapshot->input instanceof DocumentExtractionInput || $snapshot->input instanceof PublicationInput) {
             $current = $this->analysisSubjects($snapshot->input);
             if ($current === null) {
-                return PrefixFailure::SnapshotChanged;
+                return false;
             }
             $keys = array_map(static fn (SubjectKey $s): string => $s->key(), $this->resolver->subjects($snapshot->input, analysis: $current));
             $expectedKeys = array_keys($subjects);
             sort($keys);
             sort($expectedKeys);
             if ($keys !== $expectedKeys) {
-                return PrefixFailure::SnapshotChanged;
+                return false;
             }
         }
 
-        return $subjects;
+        return true;
     }
 
     public static function headColumn(SubjectKind $kind): string

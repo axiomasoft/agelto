@@ -390,8 +390,19 @@ final class Column10SwapInspector
         $h6 = mb_strtolower($mergedHeaders[$offset + 5] ?? '', 'UTF-8');
         $h7 = mb_strtolower($mergedHeaders[$offset + 6] ?? '', 'UTF-8');
 
-        $isMachine = static fn (string $h): bool => str_contains($h, 'машин') || str_contains($h, 'эксплуат') || preg_match('/\bэм\b/u', $h) === 1;
-        $isLaborOnly = static fn (string $h): bool => ! $isMachine($h) && (str_contains($h, 'оплат') || str_contains($h, 'труда') || preg_match('/\bот\b/u', $h) === 1);
+        $isMachine = static fn (string $h): bool => str_contains($h, 'машин')
+            || str_contains($h, 'эксплуат')
+            || str_contains($h, 'экспл.')
+            || str_contains($h, 'экспл.маш')
+            || preg_match('/\b(?:эм|зпм|отм)\b/u', $h) === 1;
+        $isLaborOnly = static fn (string $h): bool => ! $isMachine($h) && (
+            str_contains($h, 'оплат')
+            || str_contains($h, 'труда')
+            || str_contains($h, 'з/п')
+            || str_contains($h, 'зарплат')
+            || str_contains($h, 'заработн')
+            || preg_match('/\b(?:от|зп)\b/u', $h) === 1
+        );
 
         $swapped = $isLaborOnly($h6) && $isMachine($h7);
 

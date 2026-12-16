@@ -39,6 +39,7 @@ use App\Services\Procurement\Document\DocumentRuntime;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\AnalysisReuseService;
+use App\Services\Procurement\Extraction\Batch\DirectBatchProcessor;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
@@ -237,6 +238,7 @@ class AppServiceProvider extends ServiceProvider
                 $daemon->register(app(DocumentStorageReconciler::class));
                 $daemon->register(app(NetworkReconcileCategory::class));
                 $daemon->register(app(NetworkProbeReconcileCategory::class));
+                $daemon->register(app(DirectBatchProcessor::class));
             });
         // Registry собирается из ai.analyzers и проверяет инварианты один раз при первом resolve.
         $this->app->singleton(DocumentAnalyzerRegistry::class);

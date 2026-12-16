@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Transport;
 
+use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\Duration as WorkDuration;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Telemetry\LogChannel;
@@ -76,7 +78,7 @@ final readonly class ProviderNetwork
     ) {}
 
     /** @param \Closure(): void $revalidate */
-    public function prepare(OutboundRequestPlan $plan, ProviderWireRequest $provider, ExecutionContext $context,
+    public function prepare(OutboundRequestPlan $plan, ProviderWireRequest $provider, ExecutionContext|OutboundExecutionContext $context,
         #[\SensitiveParameter] string $apiKey, int $waitDeadlineNs, \Closure $revalidate): PreparedProviderNetwork
     {
         $tenant = TenantKey::system();
@@ -88,9 +90,11 @@ final readonly class ProviderNetwork
         $subjects = new SubjectChain(new SubjectRef($tenant, 'provider', $provider->operation->context->provider));
         $policy = $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true);
         $profileId = $policy->routeProfileId ?? throw new AdmissionRejected('provider_profile_missing');
-        $owner = $this->owners->reference($context->lease(), new ProviderKey($provider->operation->context->provider));
+        $lease = $context->lease();
+        $deadline = $lease instanceof ExecutionLease ? $lease->leaseUntil : min($lease->deadlineAt, $lease->leaseUntil);
+        $owner = $this->owners->reference($lease, new ProviderKey($provider->operation->context->provider));
         $operation = new OperationCorrelation(new Uuid($plan->physicalRequestId->value), $owner,
-            $context->lease()->leaseUntil, $plan->physicalRequestId->value);
+            $deadline, $plan->physicalRequestId->value);
         $limits = app(QueueLimits::class);
         $cleanup = $policy->timeouts->cleanupMarginMs;
         $totalMs = ProviderAdmissionPolicy::transferMs($limits,
@@ -104,7 +108,9 @@ final readonly class ProviderNetwork
         $work = new CallerWorkBudget($context);
         $requiredMs = $timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs;
         if (! $context->canStart(new WorkDuration($requiredMs))) {
-            throw SliceExhausted::forWork($context->lease()->workId->value->value);
+            throw $lease instanceof ExecutionLease
+                ? SliceExhausted::forWork($lease->workId->value->value)
+                : new AdmissionRejected('slice_exhausted');
         }
         $packageContext = new PackageContext($operation, $subjects, new Duration($requiredMs),
             Monotonic::nanoseconds() + $requiredMs * 1_000_000);
@@ -139,13 +145,19 @@ final readonly class ProviderNetwork
         $wire = $this->sealer->seal($request, $route, $destination,
             $this->tls->tlsConfigurationFor($request->url->origin, $target->id), $credential, $proxyTls, $proxy);
         $this->guard->prepare($plan);
-        $this->operations->create($operation, $profileId, $target->id, $timeouts, new Uuid($context->lease()->attemptId->value));
+        $this->operations->create(
+            $operation,
+            $profileId,
+            $target->id,
+            $timeouts,
+            $lease instanceof ExecutionLease ? new Uuid($lease->attemptId->value) : null,
+        );
         try {
             LogChannel::Network->debug('network.outbound_correlated', array_filter([
                 'trace_id' => TraceId::current(),
                 'physical_request_id' => $plan->physicalRequestId->value,
-                'work_id' => $context->lease()->workId->value->value,
-                'attempt_id' => $context->lease()->attemptId->value,
+                'work_id' => $lease instanceof ExecutionLease ? $lease->workId->value->value : null,
+                'attempt_id' => $lease instanceof ExecutionLease ? $lease->attemptId->value : $lease->id->value,
             ], static fn (?string $value): bool => $value !== null));
         } catch (\Throwable) {
         }
@@ -207,7 +219,7 @@ final readonly class ProviderNetwork
     }
 
     /** @param \Closure(): void $revalidate */
-    private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ExecutionContext $context,
+    private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ExecutionContext|OutboundExecutionContext $context,
         int $deadlineNs, int $requiredMs, int $dispatchReserveMs, \Closure $revalidate): ScheduledPermit
     {
         $lastWait = null;
@@ -234,7 +246,7 @@ final readonly class ProviderNetwork
 
     /** @param \Closure(): void $revalidate */
     private function await(
-        ExecutionContext $context,
+        ExecutionContext|OutboundExecutionContext $context,
         DemandWait|ScheduledPermit $reservation,
         \DateTimeImmutable $expiresAt,
         int $deadlineNs,
@@ -252,10 +264,14 @@ final readonly class ProviderNetwork
             ? new DemandWait('rate_wait', new RetryAt($reservation->slotAt))
             : $reservation;
         $needed = new WorkDuration($requiredMs);
+        $lease = $context->lease();
+        $sliceExhausted = static fn (): SliceExhausted|AdmissionRejected => $lease instanceof ExecutionLease
+            ? SliceExhausted::forWork($lease->workId->value->value)
+            : new AdmissionRejected('slice_exhausted');
         while ($wait->retryAt->isAfter($now)) {
             $nowNs = Monotonic::nanoseconds();
             if (! $context->canStart($needed)) {
-                throw SliceExhausted::forWork($context->lease()->workId->value->value);
+                throw $sliceExhausted();
             }
             $expiryMs = intdiv(DatabaseClock::micros($expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs - $dispatchReserveMs;
             $reservationDeadlineNs = min($deadlineNs, $nowNs + max(0, $expiryMs) * 1_000_000);
@@ -264,7 +280,7 @@ final readonly class ProviderNetwork
             $delayUs = DatabaseClock::micros($wait->retryAt->value) - DatabaseClock::micros($now);
             if ($delayUs >= intdiv($effectiveDeadlineNs - $nowNs, 1_000)) {
                 if ($sliceDeadlineNs < $reservationDeadlineNs) {
-                    throw SliceExhausted::forWork($context->lease()->workId->value->value);
+                    throw $sliceExhausted();
                 }
 
                 throw new ReservationDeferred($wait);
@@ -282,7 +298,7 @@ final readonly class ProviderNetwork
             }
         }
         if (! $context->canStart($needed)) {
-            throw SliceExhausted::forWork($context->lease()->workId->value->value);
+            throw $sliceExhausted();
         }
         $expiryMs = intdiv(DatabaseClock::micros($expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs - $dispatchReserveMs;
         if (Monotonic::nanoseconds() >= $deadlineNs || $expiryMs < 0) {

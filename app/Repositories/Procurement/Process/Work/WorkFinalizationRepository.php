@@ -595,14 +595,21 @@ final readonly class WorkFinalizationRepository
         $terminalPgArray = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
 
         return LedgerRow::one(
-            'SELECT 1 AS found
+            "SELECT 1 AS found
              FROM prc_analysis_llm_requests r
-             JOIN llm_async_operations o ON o.physical_call_id = r.physical_call_id
+             LEFT JOIN llm_async_operations o ON o.physical_call_id = r.physical_call_id
+             LEFT JOIN prc_direct_batch_items dbi ON dbi.physical_call_id = r.physical_call_id
              WHERE r.work_id = ?
                AND r.recovery_active = true
-               AND (o.remote_status = ANY(?::text[]) OR o.webhook_received_at IS NOT NULL)
-               AND (o.next_poll_at IS NULL OR o.next_poll_at <= clock_timestamp())
-             LIMIT 1',
+               AND (
+                   (
+                       o.physical_call_id IS NOT NULL
+                       AND (o.remote_status = ANY(?::text[]) OR o.webhook_received_at IS NOT NULL)
+                       AND (o.next_poll_at IS NULL OR o.next_poll_at <= clock_timestamp())
+                   )
+                   OR dbi.financial_state IN ('receipt_recorded', 'not_sent', 'unknown_unresolved')
+               )
+             LIMIT 1",
             [$workId->value->value, $terminalPgArray],
         ) !== null;
     }

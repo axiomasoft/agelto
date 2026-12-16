@@ -20,6 +20,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -34,12 +35,12 @@ final readonly class AnalysisSendPolicy
     public function __construct(private ProcessClock $clock) {}
 
     public function fromFailure(
-        AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure,
+        AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure,
         StageCheckpoint $progress,
         string $sliceMissingPart = 'slice_exhausted',
     ): StageOutcome {
         return match (true) {
-            $failure instanceof AgentHubPending => $failure->outcome,
+            $failure instanceof AgentHubPending, $failure instanceof DirectBatchPending => $failure->outcome,
             $failure instanceof AnalysisSendDenied => $this->outcome($failure, $progress),
             $failure instanceof OutboundUnavailable => $this->networkOutcome($failure->outcome),
             $failure instanceof OperationDenied => $this->deniedOutcome($failure, $progress, $sliceMissingPart),
@@ -106,7 +107,7 @@ final readonly class AnalysisSendPolicy
             'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
             'rate_limit' => DeferralReason::RateLimit,
             'provider_failover_retry', 'account_cooldown', 'target_cooldown' => DeferralReason::TargetCooldown,
-            'capacity_wait' => DeferralReason::CapacityWait,
+            'capacity_wait', 'direct_batch_account_limit_reached' => DeferralReason::CapacityWait,
             'provider_send_not_sent', 'provider_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
             'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
             default => null,

@@ -24,6 +24,7 @@ use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
@@ -81,7 +82,7 @@ final readonly class DiscoveryStep
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['discovery']));
             }
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution, $checkpoint->requiresRawPdfVision);
-        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+        } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             if ($failure instanceof OperationDenied) {
                 if ($failure->getMessage() === 'context_length_exceeded') {
                     return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);

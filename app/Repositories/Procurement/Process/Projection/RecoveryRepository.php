@@ -156,13 +156,15 @@ final readonly class RecoveryRepository
         }
         $missingResolution = $pinned instanceof ProviderRecoveryPlan && $finding === null;
         $plan = $finding ?? ($pinned instanceof ProviderRecoveryPlan ? $pinned : null);
-        $resolver->revokeUnclaimedLocked($snapshot->workId, $finding);
         $stage = $snapshot->handler->stage;
         $parentLaneKey = $this->policy->parentLane($stage);
-        if (($plan !== null && $plan->expectedInputHash->hex !== $snapshot->inputHash->hex)
-            || ! $prefix->intentActive || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
-            $this->settle($resolver, $finding);
+        $isSuperseded = ($plan !== null && $plan->expectedInputHash->hex !== $snapshot->inputHash->hex)
+            || ! $prefix->intentActive
+            || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects);
+        if ($isSuperseded) {
             $this->works->supersedeLocked($snapshot, $prefix, $ids['event'], $ids['projection'], ActorKind::Reconciler);
+            $resolver->revokeUnclaimedLocked($snapshot->workId, $finding);
+            $this->settle($resolver, $finding);
             if ($pinned instanceof ProviderRecoveryPlan && $finding !== null && $finding->mode !== ProviderRecoveryMode::ResumeAsyncOperation) {
                 $this->clearTerminalProviderCheckpoint($snapshot->workId, WorkState::Superseded->value, $work->int('checkpoint_seq'));
             }
@@ -170,6 +172,9 @@ final readonly class RecoveryRepository
             $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
 
             return RecoveryOutcome::Recovered;
+        }
+        if ($finding?->mode !== ProviderRecoveryMode::ResumeAsyncOperation) {
+            $resolver->revokeUnclaimedLocked($snapshot->workId, $finding);
         }
 
         $terminal = $plan !== null && $resolver instanceof ProviderRecoveryPolicy ? $resolver->terminalReason($plan) : null;

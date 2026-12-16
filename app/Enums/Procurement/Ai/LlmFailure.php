@@ -137,7 +137,8 @@ enum LlmFailure: string implements ClassifiedFailure
             'account_cooldown',
             'target_cooldown' => self::TargetCooldown,
 
-            'capacity_wait' => self::CapacityWait,
+            'capacity_wait',
+            'direct_batch_account_limit_reached' => self::CapacityWait,
 
             'provider_send_not_sent',
             'provider_unavailable',

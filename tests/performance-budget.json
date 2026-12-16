@@ -16,9 +16,10 @@
       "app/Services/Procurement/Process/Execution/WorkRunner.php",
       "app/Services/Procurement/Process/Daemons/RecoveryReconciler.php",
       "app/Repositories/Procurement/Crawler/ListingFinalizer.php",
-      "app/Services/Llm/Execution/ReceiptStore.php",
+      "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
       "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-      "app/Repositories/Llm/Request/FinancialReservationRepository.php",
+      "app/Services/Procurement/Extraction/Batch/DirectBatchSendGate.php",
+      "app/Services/Procurement/Extraction/Batch/DirectBatchProcessor.php",
       "app/Services/Procurement/Network/UrlPolicy.php"
     ],
     "global_statement_floor": 85.8,

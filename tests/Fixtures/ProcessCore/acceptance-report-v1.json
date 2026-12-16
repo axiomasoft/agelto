@@ -3111,8 +3111,8 @@
       "names_sha256": "fde888492a88c3115f63affae26504665d38355ea4bed2957d3386608ccce57f"
     },
     "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php": {
-      "count": 11,
-      "names_sha256": "8067580fbaf74d2fd7ffa5dccc0fd19668fa4809bb50073d497719458ce60935"
+      "count": 12,
+      "names_sha256": "561e29edfde5ecd1a3194ce2cfeef8bbdb8f87cbeae79c31ec447f50515aba7f"
     },
     "tests/Feature/Procurement/Process/Execution/InvariantScanTest.php": {
       "count": 24,
@@ -3155,16 +3155,16 @@
       "names_sha256": "3f6746fdf79ff7a67616bdc681bcba013ba5af8462e5efc1564ad72596716c61"
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php": {
-      "count": 13,
-      "names_sha256": "82e873c3edeac2cec6cbec3d7ff47243f951c3e5dbaffaccc5669a00a8ead320"
+      "count": 14,
+      "names_sha256": "04367e01c6361a00b3e550bc3804057e1d5cfac6a6a39316e88528d9d8f52df8"
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php": {
-      "count": 19,
-      "names_sha256": "ea5d22a28204936af5878b6255ab1e0e825e09ca8029da636d80efcad67102a5"
+      "count": 20,
+      "names_sha256": "b0a08b6cfcab73890216b63cf515846f6cffd6ce9262baf4cb933fb4b1a319d2"
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php": {
-      "count": 13,
-      "names_sha256": "5a1f1788da41dbbb85e366db7ff8e89cda2276e49dbdc99707536701d5277850"
+      "count": 14,
+      "names_sha256": "192999b6a6ba37e9a94437d4dd87f73282e7480caee6094ccdb5a9e404a5efce"
     },
     "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php": {
       "count": 4,
@@ -3187,8 +3187,8 @@
       "names_sha256": "ad789ad09765c483d9bc908af265d3a90946b1f4da45d9ad37f3b2670d0e5715"
     },
     "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
-      "count": 22,
-      "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
+      "count": 25,
+      "names_sha256": "a2bf25f74cd54226ee6cb7ca43a0066a1bca827ab7ebf519e35e4df8c2cbc05f"
     },
     "tests/Feature/Procurement/Process/Recovery/HandlerFaultRecoveryTest.php": {
       "count": 9,
@@ -3231,8 +3231,8 @@
       "names_sha256": "d2252f51a79446d81ce973c9d45dbea47fae6f344c4c69f23b4b45d39747acba"
     },
     "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
-      "count": 7,
-      "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
+      "count": 8,
+      "names_sha256": "68e6da92fc7fddcb9319d0ef12d97d8d5009ab45daf6c665bae99a70c8c266a2"
     },
     "tests/Integration/Procurement/Concurrency/InvariantScanConcurrencyTest.php": {
       "count": 3,
@@ -3368,8 +3368,8 @@
         "names_sha256": "849f8ccc5b3e6b9b40f68df93173f45b524a9f2a3c88fc98c60d69eb4778eeaf"
       },
       "tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php": {
-        "count": 22,
-        "names_sha256": "dbbc83a2f8929109bb29e9ba919bfd4122fc09e5ee94c9f9202233662776f050"
+        "count": 25,
+        "names_sha256": "a2bf25f74cd54226ee6cb7ca43a0066a1bca827ab7ebf519e35e4df8c2cbc05f"
       },
       "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php": {
         "count": 4,
@@ -3388,8 +3388,8 @@
         "names_sha256": "615586ca0420b567a8191d45a3edf951a0ff7fd11f9d0461ccac0cbb650851e9"
       },
       "tests/Integration/Procurement/Concurrency/FinalizeFenceConcurrencyTest.php": {
-        "count": 7,
-        "names_sha256": "17622c816924312950e6b5520daa74845df01bc790f9b9e4c9eec241075eadb0"
+        "count": 8,
+        "names_sha256": "68e6da92fc7fddcb9319d0ef12d97d8d5009ab45daf6c665bae99a70c8c266a2"
       },
       "tests/Integration/Procurement/Concurrency/DocumentStorageTest.php": {
         "count": 22,

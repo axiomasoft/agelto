@@ -62,8 +62,17 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     // Счётчик — канарейка периметра ядра (после выноса ControLlm остаётся host-периметр).
-    expect($classes)->toHaveCount(111)
+    expect($classes)->toHaveCount(120)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\SupportsAnalysisPipeline')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchBillingService')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchPolicy')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchProcessor')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchProcessWake')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchReceiptMapper')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchSendGate')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchTransport')
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Batch\DirectBatchWireStorage')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\AnalysisStageRouter')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\EstimateExtractionHandler')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Publication\EstimatePublicationHandler')

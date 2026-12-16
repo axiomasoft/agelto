@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Filament\Support\AnalysisTargetFields;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
+use App\Services\Procurement\Network\SourceCatalogSync;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
@@ -108,7 +109,14 @@ test('синхронизация анализа принимает явно ук
     $profiles = json_decode($target->value('endpoint_policy'), true, flags: JSON_THROW_ON_ERROR)['profiles'];
     expect(DB::table('llm_budget_periods')->where('account_id', 'openai-estimates')->exists())->toBeTrue()
         ->and($target->value('policy_version'))->toBe($version)
-        ->and(array_column($profiles, 'code'))->toEqualCanonicalizing(['network.probe', 'provider.analysis', 'provider.response']);
+        ->and(array_column($profiles, 'code'))->toEqualCanonicalizing(['network.probe', 'provider.analysis', 'provider.batch', 'provider.response']);
+
+    $geminiCatalog = SourceCatalogSync::directApiTargets('gemini', ['https://generativelanguage.googleapis.com'], []);
+    app(SourceCatalogSync::class)->syncProvider($geminiCatalog);
+    $geminiTarget = DB::table('prc_source_targets')->where('provider_key', 'gemini')
+        ->where('canonical_origin', 'https://generativelanguage.googleapis.com:443')->whereNull('retired_at');
+    $geminiProfiles = json_decode($geminiTarget->value('endpoint_policy'), true, flags: JSON_THROW_ON_ERROR)['profiles'];
+    expect(array_column($geminiProfiles, 'code'))->toEqualCanonicalizing(['network.probe', 'provider.analysis', 'provider.batch', 'provider.response']);
 });
 
 test('список LLM поддерживает несколько ключей и альтернативу по стадии', function (): void {

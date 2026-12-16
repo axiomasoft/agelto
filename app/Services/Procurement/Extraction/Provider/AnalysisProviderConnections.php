@@ -193,7 +193,6 @@ final class AnalysisProviderConnections
             : 'standard';
 
         $tierMultiplierKey = match ($serviceTier) {
-            'batch' => 'batch_multiplier',
             'flex' => 'flex_multiplier',
             'bg_2h' => 'bg_2h_multiplier',
             'bg_8h' => 'bg_8h_multiplier',

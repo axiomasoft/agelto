@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Transport;
 
+use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
@@ -17,7 +18,7 @@ use Proxyma\Domain\Execution\TransportFailure;
 final readonly class RuntimePhysicalTransport implements PhysicalTransport
 {
     public function __construct(private PhysicalTransport $transport, private RuntimeCaller $runtime,
-        private OutboundRequestPlan $plan, private ExecutionContext $context, private bool $allowPausedOwner = false) {}
+        private OutboundRequestPlan $plan, private ExecutionContext|OutboundExecutionContext $context, private bool $allowPausedOwner = false) {}
 
     public function sendOnce(AuthorizedWireRequest $request): AttemptResult
     {

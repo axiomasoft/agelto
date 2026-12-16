@@ -174,6 +174,22 @@ test('Column10SwapInspector корректно разбирает составн
     expect($mds['swapped'])->toBeTrue()
         ->and($mds['col6_role'])->toBe('unit_labor')
         ->and($mds['col7_role'])->toBe('unit_machines_and_machinist');
+
+    $swappedZpmHeaders = [
+        '№ п/п', 'Шифр', 'Наименование', 'Кол-во и ед.',
+        'Стоимость ед. | Всего',
+        'Стоимость ед. | З/п рабочих',
+        'Стоимость ед. | В т.ч. ЗПМ',
+        'Общая стоимость | Всего',
+        'Общая стоимость | Оплата труда',
+        'Общая стоимость | Эксплуатация машин',
+        'Затраты труда рабочих, чел.-ч',
+    ];
+    $mdsZpm = $inspector->inspectMds11ColHeaders($swappedZpmHeaders);
+
+    expect($mdsZpm['swapped'])->toBeTrue()
+        ->and($mdsZpm['col6_role'])->toBe('unit_labor')
+        ->and($mdsZpm['col7_role'])->toBe('unit_machines_and_machinist');
 });
 
 test('Column10SwapInspector поддерживает каноническую 12-графку БИМ (qty=2, гр.9-12: 100, 3, 300, 600) и авто-исправляет перестановку', function (): void {

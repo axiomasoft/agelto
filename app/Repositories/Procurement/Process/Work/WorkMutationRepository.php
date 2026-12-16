@@ -128,12 +128,20 @@ final readonly class WorkMutationRepository
         $hadActiveLinkage = $pinnedPlan instanceof ProviderRecoveryPlan
             && $this->hasActiveProviderRequest($snapshot->workId, $pinnedPlan->physicalCallId);
 
+        $this->applyCancelUpdate($snapshot, $prefix, WorkState::from($prefix->work->string('state')), $reason, $actorId, $ids, false);
+
         $provider->revokeUnclaimedLocked($snapshot->workId, $finding);
 
-        $linkageConsumed = $hadActiveLinkage
-            && ! $this->hasActiveProviderRequest($snapshot->workId, $pinnedPlan->physicalCallId);
-
-        $this->applyCancelUpdate($snapshot, $prefix, WorkState::from($prefix->work->string('state')), $reason, $actorId, $ids, $linkageConsumed);
+        if ($hadActiveLinkage && ! $this->hasActiveProviderRequest($snapshot->workId, $pinnedPlan->physicalCallId)) {
+            DB::update(
+                'UPDATE prc_process_work
+                 SET checkpoint = NULL,
+                     checkpoint_schema_version = NULL,
+                     checkpoint_seq = checkpoint_seq + 1
+                 WHERE id = ? AND checkpoint IS NOT NULL',
+                [$snapshot->workId->value->value],
+            );
+        }
 
         return new WorkMutationResult(WorkMutationStatus::Applied);
     }

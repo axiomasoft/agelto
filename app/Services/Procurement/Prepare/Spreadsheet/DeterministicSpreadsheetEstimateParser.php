@@ -1058,7 +1058,9 @@ final class DeterministicSpreadsheetEstimateParser
      *     row_diagnostics: list<array<string, mixed>>,
      *     total_candidate_rows: int,
      *     error_rate: numeric-string,
-     *     row_limit_exceeded: bool
+     *     row_limit_exceeded: bool,
+     *     layout_shift_detected: bool,
+     *     layout_shift_rows: list<int>
      * }|null
      */
     private function parseSingleSheet(
@@ -1083,14 +1085,21 @@ final class DeterministicSpreadsheetEstimateParser
         $totalsZeroRow = $mappedSheet?->totals_row_start;
         $dataEndZeroRow = $mappedSheet?->data_row_end;
         $headerSignatures = [];
+        $headerPositionalSignatures = [];
+        /** @var array{cells_by_col: array<int, array<string, true>>, roles_by_col: array<int, array<string, true>>, max_col: ?int} $headerBaseline */
+        $headerBaseline = ['cells_by_col' => [], 'roles_by_col' => [], 'max_col' => null];
+        /** @var array{start: int, width: int}|null $initialNumbering */
+        $initialNumbering = null;
 
         if ($mappedSheet !== null) {
             // Path 1: ColumnMapperOutput v2 guided parsing
             $headerRows = $this->collectHeaderRowsForMappedSheet($rows, $mappedSheet);
             $mergedHeaders = Column10SwapInspector::flattenMergedHeaders($headerRows);
             $headerSignatures = $this->buildHeaderRepeatSignatures($headerRows);
+            $headerPositionalSignatures = $this->buildHeaderPositionalSignatures($headerRows);
 
             $dataStartPosition = $this->findDataStartPosition($rows, $mappedSheet);
+            $initialNumbering = $this->findInitialNumbering($rows, $dataStartPosition);
             $sampleDataCells = [];
             for ($i = $dataStartPosition; $i < count($rows) && count($sampleDataCells) < 40; $i++) {
                 $sampleRow = $rows[$i] ?? throw new \LogicException("Missing sample row at index {$i}.");
@@ -1104,6 +1113,7 @@ final class DeterministicSpreadsheetEstimateParser
             $columns = $effectiveSheet->columns;
             $mdsCols6And7Swapped = $inspection->mdsCols6And7Swapped;
             $sheetGrid = $this->gridCodeForVariant($formVariant);
+            $headerBaseline = $this->buildInitialHeaderBaseline($headerRows, $columns, $formVariant);
         } else {
             // Path 2: Standalone auto-detection (no LLM column_mapper)
             $detected = $this->detectStandaloneGrid($rows, $inspector);
@@ -1119,6 +1129,9 @@ final class DeterministicSpreadsheetEstimateParser
             $mdsCols6And7Swapped = $detected['mds_swapped'];
             $dataStartPosition = $detected['data_start_position'];
             $headerSignatures = $detected['header_signatures'];
+            $headerPositionalSignatures = $detected['header_positional_signatures'];
+            $headerBaseline = $this->buildInitialHeaderBaseline($detected['header_rows'], $columns, $formVariant);
+            $initialNumbering = $detected['initial_numbering'];
         }
 
         $sections = [];
@@ -1128,6 +1141,8 @@ final class DeterministicSpreadsheetEstimateParser
         $anomalousRanges = [];
         $unparsedRowIndexes = [];
         $rowDiagnostics = [];
+        /** @var list<int> $layoutShiftRows */
+        $layoutShiftRows = [];
         $currentSection = null;
         $currentSubsection = null;
         $currentItem = null;
@@ -1148,13 +1163,81 @@ final class DeterministicSpreadsheetEstimateParser
             $zeroRow = $excelRow - 1;
             $cells = $row['cells'];
 
-            // Skip repeated column numbering / page header rows
-            if (self::numbering($cells) !== null || $this->isRepeatedHeaderRow($cells, $headerSignatures)) {
+            // Signal A: Column numbering row mid-sheet (identical page-break repeat vs shifted/width-changed layout)
+            $numberingSpan = self::numberingSpan($cells);
+            if ($numberingSpan !== null) {
+                $numberingMatches = $initialNumbering !== null
+                    ? ($numberingSpan['width'] === $initialNumbering['width'] && $numberingSpan['start'] === $initialNumbering['start'])
+                    : $this->isNumberingSpanAlignedWithSheet(
+                        start: $numberingSpan['start'],
+                        width: $numberingSpan['width'],
+                        sheetGrid: $sheetGrid,
+                        formVariant: $formVariant,
+                        columns: $columns,
+                        initialHeaderMaxCol: $headerBaseline['max_col'],
+                    );
+
+                if (! $numberingMatches) {
+                    $layoutShiftRows[] = $excelRow;
+                    $rowDiagnostics[] = [
+                        'sheet' => $sheetName,
+                        'excel_row' => $excelRow,
+                        'source_location' => "sheet:{$sheetNumber}:row:{$excelRow}",
+                        'reason' => 'mid_sheet_layout_shift',
+                        'kind' => 'shifted_numbering_row',
+                    ];
+                }
+
                 continue;
             }
 
-            $inTotalsBlock = ($totalsZeroRow !== null && $zeroRow >= $totalsZeroRow)
+            // Signal B: Repeated header row mid-sheet (identical columns vs horizontally shifted columns)
+            if ($this->isRepeatedHeaderRow($cells, $headerSignatures)) {
+                $positionalSig = $this->rowPositionalSignature($cells);
+                if ($positionalSig === '' || ! isset($headerPositionalSignatures[$positionalSig])) {
+                    $layoutShiftRows[] = $excelRow;
+                    $rowDiagnostics[] = [
+                        'sheet' => $sheetName,
+                        'excel_row' => $excelRow,
+                        'source_location' => "sheet:{$sheetNumber}:row:{$excelRow}",
+                        'reason' => 'mid_sheet_layout_shift',
+                        'kind' => 'shifted_repeated_header',
+                    ];
+                }
+
+                continue;
+            }
+
+            $inStrictTotalsBlock = $totalsZeroRow !== null && $zeroRow >= $totalsZeroRow;
+            $inTotalsBlock = $inStrictTotalsBlock
                 || ($dataEndZeroRow !== null && $zeroRow > $dataEndZeroRow);
+
+            // Signal C: Mid-sheet header classification (divergent secondary table vs valid aligned header repeat)
+            // Only suppress inside explicit totals_row_start..end so secondary tables after data_row_end are caught.
+            $midSheetHeaderState = $this->classifyMidSheetHeaderRow(
+                cells: $cells,
+                columns: $columns,
+                formVariant: $formVariant,
+                mdsCols6And7Swapped: $mdsCols6And7Swapped,
+                initialHeaderCellsByCol: $headerBaseline['cells_by_col'],
+                initialHeaderRolesByCol: $headerBaseline['roles_by_col'],
+                inStrictTotalsBlock: $inStrictTotalsBlock,
+            );
+            if ($midSheetHeaderState === 'divergent') {
+                $layoutShiftRows[] = $excelRow;
+                $rowDiagnostics[] = [
+                    'sheet' => $sheetName,
+                    'excel_row' => $excelRow,
+                    'source_location' => "sheet:{$sheetNumber}:row:{$excelRow}",
+                    'reason' => 'mid_sheet_layout_shift',
+                    'kind' => 'divergent_mid_sheet_header',
+                ];
+
+                continue;
+            }
+            if ($midSheetHeaderState === 'aligned') {
+                continue;
+            }
 
             $sourceRowStart ??= $excelRow;
             $sourceRowEnd = $excelRow;
@@ -1218,6 +1301,8 @@ final class DeterministicSpreadsheetEstimateParser
             'total_candidate_rows' => $totalCandidateRows,
             'error_rate' => $errorRate,
             'row_limit_exceeded' => $rowLimitExceeded,
+            'layout_shift_detected' => $layoutShiftRows !== [],
+            'layout_shift_rows' => $layoutShiftRows,
         ];
     }
 
@@ -1948,7 +2033,10 @@ final class DeterministicSpreadsheetEstimateParser
      *     inspection: ?Column10InspectionResult,
      *     mds_swapped: bool,
      *     data_start_position: int,
-     *     header_signatures: array<string, true>
+     *     header_signatures: array<string, true>,
+     *     header_positional_signatures: array<string, true>,
+     *     header_rows: list<list<string>>,
+     *     initial_numbering: array{start: int, width: int}
      * }|null
      */
     private function detectStandaloneGrid(array $rows, Column10SwapInspector $inspector): ?array
@@ -1963,6 +2051,14 @@ final class DeterministicSpreadsheetEstimateParser
             }
 
             [$gridCode, $offset] = $numbering;
+            $initialNumbering = [
+                'start' => $offset,
+                'width' => match ($gridCode) {
+                    'order_421_12' => 12,
+                    'mds_81_35_11' => 11,
+                    default => 10,
+                },
+            ];
             $headerRows = [];
             for ($h = max(0, $i - 3); $h < $i; $h++) {
                 $headerRow = $rows[$h] ?? throw new \LogicException("Missing header row at index {$h}.");
@@ -1970,6 +2066,7 @@ final class DeterministicSpreadsheetEstimateParser
             }
             $mergedHeaders = Column10SwapInspector::flattenMergedHeaders($headerRows);
             $headerSignatures = $this->buildHeaderRepeatSignatures($headerRows);
+            $headerPositionalSignatures = $this->buildHeaderPositionalSignatures($headerRows);
 
             $sampleData = [];
             for ($d = $i + 1; $d < count($rows) && count($sampleData) < 40; $d++) {
@@ -1997,6 +2094,9 @@ final class DeterministicSpreadsheetEstimateParser
                     'mds_swapped' => false,
                     'data_start_position' => $i + 1,
                     'header_signatures' => $headerSignatures,
+                    'header_positional_signatures' => $headerPositionalSignatures,
+                    'header_rows' => $headerRows,
+                    'initial_numbering' => $initialNumbering,
                 ];
             }
 
@@ -2012,6 +2112,9 @@ final class DeterministicSpreadsheetEstimateParser
                     'mds_swapped' => $mds['swapped'],
                     'data_start_position' => $i + 1,
                     'header_signatures' => $headerSignatures,
+                    'header_positional_signatures' => $headerPositionalSignatures,
+                    'header_rows' => $headerRows,
+                    'initial_numbering' => $initialNumbering,
                 ];
             }
 
@@ -2024,6 +2127,9 @@ final class DeterministicSpreadsheetEstimateParser
                 'mds_swapped' => false,
                 'data_start_position' => $i + 1,
                 'header_signatures' => $headerSignatures,
+                'header_positional_signatures' => $headerPositionalSignatures,
+                'header_rows' => $headerRows,
+                'initial_numbering' => $initialNumbering,
             ];
         }
 
@@ -2046,7 +2152,7 @@ final class DeterministicSpreadsheetEstimateParser
 
             foreach ($rows as $entry) {
                 $zero = $entry['excel_row'] - 1;
-                if ($zero >= $minZero && $zero <= $maxZero && self::numbering($entry['cells']) === null) {
+                if ($zero >= $minZero && $zero <= $maxZero && self::numberingSpan($entry['cells']) === null) {
                     $collected[] = $entry['cells'];
                 }
             }
@@ -2056,7 +2162,7 @@ final class DeterministicSpreadsheetEstimateParser
             $minZero = max(0, $sheet->data_row_start - 4);
             foreach ($rows as $entry) {
                 $zero = $entry['excel_row'] - 1;
-                if ($zero >= $minZero && $zero < $sheet->data_row_start && self::numbering($entry['cells']) === null) {
+                if ($zero >= $minZero && $zero < $sheet->data_row_start && self::numberingSpan($entry['cells']) === null) {
                     $collected[] = $entry['cells'];
                 }
             }
@@ -2492,6 +2598,805 @@ final class DeterministicSpreadsheetEstimateParser
     }
 
     /**
+     * @param  list<list<string>>  $headerRows
+     * @return array<string, true>
+     */
+    private function buildHeaderPositionalSignatures(array $headerRows): array
+    {
+        $signatures = [];
+        foreach ($headerRows as $row) {
+            $sig = $this->rowPositionalSignature($row);
+            if ($sig !== '') {
+                $signatures[$sig] = true;
+            }
+        }
+
+        return $signatures;
+    }
+
+    /**
+     * Preserves 0-based column indices so horizontally shifted header repeats do not collide.
+     *
+     * @param  list<string>  $cells
+     */
+    private function rowPositionalSignature(array $cells): string
+    {
+        $parts = [];
+        foreach ($cells as $idx => $cell) {
+            $normalized = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $cell)), 'UTF-8');
+            if ($normalized !== '') {
+                $parts[] = "{$idx}:{$normalized}";
+            }
+        }
+
+        return count($parts) >= 3 ? implode('|', $parts) : '';
+    }
+
+    /**
+     * Captures normalized header texts, classified roles per 0-based column, and the rightmost
+     * non-empty header column index from initial table header rows (>= 2 non-empty cells).
+     *
+     * @param  list<list<string>>  $headerRows
+     * @return array{
+     *     cells_by_col: array<int, array<string, true>>,
+     *     roles_by_col: array<int, array<string, true>>,
+     *     max_col: ?int
+     * }
+     */
+    private function buildInitialHeaderBaseline(
+        array $headerRows,
+        ColumnMapperColumns $columns,
+        ?EstimateFormVariant $formVariant,
+    ): array {
+        $cellsByCol = [];
+        $rolesByCol = [];
+        $maxCol = null;
+
+        /** @var list<array<int, string>> $normalizedRows */
+        $normalizedRows = [];
+        foreach ($headerRows as $row) {
+            /** @var array<int, string> $rowNormalized */
+            $rowNormalized = [];
+            foreach ($row as $idx => $rawCell) {
+                $text = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $rawCell)), 'UTF-8');
+                if ($text !== '') {
+                    $rowNormalized[$idx] = $text;
+                }
+            }
+
+            // Skip single-cell title banners above the table header.
+            if (count($rowNormalized) < 2) {
+                continue;
+            }
+
+            $normalizedRows[] = $rowNormalized;
+            foreach (array_keys($rowNormalized) as $idx) {
+                $maxCol = $maxCol === null ? $idx : max($maxCol, $idx);
+            }
+        }
+
+        foreach ($normalizedRows as $rowIdx => $rowNormalized) {
+            foreach ($rowNormalized as $idx => $text) {
+                $cellsByCol[$idx][$text] = true;
+
+                // Horizontally merged parent headers (repeated text across neighbors OR
+                // anchor-only parent cell above sub-row leaf headers) should allow exact repeat
+                // text without polluting leaf-column role baselines.
+                $isMergedHorizontalSpan = ($rowNormalized[$idx - 1] ?? null) === $text
+                    || ($rowNormalized[$idx + 1] ?? null) === $text;
+                if (
+                    $isMergedHorizontalSpan
+                    || $this->hasSubHeaderChildBelow($normalizedRows, $rowIdx, $rowNormalized, $idx, $maxCol)
+                ) {
+                    continue;
+                }
+
+                $role = $this->resolveContextualHeaderCellRole($text, $idx, $columns, $formVariant);
+                if ($role !== null) {
+                    $rolesByCol[$idx][$role] = true;
+                }
+            }
+        }
+
+        return [
+            'cells_by_col' => $cellsByCol,
+            'roles_by_col' => $rolesByCol,
+            'max_col' => $maxCol,
+        ];
+    }
+
+    /**
+     * Checks whether a header cell at ($rowIdx, $colIdx) acts as a parent group header above
+     * at least one lower header row — either directly above a non-empty child in $colIdx, or as
+     * an anchor-only merged cell whose empty right neighbor(s) have non-empty child cell(s) below.
+     *
+     * @param  list<array<int, string>>  $normalizedRows
+     * @param  array<int, string>  $currentRow
+     */
+    private function hasSubHeaderChildBelow(
+        array $normalizedRows,
+        int $rowIdx,
+        array $currentRow,
+        int $colIdx,
+        ?int $maxCol,
+    ): bool {
+        $rowCount = count($normalizedRows);
+        if ($rowIdx >= $rowCount - 1) {
+            return false;
+        }
+
+        for ($subRowIdx = $rowIdx + 1; $subRowIdx < $rowCount; $subRowIdx++) {
+            if (isset($normalizedRows[$subRowIdx][$colIdx])) {
+                return true;
+            }
+        }
+
+        if ($maxCol === null) {
+            return false;
+        }
+
+        for ($probeCol = $colIdx + 1; $probeCol <= $maxCol; $probeCol++) {
+            if (isset($currentRow[$probeCol])) {
+                break;
+            }
+
+            for ($subRowIdx = $rowIdx + 1; $subRowIdx < $rowCount; $subRowIdx++) {
+                if (isset($normalizedRows[$subRowIdx][$probeCol])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<array{excel_row: int, cells: list<string>}>  $rows
+     * @return array{start: int, width: int}|null
+     */
+    private function findInitialNumbering(array $rows, int $dataStartPosition): ?array
+    {
+        $limit = min($dataStartPosition, count($rows));
+        for ($i = $limit - 1; $i >= 0; $i--) {
+            $entry = $rows[$i] ?? null;
+            if ($entry === null) {
+                continue;
+            }
+            $span = self::numberingSpan($entry['cells']);
+            if ($span !== null) {
+                return $span;
+            }
+        }
+
+        return null;
+    }
+
+    private function isNumberingSpanAlignedWithSheet(
+        int $start,
+        int $width,
+        ?string $sheetGrid,
+        ?EstimateFormVariant $formVariant,
+        ColumnMapperColumns $columns,
+        ?int $initialHeaderMaxCol,
+    ): bool {
+        $expectedWidth = match ($formVariant) {
+            EstimateFormVariant::Bim421_12Col, EstimateFormVariant::Rim421_12Col => 12,
+            EstimateFormVariant::Mds8135_11Col => 11,
+            EstimateFormVariant::Resource421_10Col => 10,
+            EstimateFormVariant::Ks2Okud0322005 => 8,
+            EstimateFormVariant::Ks3Okud0322001 => 6,
+            default => match ($sheetGrid) {
+                'order_421_12', 'order_421_12_rim' => 12,
+                'mds_81_35_11' => 11,
+                'order_421_resource_10' => 10,
+                default => null,
+            },
+        };
+
+        if ($expectedWidth !== null && $width !== $expectedWidth) {
+            return false;
+        }
+
+        if ($columns->position_no !== null) {
+            if ($columns->position_no !== $start) {
+                return false;
+            }
+        } elseif ($start > 0) {
+            return false;
+        }
+
+        $spanEnd = $start + $width - 1;
+        foreach ($columns->asMap() as $mappedIdx) {
+            if ($mappedIdx !== null && ($mappedIdx < $start || $mappedIdx > $spanEnd)) {
+                return false;
+            }
+        }
+
+        if ($initialHeaderMaxCol !== null && $spanEnd > $initialHeaderMaxCol) {
+            return false;
+        }
+
+        if ($expectedWidth === 12) {
+            return ($columns->code === null || $columns->code === $start + 1)
+                && ($columns->name === null || $columns->name === $start + 2)
+                && ($columns->unit === null || $columns->unit === $start + 3)
+                && ($columns->quantity === null || $columns->quantity === $start + 6)
+                && ($columns->total_price_curr === null || $columns->total_price_curr === $start + 11);
+        }
+
+        if ($expectedWidth === 11) {
+            return ($columns->code === null || $columns->code === $start + 1)
+                && ($columns->name === null || $columns->name === $start + 2)
+                && ($columns->unit === null || $columns->unit === $start + 3)
+                && ($columns->quantity === null || $columns->quantity === $start + 3)
+                && ($columns->total_price_base === null || $columns->total_price_base === $start + 7);
+        }
+
+        if ($expectedWidth === 10) {
+            return ($columns->code === null || $columns->code === $start + 1)
+                && ($columns->name === null || $columns->name === $start + 2)
+                && ($columns->unit === null || $columns->unit === $start + 3)
+                && ($columns->quantity === null || $columns->quantity === $start + 6)
+                && ($columns->total_price_curr === null || $columns->total_price_curr === $start + 9);
+        }
+
+        if ($expectedWidth === 8) {
+            return ($columns->estimate_position_no === null || $columns->estimate_position_no === $start + 1)
+                && ($columns->total_price_curr === null || $columns->total_price_curr === $start + 7);
+        }
+
+        if ($expectedWidth === 6) {
+            return $columns->ks3_period === null || $columns->ks3_period === $start + 5;
+        }
+
+        return true;
+    }
+
+    /**
+     * Classifies a mid-sheet header row as `'divergent'` (layout shift), `'aligned'` (valid
+     * repeated header with minor wording variation), or `null` (ordinary row).
+     *
+     * @param  list<string>  $cells
+     * @param  array<int, array<string, true>>  $initialHeaderCellsByCol
+     * @param  array<int, array<string, true>>  $initialHeaderRolesByCol
+     * @return 'divergent'|'aligned'|null
+     */
+    private function classifyMidSheetHeaderRow(
+        array $cells,
+        ColumnMapperColumns $columns,
+        ?EstimateFormVariant $formVariant,
+        bool $mdsCols6And7Swapped,
+        array $initialHeaderCellsByCol,
+        array $initialHeaderRolesByCol,
+        bool $inStrictTotalsBlock,
+    ): ?string {
+        if ($inStrictTotalsBlock) {
+            return null;
+        }
+
+        $rawPosNo = $this->cellAt($cells, $columns->position_no);
+        if (self::number($rawPosNo) !== null) {
+            return null;
+        }
+
+        $rawCode = $this->cellAt($cells, $columns->code);
+        $rawName = $this->cellAt($cells, $columns->name);
+        $primaryLabel = implode(' ', array_filter([$rawPosNo, $rawCode, $rawName], static fn (string $v): bool => $v !== ''));
+
+        if (
+            $primaryLabel !== ''
+            && (
+                $this->matchesPatternGroup($primaryLabel, 'returnable_row')
+                || $this->matchesPatternGroup($primaryLabel, 'summary')
+                || $this->matchesPatternGroup($primaryLabel, 'subtotal')
+                || $this->matchesPatternGroup($primaryLabel, 'section')
+                || $this->matchesPatternGroup($primaryLabel, 'subsection')
+            )
+        ) {
+            return null;
+        }
+
+        if ($this->hasAnyNumericData($cells, $columns)) {
+            return null;
+        }
+
+        /** @var array<int, string> $matchedRoles */
+        $matchedRoles = [];
+        /** @var array<int, string> $normalizedNonEmpty */
+        $normalizedNonEmpty = [];
+        $allNonEmptyAreShortHeaderCandidates = true;
+
+        foreach ($cells as $idx => $rawCell) {
+            $text = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $rawCell)), 'UTF-8');
+            if ($text === '') {
+                continue;
+            }
+
+            $normalizedNonEmpty[$idx] = $text;
+            $len = mb_strlen($text, 'UTF-8');
+            $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+            $wordCount = $words === false ? 999 : count($words);
+
+            if ($len > 60 || $wordCount > 8 || str_contains($text, ';') || self::number($rawCell) !== null) {
+                $allNonEmptyAreShortHeaderCandidates = false;
+            }
+
+            if ($len > 120 || $wordCount > 15 || str_contains($text, ';')) {
+                continue;
+            }
+
+            $role = $this->resolveContextualHeaderCellRole($text, $idx, $columns, $formVariant);
+            if ($role !== null) {
+                $matchedRoles[$idx] = $role;
+            }
+        }
+
+        $matchedCount = count($matchedRoles);
+        $distinctRoles = count(array_unique(array_values($matchedRoles)));
+        if ($matchedCount < 2 || $distinctRoles < 2) {
+            return null;
+        }
+
+        if ($matchedCount === 2) {
+            if (! $allNonEmptyAreShortHeaderCandidates) {
+                return null;
+            }
+
+            foreach ($normalizedNonEmpty as $idx => $text) {
+                if (
+                    ! isset($matchedRoles[$idx])
+                    && ! isset($initialHeaderCellsByCol[$idx][$text])
+                    && ! self::isNeutralShortHeaderLabel($text)
+                ) {
+                    return null;
+                }
+            }
+        }
+
+        $expectedUnitPriceGeneric = self::nonNullInts([$columns->unit_price_base, $columns->unit_price_curr]);
+        $expectedTotal = self::nonNullInts([
+            $columns->total_price_base,
+            $columns->total_price_curr,
+            $columns->ks3_from_start,
+            $columns->ks3_ytd,
+            $columns->ks3_period,
+        ]);
+
+        $mdsLaborCols = [];
+        $mdsMachinesCols = [];
+        if ($formVariant === EstimateFormVariant::Mds8135_11Col) {
+            $offset = $columns->position_no ?? 0;
+            // MDS 81-35 merged parent headers "Стоимость единицы" span cols 5..7 and "Общая стоимость" span cols 8..10.
+            $expectedUnitPriceGeneric = array_values(array_unique([
+                ...$expectedUnitPriceGeneric,
+                $offset + 4,
+                $offset + 5,
+                $offset + 6,
+            ]));
+            $expectedTotal = array_values(array_unique([
+                ...$expectedTotal,
+                $offset + 7,
+                $offset + 8,
+                $offset + 9,
+            ]));
+            $mdsLaborCols = $mdsCols6And7Swapped
+                ? [$offset + 5, $offset + 8]
+                : [$offset + 6, $offset + 8];
+            $mdsMachinesCols = $mdsCols6And7Swapped
+                ? [$offset + 6, $offset + 9]
+                : [$offset + 5, $offset + 9];
+        }
+
+        /** @var array<string, list<int>> $expectedByRole */
+        $expectedByRole = [
+            'num' => self::nonNullInts([$columns->position_no, $columns->estimate_position_no]),
+            'code' => self::nonNullInts([$columns->code]),
+            'name' => self::nonNullInts([$columns->name]),
+            'unit' => self::nonNullInts([$columns->unit]),
+            'qty' => self::nonNullInts([$columns->quantity]),
+            'qty_per_unit' => $columns->qty_per_unit !== null
+                ? [$columns->qty_per_unit]
+                : self::nonNullInts([$columns->quantity]),
+            'qty_formula' => self::nonNullInts([$columns->qty_formula]),
+            'coef' => self::nonNullInts([$columns->cost_coefficients, $columns->qty_coefficients]),
+            'index' => self::nonNullInts([$columns->index_value, $columns->index_code]),
+            'unit_price_base' => self::nonNullInts([$columns->unit_price_base]),
+            'unit_price_curr' => self::nonNullInts([$columns->unit_price_curr]),
+            'unit_price' => $expectedUnitPriceGeneric,
+            'total' => $expectedTotal,
+            'mds_labor' => $mdsLaborCols,
+            'mds_machines' => $mdsMachinesCols,
+        ];
+
+        /** @var array<int, list<string>> $mappedRolesByCol */
+        $mappedRolesByCol = [];
+        foreach ($expectedByRole as $roleName => $indices) {
+            foreach ($indices as $colIndex) {
+                $mappedRolesByCol[$colIndex][] = $roleName;
+            }
+        }
+
+        $conflictCount = 0;
+        foreach ($matchedRoles as $colIdx => $role) {
+            $text = $normalizedNonEmpty[$colIdx] ?? '';
+            if (
+                ($text !== '' && isset($initialHeaderCellsByCol[$colIdx][$text]))
+                || isset($initialHeaderRolesByCol[$colIdx][$role])
+            ) {
+                continue;
+            }
+
+            if (
+                ($role === 'mds_labor' && isset($initialHeaderRolesByCol[$colIdx]['mds_machines']))
+                || ($role === 'mds_machines' && isset($initialHeaderRolesByCol[$colIdx]['mds_labor']))
+            ) {
+                $conflictCount++;
+
+                continue;
+            }
+
+            $expectedCols = $expectedByRole[$role] ?? [];
+            if ($expectedCols !== [] && ! in_array($colIdx, $expectedCols, true)) {
+                $conflictCount++;
+
+                continue;
+            }
+
+            $mappedRoles = $mappedRolesByCol[$colIdx] ?? null;
+            if ($mappedRoles !== null && ! in_array($role, $mappedRoles, true)) {
+                $conflictCount++;
+
+                continue;
+            }
+
+            if (
+                $expectedCols === []
+                && in_array($role, [
+                    'unit_price',
+                    'unit_price_base',
+                    'unit_price_curr',
+                    'total',
+                    'index',
+                    'coef',
+                    'qty_formula',
+                    'mds_labor',
+                    'mds_machines',
+                ], true)
+            ) {
+                $conflictCount++;
+            }
+        }
+
+        if ($matchedCount === 2) {
+            return $conflictCount >= 2 ? 'divergent' : null;
+        }
+
+        if ($conflictCount >= 1) {
+            return 'divergent';
+        }
+
+        return 'aligned';
+    }
+
+    private function resolveContextualHeaderCellRole(
+        string $text,
+        int $colIdx,
+        ColumnMapperColumns $columns,
+        ?EstimateFormVariant $formVariant,
+    ): ?string {
+        $role = $this->classifyHeaderCellRole($text);
+
+        if ($role === 'qty_per_unit') {
+            if ($colIdx === $columns->qty_per_unit) {
+                return 'qty_per_unit';
+            }
+
+            if ($this->isMoneyColumn($colIdx, $columns)) {
+                return 'unit_price';
+            }
+
+            return 'qty_per_unit';
+        }
+
+        if ($role === null && $text === 'всего') {
+            if (
+                $columns->qty_per_unit !== null
+                && $columns->qty_per_unit !== $columns->quantity
+                && $colIdx === $columns->qty_per_unit
+            ) {
+                return 'qty';
+            }
+
+            $isMdsUnitTotalCol = $formVariant === EstimateFormVariant::Mds8135_11Col
+                && $columns->unit_price_base !== null
+                && $colIdx === $columns->unit_price_base;
+
+            if (! $isMdsUnitTotalCol && $this->isMoneyColumn($colIdx, $columns)) {
+                return 'total';
+            }
+        }
+
+        return $role;
+    }
+
+    private function isMoneyColumn(int $colIdx, ColumnMapperColumns $columns): bool
+    {
+        return in_array($colIdx, self::nonNullInts([
+            $columns->unit_price_base,
+            $columns->unit_price_curr,
+            $columns->total_price_base,
+            $columns->total_price_curr,
+            $columns->ks3_from_start,
+            $columns->ks3_ytd,
+            $columns->ks3_period,
+        ]), true);
+    }
+
+    private static function isNeutralShortHeaderLabel(string $text): bool
+    {
+        return in_array($text, [
+            'всего',
+            'в т.ч.',
+            'в том числе',
+            'из них',
+            'чел.-ч',
+            'чел-ч',
+            'руб.',
+            'руб',
+            'примечание',
+            'примечания',
+        ], true);
+    }
+
+    private function classifyHeaderCellRole(string $text): ?string
+    {
+        if (
+            mb_strlen($text, 'UTF-8') <= 25
+            && (
+                str_contains($text, '№ п/п')
+                || str_contains($text, 'п/п')
+                || preg_match('/^№(?:\s*(?:п[\.\/]?п\.?|поз(?:иции|\.)?))?$/u', $text) === 1
+            )
+        ) {
+            return 'num';
+        }
+
+        foreach (['шифр', 'обоснование', 'код ресурса', 'расценка'] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'code';
+            }
+        }
+
+        foreach ([
+            'наименование работ',
+            'наименование и техническая характеристика',
+            'наименование ресурса',
+            'наименование затрат',
+            'наименование',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'name';
+            }
+        }
+
+        foreach ([
+            'формула',
+            'подсчет объема',
+            'подсчёт объёма',
+            'подсчет объёма',
+            'подсчёт объема',
+            'расчет объема',
+            'расчёт объёма',
+            'расчет объёма',
+            'расчёт объема',
+            'расчет кол-ва',
+            'расчёт кол-ва',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'qty_formula';
+            }
+        }
+
+        foreach (['индекс пересч', 'код индекса', 'фгис цс', 'госр'] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'index';
+            }
+        }
+        if (preg_match('/\bиндекс[а-яё]*\b/u', $text) === 1) {
+            return 'index';
+        }
+
+        foreach ([
+            'эксплуатация машин',
+            'экспл. машин',
+            'экспл.маш',
+            'з/п машинистов',
+            'зп машинистов',
+            'оплата труда машинист',
+            'оплаты труда машинист',
+            'машинистов',
+            'в т.ч. зпм',
+            'в т.ч. отм',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'mds_machines';
+            }
+        }
+        if (
+            $text === 'эм'
+            || $text === 'зпм'
+            || $text === 'отм'
+            || preg_match('/^эм(?:\s*(?:\/.*|руб\.?|\([^)]*\)|,.*))?$/u', $text) === 1
+            || preg_match('/\b(?:зпм|отм)\b/u', $text) === 1
+        ) {
+            return 'mds_machines';
+        }
+
+        foreach ([
+            'оплата труда',
+            'осн. з/п',
+            'осн. зп',
+            'основная з/п',
+            'з/п осн',
+            'з/п рабочих',
+            'зп рабочих',
+            'заработная плата рабочих',
+            'зарплата рабочих',
+            'основная зарплата',
+            'основная заработная плата',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'mds_labor';
+            }
+        }
+        if ($text === 'от' || preg_match('/^от(?:\s*(?:руб\.?|\([^)]*\)|,.*))?$/u', $text) === 1) {
+            return 'mds_labor';
+        }
+
+        if (str_contains($text, 'с учетом коэф') || str_contains($text, 'с учётом коэф')) {
+            return 'qty';
+        }
+
+        $isQtyColWithCoefNote = (str_contains($text, 'количество') || str_contains($text, 'кол-во'))
+            && ! str_starts_with($text, 'коэф')
+            && ! str_contains($text, 'к количеству')
+            && ! str_contains($text, 'к кол-ву');
+        if (! $isQtyColWithCoefNote) {
+            foreach (['коэффициент', 'коэф.', 'попр. коэф'] as $keyword) {
+                if (str_contains($text, $keyword)) {
+                    return 'coef';
+                }
+            }
+            if (preg_match('/\bкоэф\.?\b/u', $text) === 1) {
+                return 'coef';
+            }
+        }
+
+        foreach ([
+            'всего затрат',
+            'общая стоимость',
+            'стоимость в текущих',
+            'стоимость в базисных',
+            'всего в текущ',
+            'всего в баз',
+            'всего, руб',
+            'всего руб',
+            'всего (руб',
+            'стоимость всего',
+            'сумма',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'total';
+            }
+        }
+
+        foreach ([
+            'на ед. в текущем',
+            'на единицу в текущем',
+            'на единицу измерения в текущем',
+            'в текущем ур',
+            'текущем уровне цен',
+            'текущей цене',
+            'текущая цена',
+            'тек. цена',
+            'цена в текущ',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'unit_price_curr';
+            }
+        }
+
+        foreach ([
+            'на ед. в баз',
+            'на единицу в баз',
+            'на ед. баз',
+            'на единицу баз',
+            'в базисном ур',
+            'базисном уровне цен',
+            'базисная цена',
+            'баз. цена',
+            'базисная стоимость',
+            'цена в баз',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'unit_price_base';
+            }
+        }
+
+        foreach ([
+            'цена за единицу',
+            'цена за ед',
+            'стоимость единицы',
+            'сметная стоимость на ед',
+            'цена на ед',
+            'цена ед',
+            'цена, руб',
+            'цена руб',
+            'цена (руб',
+        ] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'unit_price';
+            }
+        }
+
+        if (preg_match('/^цена(?:\s*\([^)]*\))?$/u', $text) === 1) {
+            return 'unit_price';
+        }
+
+        if (
+            $text === 'на ед.'
+            || $text === 'на ед'
+            || $text === 'на единицу'
+            || $text === 'на единицу измерения'
+            || $text === 'на ед. изм.'
+            || $text === 'на ед. изм'
+            || (
+                (str_contains($text, 'на единицу') || str_contains($text, 'на ед.') || preg_match('/\bна ед\b/u', $text) === 1)
+                && ! str_contains($text, 'цен')
+                && ! str_contains($text, 'стоим')
+                && ! str_contains($text, 'руб')
+                && ! str_contains($text, 'текущ')
+                && ! str_contains($text, 'баз')
+            )
+        ) {
+            return 'qty_per_unit';
+        }
+
+        foreach (['количество', 'кол-во', 'объем работ', 'объём работ', 'объем всего', 'объём всего', 'объем', 'объём'] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'qty';
+            }
+        }
+
+        if ($text === 'ед.' || $text === 'ед') {
+            return 'unit';
+        }
+        foreach (['ед. изм', 'единица измерения', 'ед.изм', 'ед изм'] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return 'unit';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<?int>  $values
+     * @return list<int>
+     */
+    private static function nonNullInts(array $values): array
+    {
+        $result = [];
+        foreach ($values as $value) {
+            if ($value !== null) {
+                $result[] = $value;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * @param  list<string>  $cells
      */
     private function cellAt(array $cells, ?int $index): string
@@ -2742,25 +3647,62 @@ final class DeterministicSpreadsheetEstimateParser
     }
 
     /**
+     * Detects a maximal contiguous integer column-numbering run `1, 2, ..., W` (W >= 6).
+     *
+     * @param  list<string>  $cells
+     * @return array{start: int, width: int}|null
+     */
+    private static function numberingSpan(array $cells): ?array
+    {
+        $count = count($cells);
+        if ($count < 6) {
+            return null;
+        }
+
+        /** @var array{start: int, width: int}|null $best */
+        $best = null;
+        for ($start = 0; $start <= $count - 6; $start++) {
+            $first = $cells[$start] ?? '';
+            if (self::number($first) !== '1') {
+                continue;
+            }
+
+            $width = 1;
+            while ($start + $width < $count) {
+                $next = $cells[$start + $width] ?? '';
+                if (self::number($next) !== (string) ($width + 1)) {
+                    break;
+                }
+                $width++;
+            }
+
+            if ($width >= 6 && ($best === null || $width > $best['width'])) {
+                $best = ['start' => $start, 'width' => $width];
+            }
+        }
+
+        return $best;
+    }
+
+    /**
      * @param  list<string>  $cells
      * @return array{0: string, 1: int}|null
      */
     private static function numbering(array $cells): ?array
     {
-        foreach ([12 => 'order_421_12', 11 => 'mds_81_35_11', 10 => 'order_421_resource_10'] as $width => $grid) {
-            for ($start = 0; $start <= count($cells) - $width; $start++) {
-                for ($column = 0; $column < $width; $column++) {
-                    $cell = $cells[$start + $column] ?? throw new \LogicException('Numbering offset out of bounds.');
-                    if (self::number($cell) !== (string) ($column + 1)) {
-                        continue 2;
-                    }
-                }
-
-                return [$grid, $start];
-            }
+        $span = self::numberingSpan($cells);
+        if ($span === null) {
+            return null;
         }
 
-        return null;
+        $grid = match ($span['width']) {
+            12 => 'order_421_12',
+            11 => 'mds_81_35_11',
+            10 => 'order_421_resource_10',
+            default => null,
+        };
+
+        return $grid !== null ? [$grid, $span['start']] : null;
     }
 
     /** @return numeric-string|null */

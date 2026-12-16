@@ -157,11 +157,15 @@ final readonly class SourceCatalogSync
         $targets = [];
         foreach ($profiles as $url => $analysis) {
             $origin = CanonicalOrigin::fromUrl($url);
-            $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, [
+            $requestProfiles = [
                 $analysis,
                 new RequestProfile('provider.response', 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
                 new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
-            ], probeUrl: $url.'/');
+            ];
+            if (in_array($provider, ['openai', 'gemini'], true)) {
+                $requestProfiles[] = new RequestProfile('provider.batch', 10, 120, 180, 52_428_800, 52_428_800, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1);
+            }
+            $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, $requestProfiles, probeUrl: $url.'/');
         }
 
         return new ProviderTargetDefinitions(new ProviderKey($provider), $targets);
