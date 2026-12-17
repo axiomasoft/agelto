@@ -31,7 +31,7 @@ final readonly class BlobRetentionRepository
 {
     private const int PAGE_SIZE = 100;
 
-    public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions, private CatalogDocumentAccess $access) {}
+    public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions, private CatalogDocumentAccess $access, private EvictedDocumentRepository $evicted) {}
 
     /** @return \Generator<int, BlobRetentionCandidate> */
     public function candidates(BlobRetentionPolicy $policy, int $afterDocument = 0): \Generator
@@ -107,8 +107,10 @@ final readonly class BlobRetentionRepository
             $this->capacity->lockDomains($domains);
             LedgerRow::one('SELECT id FROM prc_procurements WHERE id=? FOR UPDATE', [$candidate->procurementId]);
             // Keep each lock tier ordered, including when both identities are the same.
-            LedgerRow::all('SELECT id FROM prc_documents WHERE id IN (?,?) ORDER BY id FOR UPDATE',
-                [$candidate->documentId, $candidate->sourceDocumentId]);
+            LedgerRow::all('SELECT id FROM prc_documents WHERE id IN (?,?)
+                    OR id IN (SELECT document_id FROM prc_document_versions WHERE parent_version_id=?)
+                    ORDER BY id FOR UPDATE',
+                [$candidate->documentId, $candidate->sourceDocumentId, $candidate->versionId]);
             LedgerRow::all('SELECT id FROM prc_document_versions WHERE id IN (?,?) ORDER BY id FOR UPDATE',
                 [$candidate->versionId, $candidate->sourceVersionId]);
             RetentionStorageSnapshot::lock($blob->id, $candidate->representation?->id, $candidate->archive?->id);
@@ -135,7 +137,8 @@ final readonly class BlobRetentionRepository
                 AND s.domain_id=b.storage_domain_id AND s.disk=b.disk AND s.object_key=b.object_key
             WHERE b.deletion_marked_at IS NOT NULL AND b.evicted_at IS NULL
               AND b.object_key='documents/uploads/'||b.id||'/object'
-              AND EXISTS (SELECT FROM prc_document_versions v WHERE v.blob_id=b.id)
+              AND (EXISTS (SELECT FROM prc_document_versions v WHERE v.blob_id=b.id)
+                  OR EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id))
               {$filter}
             ORDER BY b.deletion_marked_at,b.id LIMIT 100", $id === null ? [] : [$id->value]);
 
@@ -203,6 +206,9 @@ final readonly class BlobRetentionRepository
         $closed = $closedAt === null ? null : CarbonImmutable::parse($closedAt);
         $now = CarbonImmutable::parse($row->string('as_of'));
         $status = $row->string('document_status');
+        if ($status === 'expanded' && ! $this->evicted->archiveReleased($row->int('version_id'), $policy)) {
+            return null;
+        }
         $screenings = $row->nullableString('screenings');
         $classification = $status === 'prepared' && $screenings !== null
             ? $policy->classification($row->string('names'), $screenings, false)
@@ -269,6 +275,7 @@ final readonly class BlobRetentionRepository
     {
         $noBrowseHubReferences = ArtifactGcRepository::noBrowseHubReferencesSql();
         $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
+        $screenings = EvictedDocumentRepository::SCREENINGS_SQL;
         $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
         $closure = $policy->mode !== RetentionMode::AfterProcessing ? <<<'SQL'
             CASE WHEN p.status IN ('completed','cancelled') THEN (SELECT CASE WHEN e.new_value=p.status THEN e.occurred_at END
@@ -300,13 +307,7 @@ final readonly class BlobRetentionRepository
                        prior.id,prior.expected_head_generation,prior.access_policy_hash,src.access_descriptor,
                        src.access_descriptor_version,sb.deletion_generation,v.normalized_entry_path,a.representation_id,rb.deletion_generation,
                        {$storageRevision},sb.xmin::text,sb.ctid::text,ss.xmin::text,ss.ctid::text)::text AS binding,
-                   CASE WHEN d.status='prepared' THEN (SELECT jsonb_agg(jsonb_build_object(
-                       'id',h.id, 'current',h.id=a.id, 'active',x.superseded_at IS NULL,
-                       'type',x.document_type, 'projection',x.result, 'source',h.screening_result,
-                       'schema',h.screening_result_schema_version, 'disposition',h.screening_disposition
-                   ) ORDER BY h.id,x.id)::text
-                    FROM prc_analysis_runs h LEFT JOIN prc_ai_analyses x ON x.analysis_run_id=h.id AND x.document_version_id=v.id AND x.step='screening'
-                    WHERE h.document_version_id=v.id) END AS screenings
+                   {$screenings} AS screenings
             FROM prc_documents d
             JOIN prc_documents src ON src.id=COALESCE(d.parent_document_id,d.id)
                 AND src.platform_id=d.platform_id AND src.procurement_id=d.procurement_id
@@ -354,7 +355,7 @@ final readonly class BlobRetentionRepository
                           WHERE cv.parent_version_id=v.id AND child.parent_document_id=d.id
                             AND child.current_version_id=cv.id AND child.removed_at IS NULL)
                       AND NOT EXISTS (SELECT FROM prc_document_versions cv JOIN prc_document_blobs cb ON cb.id=cv.blob_id
-                          WHERE cv.parent_version_id=v.id AND cb.deletion_marked_at IS NOT NULL))
+                          WHERE cv.parent_version_id=v.id AND cb.evicted_at IS NULL))
               )
               AND d.status IN ('prepared','expanded','unprocessable') AND d.retention_pinned_at IS NULL AND d.removed_at IS NULL
               AND src.access_schema_version=1 AND src.source_document_key IS NOT NULL AND btrim(src.source_document_key) <> ''

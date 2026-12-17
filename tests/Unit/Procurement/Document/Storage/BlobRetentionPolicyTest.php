@@ -43,7 +43,14 @@ it('берёт только согласованные скрининги без
     ];
     $valid = json_encode([$row], JSON_THROW_ON_ERROR);
     expect($policy->confirmedNonEstimate('Протокол заседания.pdf', $valid))->toBeTrue()
-        ->and($policy->confirmedNonEstimate('Оферта_2026.pdf', $valid))->toBeTrue();
+        ->and($policy->confirmedNonEstimate('Оферта_2026.pdf', $valid))->toBeTrue()
+        ->and($policy->releasesArchiveMember('prepared', true, 'Протокол', $valid))->toBeTrue()
+        ->and($policy->releasesArchiveMember('prepared', false, 'Протокол', $valid))->toBeFalse()
+        ->and($policy->releasesArchiveMember('prepared', true, 'ЛСР', $valid))->toBeFalse()
+        ->and($policy->releasesArchiveMember('prepared', true, 'Протокол', null))->toBeFalse()
+        ->and($policy->releasesArchiveMember('downloaded', true, 'Протокол', $valid))->toBeFalse()
+        ->and($policy->releasesArchiveMember('unprocessable', false, 'Файл', null))->toBeFalse()
+        ->and($policy->releasesArchiveMember('unprocessable', true, 'Файл', null))->toBeTrue();
     foreach (['СМЕТА_2.xlsx', 'Приложение_ЛСР02', 'Расчёт ГЭСН-2022', 'КС-2', 'Сводный сметный расчёт', 'Пакет.gsfx'] as $name) {
         expect($policy->confirmedNonEstimate($name, $valid))->toBeFalse();
     }

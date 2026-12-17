@@ -1139,6 +1139,20 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Версия 3 покрытия и неизменяемый манифест позиций."
+        },
+        {
+            "path": "database/migrations/2026_12_17_110000_index_blob_gc_references.php",
+            "sha256": "d59661b1462c27afb56a6563643fb2f7df8f51205a12ab20c3b67fd78577566a",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Индексы для проверки ссылок перед очисткой объектов."
+        },
+        {
+            "path": "database/migrations/2026_12_17_120000_index_document_backpressure.php",
+            "sha256": "250451a9ea21fbe1be1715ebce5b421ed726331379765daf1f8489c3e89d888d",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Частичный индекс для проверки очередей загрузки и подготовки."
         }
     ],
     "baseline": {

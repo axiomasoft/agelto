@@ -16,6 +16,7 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\ProcurementEvent;
+use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
@@ -260,7 +261,8 @@ test('ответ BrowseHub до отсрочки пробуждает тольк
     app(WorkFinalizer::class)->finish($context->lease(), new StageDeferred($reason, new RetryAt(new DateTimeImmutable('+5 minutes'))));
     $row = DB::table('prc_process_work')->where('id', $work->value->value);
     expect($row->value('reason_code'))->toBe($reason->value)
-        ->and($row->whereRaw('due_at <= clock_timestamp()')->exists())->toBe($due);
+        ->and($row->whereRaw('due_at <= clock_timestamp()')->exists())->toBe($due)
+        ->and(BrowseHubWorkRepository::uploadedDownloads(4))->toEqual($due ? [$work] : []);
 })->with([
     [true, DeferralReason::WaitingRemoteJob, true],
     [false, DeferralReason::WaitingRemoteJob, false],

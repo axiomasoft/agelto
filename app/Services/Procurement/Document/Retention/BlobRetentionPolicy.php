@@ -176,6 +176,13 @@ final readonly class BlobRetentionPolicy
         return $current === 1 && $candidate ? RetentionMode::AfterClosure : null;
     }
 
+    /** Удаление по сроку закрытия само по себе не подтверждает несметный характер вложения. */
+    public function releasesArchiveMember(string $status, bool $evicted, string $names, ?string $screenings): bool
+    {
+        return $evicted && ($status === 'unprocessable'
+            || ($status === 'prepared' && $screenings !== null && $this->confirmedNonEstimate($names, $screenings)));
+    }
+
     public function due(
         string $status,
         ?RetentionMode $classification,

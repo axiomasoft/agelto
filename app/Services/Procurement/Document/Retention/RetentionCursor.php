@@ -22,6 +22,11 @@ final readonly class RetentionCursor
         return new self('documents.retention.representations.cursor.'.$days);
     }
 
+    public static function evictedRepresentations(): self
+    {
+        return new self('documents.retention.evicted_representations.cursor');
+    }
+
     public function position(): int
     {
         // Redis может вернуть целое число строкой.

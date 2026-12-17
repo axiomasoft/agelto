@@ -13,6 +13,8 @@ use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\HandlerEligibility;
 use App\Enums\Procurement\Process\Outcomes\AdmissionStatus;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
+use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\HandlerAuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\LaneRepository;
@@ -56,6 +58,7 @@ final class WorkFeeder
         private readonly HandlerAuthorityRepository $handlers,
         private readonly LaneRepository $lanes,
         private readonly ProcessTransaction $transaction,
+        private readonly DocumentBackpressure $pressure,
     ) {}
 
     /**
@@ -73,6 +76,13 @@ final class WorkFeeder
         $parent = $this->lanes->loads($laneKeys)[$parentLane] ?? null;
         if ($parent === null || $parent->outstanding > $parent->lowWatermark) {
             return 0;
+        }
+
+        if ($this->pressure->paused($parentLane)) {
+            // Uploaded bytes already consume space. Finalize them through normal fenced admission.
+            return $parentLane === 'download'
+                ? $this->grantTargets($parentLane, BrowseHubWorkRepository::uploadedDownloads($parent->refillMax), $stages, $heartbeat)
+                : 0;
         }
 
         $granted = 0;
@@ -108,11 +118,21 @@ final class WorkFeeder
      */
     public function admitTargeted(string $parentLane, array $workIds, ?Closure $heartbeat = null): int
     {
-        if ($workIds === []) {
+        if ($workIds === [] || $this->pressure->paused($parentLane)) {
             return 0;
         }
-        $stages = $this->supportedStages($parentLane);
-        if ($stages === []) {
+
+        return $this->grantTargets($parentLane, $workIds, $this->supportedStages($parentLane), $heartbeat);
+    }
+
+    /**
+     * @param  list<WorkId>  $workIds
+     * @param  list<StageCode>  $stages
+     * @param  (Closure(bool=): void)|null  $heartbeat
+     */
+    private function grantTargets(string $parentLane, array $workIds, array $stages, ?Closure $heartbeat): int
+    {
+        if ($stages === [] || $workIds === []) {
             return 0;
         }
         $laneKeys = $this->requiredLanes($stages);

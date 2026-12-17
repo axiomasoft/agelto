@@ -223,6 +223,8 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_020200_archive_expired_document_representations.php` | keep | Архив метаданных заменённых представлений. |
 | `2026_12_15_100000_create_prc_direct_batches_tables.php` | keep | Таблицы партий DirectBatch и подтверждений биллинга провайдеров. |
 | `2026_12_17_100000_add_declared_coverage_v3_position_manifest.php` | keep | Версия 3 покрытия и неизменяемый манифест позиций. |
+| `2026_12_17_110000_index_blob_gc_references.php` | keep | Индексы для проверки ссылок перед очисткой объектов. |
+| `2026_12_17_120000_index_document_backpressure.php` | keep | Частичный индекс для проверки очередей загрузки и подготовки. |
 
 ### Legacy tables
 

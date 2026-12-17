@@ -39,6 +39,8 @@ use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\EvictedDocumentRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\PartitionCoverage;
@@ -799,3 +801,46 @@ test('combined немедленно удаляет подтверждённый 
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
     Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
 });
+
+test('после подтверждения несметы освобождаются байты представления без потери истории', function (bool $immediate): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined',
+        'documents.retention.representations_enabled' => $immediate]);
+    $f = new BlobRetentionFixture('retain');
+    $rep = DB::table('prc_document_representations')->where('id', $f->run->representationId)->sole();
+    $before = $f->durable();
+    app(DocumentBlobEviction::class)->afterScreening($f->version->id);
+    if (! $immediate) {
+        Storage::disk($rep->disk)->assertExists($rep->storage_path);
+        $this->artisan('documents:representations:gc --non-estimates --apply')->assertFailed();
+        config(['documents.retention.representations_enabled' => true]);
+        $this->artisan('documents:representations:gc --non-estimates')->expectsOutputToContain('eligible=1')->assertSuccessful();
+        Storage::disk($rep->disk)->assertExists($rep->storage_path);
+        $this->artisan('documents:representations:gc --non-estimates --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    }
+    Storage::disk($rep->disk)->assertMissing($rep->storage_path);
+    $this->assertDatabaseHas('prc_analysis_runs', ['id' => $f->run->id->value, 'representation_id' => $rep->id]);
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $rep->id, 'blob_id' => $rep->blob_id]);
+    $this->artisan('documents:representations:gc --non-estimates --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    expect($f->durable())->toBe($before - $f->version->blob->sizeBytes - $rep->size_bytes)
+        ->and(app(DocumentWorkRepository::class)->needsRepresentationRestore($f->version->id))->toBeTrue();
+})->with([true, false]);
+
+test('повторная проверка перед удалением представления защищает закрепление и общие байты', function (bool $shared): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined',
+        'documents.retention.representations_enabled' => false]);
+    $f = new BlobRetentionFixture;
+    app(DocumentBlobEviction::class)->afterScreening($f->version->id);
+    config(['documents.retention.representations_enabled' => true]);
+    $repo = app(EvictedDocumentRepository::class);
+    $row = $repo->representations(10)[$f->run->representationId];
+    expect($row)->not->toBeNull();
+    if ($shared) {
+        $other = Document::factory()->create();
+        DocumentStorageFixtures::observe(new DocumentHead($other->id, 1, null),
+            DocumentStorageFixtures::upload(Storage::disk($row->string('disk'))->get($row->string('object_key')), $f->version->blob->domainId));
+    } else {
+        DB::table('prc_documents')->where('id', $f->document->id)->update(['retention_pinned_at' => now()]);
+    }
+    expect($repo->claimRepresentation($row))->toBeNull();
+    Storage::disk($row->string('disk'))->assertExists($row->string('object_key'));
+})->with([true, false]);

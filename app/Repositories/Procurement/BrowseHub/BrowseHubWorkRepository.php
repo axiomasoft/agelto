@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use BrowseHub\Database\SchemaTables;
@@ -12,6 +14,21 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class BrowseHubWorkRepository
 {
+    /** @return list<WorkId> */
+    public static function uploadedDownloads(int $limit): array
+    {
+        $tasks = SchemaTables::table('tasks');
+        $rows = LedgerRow::all("SELECT w.id FROM {$tasks} t
+            JOIN prc_browsehub_task_links l ON l.task_id=t.id AND l.is_active AND l.task_kind='document'
+            JOIN prc_process_work w ON w.id=l.work_id AND w.stage='download' AND w.document_id=l.document_id
+            WHERE t.status='uploaded' AND t.artifact_ref=l.uploaded_blob_id::text
+              AND t.consumer_ref=w.id::text AND t.consumer_key='agelto:document'
+              AND (w.state='ready' OR (w.state='deferred' AND w.due_at<=clock_timestamp()))
+            ORDER BY w.updated_at,w.id LIMIT ?", [$limit]);
+
+        return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), $rows);
+    }
+
     /** The work lock serializes this recheck with the upload observer. */
     public static function uploadedForLease(ExecutionLease $lease, ?string $expectedTaskId): bool
     {

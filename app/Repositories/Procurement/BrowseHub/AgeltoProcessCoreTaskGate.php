@@ -7,6 +7,7 @@ namespace App\Repositories\Procurement\BrowseHub;
 use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Errors\FailureRecovery;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use BrowseHub\Contracts\Tasks\TaskLeaseGate;
 use BrowseHub\Database\SchemaTables;
 use BrowseHub\Infrastructure\Eloquent\Task;
@@ -29,6 +30,12 @@ final class AgeltoProcessCoreTaskGate implements TaskLeaseGate
     {
         $alias = self::trustedAlias($tasksAlias);
         $this->applyOwnerFilter($query, $alias, claiming: true);
+        if (app(DocumentBackpressure::class)->paused('download')) {
+            $query->where(static function (Builder $conditions) use ($alias): void {
+                $conditions->where($alias.'.status', '<>', 'pending')
+                    ->orWhere($alias.'.consumer_key', '<>', 'agelto:document');
+            });
+        }
         $paused = [];
         foreach (DesktopTaskError::cases() as $error) {
             if ($error->recovery() === FailureRecovery::RetryAfterPause) {

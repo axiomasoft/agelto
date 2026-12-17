@@ -15,6 +15,12 @@ return [
     ],
     // Canonical storage addresses; immutable rows retain their recorded disk.
     'disk' => $documentsDisk,
+    'backpressure' => [
+        'max_downloaded' => filter_var(env('DOCUMENTS_MAX_DOWNLOADED', 64), FILTER_VALIDATE_INT),
+        'max_prepared' => filter_var(env('DOCUMENTS_MAX_PENDING_PREPARED', 256), FILTER_VALIDATE_INT),
+        'download_bytes' => filter_var(env('DOCUMENTS_DOWNLOAD_STOP_BYTES', 0), FILTER_VALIDATE_INT),
+        'prepare_bytes' => filter_var(env('DOCUMENTS_PREPARE_STOP_BYTES', 0), FILTER_VALIDATE_INT),
+    ],
     'retention' => [
         'platform' => 'eis',
         'enabled' => env('BLOB_RETENTION_ENABLED', false),

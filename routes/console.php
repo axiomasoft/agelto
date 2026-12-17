@@ -73,6 +73,11 @@ Schedule::command('documents:representations:gc --apply --limit=100')
     ->withoutOverlapping(30)
     ->onOneServer()
     ->when(static fn (): bool => Config::boolean('documents.retention.representations_enabled'));
+Schedule::command('documents:representations:gc --non-estimates --apply --limit=100')
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->when(static fn (): bool => Config::boolean('documents.retention.enabled') && Config::boolean('documents.retention.representations_enabled'));
 Schedule::command('documents:blobs:gc --apply --limit=100')
     ->everyMinute()
     ->withoutOverlapping(30)

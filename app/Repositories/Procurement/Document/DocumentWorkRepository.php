@@ -22,6 +22,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
@@ -43,6 +44,7 @@ final readonly class DocumentWorkRepository
         private ProcessTransaction $transactions,
         private PreparePolicy $prepare,
         private ?RunReadRepository $runReads = null,
+        private DocumentBackpressure $pressure = new DocumentBackpressure,
     ) {}
 
     /** @return list<int> */
@@ -64,7 +66,8 @@ final readonly class DocumentWorkRepository
     /** New references have no bytes yet. An operator request always takes the manual path. */
     public function hasInitialDemandCapacity(int $limit): bool
     {
-        return $limit > 0 && $this->initialSources(1) !== [] && $this->outstandingSources($limit) < $limit;
+        return $limit > 0 && $this->initialSources(1) !== [] && ! $this->pressure->paused('download')
+            && $this->outstandingSources($limit) < $limit;
     }
 
     /** Serialize the count and grant across producers. Never resolve a route inside this transaction. */
@@ -77,6 +80,10 @@ final readonly class DocumentWorkRepository
         return $this->transactions->run(function () use ($limit): int {
             if (LedgerRow::one("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('agelto.analysis_source_demand',0))") === null
                 || LedgerRow::one('SELECT 1 WHERE '.DocumentAccessReadRepository::AUTOMATIC_DOWNLOAD_SQL) === null) {
+                return 0;
+            }
+
+            if ($this->pressure->paused('download')) {
                 return 0;
             }
 
@@ -352,6 +359,16 @@ final readonly class DocumentWorkRepository
         // A terminal cycle must not be replayed automatically for the same request.
         return LedgerRow::one('SELECT id FROM prc_operation_intents WHERE id=?', [$intentId->value]) === null
             && $this->scheduleDownloadLocked($head, $documentId, $intentId) !== null;
+    }
+
+    /** Восстановление исходника не возвращает автоматически байты прежнего представления. */
+    public function needsRepresentationRestore(int $versionId): bool
+    {
+        return LedgerRow::one('SELECT 1 FROM prc_document_versions v
+            JOIN prc_analysis_runs a ON a.id=v.current_analysis_run_id
+            JOIN prc_document_representations r ON r.id=a.representation_id
+            JOIN prc_document_blobs b ON b.id=r.blob_id
+            WHERE v.id=? AND b.deletion_marked_at IS NOT NULL', [$versionId]) !== null;
     }
 
     public function preparationEnded(int $versionId): bool

@@ -8,8 +8,8 @@ use App\Actions\Procurement\Process\CancelWork;
 use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Models\Procurement\Ai\Analysis;
@@ -272,6 +272,16 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         }
         if ($previousRun !== null && $this->analysisRuns->activeDefault($versionId) !== null) {
             return false;
+        }
+
+        if ($previousRun !== null && $this->documents->needsRepresentationRestore($versionId)) {
+            if ($this->documents->reprepare($command->documentId, $id, $command->actorId)
+                || ! $this->documents->preparationEnded($versionId)) {
+                return false;
+            }
+            $this->fail($id, 'document_preparation_unavailable');
+
+            return true;
         }
 
         try {

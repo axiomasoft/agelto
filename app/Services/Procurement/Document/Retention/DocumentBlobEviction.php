@@ -7,7 +7,10 @@ namespace App\Services\Procurement\Document\Retention;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
+use App\Repositories\Procurement\Document\EvictedDocumentRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\GarbageCollectionDisk;
 use App\Support\Database\TransactionGuard;
@@ -19,6 +22,7 @@ final readonly class DocumentBlobEviction
         private BlobStore $blobs,
         private BlobRetentionRepository $repository,
         private ArchiveMemberVerification $members,
+        private EvictedDocumentRepository $evicted,
     ) {}
 
     /** Called after durable screening. A missing candidate will be checked by the scheduled sweep. */
@@ -30,8 +34,13 @@ final readonly class DocumentBlobEviction
         TransactionGuard::forbidActive('Document screening retention');
         $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
         $candidate = $this->repository->forScreening($versionId, $policy);
-        if ($candidate !== null) {
-            $this->evict($candidate, $policy);
+        if ($candidate === null || ! $this->evict($candidate, $policy) || ! Config::boolean('documents.retention.representations_enabled')) {
+            return;
+        }
+        foreach ($this->evicted->representations(100, versionId: $versionId) as $row) {
+            if ($row !== null) {
+                $this->evictRepresentation($row);
+            }
         }
     }
 
@@ -70,7 +79,6 @@ final readonly class DocumentBlobEviction
         }
 
         $blob = $candidate->blob;
-        $disk = GarbageCollectionDisk::for($blob->disk);
         if ($candidate->representation !== null) {
             $signals = new RepresentationEstimateSignals;
             $this->blobs->verifyBlobReference($candidate->representation, observe: $signals->observe(...));
@@ -83,9 +91,30 @@ final readonly class DocumentBlobEviction
             return false;
         }
         $ticket = $this->repository->claim($candidate, $policy);
-        if ($ticket === null) {
+
+        return $ticket !== null && $this->delete($ticket);
+    }
+
+    public function evictRepresentation(LedgerRow $candidate): bool
+    {
+        TransactionGuard::forbidActive('Document representation eviction');
+        if (! Config::boolean('documents.retention.enabled') || ! Config::boolean('documents.retention.representations_enabled')) {
+            throw new \LogicException('Document representation eviction is disabled.');
+        }
+        $signals = new RepresentationEstimateSignals;
+        $this->blobs->verifyBlobReference(ArtifactRepository::reference($candidate), observe: $signals->observe(...));
+        if (! $signals->allowsRemoval(false)) {
             return false;
         }
+        $ticket = $this->evicted->claimRepresentation($candidate);
+
+        return $ticket !== null && $this->delete($ticket);
+    }
+
+    private function delete(BlobDeletion $ticket): bool
+    {
+        $blob = $ticket->blob;
+        $disk = GarbageCollectionDisk::for($blob->disk);
         // Нельзя повторно посылать DELETE по тому же ключу после возможного восстановления.
         if (! $disk->delete($blob->objectKey) || $disk->exists($blob->objectKey)) {
             throw new \RuntimeException('Document deletion was not confirmed.');
