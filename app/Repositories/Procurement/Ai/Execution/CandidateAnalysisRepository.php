@@ -15,6 +15,13 @@ final readonly class CandidateAnalysisRepository
             JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
     }
 
+    public function defaultBasis(int $versionId, bool $prepared): ?string
+    {
+        $row = LedgerRow::one('SELECT published_analysis_run_id,current_analysis_run_id FROM prc_document_versions WHERE id=?', [$versionId]);
+
+        return $row?->nullableString('published_analysis_run_id') ?? ($prepared ? $row?->nullableString('current_analysis_run_id') : null);
+    }
+
     public function lockVersion(int $versionId): ?LedgerRow
     {
         return LedgerRow::one('SELECT analysis_generation,published_analysis_run_id,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);

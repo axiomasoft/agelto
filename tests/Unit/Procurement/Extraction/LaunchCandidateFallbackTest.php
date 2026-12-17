@@ -28,6 +28,7 @@ use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
@@ -38,7 +39,9 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
     $blobId = ProcessUuid::random()->value;
     $repBlobId = ProcessUuid::random()->value;
     $blobHash = hash('sha256', 'dummy-pdf-bytes');
-    $repHash = hash('sha256', 'dummy-rep-content');
+    $text = "[page:1]\nПервая страница\n[page:2]\nВторая страница";
+    Storage::fake('local')->put('documents/smeta.txt', $text);
+    $repHash = hash('sha256', $text);
     $prepHash = hash('sha256', 'dummy-prep-recipe');
     $recipe = new AnalysisRecipe(
         preparationHash: new ContentHash($prepHash),
@@ -92,7 +95,7 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
             'content_hash' => DB::raw("decode('{$repHash}', 'hex')"),
             'disk' => 'local',
             'object_key' => 'documents/smeta.txt',
-            'size_bytes' => 512,
+            'size_bytes' => strlen($text),
             'verified_at' => now(),
         ],
     ]);
@@ -130,11 +133,11 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
         'content_hash' => DB::raw("decode('{$repHash}', 'hex')"),
         'range_key' => 'full',
         'tool_version' => 'prepare/1',
-        'coverage_manifest' => json_encode(['source_units' => 2, 'covered' => [[0, 2]], 'missing' => []], JSON_THROW_ON_ERROR),
+        'coverage_manifest' => json_encode(['unit' => 'page', 'pages' => [['page' => 1, 'status' => 'native_text'], ['page' => 2, 'status' => 'native_text']], 'source_units' => 2, 'covered' => [[0, 2]], 'missing' => []], JSON_THROW_ON_ERROR),
         'coverage_manifest_schema_version' => 1,
         'storage_path' => 'documents/smeta.txt',
         'disk' => 'local',
-        'size_bytes' => 512,
+        'size_bytes' => strlen($text),
         'mime' => 'text/plain',
         'page_count' => 2,
         'generated_at' => now(),
@@ -235,7 +238,9 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
         ->and($candidate->representationId)->toBe($repId)
         ->and($candidate->runRole->value)->toBe('candidate')
         ->and($candidate->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue)
-        ->and(DB::table('prc_process_work')->where('analysis_run_id', $candidateId)->count())->toBe(1)
+        ->and(DB::table('prc_process_work')->where('analysis_run_id', $candidateId)->count())->toBe(2)
+        ->and($candidate->usesPositionPlan())->toBeTrue()
+        ->and($candidate->source?->pageCount)->toBe(2)
         ->and(AnalysisRuntime::versionFor(StageCode::Extraction))->toBe('analysis/3');
 });
 

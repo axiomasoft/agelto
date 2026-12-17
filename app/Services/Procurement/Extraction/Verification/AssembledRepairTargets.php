@@ -6,13 +6,14 @@ namespace App\Services\Procurement\Extraction\Verification;
 
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 
 /** Resolve only the owned pages of immutable fragments, excluding read-only context. */
 final readonly class AssembledRepairTargets
 {
-    /** @param array<string, PageRange|RowRange> $pages */
+    /** @param array<string, RowRange|PageRange> $pages */
     private function __construct(private array $pages) {}
 
     /** @param array<int, array<string, mixed>> $receipts */
@@ -43,7 +44,18 @@ final readonly class AssembledRepairTargets
         }
         $pages = [];
         foreach ($plan->windows as $window) {
-            $pages['window:'.$window->id->value] = $window->range;
+            $range = $window->range;
+            if ($range instanceof PositionRange) {
+                $manifest = $window->run->source->positions ?? throw new \LogicException('Missing position source.');
+                $range = new RowRange($manifest->span($range->start)[0], $manifest->span($range->end - 1)[1] + 1);
+            } elseif ($range instanceof RowRange && $window->run->source !== null) {
+                // Проверка арифметики сообщает координаты row_index, даже если
+                // физический срез TextGrid измеряется строками представления.
+                $size = $window->run->source->logicalPageLines;
+                $offset = static fn (int $i): int => intdiv($i, $size) * 100000 + $i % $size;
+                $range = new RowRange($offset($range->start), $offset($range->end - 1) + 1);
+            }
+            $pages['window:'.$window->id->value] = $range;
         }
 
         return new self($pages);

@@ -16,6 +16,7 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -123,7 +124,7 @@ final readonly class AnalysisGeneration
     /** @param StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $task */
     public function receipt(
         AnalysisWindowSnapshot $window,
-        RowRange|PageRange $range,
+        RowRange|PageRange|PositionRange $range,
         int $ordinal,
         StructuredTask $task,
         ExecutionContext $context,
@@ -137,7 +138,7 @@ final readonly class AnalysisGeneration
             fields: [
                 'range' => $range->fields(),
                 'estimate_ordinal' => $window->estimateOrdinal,
-                'anchors' => $window->sourceAnchors,
+                'anchors' => $window->anchorsFor($range),
                 ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
             ],
         );
@@ -149,7 +150,7 @@ final readonly class AnalysisGeneration
      */
     public function repairReceipt(
         AnalysisWindowSnapshot $window,
-        RowRange|PageRange $range,
+        RowRange|PageRange|PositionRange $range,
         int $repairOrdinal,
         StructuredTask $task,
         ExecutionContext $context,
@@ -166,7 +167,7 @@ final readonly class AnalysisGeneration
             fields: [
                 'range' => $range->fields(),
                 'estimate_ordinal' => $window->estimateOrdinal,
-                'anchors' => $window->sourceAnchors,
+                'anchors' => $window->anchorsFor($range),
                 'repair_payload' => $repairPayload,
                 ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
             ],
@@ -183,7 +184,7 @@ final readonly class AnalysisGeneration
      */
     public function prepareRepairUpperBound(
         AnalysisWindowSnapshot $window,
-        RowRange|PageRange $range,
+        RowRange|PageRange|PositionRange $range,
         int $repairOrdinal,
         StructuredTask $task,
         ExecutionContext $context,
@@ -197,14 +198,18 @@ final readonly class AnalysisGeneration
             $fields = [
                 'range' => $range->fields(),
                 'estimate_ordinal' => $window->estimateOrdinal,
-                'anchors' => $window->sourceAnchors,
+                'anchors' => $window->anchorsFor($range),
                 'repair_payload' => $repairPayload,
                 ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
             ];
             $text = $this->representation->text(run: $window->run, context: $context);
             if ($window->run->source !== null) {
                 $coverage = $this->representation->coverage(run: $window->run);
-                $text = $this->representation->anchored(text: $text, range: $range instanceof PageRange ? $range : null, coverage: $coverage);
+                $text = match (true) {
+                    $range instanceof PositionRange => $this->representation->positionSlice($text, $coverage, $window->run->source, $range),
+                    $range instanceof RowRange => $this->representation->gridSlice($text, $window->run->source, $range),
+                    default => $this->representation->anchored(text: $text, range: $range, coverage: $coverage, size: $window->run->source->logicalPageLines),
+                };
             }
             $token = substr(hash('sha256', $window->run->recipe->hash->hex.':'.$window->run->representationHash->hex), 0, 12);
             $document = (new UntrustedDocumentSanitizer)->wrap(text: $text, delimiterToken: $token);
@@ -364,6 +369,9 @@ final readonly class AnalysisGeneration
         $lease = $context->lease();
         $purpose = TaskPurpose::fromPurpose($task->purpose);
         $effectiveScope = $contextScope ?? $purpose;
+        if ($run->usesPositionPlan()) {
+            $taskPurpose ??= $purpose->value;
+        }
         $journalPurpose = $taskPurpose ?? $purpose->value;
         $this->journal()->clearAttemptFailureFlag($run->id->value, $lease->attemptId->value);
         $hadSandboxAtEntry = $this->journal()->hasSandbox($run->id->value);
@@ -444,9 +452,10 @@ final readonly class AnalysisGeneration
                 && ($requiresRawPdfVisionFlag
                     || (($routingInputs['requires_raw_pdf_vision'] ?? false) === true));
 
+            $isolated = $run->usesPositionPlan() && in_array($purpose, [TaskPurpose::Rows, TaskPurpose::Repair], true);
             $previousInteractionId = null;
             $predecessorUsedTokens = null;
-            if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+            if (! $isolated && $isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
                 $predecessor = $this->resolveScopedPredecessorInteraction(
                     run: $run,
                     llmContext: $llmContext,
@@ -459,27 +468,32 @@ final readonly class AnalysisGeneration
 
             $targetRange = $this->resolveTargetRange($run, $purpose, $fields);
 
+            $visionRange = $targetRange;
+            if ($targetRange instanceof PositionRange && $requiresRawPdfVision) {
+                $owned = $run->source?->positionAnchors($targetRange) ?? throw new OperationDenied('raw_pdf_vision_source_unavailable');
+                $visionRange = new PageRange(min($owned), max($owned) + 1);
+            }
             $geminiFiles = [];
             $geminiCapabilities = null;
             $actualAttachmentPages = null;
             if ($llmContext->provider === 'gemini' && $purpose !== TaskPurpose::Screening) {
-                if ($isGeminiInteractions || $requiresRawPdfVision) {
+                if (($isGeminiInteractions && ! $run->usesPositionPlan()) || $requiresRawPdfVision) {
                     $geminiCapabilities = $this->geminiCapabilities(
                         $llmContext,
                         $isGeminiInteractions ? 'interactions' : 'generateContent',
                     );
                     $sliceStart = null;
                     $sliceEnd = null;
-                    if (! $isGeminiInteractions) {
-                        if ($targetRange instanceof RowRange) {
+                    if (! $isGeminiInteractions || $isolated) {
+                        if ($visionRange instanceof RowRange) {
                             throw new OperationDenied('gemini_page_capable_route_required');
                         }
-                        if ($targetRange instanceof PageRange) {
-                            $zeroStart = $purpose === TaskPurpose::Rows && $targetRange->start > 0
-                                ? $targetRange->start - 1
-                                : $targetRange->start;
+                        if ($visionRange instanceof PageRange) {
+                            $zeroStart = ! $isolated && $purpose === TaskPurpose::Rows && $visionRange->start > 0
+                                ? $visionRange->start - 1
+                                : $visionRange->start;
                             $sliceStart = max(1, $zeroStart + 1);
-                            $sliceEnd = max($sliceStart, $targetRange->end);
+                            $sliceEnd = max($sliceStart, $visionRange->end);
                             $slicePages = $sliceEnd - $sliceStart + 1;
                             if ($slicePages > 120) {
                                 throw new OperationDenied('gemini_page_capable_route_required');
@@ -496,7 +510,7 @@ final readonly class AnalysisGeneration
                             }
                             $actualAttachmentPages = $wholePages;
                         }
-                    } elseif ($requiresRawPdfVision && $targetRange instanceof RowRange) {
+                    } elseif ($requiresRawPdfVision && $visionRange instanceof RowRange) {
                         throw new OperationDenied('gemini_page_capable_route_required');
                     }
 
@@ -512,11 +526,11 @@ final readonly class AnalysisGeneration
                     if ($uploaded !== null) {
                         $geminiFiles = [$uploaded];
                         if ($isGeminiInteractions && $uploaded->key->mime === 'application/pdf') {
-                            if ($targetRange instanceof PageRange) {
-                                $contextStart = $purpose === TaskPurpose::Rows && $targetRange->start > 0
-                                    ? $targetRange->start - 1
-                                    : $targetRange->start;
-                                $actualAttachmentPages = max(1, $targetRange->end - $contextStart);
+                            if ($visionRange instanceof PageRange) {
+                                $contextStart = ! $isolated && $purpose === TaskPurpose::Rows && $visionRange->start > 0
+                                    ? $visionRange->start - 1
+                                    : $visionRange->start;
+                                $actualAttachmentPages = max(1, $visionRange->end - $contextStart);
                             } else {
                                 $actualAttachmentPages = $run->source !== null ? $run->source->pageCount : max(1, $routingInputs['page_count'] ?? 1);
                             }
@@ -533,16 +547,16 @@ final readonly class AnalysisGeneration
                 $openAiCapabilities = $this->openAiCapabilities($llmContext);
                 if ($purpose !== TaskPurpose::Screening
                     && $requiresRawPdfVision
-                    && $targetRange instanceof PageRange) {
-                    $contextPage = $purpose === TaskPurpose::Rows && $targetRange->start > 0
-                        ? $targetRange->start - 1
+                    && $visionRange instanceof PageRange) {
+                    $contextPage = ! $isolated && $purpose === TaskPurpose::Rows && $visionRange->start > 0
+                        ? $visionRange->start - 1
                         : null;
-                    $zeroStart = $contextPage !== null ? min($targetRange->start, $contextPage) : $targetRange->start;
-                    $actualAttachmentPages = max(1, $targetRange->end - $zeroStart);
+                    $zeroStart = $contextPage !== null ? min($visionRange->start, $contextPage) : $visionRange->start;
+                    $actualAttachmentPages = max(1, $visionRange->end - $zeroStart);
                     $deadlineAt = microtime(true) + max(1.0, $context->remainingSlice()->milliseconds / 1000.0);
-                    $inlineAttachment = $this->sliceOpenAiWindowPdf(
+                    $inlineAttachment = $this->sliceWindowPdf(
                         documentVersionId: $run->documentVersionId,
-                        range: $targetRange,
+                        range: $visionRange,
                         contextPage: $contextPage,
                         deadlineAt: $deadlineAt,
                         execution: $context,
@@ -564,12 +578,17 @@ final readonly class AnalysisGeneration
                 $text = $this->representation->text(run: $run, context: $context);
                 if ($run->source !== null) {
                     $coverage = $this->representation->coverage(run: $run);
-                    $anchoredTarget = $this->representation->anchored(
-                        text: $text,
-                        range: $targetRange instanceof PageRange ? $targetRange : null,
-                        coverage: $coverage,
-                    );
-                    $text = $purpose === TaskPurpose::Rows && $targetRange instanceof PageRange && $targetRange->start > 0
+                    $anchoredTarget = match (true) {
+                        $targetRange instanceof PositionRange => $this->representation->positionSlice($text, $coverage, $run->source, $targetRange),
+                        $targetRange instanceof RowRange => $this->representation->gridSlice($text, $run->source, $targetRange),
+                        default => $this->representation->anchored(
+                            text: $text,
+                            range: $targetRange instanceof PageRange ? $targetRange : null,
+                            coverage: $coverage,
+                            size: $run->source->logicalPageLines,
+                        ),
+                    };
+                    $text = ! $isolated && $purpose === TaskPurpose::Rows && $targetRange instanceof PageRange && $targetRange->start > 0
                         ? $this->prependReadOnlyContextPage($text, $targetRange->start - 1, $coverage, $anchoredTarget)
                         : $anchoredTarget;
                 }
@@ -577,6 +596,9 @@ final readonly class AnalysisGeneration
             $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);
             $document = (new UntrustedDocumentSanitizer)->wrap(text: $text, delimiterToken: $token);
             $user = $document."\n\n".CanonicalJson::encode([...$fields, 'semantic_reask_ordinal' => $ordinal]);
+            if ($targetRange instanceof PositionRange) {
+                $user .= "\nИзвлеки только позиции целевого диапазона [pos:k] и их итоги. read_only — только контекст. Используй source_anchor page:P:line:L и row_index из строки позиции. covered_pages — индексы страниц среза. Общие итоги не обязательны.";
+            }
             $replayIntentId = $this->mapping->effectiveReplayIntentId($run->id, $lease->workId, $effectiveScope);
             $identity = new RequestIdentity(
                 recipeHash: $run->recipe->hash->hex,
@@ -632,13 +654,28 @@ final readonly class AnalysisGeneration
                 generation: $generation,
                 spendScopeKey: 'doc_ver:'.$run->documentVersionId,
             );
+            if ($agentHub && $run->usesPositionPlan() && ($isolated || $requiresRawPdfVision)) {
+                // На AgentHub текст идёт прямо в сообщении. Бинарник допустим
+                // только для явно запрошенного vision и только после qpdf.
+                $pdf = null;
+                if ($requiresRawPdfVision) {
+                    if (! $visionRange instanceof PageRange) {
+                        throw new OperationDenied('raw_pdf_vision_source_unavailable');
+                    }
+                    $pdf = $this->sliceWindowPdf($run->documentVersionId, $visionRange, null,
+                        microtime(true) + max(1.0, $context->remainingSlice()->milliseconds / 1000.0), $context)
+                        ?? throw new OperationDenied('raw_pdf_vision_source_unavailable');
+                }
+                $this->agentHub->submitWindow($run, $context, $plan, $connection->origin, $effectiveScope, $pdf, $isolated);
+            }
             $wire = $this->compileGenerationWire(
                 isGeminiInteractions: $isGeminiInteractions,
                 purpose: $purpose,
                 plan: $plan,
                 origin: $connection->origin,
                 geminiFiles: $geminiFiles,
-                targetRange: $targetRange,
+                // Физически нарезанный PDF начинается с локальной страницы 1.
+                targetRange: $isolated ? null : $targetRange,
                 previousInteractionId: $previousInteractionId,
             );
             if ($agentHub) {
@@ -672,7 +709,7 @@ final readonly class AnalysisGeneration
                 execution: $context,
             );
             $directPhysicalCallId = $operation->physicalCallId;
-            if (! $agentHub && $hadSandboxAtEntry) {
+            if ($hadSandboxAtEntry) {
                 $startedAt = gmdate('c');
                 $this->recordDirectContextEvent(
                     run: $run,
@@ -717,7 +754,7 @@ final readonly class AnalysisGeneration
             }
 
             $this->confirmSmartResolverLaunch($llmContext);
-            if (! $agentHub && $hadSandboxAtEntry) {
+            if ($hadSandboxAtEntry) {
                 $this->recordDirectContextEvent(
                     run: $run,
                     lease: $lease,
@@ -1063,7 +1100,7 @@ final readonly class AnalysisGeneration
         return $this->assets ?? new AssetRepository($this->requests);
     }
 
-    private function sliceOpenAiWindowPdf(
+    private function sliceWindowPdf(
         int $documentVersionId,
         PageRange $range,
         ?int $contextPage = null,
@@ -1080,8 +1117,8 @@ final readonly class AnalysisGeneration
             return null;
         }
 
-        TransactionGuard::forbidActive('OpenAI PDF slice object read');
-        $tmpInput = PipelineTemporaryFile::create('oai_pdf_src_', 'pdf');
+        TransactionGuard::forbidActive('Window PDF slice object read');
+        $tmpInput = PipelineTemporaryFile::create('window_pdf_src_', 'pdf');
         $slicedPath = null;
         try {
             if (! $this->streamBlobToTempFile(
@@ -1237,7 +1274,7 @@ final readonly class AnalysisGeneration
         string $user,
         ProviderGenerationInput $generation,
         string $provider,
-        RowRange|PageRange|null $targetRange = null,
+        RowRange|PageRange|PositionRange|null $targetRange = null,
         ?string $previousInteractionId = null,
         int $routingEstimatedTokens = 0,
         ?int $actualAttachmentPages = null,
@@ -1337,7 +1374,7 @@ final readonly class AnalysisGeneration
         ProviderOperationPlan $plan,
         string $origin,
         array $geminiFiles,
-        RowRange|PageRange|null $targetRange,
+        RowRange|PageRange|PositionRange|null $targetRange,
         ?string $previousInteractionId,
     ): ProviderWireRequest {
         if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
@@ -1372,7 +1409,7 @@ final readonly class AnalysisGeneration
     /**
      * @param  array<string, mixed>  $fields
      */
-    private function resolveTargetRange(AnalysisRunSnapshot $run, TaskPurpose $purpose, array $fields): RowRange|PageRange|null
+    private function resolveTargetRange(AnalysisRunSnapshot $run, TaskPurpose $purpose, array $fields): RowRange|PageRange|PositionRange|null
     {
         if ($run->source === null) {
             $range = $fields['range'] ?? null;
@@ -1397,6 +1434,10 @@ final readonly class AnalysisGeneration
         }
         if (! is_array($range) || ! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null)) {
             throw new OperationDenied('analysis_range_codec_drift');
+        }
+
+        if (($range['unit'] ?? null) === 'position') {
+            return new PositionRange($range['start'], $range['end']);
         }
 
         return ($range['unit'] ?? null) === 'page'

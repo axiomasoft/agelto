@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 
@@ -19,7 +20,7 @@ final class CoverageValidator
     {
         $accepted = $this->chunks->acceptedCoverage(window: $window, references: $checkpoint->acceptedChunks);
         $ranges = [...$checkpoint->pending, ...$accepted['ranges']];
-        usort($ranges, static fn (RowRange|PageRange $a, RowRange|PageRange $b): int => $a->start <=> $b->start);
+        usort($ranges, static fn (RowRange|PageRange|PositionRange $a, RowRange|PageRange|PositionRange $b): int => $a->start <=> $b->start);
         $cursor = $window->range->start;
         foreach ($ranges as $range) {
             if ($range::class !== $window->range::class || $range->start !== $cursor || $range->end > $window->range->end) {

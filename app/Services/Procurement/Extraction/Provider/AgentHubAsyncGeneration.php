@@ -30,6 +30,7 @@ use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Application\Execution\SendClaimResult;
@@ -37,6 +38,7 @@ use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Async\AsyncOperationAck;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\InlineFileAttachment;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\ProviderCall;
 use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
@@ -252,6 +254,24 @@ final readonly class AgentHubAsyncGeneration
     public function assertAccountEligible(PinnedLlmContext $context): void
     {
         $this->connections->assertCatalogEligibleForSend($context);
+    }
+
+    public function submitWindow(AnalysisRunSnapshot $run, ExecutionContext $execution,
+        ProviderOperationPlan $plan, string $origin, TaskPurpose|string $scope,
+        ?InlineFileAttachment $pdf, bool $isSlice): never
+    {
+        $input = $plan->generation ?? throw new OperationDenied('missing_agenthub_generation');
+        $file = null;
+        $attachments = [];
+        if ($pdf !== null) {
+            $hub = $this->connection($run, $execution->lease()->workId, $scope);
+            $bytes = base64_decode($pdf->base64Data);
+            $file = $this->client->uploadFile($this->network->forExecution($hub, $execution, $run), $pdf->filename, $bytes);
+            $attachments[] = [$pdf->filename, strlen($bytes), hash('sha256', $bytes)];
+        }
+        $wire = $this->codec->compile($plan, $origin, $input->system->content, $input->user, (object) $input->schema->definition,
+            fileId: $file, isSlice: $isSlice);
+        $this->submit($run, $execution, $wire, $file, $attachments, $scope);
     }
 
     /** @param list<array{string,int,string}> $attachments */

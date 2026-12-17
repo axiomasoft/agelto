@@ -37,6 +37,7 @@ use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Exceptions\Procurement\Ai\NativeParseException;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
@@ -87,7 +88,7 @@ final readonly class ScreeningHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
-        if ($run->source === null && in_array($run->recipe->analyzerVersion, ['estimate-pages/1', AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER], true)) {
+        if ($run->source === null && in_array($run->recipe->analyzerVersion, ['estimate-pages/1', AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER, AnalysisRecipe::POSITION_ANALYZER], true)) {
             try {
                 $execution->tick();
                 $row = $this->inputs->textCoverage($run->representationId);
@@ -96,12 +97,13 @@ final readonly class ScreeningHandler implements StageHandler
 
                     return new StageBlocked(BlockedReason::ExtractionIncomplete);
                 }
-                $source = $this->representation->source($this->representation->text($run, $execution), $run->representationHash, $row->string('coverage'));
+                $source = $this->representation->source($this->representation->text($run, $execution), $run->representationHash, $row->string('coverage'),
+                    $run->usesPositionPlan() ? $this->inputs->extractionMetadata($run->representationId) : null);
 
                 return new StagePartial(new ScreeningProgress(preparedSource: $source), new MissingParts(['source_manifest_committed']));
             } catch (DependencyUnavailable) {
                 return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
-            } catch (\InvalidArgumentException|OperationDenied) {
+            } catch (\InvalidArgumentException|OperationDenied|PublicationBlocked) {
                 FailureClassifier::record(EstimatePipelineFailure::ExtractionIncomplete);
 
                 return new StageBlocked(BlockedReason::ExtractionIncomplete);
@@ -154,7 +156,11 @@ final readonly class ScreeningHandler implements StageHandler
                         return $hybridTrack->executeColumnMapperStep($run, $progress, $execution);
                     }
                 }
-                if ($run->source !== null && ($progress->discovery === null || $progress->discovery->pending !== [])) {
+                // Для принятой раскладки ColumnMapper границы листов уже известны.
+                // Discovery по техническим страницам не должен склеить соседние сметы.
+                $mappedSheets = $progress->hybridExcelEscalated && $run->source?->positions?->confidence === 'exact'
+                    && str_starts_with($run->source->positions->entries[0]->containerKey ?? '', 'sheet:');
+                if (! $mappedSheets && $run->source !== null && ($progress->discovery === null || $progress->discovery->pending !== [])) {
                     return $this->discovery->execute($run, $progress, $execution);
                 }
             }

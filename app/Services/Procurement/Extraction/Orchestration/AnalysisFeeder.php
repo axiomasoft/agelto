@@ -11,7 +11,6 @@ use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
-use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
@@ -36,7 +35,6 @@ use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\AnalysisReuseService;
@@ -263,23 +261,12 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             ? AnalysisInputMode::AttachedDocumentDialogue
             : AnalysisInputMode::WindowedStructured;
 
-        if ($attached && (
-            ! is_string($context->options['attached_schema'] ?? null)
-            || ! is_string($context->options['attached_system'] ?? null)
-            || ! is_string($context->options['attached_user'] ?? null)
-        )) {
-            $context = AnalysisContextFactory::withOptions($context, AttachedEstimateContract::snapshot());
-        }
-
         $windowPages = $this->extractionWindowPages();
-        $analyzerVersion = $context->provider === 'openai' && $windowPages < 8
-            ? AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER
-            : 'estimate-pages/1';
         $recipe = $this->recipes->make(
             preparation: $candidate->preparationHash,
             context: $context,
             coverage: new CoverageStrategy(windowSpan: $windowPages, overlap: 1),
-            analyzerVersion: $attached ? AttachedEstimateContract::ANALYZER_VERSION : $analyzerVersion,
+            analyzerVersion: AnalysisRecipe::POSITION_ANALYZER,
         );
 
         return new AnalysisRunSnapshot(
@@ -309,57 +296,46 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
     private function activate(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $run, ?int $actorId = null, ?ProcessUuid $requestId = null): bool
     {
-        $inputs = $run->inputMode === AnalysisInputMode::AttachedDocumentDialogue
-            ? (new AttachedDocumentWorkPlanner)->planForRun($run)
-            : [new ScreeningInput(
-                documentVersionId: $run->documentVersionId,
-                representationHash: $run->representationHash,
-                screeningRecipeHash: $run->recipe->hash,
-            )];
+        $input = new ScreeningInput(
+            documentVersionId: $run->documentVersionId,
+            representationHash: $run->representationHash,
+            screeningRecipeHash: $run->recipe->hash,
+        );
 
-        return $this->transactions->run(function () use ($candidate, $run, $inputs, $actorId, $requestId): bool {
+        return $this->transactions->run(function () use ($candidate, $run, $input, $actorId, $requestId): bool {
             if (! $this->analyses->startPreparedRunLocked(documentId: $candidate->documentId, run: $run, manual: $requestId !== null)) {
                 return false;
             }
-            $this->publishInitialWorks(candidate: $candidate, run: $run, inputs: $inputs, actorId: $actorId, requestId: $requestId);
+            $this->publishInitialWorks(candidate: $candidate, run: $run, input: $input, actorId: $actorId, requestId: $requestId);
 
             return true;
         });
     }
 
-    /**
-     * The analysis run, intent (for screening), work(s), journal and discovery closure commit together.
-     *
-     * @param  non-empty-list<ScreeningInput|DocumentExtractionInput>  $inputs
-     */
     private function publishInitialWorks(
         PreparedAnalysisCandidate $candidate,
         AnalysisRunSnapshot $run,
-        array $inputs,
+        ScreeningInput $input,
         ?int $actorId,
         ?ProcessUuid $requestId,
     ): void {
-        $primaryInput = $inputs[0];
-        $primaryKey = (new WorkIdentity($primaryInput))->key();
+        $primaryKey = (new WorkIdentity($input))->key();
         $subject = new SubjectKey(kind: SubjectKind::DocumentVersion, id: $run->documentVersionId);
         // Staging intents never acquired a handler or performed a provider effect.
         $this->intents->retirePendingLocked(stage: StageCode::Screening, subject: $subject);
 
-        $intentId = null;
-        if ($primaryInput instanceof ScreeningInput) {
-            $intentId = ProcessUuid::derived('analysis-intent:'.$primaryKey->hex);
-            $this->works->storeIntent(
-                id: $intentId,
-                intentKey: $primaryKey,
-                stage: StageCode::Screening,
-                subject: $subject,
-                semanticPolicyHash: $run->recipe->hash,
-                accessPolicyHash: $run->representationHash,
-                cycleSeq: 1,
-                expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
-                state: IntentState::Active,
-            );
-        }
+        $intentId = ProcessUuid::derived('analysis-intent:'.$primaryKey->hex);
+        $this->works->storeIntent(
+            id: $intentId,
+            intentKey: $primaryKey,
+            stage: StageCode::Screening,
+            subject: $subject,
+            semanticPolicyHash: $run->recipe->hash,
+            accessPolicyHash: $run->representationHash,
+            cycleSeq: 1,
+            expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
+            state: IntentState::Active,
+        );
 
         $processRunId = $requestId ?? ProcessUuid::derived('analysis-process:'.$primaryKey->hex);
         if ($requestId === null) {
@@ -391,28 +367,25 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             ? null
             : ($candidate->platformCode ?? (string) $candidate->platformId);
 
-        foreach ($inputs as $index => $input) {
-            $itemKey = $index === 0 ? $primaryKey : (new WorkIdentity($input))->key();
-            $workId = new WorkId(ProcessUuid::derived('analysis-work:'.$itemKey->hex));
-            $this->works->storeWork(new StoreWorkData(
-                id: $workId,
-                input: $input,
-                inputRevision: $run->expectedAnalysisGeneration,
-                intentId: $index === 0 ? $intentId : null,
-                cohortKey: $candidate->procurementId === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
-                platformId: $candidate->platformId,
-                originRunId: $processRunId,
-                priority: $candidate->priority,
-                eventId: ProcessUuid::derived('analysis-work-event:'.$itemKey->hex),
-                projectionMessageId: ProcessUuid::derived('analysis-work-project:'.$itemKey->hex),
-            ));
-            $this->works->linkRun(
-                runId: $processRunId,
-                workId: $workId,
-                relation: RunWorkRelation::Created,
-                role: AccountingRole::Required,
-            );
-        }
+        $workId = new WorkId(ProcessUuid::derived('analysis-work:'.$primaryKey->hex));
+        $this->works->storeWork(new StoreWorkData(
+            id: $workId,
+            input: $input,
+            inputRevision: $run->expectedAnalysisGeneration,
+            intentId: $intentId,
+            cohortKey: $candidate->procurementId === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
+            platformId: $candidate->platformId,
+            originRunId: $processRunId,
+            priority: $candidate->priority,
+            eventId: ProcessUuid::derived('analysis-work-event:'.$primaryKey->hex),
+            projectionMessageId: ProcessUuid::derived('analysis-work-project:'.$primaryKey->hex),
+        ));
+        $this->works->linkRun(
+            runId: $processRunId,
+            workId: $workId,
+            relation: RunWorkRelation::Created,
+            role: AccountingRole::Required,
+        );
 
         $this->runs->completeCreatedRunLocked(
             runId: $processRunId,

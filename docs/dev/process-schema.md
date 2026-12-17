@@ -222,6 +222,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_12_020100_create_prc_estimate_patches.php` | keep | Версии исправлений смет. |
 | `2026_12_12_020200_archive_expired_document_representations.php` | keep | Архив метаданных заменённых представлений. |
 | `2026_12_15_100000_create_prc_direct_batches_tables.php` | keep | Таблицы партий DirectBatch и подтверждений биллинга провайдеров. |
+| `2026_12_17_100000_add_declared_coverage_v3_position_manifest.php` | keep | Версия 3 покрытия и неизменяемый манифест позиций. |
 
 ### Legacy tables
 
@@ -1120,7 +1121,7 @@ Owner: `Repositories/Procurement/Ai`; retention: business.
 Constraints:
 - `CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
 - `CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))`
-- `CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
+- `CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text))))))`
 - `CONSTRAINT prc_analysis_runs_document_version_id_fkey FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1))`
 - `CONSTRAINT prc_analysis_runs_expected_document_head_generation_check CHECK ((expected_document_head_generation >= 1))`
@@ -3557,7 +3558,7 @@ Constraints:
 - `prc_analysis_runs_basis_run_id_fkey`: `FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 - `prc_analysis_runs_coverage_pair`: `CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
 - `prc_analysis_runs_coverage_schema`: `CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))`
-- `prc_analysis_runs_coverage_source`: `CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
+- `prc_analysis_runs_coverage_source`: `CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text))))))`
 - `prc_analysis_runs_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_analysis_runs_expected_analysis_generation_check`: `CHECK ((expected_analysis_generation >= 1))`
 - `prc_analysis_runs_expected_document_head_generation_check`: `CHECK ((expected_document_head_generation >= 1))`

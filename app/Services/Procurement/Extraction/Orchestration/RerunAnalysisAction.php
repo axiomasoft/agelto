@@ -10,7 +10,6 @@ use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\ReanalysisSource;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
-use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
@@ -30,7 +29,6 @@ use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Support\Telemetry\TraceId;
@@ -117,27 +115,14 @@ final readonly class RerunAnalysisAction
             ? AnalysisInputMode::AttachedDocumentDialogue
             : AnalysisInputMode::WindowedStructured;
 
-        if ($attached && (
-            ! is_string($context->options['attached_schema'] ?? null)
-            || ! is_string($context->options['attached_system'] ?? null)
-            || ! is_string($context->options['attached_user'] ?? null)
-        )) {
-            $context = AnalysisContextFactory::withOptions($context, AttachedEstimateContract::snapshot());
-        }
-
-        $analyzerVersion = match (true) {
-            $attached => AttachedEstimateContract::ANALYZER_VERSION,
-            $previousRun->recipe->analyzerVersion === AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER => AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
-            default => 'estimate-pages/1',
-        };
         $recipe = $this->recipes->make(
             preparation: $preparationHash,
             context: $context,
             coverage: $previousRun->recipe->coverage,
-            analyzerVersion: $analyzerVersion,
+            analyzerVersion: AnalysisRecipe::POSITION_ANALYZER,
         );
 
-        return $this->transactions->run(function () use ($previousRun, $representationId, $representationHash, $commandId, $runId, $workId, $recipe, $attached, $inputMode, $actorId, $requestQueued): WorkId {
+        return $this->transactions->run(function () use ($previousRun, $representationId, $representationHash, $commandId, $runId, $workId, $recipe, $inputMode, $actorId, $requestQueued): WorkId {
             $source = $this->analyses->rerunSourceLocked(previousRun: $previousRun, commandRunId: $runId);
             if ($source === null) {
                 return $workId;
@@ -157,18 +142,16 @@ final readonly class RerunAnalysisAction
             );
             $this->analyses->storeRunLocked($run);
 
-            $inputs = $attached
-                ? (new AttachedDocumentWorkPlanner)->planForRun($run)
-                : [new ScreeningInput(
-                    documentVersionId: $previousRun->documentVersionId,
-                    representationHash: $representationHash,
-                    screeningRecipeHash: $recipe->hash,
-                )];
+            $input = new ScreeningInput(
+                documentVersionId: $previousRun->documentVersionId,
+                representationHash: $representationHash,
+                screeningRecipeHash: $recipe->hash,
+            );
 
             return $this->publishRerunWorks(
                 run: $run,
                 source: $source,
-                inputs: $inputs,
+                input: $input,
                 commandId: $commandId,
                 actorId: $actorId,
                 requestQueued: $requestQueued,
@@ -176,48 +159,37 @@ final readonly class RerunAnalysisAction
         });
     }
 
-    /**
-     * Publish the new manual intent/work(s) and close its process run in the caller's transaction.
-     *
-     * @param  non-empty-list<ScreeningInput|DocumentExtractionInput>  $inputs
-     */
     private function publishRerunWorks(
         AnalysisRunSnapshot $run,
         ReanalysisSource $source,
-        array $inputs,
+        ScreeningInput $input,
         ProcessUuid $commandId,
         ?int $actorId,
         bool $requestQueued,
     ): WorkId {
-        $primaryInput = $inputs[0];
         $primaryWorkId = new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value));
         $subject = new SubjectKey(kind: SubjectKind::DocumentVersion, id: $run->documentVersionId);
         ($this->intents ?? app(IntentRepository::class))->retirePendingLocked(stage: StageCode::Screening, subject: $subject);
 
-        $intentId = null;
-        if ($primaryInput instanceof ScreeningInput) {
-            $intentId = ProcessUuid::derived('analysis-command-intent:'.$commandId->value);
-            $primaryIdentity = $source->previousScreeningWorkId !== null
-                ? new WorkIdentity(
-                    input: $primaryInput,
-                    manualRetryIntentId: $intentId,
-                    retryOfWorkId: $source->previousScreeningWorkId,
-                )
-                : new WorkIdentity(input: $primaryInput);
-            $this->works->storeIntent(
-                id: $intentId,
-                intentKey: $primaryIdentity->key(),
-                stage: StageCode::Screening,
-                subject: $subject,
-                semanticPolicyHash: $run->recipe->hash,
-                accessPolicyHash: $run->representationHash,
-                cycleSeq: $run->expectedAnalysisGeneration,
-                expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
-                state: IntentState::Active,
-            );
-        } else {
-            $primaryIdentity = new WorkIdentity(input: $primaryInput);
-        }
+        $intentId = ProcessUuid::derived('analysis-command-intent:'.$commandId->value);
+        $primaryIdentity = $source->previousScreeningWorkId !== null
+            ? new WorkIdentity(
+                input: $input,
+                manualRetryIntentId: $intentId,
+                retryOfWorkId: $source->previousScreeningWorkId,
+            )
+            : new WorkIdentity(input: $input);
+        $this->works->storeIntent(
+            id: $intentId,
+            intentKey: $primaryIdentity->key(),
+            stage: StageCode::Screening,
+            subject: $subject,
+            semanticPolicyHash: $run->recipe->hash,
+            accessPolicyHash: $run->representationHash,
+            cycleSeq: $run->expectedAnalysisGeneration,
+            expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
+            state: IntentState::Active,
+        );
 
         if (! $requestQueued) {
             $parent = ($this->runReads ?? new RunReadRepository)->latestPrepareTraceForDocumentVersion($run->documentVersionId);
@@ -242,32 +214,25 @@ final readonly class RerunAnalysisAction
             );
         }
 
-        foreach ($inputs as $index => $input) {
-            $itemWorkId = $index === 0
-                ? $primaryWorkId
-                : new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value.':slice:'.$index));
-            $itemIdentity = $index === 0 ? $primaryIdentity : new WorkIdentity(input: $input);
-            $suffix = $index === 0 ? '' : ':slice:'.$index;
-            $this->works->storeWork(new StoreWorkData(
-                id: $itemWorkId,
-                input: $input,
-                inputRevision: $run->expectedAnalysisGeneration,
-                intentId: $index === 0 ? $intentId : null,
-                cohortKey: $source->cohortKey,
-                platformId: $source->platformId,
-                originRunId: $run->id,
-                priority: 100,
-                eventId: ProcessUuid::derived('analysis-command-work-event:'.$commandId->value.$suffix),
-                projectionMessageId: ProcessUuid::derived('analysis-command-work-project:'.$commandId->value.$suffix),
-                identity: $itemIdentity,
-            ));
-            $this->works->linkRun(
-                runId: $run->id,
-                workId: $itemWorkId,
-                relation: RunWorkRelation::Created,
-                role: AccountingRole::Required,
-            );
-        }
+        $this->works->storeWork(new StoreWorkData(
+            id: $primaryWorkId,
+            input: $input,
+            inputRevision: $run->expectedAnalysisGeneration,
+            intentId: $intentId,
+            cohortKey: $source->cohortKey,
+            platformId: $source->platformId,
+            originRunId: $run->id,
+            priority: 100,
+            eventId: ProcessUuid::derived('analysis-command-work-event:'.$commandId->value),
+            projectionMessageId: ProcessUuid::derived('analysis-command-work-project:'.$commandId->value),
+            identity: $primaryIdentity,
+        ));
+        $this->works->linkRun(
+            runId: $run->id,
+            workId: $primaryWorkId,
+            relation: RunWorkRelation::Created,
+            role: AccountingRole::Required,
+        );
 
         $this->runs->completeCreatedRunLocked(
             runId: $run->id,

@@ -13,6 +13,7 @@ use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Settings\EstimateParsingSettings;
@@ -27,13 +28,16 @@ function makeGuardSettings(
     float $confidenceHigh = 0.75,
     float $ocrThreshold = 0.50,
 ): EstimateParsingSettings {
-    $s = new EstimateParsingSettings;
-    $s->deterministic_native_enabled = $deterministicNative;
-    $s->hybrid_excel_mapper_enabled = $hybridExcel;
-    $s->screening_confidence_high = $confidenceHigh;
-    $s->pdf_vision_ocr_ratio_threshold = $ocrThreshold;
+    // Значения заданы сценарием. Присваивание после пустого конструктора
+    // лениво читает настройки из БД ещё до первого вызова ComplexityGuard.
+    config(['settings.cache.enabled' => false]);
 
-    return $s;
+    return new EstimateParsingSettings([
+        'deterministic_native_enabled' => $deterministicNative,
+        'hybrid_excel_mapper_enabled' => $hybridExcel,
+        'screening_confidence_high' => $confidenceHigh,
+        'pdf_vision_ocr_ratio_threshold' => $ocrThreshold,
+    ]);
 }
 
 function makeGuardScreening(
@@ -249,7 +253,8 @@ test('PrepareRoutingMetrics распознаёт книгу только со с
     $spreadsheet->disconnectWorksheets();
 
     try {
-        $rendered = app(TextGridRenderer::class)->render($tmpPath, 'xlsx');
+        $filter = new SpreadsheetSheetFilter(['Титул', 'Source'], [], ['Source']);
+        $rendered = app(TextGridRenderer::class, ['sheetFilter' => $filter])->render($tmpPath, 'xlsx');
         expect($rendered)->not->toBeFalse()
             ->and($rendered['workbook_manifest']['preserved_smeta_ru_fallback'])->toBeTrue();
 

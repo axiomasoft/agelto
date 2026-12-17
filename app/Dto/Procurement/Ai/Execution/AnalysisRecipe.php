@@ -19,6 +19,8 @@ final readonly class AnalysisRecipe
 {
     public const int CODEC_VERSION = 2;
 
+    public const string POSITION_ANALYZER = 'estimate-positions/3';
+
     public const string BOUNDED_DISCOVERY_ANALYZER = 'estimate-pages/2';
 
     public string $json;
@@ -68,7 +70,7 @@ final readonly class AnalysisRecipe
             self::restoreTasks(CanonicalJson::encode($reader->object('tasks')->object)),
             PinnedLlmContext::restore(CanonicalJson::encode($reader->object('llm')->object)),
             new CoverageStrategy($coverage->integer('windowSpan'), $coverage->integer('overlap'), $coverage->integer('minSpan'),
-                $coverage->integer('maxDepth'), $coverage->integer('maxSplits'), $degraded), $reader->string('currency'), $reader->string('locale'),
+                $coverage->integer('maxDepth'), $coverage->integer('maxSplits'), $degraded, property_exists($coverage->object, 'maxCallsPerWindow') ? $coverage->integer('maxCallsPerWindow') : CoverageStrategy::DEFAULT_MAX_CALLS), $reader->string('currency'), $reader->string('locale'),
             new ScreeningPolicySnapshot($screening->confidence_low, $screening->confidence_high, $screening->ignored_by_rule),
             $arithmetic === null ? null : new ExtractionArithmeticPolicy(
                 roundingTolerance: $arithmetic->string('rounding_tolerance'),

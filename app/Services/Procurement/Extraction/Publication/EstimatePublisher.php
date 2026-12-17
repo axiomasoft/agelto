@@ -122,6 +122,9 @@ final readonly class EstimatePublisher
         if (isset($meta['position_manifest']) && $manifest === null) {
             self::incomplete('position_manifest_mismatch');
         }
+        // У старых TextGrid в метаданных нет координат технических страниц.
+        // Они вычислены и запечатаны до первого вызова вместе с источником.
+        $manifest = $run->source->positions ?? $manifest;
         $documents = iterator_to_array($this->canonicalDocuments($run, $input, $procurement, $platform, $meta), false);
         // Проверяем всю партию до первого вызова EstimateWriter. Иначе пропуск
         // на последнем листе обнаружится уже после записи предыдущих смет.

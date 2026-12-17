@@ -9,6 +9,9 @@ use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
+use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -27,7 +30,7 @@ final readonly class AnalysisPlanRepository
     public function __construct(private AnalysisRepository $analyses) {}
 
     /** Called only after accepted discovery progress and its receipt consumption committed. */
-    public function sealDiscoveryLocked(AnalysisRunSnapshot $run, DiscoveryCheckpoint $discovery): void
+    public function sealDiscoveryLocked(AnalysisRunSnapshot $run, DiscoveryCheckpoint $discovery, bool $mappedSheets = false, bool $deterministic = false): void
     {
         CallerTransaction::require('Accepted source discovery');
         $source = $run->source ?? throw new \InvalidArgumentException('Independent source required.');
@@ -48,16 +51,56 @@ final readonly class AnalysisPlanRepository
         }
         $declarations = [];
         $windows = [];
+        $manifest = $source->positions;
+        $positionGroups = [];
+        if ($manifest !== null && $manifest->confidence !== 'unknown') {
+            // Discovery владеет границами смет. Позиция, пересёкшая границу
+            // технических страниц TextGrid, принадлежит странице начала.
+            // Два листа могут оказаться на одной технической странице. Для
+            // ColumnMapper единицей сметы является лист в исходном порядке.
+            $bySheet = $mappedSheets && str_starts_with($manifest->entries[0]->containerKey ?? '', 'sheet:');
+            if ($bySheet) {
+                $groups = [];
+            }
+            $sheetOrdinals = [];
+            foreach ($manifest->entries as $id => $entry) {
+                $page = intdiv($manifest->span($id)[0], 100000);
+                $ordinal = $assignments[$page];
+                if ($bySheet) {
+                    $ordinal = $sheetOrdinals[$entry->containerKey] ??= count($sheetOrdinals) + 1;
+                    if ($ordinal < count($sheetOrdinals)) {
+                        throw new PublicationBlocked(BlockedReason::SemanticReviewRequired);
+                    }
+                    $groups[$ordinal][] = $page;
+                }
+                $positionGroups[$ordinal][] = $id;
+            }
+            if (array_keys($positionGroups) !== array_keys($groups)) {
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            }
+        }
         foreach ($groups as $ordinal => $pages) {
             $required = new PageRange($pages[0], $pages[count($pages) - 1] + 1);
-            $plan = (new WindowPlanner)->plan($run, $ordinal, $required, $source->anchorsFor($required));
+            if ($source->logicalPageLines === PageSourceManifest::GRID_WINDOW_LINES) {
+                $required = $source->gridRange($required);
+            }
+            if (isset($positionGroups[$ordinal])) {
+                $ids = $positionGroups[$ordinal];
+                $required = new PositionRange($ids[0], $ids[count($ids) - 1] + 1);
+            }
+            if ($deterministic) {
+                $declarations[] = ['estimate_ordinal' => $ordinal, 'required' => $required->fields(), 'windows' => []];
+
+                continue;
+            }
+            $plan = (new WindowPlanner)->plan($run, $ordinal, $required, $required instanceof PageRange ? $source->anchorsFor($required) : []);
             array_push($windows, ...$plan->windows);
             $declarations[] = ['estimate_ordinal' => $ordinal, 'required' => $required->fields(),
                 'windows' => array_map(static fn ($w): string => $w->id->value, $plan->windows)];
         }
         $json = CanonicalJson::encode(['source' => $source->fields(), 'estimates' => $declarations]);
         $row = LedgerRow::one('SELECT declared_coverage::text AS coverage,declared_coverage_schema_version AS version FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
-        if ($row === null || $row->int('version') !== 2) {
+        if ($row === null || $row->int('version') !== ($manifest === null ? 2 : 3)) {
             throw new \InvalidArgumentException('Independent page source was not sealed before the first call.');
         }
         $old = PayloadReader::json($row->string('coverage'));
@@ -71,8 +114,10 @@ final readonly class AnalysisPlanRepository
         if ($declarations === [] || count($declarations) > 128 || count($windows) > 4096) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
-        $this->analyses->storeWindowsLocked($run, $windows);
-        if (DB::update("UPDATE prc_analysis_runs SET declared_coverage=?::jsonb WHERE id=? AND declared_coverage_schema_version=2 AND declared_coverage->'estimates'='null'::jsonb", [$json, $run->id->value]) !== 1) {
+        if (! $deterministic) {
+            $this->analyses->storeWindowsLocked($run, $windows);
+        }
+        if (DB::update("UPDATE prc_analysis_runs SET declared_coverage=?::jsonb WHERE id=? AND declared_coverage_schema_version IN (2,3) AND declared_coverage->'estimates'='null'::jsonb", [$json, $run->id->value]) !== 1) {
             throw new \LogicException('Source discovery sealing CAS failed.');
         }
     }
@@ -110,12 +155,12 @@ final readonly class AnalysisPlanRepository
         $json = CanonicalJson::encode(['estimates' => array_values($declarations), ...($run->source === null ? [] : ['source' => $run->source->fields()])]);
         $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
         if ($row !== null && $row->nullableString('declared_coverage') !== null) {
-            if ($run->source !== null && $row->int('declared_coverage_schema_version') === 2
+            if ($run->source !== null && in_array($row->int('declared_coverage_schema_version'), [2, 3], true)
                 && DB::update("UPDATE prc_analysis_runs SET declared_coverage=?::jsonb WHERE id=? AND declared_coverage->'estimates'='null'::jsonb
                     AND NOT EXISTS (SELECT 1 FROM prc_analysis_llm_requests WHERE analysis_run_id=?)", [$json, $run->id->value, $run->id->value]) === 1) {
                 return;
             }
-            if ($row->int('declared_coverage_schema_version') !== ($run->source === null ? 1 : 2) || CanonicalJson::encode(json_decode($row->string('declared_coverage'), flags: JSON_THROW_ON_ERROR)) !== $json) {
+            if ($row->int('declared_coverage_schema_version') !== ($run->source === null ? 1 : ($run->source->positions === null ? 2 : 3)) || CanonicalJson::encode(json_decode($row->string('declared_coverage'), flags: JSON_THROW_ON_ERROR)) !== $json) {
                 throw new \InvalidArgumentException('Declared source coverage is immutable.');
             }
 
@@ -203,12 +248,12 @@ final readonly class AnalysisPlanRepository
             $reusedFrom = $row->nullableString('reused_from_run_id');
             $declared = $row->nullableString('declared_coverage');
             $version = $row->nullableInt('declared_coverage_schema_version');
-            if ($declared !== null && in_array($version, [1, 2], true)) {
+            if ($declared !== null && in_array($version, [1, 2, 3], true)) {
                 $data = PayloadReader::json($declared);
                 if ($version === 1 || ! $data->isNull('estimates')) {
                     $stored = $this->analyses->windowsForRun($run);
                     if ($stored !== [] || $reusedFrom === null) {
-                        return $this->restorePlans($run, $data, $version === 2, $stored);
+                        return $this->restorePlans($run, $data, $version !== 1, $stored);
                     }
                 }
             }
@@ -249,7 +294,10 @@ final readonly class AnalysisPlanRepository
             $estimate->keys(['estimate_ordinal', 'required', 'windows']);
             $range = $estimate->object('required');
             $required = AnalysisRangeCodec::restore($range);
-            if ($pageSource !== ($required instanceof PageRange)) {
+            $positions = $run->source?->positions;
+            $positionPlan = $positions !== null && $positions->confidence !== 'unknown';
+            $grid = $run->source?->logicalPageLines === PageSourceManifest::GRID_WINDOW_LINES;
+            if ($positionPlan !== ($required instanceof PositionRange) || ($grid || ! $pageSource) !== ($required instanceof RowRange)) {
                 throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
             $windows = [];
@@ -259,6 +307,10 @@ final readonly class AnalysisPlanRepository
                 }
                 $windows[] = $stored[$id];
                 unset($stored[$id]);
+            }
+            if ($windows === []) {
+                // На полностью локальном базисе кандидат планирует окна заново.
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
             }
             $plans[] = new AnalysisWindowPlan($run, $estimate->integer('estimate_ordinal'), $required, $windows);
         }
@@ -273,7 +325,12 @@ final readonly class AnalysisPlanRepository
                 }
                 $cursor = $plan->required->end;
             }
-            if ($cursor !== $run->source->pageCount) {
+            $expected = match (true) {
+                $plans[0]->required instanceof PositionRange => count($run->source->positions->entries ?? []),
+                $plans[0]->required instanceof RowRange => $run->source->gridRange(new PageRange(0, $run->source->pageCount))->end,
+                default => $run->source->pageCount,
+            };
+            if ($cursor !== $expected) {
                 throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
             }
         }

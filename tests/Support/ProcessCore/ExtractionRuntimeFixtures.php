@@ -7,6 +7,7 @@ namespace Tests\Support\ProcessCore;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -73,14 +74,14 @@ final class ExtractionRuntimeFixtures
     }
 
     /** A deterministic provider receipt, through the actual ledger/immutable receipt store. */
-    public static function capture(ExecutionLease $lease, AnalysisWindowSnapshot $window, string $period, string $raw, string $finish = 'STOP', int $ordinal = 0, RowRange|PageRange|null $range = null): void
+    public static function capture(ExecutionLease $lease, AnalysisWindowSnapshot $window, string $period, string $raw, string $finish = 'STOP', int $ordinal = 0, RowRange|PageRange|PositionRange|null $range = null): void
     {
         $body = json_encode(['fixture_receipt' => 1, 'outcome' => 'success', 'cost' => '0.00200001',
             'candidates' => [['finishReason' => $finish, 'content' => ['parts' => [['text' => $raw]]]]]], JSON_THROW_ON_ERROR);
         self::captureEnvelope($lease, $window, $period, $body, $ordinal, $range);
     }
 
-    public static function captureEnvelope(ExecutionLease $lease, AnalysisWindowSnapshot $window, string $period, string $body, int $ordinal = 0, RowRange|PageRange|null $range = null): void
+    public static function captureEnvelope(ExecutionLease $lease, AnalysisWindowSnapshot $window, string $period, string $body, int $ordinal = 0, RowRange|PageRange|PositionRange|null $range = null): void
     {
         $range ??= $window->range;
         $plan = new ProviderOperationPlan(new RequestIdentity($window->run->recipe->hash->hex, $window->subrangeInputHash($range)->hex,

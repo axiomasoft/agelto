@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -92,5 +95,52 @@ test('page split сохраняет переменное число строк �
         ->and(DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('published_analysis_run_id'))->toBe($run->id->value);
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->status->value)->toBe('lost_ownership')
         ->and(DB::table('prc_estimates')->count())->toBe(2);
+    Http::assertNothingSent();
+});
+
+test('одна квитанция сохраняет два чанка, после перезапуска добирается только пропуск без изменения плана v3', function (): void {
+    [$screeningWork,$lease,$run,$period] = PageRuntimeFixtures::work(
+        coverageStrategy: new CoverageStrategy(4, 0),
+        analyzerVersion: AnalysisRecipe::POSITION_ANALYZER,
+    );
+    $screeningInput = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
+    $screen = static fn ($lease) => app(WorkFinalizer::class)->finish($lease,
+        app(ScreeningHandler::class)->execute($screeningInput, app(ExecutionContextFactory::class)->open($lease)));
+    $ledger = DB::table('prc_analysis_runs')->where('id', $run->id->value);
+    expect($ledger->value('declared_coverage_schema_version'))->toBe(3)
+        ->and(json_decode($ledger->value('declared_coverage'), true)['estimates'])->toBeNull();
+    PageRuntimeFixtures::capture($lease, $run, $period, ScreeningRuntimeFixtures::raw());
+    $screen($lease);
+    $lease = FinalizeFixtures::running($screeningWork);
+    PageRuntimeFixtures::capture($lease, $run, $period, '{"pages":[{"page_index":0,"estimate_ordinal":1},{"page_index":1,"estimate_ordinal":1},{"page_index":2,"estimate_ordinal":1},{"page_index":3,"estimate_ordinal":1}],"ambiguous_pages":[]}', new PageRange(0, 4));
+    $screen($lease);
+    $screen(FinalizeFixtures::running($screeningWork));
+    $sealed = $ledger->value('declared_coverage');
+    $window = app(AnalysisPlanRepository::class)->plans($run)[0]->windows[0];
+    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)
+        ->where('input_payload->window_key', $window->windowKey)->soleValue('id')));
+    $input = new ExtractionWindowInput($run->id, $window->windowKey, $run->recipe->hash);
+    $execute = static fn ($lease) => app(ExtractionHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
+    $lease = FinalizeFixtures::running($work);
+    ExtractionRuntimeFixtures::capture($lease, $window, $period, pageExtractionFixtureRaw(1, new PageRange(0, 1), [[0, 0], [0, 2]]));
+    $proposal = $execute($lease);
+    $finalizer = app(WorkFinalizer::class);
+    expect($finalizer->finish($lease, $proposal)->state?->value)->toBe('ready')
+        ->and($finalizer->finish($lease, $proposal)->status->value)->toBe('lost_ownership');
+    $chunks = DB::table('prc_analysis_chunks')->where('window_id', $window->id->value);
+    expect($chunks->count())->toBe(2)
+        ->and($chunks->pluck('output_ref')->unique())->toHaveCount(1)
+        ->and(DB::table('llm_provider_calls')->count())->toBe(3);
+    $lease = FinalizeFixtures::running($work);
+    $gap = new PositionRange(1, 2);
+    expect($lease->checkpoint->stageProgress->checkpoint->pending)->toEqual([$gap]);
+    ExtractionRuntimeFixtures::capture($lease, $window, $period, pageExtractionFixtureRaw(1, new PageRange(0, 1), [[0, 1]]), range: $gap);
+    $finalizer->finish($lease, $execute($lease));
+    $lease = FinalizeFixtures::running($work);
+    expect($finalizer->finish($lease, $execute($lease))->state?->value)->toBe('succeeded')
+        ->and($chunks->count())->toBe(3)
+        ->and(DB::table('llm_provider_calls')->count())->toBe(4)
+        ->and($ledger->value('declared_coverage'))->toBe($sealed)
+        ->and(app(AnalysisPlanRepository::class)->plans($run)[0]->windows[0])->toEqual($window);
     Http::assertNothingSent();
 });

@@ -12,6 +12,7 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
@@ -39,7 +40,7 @@ final class ChunkRepository
      * Restore the exact accepted reference inventory; partition policy checks its count after the range walk.
      *
      * @param  list<ChunkReference>  $references
-     * @return array{ranges: list<RowRange|PageRange>, storedChunkCount: int|null}
+     * @return array{ranges: list<RowRange|PageRange|PositionRange>, storedChunkCount: int|null}
      */
     public function acceptedCoverage(AnalysisWindowSnapshot $window, array $references): array
     {
@@ -91,14 +92,18 @@ final class ChunkRepository
                 }
                 $isV2 = array_key_exists('estimate_number', $decodedRows) || array_key_exists('passport', $decodedRows);
                 $outputClass = match (true) {
-                    $window->range instanceof PageRange && $isV2 => PageExtractionOutputV2::class,
-                    $window->range instanceof PageRange => PageExtractionOutput::class,
+                    $window->run->source !== null && $isV2 => PageExtractionOutputV2::class,
+                    $window->run->source !== null => PageExtractionOutput::class,
                     $isV2 => ExtractionOutputV2::class,
                     default => ExtractionOutput::class,
                 };
+                $projection = property_exists($provenance->object, 'projected_from') ? AnalysisRangeCodec::restore($provenance->object('projected_from')) : null;
+                if ($projection !== null && ! $projection instanceof PositionRange) {
+                    throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                }
                 $chunk = new ValidatedChunk(new ProcessUuid($row->string('id')), $window, AnalysisRangeCodec::restore($range),
                     $row->int('output_ordinal'), new ArtifactRef($ref->string('disk'), $ref->string('key'), new ContentHash($ref->string('sha256'))),
-                    new StructuredResult(StructuredDisposition::Accepted, $outputClass::from($decodedRows)));
+                    new StructuredResult(StructuredDisposition::Accepted, $outputClass::from($decodedRows)), $projection);
             } catch (\InvalidArgumentException) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
@@ -118,7 +123,7 @@ final class ChunkRepository
             $revision = $chunks[1];
             $decoded = CanonicalJson::decodeAssocObject($revision->canonicalRows);
             $v2 = array_key_exists('estimate_number', $decoded) || array_key_exists('passport', $decoded);
-            $type = $window->range instanceof PageRange
+            $type = $window->run->source !== null
                 ? ($v2 ? PageExtractionOutputV2::class : PageExtractionOutput::class)
                 : ($v2 ? ExtractionOutputV2::class : ExtractionOutput::class);
 
@@ -141,7 +146,7 @@ final class ChunkRepository
             throw new \InvalidArgumentException('Analysis window input drift.');
         }
         $blob = LedgerRow::one("SELECT *,encode(content_hash,'hex') AS hash FROM prc_document_blobs WHERE disk=? AND object_key=? AND content_hash=decode(?,'hex')",
-            [$chunk->outputRef->disk, $chunk->outputRef->key, $chunk->outputHash->hex]);
+            [$chunk->outputRef->disk, $chunk->outputRef->key, $chunk->outputRef->sha256->hex]);
         if ($blob === null) {
             throw new ArtifactUnavailable('Validated chunk requires a verified accounted object.');
         }
@@ -154,7 +159,7 @@ final class ChunkRepository
             $chunk->id->value, $window->run->id->value, $window->id->value, $window->windowKey, $window->run->recipe->hash->hex,
             $chunk->subrangeKey->hex, $chunk->outputOrdinal, CanonicalJson::encode(['disk' => $chunk->outputRef->disk, 'key' => $chunk->outputRef->key, 'sha256' => $chunk->outputRef->sha256->hex]),
             $chunk->outputHash->hex, $chunk->canonicalRows, CanonicalJson::encode(['input_hash' => $window->inputHash->hex,
-                'representation_hash' => $window->run->representationHash->hex, 'range' => $chunk->range->fields()]),
+                'representation_hash' => $window->run->representationHash->hex, 'range' => $chunk->range->fields(), ...($chunk->projectedFrom === null ? [] : ['projected_from' => $chunk->projectedFrom->fields()])]),
         ]);
         $existing = LedgerRow::one("SELECT id,encode(output_hash,'hex') AS hash FROM prc_analysis_chunks WHERE run_id=? AND window_key=? AND recipe_hash=decode(?,'hex') AND subrange_key=decode(?,'hex') AND output_ordinal=?", [
             $window->run->id->value, $window->windowKey, $window->run->recipe->hash->hex, $chunk->subrangeKey->hex, $chunk->outputOrdinal,
@@ -166,7 +171,7 @@ final class ChunkRepository
         return new ChunkReference(new ProcessUuid($existing->string('id')), new ContentHash($existing->string('hash')));
     }
 
-    private function acceptedRange(AnalysisWindowSnapshot $window, ChunkReference $reference): RowRange|PageRange
+    private function acceptedRange(AnalysisWindowSnapshot $window, ChunkReference $reference): RowRange|PageRange|PositionRange
     {
         $row = LedgerRow::one(
             "SELECT provenance::text AS provenance,encode(output_hash,'hex') AS hash FROM prc_analysis_chunks

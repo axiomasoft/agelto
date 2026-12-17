@@ -18,6 +18,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\FinancialAmount;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -726,6 +727,10 @@ final class AnalysisRequestRepository
 
     public function effectiveInputMode(AnalysisRunSnapshot $run, ?WorkId $workId = null): AnalysisInputMode
     {
+        // Транспорт больше не определяет формат результата и маршрут публикации.
+        if ($run->usesPositionPlan()) {
+            return AnalysisInputMode::WindowedStructured;
+        }
         if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
             return AnalysisInputMode::AttachedDocumentDialogue;
         }
@@ -964,6 +969,13 @@ final class AnalysisRequestRepository
         if ($existing !== null) {
             $existingCall = $existing['physical_call_id'] ?? null;
             $newCall = $telemetry['physical_call_id'] ?? null;
+            if (isset($existing['local_rows'])) {
+                if (CanonicalJson::hash($existing) !== CanonicalJson::hash($telemetry)) {
+                    throw new \LogicException('Accepted local rows cannot be overwritten.');
+                }
+
+                return;
+            }
             if ($existingCall !== null && $newCall !== null && $existingCall !== $newCall) {
                 throw new \LogicException('Hybrid escalation conflict: escalation already committed for another call.');
             }

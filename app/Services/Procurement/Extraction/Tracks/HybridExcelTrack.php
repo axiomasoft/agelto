@@ -459,6 +459,8 @@ final readonly class HybridExcelTrack
         );
 
         if ($outcome->escalated || $outcome->attachedResult === null) {
+            $local = $run->source?->positions?->confidence === 'exact' && $outcome->localSheets !== []
+                ? HybridPositionRows::index($outcome->localSheets, $textGrid) : [];
             $telemetry = [
                 'analysis_run_id' => $run->id->value,
                 'document_version_id' => $run->documentVersionId,
@@ -468,6 +470,7 @@ final readonly class HybridExcelTrack
                 'target_track' => $outcome->targetTrack ?? ComplexityGuard::TRACK_3_LLM,
                 'target_complexity_tier' => ($outcome->targetComplexityTier ?? ComplexityTier::Medium)->value,
                 ...$outcome->telemetry,
+                ...($local === [] ? [] : ['local_rows' => $local, 'target_track' => ComplexityGuard::TRACK_2B_EXCEL_LLM]),
             ];
 
             return new StagePartial(
@@ -678,6 +681,7 @@ final readonly class HybridExcelTrack
         /** @var list<string> $anomalousRowLocations */
         $anomalousRowLocations = [];
         $ordinal = 0;
+        $localSheets = [];
 
         foreach ($declaredEstimateSheets as $mappedSheet) {
             $key = mb_strtolower(trim($mappedSheet->sheet_name), 'UTF-8');
@@ -807,17 +811,48 @@ final readonly class HybridExcelTrack
                 }
             }
 
+            // Ошибка другого листа не отменяет этот разбор. После смены
+            // нумерации граф прежний маппинг доказан только до новой шапки.
+            $cut = $layoutShiftRows === [] ? null : min($layoutShiftRows);
+            $clean = ! $missingCritical && ! $isKs3 && $itemCount > 0
+                && ! ($sheetData['column10_ambiguous'] ?? false) && ! ($sheetData['row_limit_exceeded'] ?? false);
+            $canReuse = $clean && ($totalsCheck['ok'] || $cut !== null);
+            if ($triggers !== [] && ! $canReuse) {
+                continue;
+            }
+            $estimate = $this->buildAttachedEstimate(
+                ordinal: ++$ordinal,
+                mappedSheet: $mappedSheet,
+                sheetData: $sheetData,
+                taxCheck: $totalsCheck,
+                meta: $meta,
+                filename: $filename,
+                resourceSourceLocations: $resourceSourceLocations,
+            );
             if ($triggers === []) {
-                $ordinal++;
-                $estimates[] = $this->buildAttachedEstimate(
-                    ordinal: $ordinal,
-                    mappedSheet: $mappedSheet,
-                    sheetData: $sheetData,
-                    taxCheck: $totalsCheck,
-                    meta: $meta,
-                    filename: $filename,
-                    resourceSourceLocations: $resourceSourceLocations,
-                );
+                $estimates[] = $estimate;
+            }
+            if ($canReuse) {
+                // У нераспознанной позиции нет строки в items. Её отсутствие
+                // в локальном индексе оставляет соответствующий ID в pending.
+                $bad = array_fill_keys(array_filter($anomalousRanges, 'is_int'), true);
+                foreach ($sheetDiagnostics as $diag) {
+                    if (is_array($diag) && is_int($diag['row'] ?? null)) {
+                        $bad[$diag['row']] = true;
+                    }
+                }
+                $estimate['rows'] = array_values(array_filter($estimate['rows'], static function (array $row) use ($cut, $bad): bool {
+                    if (! preg_match('/row:(\d+)$/D', $row['source_location'], $match)) {
+                        return false;
+                    }
+                    $index = (int) $match[1];
+
+                    return ($cut === null || $index < $cut) && ! isset($bad[$index]);
+                }));
+                if ($cut !== null) {
+                    $estimate['totals'] = [];
+                }
+                $localSheets[] = $estimate;
             }
         }
 
@@ -858,6 +893,7 @@ final readonly class HybridExcelTrack
 
             return HybridExcelExtractionOutcome::escalated(
                 triggers: $uniqueTriggers,
+                localSheets: $localSheets,
                 telemetry: $telemetry,
                 column10Inspections: $column10Inspections,
             );
@@ -880,6 +916,7 @@ final readonly class HybridExcelTrack
 
             return HybridExcelExtractionOutcome::escalated(
                 triggers: ['canonical_contract_failed'],
+                localSheets: $localSheets,
                 telemetry: $telemetry,
                 column10Inspections: $column10Inspections,
             );

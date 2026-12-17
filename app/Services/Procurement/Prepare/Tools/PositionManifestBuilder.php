@@ -22,7 +22,7 @@ final class PositionManifestBuilder
     {
         $manifest ??= self::grid($text);
         $fields = $manifest->fields();
-        if ($manifest->confidence !== 'exact') {
+        if ($manifest->confidence === 'unknown') {
             return $fields;
         }
         $lines = [];

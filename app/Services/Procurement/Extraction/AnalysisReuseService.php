@@ -112,7 +112,7 @@ final readonly class AnalysisReuseService
         $sourceRunId = new ProcessUuid($source->string('id'));
         $sourceDocVersionId = $source->int('document_version_id');
         $inputMode = AnalysisInputMode::tryFrom($source->string('input_mode')) ?? $targetRun->inputMode;
-        $sourceManifest = $source->nullableInt('declared_coverage_schema_version') === 2 && $source->nullableString('declared_coverage') !== null
+        $sourceManifest = in_array($source->nullableInt('declared_coverage_schema_version'), [2, 3], true) && $source->nullableString('declared_coverage') !== null
             ? $this->analyses->getRun($sourceRunId)->source
             : null;
 
@@ -205,7 +205,7 @@ final readonly class AnalysisReuseService
             $this->projection->screening($run, $screeningMeta['stored'], $screeningMeta['document_type']);
 
             if ($publicationDigest !== null) {
-                if ($run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
+                if ($run->usesPositionPlan() || $run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
                     $plansRepo = $this->plans ?? app(AnalysisPlanRepository::class);
                     try {
                         $sourcePlans = $plansRepo->plans($this->analyses->getRun($sourceRunId));

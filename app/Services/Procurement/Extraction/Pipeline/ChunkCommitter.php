@@ -6,9 +6,11 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
+use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -23,6 +25,7 @@ use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
+use App\Services\Procurement\Extraction\Tracks\HybridPositionRows;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ReceiptOutcome;
@@ -54,7 +57,7 @@ final readonly class ChunkCommitter implements StageResultRepository
             return;
         }
         if ($progress->checkpoint === null) {
-            if ($progress->chunk !== null || $progress->physicalCallId !== null) {
+            if ($progress->chunks !== [] || $progress->physicalCallId !== null) {
                 throw new \InvalidArgumentException('Uninitialized progress cannot consume output.');
             }
 
@@ -77,22 +80,37 @@ final readonly class ChunkCommitter implements StageResultRepository
             }
             $this->ledger->acceptReceiptLocked($receipt);
         }
-        if ($progress->chunk !== null) {
-            if ($progress->chunk->window != $window) {
+        if ($progress->local) {
+            // Под блокировкой воспроизводим только проекцию принятого маппинга.
+            // Это исключает фиксацию произвольных строк без квитанции.
+            $output = HybridPositionRows::output($window, $this->requests->hybridEscalation($window->run->id));
+            if ($output === null || ! $window->range instanceof PositionRange || $window->run->source?->positions === null) {
+                throw new \LogicException('Missing local evidence.');
+            }
+            $batch = ExtractionSemanticValidator::positions($window->run->source->positions, $window->range, $output->rows);
+            [$next,$chunks] = $batch->project($window, new ExtractionCheckpoint([$window->range], []), $output, $progress->chunks[0]->outputRef);
+            if ($next != $progress->checkpoint || $chunks != $progress->chunks) {
+                throw new \LogicException('Local projection drift.');
+            }
+        }
+        // Одна транзакция фиксирует все отрезки и только затем потребляет связь квитанции.
+        foreach ($progress->chunks as $chunk) {
+            if ($chunk->window != $window || ($progress->consumedRange !== null && ($chunk->projectedFrom ?? $chunk->range) != $progress->consumedRange)
+                || $chunk->outputRef != $progress->chunks[0]->outputRef) {
                 throw new \InvalidArgumentException('Chunk belongs to another window.');
             }
-            if ($progress->chunk->outputOrdinal !== ($input->repairKey === null ? 0 : 1)
+            if ($chunk->outputOrdinal !== ($input->repairKey === null ? 0 : 1)
                 || ($input->repairKey !== null && $progress->consumedRepairTargetIdentity === null)) {
                 throw new \InvalidArgumentException('Repair revision binding mismatch.');
             }
-            if ($progress->physicalCallId === null && (
+            if (! $progress->local && $progress->physicalCallId === null && (
                 $input->repairKey !== null
                 || ! in_array($progress->repairReason, RepairDeclined::REASONS, true)
-                || ! $this->requests->hasConsumedPrimaryGeneration($window->run->id, $input->recipeHash, $window->subrangeInputHash($progress->chunk->range))
+                || ! $this->requests->hasConsumedPrimaryGeneration($window->run->id, $input->recipeHash, $window->subrangeInputHash($chunk->range))
             )) {
                 throw new \LogicException('Fallback chunk commit requires an already consumed primary generation.');
             }
-            $this->chunks->storeLocked($progress->chunk);
+            $this->chunks->storeLocked($chunk);
         }
         $this->coverage->assertPartition($window, $progress->checkpoint);
         if ($progress->physicalCallId !== null) {
@@ -107,7 +125,7 @@ final readonly class ChunkCommitter implements StageResultRepository
             if ($progress->geminiContinuation !== null
                 && $progress->geminiContinuation['document_bearing']
                 && $progress->blocked === null
-                && $progress->chunk !== null) {
+                && $progress->chunks !== []) {
                 $this->requests->storeInteractionCheckpointLocked(
                     runId: $window->run->id,
                     interactionId: $progress->geminiContinuation['interaction_id'],

@@ -6,6 +6,7 @@ namespace App\Dto\Procurement\Ai\Extraction;
 
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -17,7 +18,7 @@ use ControLlm\Application\Schema\CanonicalJson;
 final readonly class ExtractionCheckpoint
 {
     /**
-     * @param  list<RowRange|PageRange>  $pending
+     * @param  list<RowRange|PageRange|PositionRange>  $pending
      * @param  list<ChunkReference>  $acceptedChunks
      */
     public function __construct(public array $pending, public array $acceptedChunks, public int $splitCount = 0)
@@ -36,7 +37,7 @@ final readonly class ExtractionCheckpoint
 
     public function json(): string
     {
-        return CanonicalJson::encode(['version' => 1, 'pending' => array_map(fn (RowRange|PageRange $range): array => $range->fields(), $this->pending),
+        return CanonicalJson::encode(['version' => 1, 'pending' => array_map(fn (RowRange|PageRange|PositionRange $range): array => $range->fields(), $this->pending),
             'accepted_chunks' => array_map(fn (ChunkReference $ref): array => ['id' => $ref->id->value, 'output_hash' => $ref->outputHash->hex], $this->acceptedChunks), 'split_count' => $this->splitCount]);
     }
 

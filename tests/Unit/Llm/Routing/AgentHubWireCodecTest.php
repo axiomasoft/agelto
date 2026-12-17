@@ -2,16 +2,21 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use Tests\Support\ProcessCore\AgentHubFixtures;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\Procurement\ExtractionFixture;
 use Webmozart\Assert\Assert;
@@ -206,3 +211,21 @@ test('AgentHub передаёт режим проверки сметы неза�
     ['repair', true, 'repair'],
     ['repair', false, 'repair'],
 ]);
+
+test('AgentHub передаёт позиционный срез как текст без файла и без полного reference', function (): void {
+    $context = new PinnedLlmContext('agenthub', 'fixture', 'v1', 'any', 'route/1', [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT, 'failover_policy' => 'none', 'agenthub_api_version' => '1.1',
+        'agenthub_validator' => 'agelto_estimate_v3', 'attached_schema_name' => 'agelto_estimates_v1',
+    ], []);
+    $slice = '[pos:1] [page:0:line:12] Только нужная позиция';
+    $generation = new ProviderGenerationInput(
+        system: new PromptSnapshot('sys', 1), user: $slice,
+        schema: (new ProviderSchemaCompiler)->compile(AiFixtures::schema(PageExtractionOutputV2::class)),
+    );
+    $plan = new ProviderOperationPlan(new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB, taskPurpose: 'rows'), $context, FinancialFixtures::pricing(), 'fixture', generation: $generation);
+    $wire = (new AgentHubWireCodec)->compile($plan, 'https://agenthub.example', 'sys', $slice, (object) $generation->schema->definition, isSlice: true);
+    $body = CanonicalJson::decodeAssocObject($wire->body);
+    expect($body['attachments'])->toBe([])->and($body['messages'][1]['content'])->toBe($slice)
+        ->and($body['validator_config']['validation_mode'])->toBe('slice')
+        ->and($body['response_format']['json_schema']['name'])->toBe('agelto_window_v1');
+});

@@ -67,6 +67,46 @@ final readonly class PositionManifest
             'entries' => array_map(static fn (PositionManifestEntry $entry): array => $compact ? $entry->compact() : $entry->fields(), $this->entries)];
     }
 
+    /** @return array{int,int} Координаты контракта rows, включительно. */
+    public function span(int $id): array
+    {
+        $entry = $this->entries[$id] ?? throw new \InvalidArgumentException('Position outside manifest.');
+        if (isset($this->windowSpans[$id])) {
+            return $this->windowSpans[$id];
+        }
+        if (! str_starts_with($entry->containerKey, 'page:')) {
+            throw new \InvalidArgumentException('Missing TextGrid coordinates.');
+        }
+        $offset = ($entry->containerIndex - 1) * 100000 - 1;
+
+        return [$offset + $entry->start, $offset + $entry->end];
+    }
+
+    public static function anchor(int $coordinate): string
+    {
+        return 'page:'.intdiv($coordinate, 100000).':line:'.($coordinate % 100000);
+    }
+
+    /** Номер в печатной форме может повторяться, поэтому ищем только по координате. */
+    public function locate(int $coordinate): ?int
+    {
+        $left = 0;
+        $right = count($this->entries);
+        while ($left < $right) {
+            $id = intdiv($left + $right, 2);
+            [$first, $last] = $this->span($id);
+            if ($coordinate < $first) {
+                $right = $id;
+            } elseif ($coordinate > $last) {
+                $left = $id + 1;
+            } else {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
     public function countForSheet(string $name, bool $shared, int|float|null $start, int|float|null $end): int
     {
         return count(array_filter($this->entries, static fn (PositionManifestEntry $e): bool => $e->containerKey === 'sheet:'.$name
@@ -83,7 +123,7 @@ final readonly class PositionManifest
         $seen = [];
         foreach ($anchors as $anchor) {
             if (preg_match('/^\\[?((?:sheet:.+:row:|page:\\d+:line:))(\\d+)\\]?$/uD', $anchor, $m)) {
-                if ($windowed && $this->windowSpans !== [] && preg_match('/^page:(\d+):line:$/D', $m[1], $page)) {
+                if ($windowed && preg_match('/^page:(\d+):line:$/D', $m[1], $page)) {
                     $seen['window'][] = (int) $page[1] * 100000 + (int) $m[2];
                 } else {
                     $seen[$m[1]][] = (int) $m[2];
@@ -103,8 +143,8 @@ final readonly class PositionManifest
             if (str_starts_with($entry->containerKey, 'sheet:')) {
                 $keys[] = $entry->containerKey.':row:';
             }
-            if ($windowed && isset($this->windowSpans[$entry->positionId])) {
-                [$start, $end] = $this->windowSpans[$entry->positionId];
+            if ($windowed && (isset($this->windowSpans[$entry->positionId]) || str_starts_with($entry->containerKey, 'page:'))) {
+                [$start, $end] = $this->span($entry->positionId);
                 $keys = ['window'];
             }
             foreach ($keys as $key) {

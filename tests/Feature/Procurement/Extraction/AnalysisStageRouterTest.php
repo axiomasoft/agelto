@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -82,6 +83,8 @@ test('прямой разбор вложения выбирает смету б�
         expect(fn () => $router->pipeline($input))->toThrow(PublicationBlocked::class);
     }
 })->with([
+    [AnalysisRecipe::POSITION_ANALYZER, AnalysisInputMode::AttachedDocumentDialogue, false],
+    [AnalysisRecipe::POSITION_ANALYZER, AnalysisInputMode::WindowedStructured, false],
     ['attached-estimate/1', AnalysisInputMode::AttachedDocumentDialogue, true],
     ['attached-estimate/1', AnalysisInputMode::WindowedStructured, false],
     ['attached-other/1', AnalysisInputMode::AttachedDocumentDialogue, false],

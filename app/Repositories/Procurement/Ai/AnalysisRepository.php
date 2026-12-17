@@ -11,6 +11,7 @@ use App\Dto\Procurement\Ai\Execution\ReanalysisSource;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -168,7 +169,7 @@ final class AnalysisRepository
                 $run->requestedReason,
                 $run->supersedesRunId?->value,
                 $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]),
-                $run->source === null ? null : 2,
+                $run->source === null ? null : ($run->source->positions === null ? 2 : 3),
                 $run->runRole->value,
                 $run->inputMode->value,
                 $run->basisRunId?->value,
@@ -416,8 +417,8 @@ final class AnalysisRepository
             || LedgerRow::one('SELECT id FROM prc_analysis_llm_requests WHERE analysis_run_id=? LIMIT 1', [$run->id->value]) !== null) {
             throw new \LogicException('Source manifest must precede provider authorization.');
         }
-        if (DB::update('UPDATE prc_analysis_runs SET declared_coverage=?::jsonb,declared_coverage_schema_version=2 WHERE id=? AND declared_coverage IS NULL',
-            [CanonicalJson::encode(['source' => $source->fields(), 'estimates' => null]), $run->id->value]) !== 1) {
+        if (DB::update('UPDATE prc_analysis_runs SET declared_coverage=?::jsonb,declared_coverage_schema_version=? WHERE id=? AND declared_coverage IS NULL',
+            [CanonicalJson::encode(['source' => $source->fields(), 'estimates' => null]), $source->positions === null ? 2 : 3, $run->id->value]) !== 1) {
             throw new \LogicException('Source manifest sealing CAS failed.');
         }
     }
@@ -469,7 +470,7 @@ final class AnalysisRepository
               AND d.current_version_id=v.id AND d.head_generation=? AND v.analysis_generation=?", [
             $run->id->value, $run->representationHash->hex, $run->recipe->json, AnalysisRecipe::CODEC_VERSION, $run->recipe->hash->hex,
             $run->generation, $run->expectedDocumentHeadGeneration, $run->expectedAnalysisGeneration, $run->requestedReason, $run->supersedesRunId?->value,
-            $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]), $run->source === null ? null : 2,
+            $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]), $run->source === null ? null : ($run->source->positions === null ? 2 : 3),
             $run->runRole->value, $run->inputMode->value, $run->basisRunId?->value,
             $run->documentVersionId, $run->representationId, $run->representationHash->hex, $run->recipe->preparationHash->hex,
             $run->expectedDocumentHeadGeneration, $currentGeneration,
@@ -492,10 +493,11 @@ final class AnalysisRepository
         // Если скрининг сохранён, его решение всегда имеет приоритет.
         $row = LedgerRow::one("SELECT generation, CASE
             WHEN screening_disposition='extract' THEN screening_result->>'document_type'
-            WHEN screening_result IS NULL AND (recipe_json->>'analyzer_version' LIKE 'estimate-%'
+            WHEN screening_result IS NULL AND (recipe_json->>'analyzer_version' <> ? OR run_role='candidate')
+                AND (recipe_json->>'analyzer_version' LIKE 'estimate-%'
                 OR (input_mode=? AND recipe_json->>'analyzer_version'=?)) THEN 'estimate'
             END AS document_type FROM prc_analysis_runs WHERE id=? AND recipe_hash=decode(?, 'hex')", [
-            AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::ANALYZER_VERSION, $run->value, $recipe->hex,
+            AnalysisRecipe::POSITION_ANALYZER, AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::ANALYZER_VERSION, $run->value, $recipe->hex,
         ]);
         if ($row === null || ($generation !== null && $row->int('generation') !== $generation)) {
             return AiDocumentType::Unknown;
@@ -517,7 +519,7 @@ final class AnalysisRepository
         return new AnalysisRunSnapshot($id, $row->int('document_version_id'), $row->int('representation_id'), new ContentHash($row->string('representation_hex')),
             $recipe, $row->int('generation'), $row->int('expected_document_head_generation'), $row->int('expected_analysis_generation'),
             $row->string('requested_reason'), $supersedes === null ? null : new ProcessUuid($supersedes),
-            $row->nullableInt('declared_coverage_schema_version') !== 2 ? null : PageSourceManifest::restore(
+            ! in_array($row->nullableInt('declared_coverage_schema_version'), [2, 3], true) ? null : PageSourceManifest::restore(
                 CanonicalJson::encode(PayloadReader::json($row->string('declared_coverage'))->object('source')->object)),
             AnalysisRunRole::from($row->string('run_role')), AnalysisInputMode::from($row->string('input_mode')),
             ($basis = $row->nullableString('basis_run_id')) === null ? null : new ProcessUuid($basis));
@@ -541,11 +543,11 @@ final class AnalysisRepository
             }
         }
         foreach (array_chunk($windows, self::WINDOW_BATCH_SIZE) as $batch) {
-            $values = implode(',', array_fill(0, count($batch), "(?,?,?,decode(?,'hex'),?::jsonb,1,?::jsonb,1,'pending',0)"));
+            $values = implode(',', array_fill(0, count($batch), "(?,?,?,decode(?,'hex'),?::jsonb,?,?::jsonb,1,'pending',0)"));
             $bindings = [];
             foreach ($batch as $window) {
                 array_push($bindings, $window->id->value, $run->id->value, $window->windowKey, $window->inputHash->hex,
-                    CanonicalJson::encode($window->range->fields()),
+                    CanonicalJson::encode($window->range->fields()), $window->range instanceof PositionRange ? 2 : 1,
                     CanonicalJson::encode(['estimate_ordinal' => $window->estimateOrdinal, 'anchors' => $window->sourceAnchors]));
             }
             DB::insert("INSERT INTO prc_analysis_windows(id,run_id,window_key,input_hash,input_range,input_range_schema_version,
@@ -625,7 +627,7 @@ final class AnalysisRepository
 
     private function restoreWindow(LedgerRow $row, AnalysisRunSnapshot $run): AnalysisWindowSnapshot
     {
-        if ($row->int('input_range_schema_version') !== 1 || $row->int('expected_coverage_schema_version') !== 1) {
+        if (! in_array($row->int('input_range_schema_version'), [1, 2], true) || $row->int('expected_coverage_schema_version') !== 1) {
             throw new \InvalidArgumentException('Unknown window codec; create a new analysis.');
         }
         $range = PayloadReader::json($row->string('input_range'));
@@ -641,7 +643,7 @@ final class AnalysisRepository
         }
         $window = new AnalysisWindowSnapshot(new ProcessUuid($row->string('id')), $run, $row->string('window_key'),
             AnalysisRangeCodec::restore($range), $coverage->integer('estimate_ordinal'), $anchors);
-        if ($window->inputHash->hex !== $row->string('input_hex')) {
+        if (($window->range instanceof PositionRange) !== ($row->int('input_range_schema_version') === 2) || $window->inputHash->hex !== $row->string('input_hex')) {
             throw new \InvalidArgumentException('Stored window input hash drift.');
         }
 

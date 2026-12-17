@@ -16,6 +16,7 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -64,8 +65,8 @@ final class ChunkStitcher
             }
             $isV2 = array_key_exists('estimate_number', $decodedRows) || array_key_exists('passport', $decodedRows);
             $outputClass = match (true) {
-                $plan->required instanceof PageRange && $isV2 => PageExtractionOutputV2::class,
-                $plan->required instanceof PageRange => PageExtractionOutput::class,
+                $plan->run->source !== null && $isV2 => PageExtractionOutputV2::class,
+                $plan->run->source !== null => PageExtractionOutput::class,
                 $isV2 => ExtractionOutputV2::class,
                 default => ExtractionOutput::class,
             };
@@ -127,9 +128,13 @@ final class ChunkStitcher
                 if (isset($totals[$node->node_id])) {
                     $existingNode = $totals[$node->node_id];
                     $sameRaw = CanonicalJson::encode($existingNode->toArray()) === CanonicalJson::encode($node->toArray());
-                    if (! $sameRaw
-                        && ! $this->canReconcileTotalNodeIgnoringParent($existingNode, $node)
-                        && $this->isDistinctLocationSubtotal($existingNode, $node)) {
+                    // Локальные ID подытогов могут повториться даже на одной
+                    // странице, когда соседние разделы обрабатываются раздельно.
+                    $differentSection = $plan->required instanceof PositionRange
+                        && $existingNode->source_anchor !== $node->source_anchor
+                        && $existingNode->kind?->value !== 'grand_total' && $node->kind?->value !== 'grand_total';
+                    if (! $sameRaw && ($differentSection || (! $this->canReconcileTotalNodeIgnoringParent($existingNode, $node)
+                        && $this->isDistinctLocationSubtotal($existingNode, $node)))) {
                         $disambiguated = $this->disambiguateTotalNodeId($node, $reservedTargets);
                         $chunkIdRemap[$node->node_id] = $disambiguated;
                         $reservedTargets[$disambiguated] = $node;
@@ -173,7 +178,7 @@ final class ChunkStitcher
         }
         foreach ($windows as $id => $window) {
             $parts = $ranges[$id] ?? [];
-            usort($parts, static fn (RowRange|PageRange $a, RowRange|PageRange $b): int => $a->start <=> $b->start);
+            usort($parts, static fn (RowRange|PageRange|PositionRange $a, RowRange|PageRange|PositionRange $b): int => $a->start <=> $b->start);
             $cursor = $window->range->start;
             foreach ($parts as $part) {
                 if ($part->start !== $cursor || $part->end > $window->range->end) {
@@ -196,6 +201,7 @@ final class ChunkStitcher
         $nodes = array_values($totals);
         $errors = (new ExtractionSemanticValidator(
             expected: $plan->required,
+            positions: $plan->run->source?->positions,
             estimateOrdinal: $plan->estimateOrdinal,
             sourceAnchors: $anchors,
             blankPages: $plan->run->source->blankPages ?? [],
@@ -204,10 +210,13 @@ final class ChunkStitcher
             allowEmptySubslice: false,
             validateTotalParents: true,
         ))->errors(
-            $plan->required instanceof PageRange
-                ? new PageExtractionOutput($ordered, $nodes, range($plan->required->start, $plan->required->end - 1))
+            $plan->run->source !== null
+                ? new PageExtractionOutput($ordered, $nodes, $plan->required instanceof PageRange ? range($plan->required->start, $plan->required->end - 1) : array_values(array_unique($anchors)))
                 : new ExtractionOutput($ordered, $nodes),
         );
+        if (in_array('coverage_gap', $errors, true)) {
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+        }
         if ($errors !== []) {
             throw new PublicationBlocked(BlockedReason::SemanticReviewRequired);
         }

@@ -12,6 +12,7 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\ReaskDecision;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
@@ -52,7 +53,7 @@ final readonly class WindowRepairPlanner
 
     public function evaluate(
         AnalysisWindowSnapshot $window,
-        PageRange|RowRange $range,
+        RowRange|PageRange|PositionRange $range,
         PageExtractionOutput|PageExtractionOutputV2|ExtractionOutput|ExtractionOutputV2 $data,
         RepairBudget $budget,
         ExecutionContext $execution,

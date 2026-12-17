@@ -182,42 +182,54 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
 
     check_no_null_bytes(root, "", &mut errors);
 
+    // A window carries anchored rows directly. Parent totals may belong to a
+    // different window, so the complete tree is checked only after stitching.
+    let window = options.mode == ValidationMode::Slice
+        && root.get("covered_pages").is_some()
+        && root.get("rows").is_some()
+        && root.get("estimates").is_none();
     // Support canonical v2/v3 (`estimates[]`), compact wire (`e[]`), and `payload.{estimates,e}[]`.
-    let (detected_format, est_prefix, is_compact, estimates_opt) =
-        if let Some(arr) = root.get("estimates").and_then(Value::as_array) {
-            (
-                "canonical_v2_v3".to_string(),
-                "/estimates",
-                false,
-                Some(arr.as_slice()),
-            )
-        } else if let Some(arr) = root.get("e").and_then(Value::as_array) {
-            ("compact_v3".to_string(), "/e", true, Some(arr.as_slice()))
-        } else if let Some(payload) = root
-            .get("payload")
-            .and_then(|p| p.get("estimates"))
-            .and_then(Value::as_array)
-        {
-            (
-                "envelope_v3".to_string(),
-                "/payload/estimates",
-                false,
-                Some(payload.as_slice()),
-            )
-        } else if let Some(payload) = root
-            .get("payload")
-            .and_then(|p| p.get("e"))
-            .and_then(Value::as_array)
-        {
-            (
-                "envelope_compact_v3".to_string(),
-                "/payload/e",
-                true,
-                Some(payload.as_slice()),
-            )
-        } else {
-            ("unknown".to_string(), "/estimates", false, None)
-        };
+    let (detected_format, est_prefix, is_compact, estimates_opt) = if window {
+        (
+            "agelto_window_v1".to_string(),
+            "",
+            false,
+            Some(std::slice::from_ref(root)),
+        )
+    } else if let Some(arr) = root.get("estimates").and_then(Value::as_array) {
+        (
+            "canonical_v2_v3".to_string(),
+            "/estimates",
+            false,
+            Some(arr.as_slice()),
+        )
+    } else if let Some(arr) = root.get("e").and_then(Value::as_array) {
+        ("compact_v3".to_string(), "/e", true, Some(arr.as_slice()))
+    } else if let Some(payload) = root
+        .get("payload")
+        .and_then(|p| p.get("estimates"))
+        .and_then(Value::as_array)
+    {
+        (
+            "envelope_v3".to_string(),
+            "/payload/estimates",
+            false,
+            Some(payload.as_slice()),
+        )
+    } else if let Some(payload) = root
+        .get("payload")
+        .and_then(|p| p.get("e"))
+        .and_then(Value::as_array)
+    {
+        (
+            "envelope_compact_v3".to_string(),
+            "/payload/e",
+            true,
+            Some(payload.as_slice()),
+        )
+    } else {
+        ("unknown".to_string(), "/estimates", false, None)
+    };
 
     let Some(estimates) = estimates_opt else {
         errors.push(ValidationIssue {
@@ -266,7 +278,11 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
     let mut has_non_empty_estimate = false;
 
     for (est_idx, est) in estimates.iter().enumerate() {
-        let est_path = format!("{est_prefix}/{est_idx}");
+        let est_path = if window {
+            String::new()
+        } else {
+            format!("{est_prefix}/{est_idx}")
+        };
         let default_sheet = est.get("sh").and_then(Value::as_str);
         let default_page = est.get("pg").and_then(Value::as_i64);
 
@@ -387,14 +403,19 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
         let mut seen_indexes = HashSet::new();
         let mut prev_idx: Option<i64> = None;
 
-        for (r_i, row) in rows.iter().enumerate() {
+        for (r_i, envelope) in rows.iter().enumerate() {
+            let row = if window { &envelope["row"] } else { envelope };
             total_rows += 1;
             let row_path = format!("{est_path}/{rows_key}/{r_i}");
             let source_ref = extract_source_ref(row, is_compact, default_sheet, default_page);
 
             if !is_compact
-                && row
-                    .get("source_location")
+                && envelope
+                    .get(if window {
+                        "source_anchor"
+                    } else {
+                        "source_location"
+                    })
                     .and_then(Value::as_str)
                     .is_none_or(|s| s.trim().is_empty())
             {
@@ -411,7 +432,7 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
             let idx_key = if is_compact { "i" } else { "row_index" };
             let idx_val = row.get(idx_key).and_then(Value::as_i64);
             match idx_val {
-                Some(idx) if (1..=2_147_483_647).contains(&idx) => {
+                Some(idx) if (i64::from(!window)..=2_147_483_647).contains(&idx) => {
                     if !seen_indexes.insert(idx) {
                         errors.push(ValidationIssue {
                             code: "duplicate_row_index".into(),
@@ -654,13 +675,14 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
         );
         let totals_opt = est.get(totals_key).and_then(Value::as_array);
         if let Some(totals) = totals_opt {
-            validate_totals_tree(
-                totals,
-                &format!("{est_path}/{totals_key}"),
-                is_compact,
-                &mut errors,
-            );
-
+            if !window {
+                validate_totals_tree(
+                    totals,
+                    &format!("{est_path}/{totals_key}"),
+                    is_compact,
+                    &mut errors,
+                );
+            }
             let val_key = if is_compact { "v" } else { "value" };
             for (t_idx, t_node) in totals.iter().enumerate() {
                 let total_val = check_decimal(
@@ -1545,6 +1567,20 @@ fn check_decimal_bounded(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn slice_accepts_anchored_rows_without_a_document_footer() {
+        let mut window = json!({"covered_pages":[0],"rows":[{
+            "source_anchor":"page:0:line:0","page_index":0,"estimate_ordinal":1,
+            "row":{"row_type":"item","name":"Работа","row_index":0}
+        }],"totals":[]});
+        let report = validate_value_with_options(&window, ValidationOptions::slice());
+        assert!(report.ok, "{:?}", report.errors);
+        assert_eq!(report.total_rows, 1);
+        assert!(!validate_value(&window).ok);
+        window["rows"][0]["source_anchor"] = json!("");
+        assert!(!validate_value_with_options(&window, ValidationOptions::slice()).ok);
+    }
 
     #[test]
     fn validates_canonical_and_detects_arithmetic_mismatch() {

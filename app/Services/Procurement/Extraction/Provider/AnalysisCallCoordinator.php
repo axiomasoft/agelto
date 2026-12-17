@@ -239,7 +239,9 @@ final readonly class AnalysisCallCoordinator
                 $ordinal = $isRepair
                     ? ($progress !== null ? $progress->repairAttempts : 0)
                     : ($progress?->reasks[$window->subrangeKey($range)->hex] ?? 0);
-                if ($plan->identity->inputHash !== $expectedInputHash
+                // Повторно проверяем лимит под блокировкой до резервирования.
+                if (($progress->calls ?? 0) >= $run->recipe->coverage->maxCallsPerWindow
+                    || $plan->identity->inputHash !== $expectedInputHash
                     || $plan->identity->semanticReaskOrdinal !== $ordinal || $progress?->blocked !== null
                     || $progress?->checkpoint?->pending === []
                     || ($isRepair && ($progress?->repairPayload === null || $ordinal < 1 || $ordinal > 1

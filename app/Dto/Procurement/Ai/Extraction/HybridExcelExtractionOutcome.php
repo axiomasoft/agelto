@@ -18,6 +18,7 @@ use ControLlm\Domain\Enums\ComplexityTier;
 final readonly class HybridExcelExtractionOutcome
 {
     /**
+     * @param  list<array<string,mixed>>  $localSheets
      * @param  list<string>  $escalationTriggers
      * @param  AttachedResult|null  $attachedResult
      * @param  array<string, mixed>  $telemetry
@@ -34,6 +35,7 @@ final readonly class HybridExcelExtractionOutcome
         public array $telemetry,
         public array $column10Inspections,
         public array $resourceSourceLocations = [],
+        public array $localSheets = [],
     ) {}
 
     /**
@@ -62,6 +64,7 @@ final readonly class HybridExcelExtractionOutcome
     }
 
     /**
+     * @param  list<array<string,mixed>>  $localSheets
      * @param  list<string>  $triggers
      * @param  array<string, mixed>  $telemetry
      * @param  array<string, array<string, mixed>>  $column10Inspections
@@ -73,9 +76,11 @@ final readonly class HybridExcelExtractionOutcome
         string $reason = HybridExcelTrack::ESCALATION_REASON,
         string $targetTrack = ComplexityGuard::TRACK_3_LLM,
         ComplexityTier $targetComplexityTier = ComplexityTier::Medium,
+        array $localSheets = [],
     ): self {
         return new self(
             escalated: true,
+            localSheets: $localSheets,
             escalationReason: $reason,
             targetTrack: $targetTrack,
             targetComplexityTier: $targetComplexityTier,

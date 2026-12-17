@@ -17,6 +17,7 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -45,10 +46,12 @@ use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
+use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Extraction\Tracks\HybridPositionRows;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -120,6 +123,9 @@ final readonly class EstimateExtractionHandler implements StageHandler
             return new StageSucceeded(new ExtractionCompleted($checkpoint));
         }
 
+        if ($progress->calls >= $window->run->recipe->coverage->maxCallsPerWindow) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
         $revisionOf = null;
         if ($input->repairKey !== null) {
             $base = $this->chunks->forWindow($window);
@@ -154,6 +160,20 @@ final readonly class EstimateExtractionHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
+        if (! $isRepair && $progress->checkpoint === null && $range instanceof PositionRange
+            && $window->run->source?->positions?->confidence === 'exact'
+            && str_starts_with($window->run->source->positions->entries[$range->start]->containerKey, 'sheet:')) {
+            $local = HybridPositionRows::output($window, $this->requests->hybridEscalation($window->run->id));
+            if ($local !== null) {
+                $bytes = CanonicalJson::encode($local->toArray());
+                if ($this->validator->validate($task, $bytes, 'STOP')->disposition === StructuredDisposition::Accepted) {
+                    $batch = ExtractionSemanticValidator::positions($window->run->source->positions, $range, $local->rows);
+                    [$next,$accepted] = $batch->project($window, $checkpoint, $local, $this->outputs->put($bytes, $execution));
+
+                    return new StagePartial(new ExtractionProgress(checkpoint: $next, chunks: $accepted, local: true), new MissingParts(['remaining_window_work']));
+                }
+            }
+        }
         $lease = $execution->lease();
         $purpose = TaskPurpose::fromPurpose($task->purpose);
         try {
@@ -172,7 +192,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 && $failure instanceof OperationDenied
                 && in_array($failure->getMessage(), RepairDeclined::REASONS, true)
                 && AssembledRepairGuard::hasNoUnresolvedSend($execution->lease()->checkpoint)) {
-                $fallbackData = $this->restoreFallbackOutput($range, $progress->pendingFallbackChunkJson);
+                $fallbackData = $this->restoreFallbackOutput($progress->pendingFallbackChunkJson);
                 $fallbackChunk = $this->proposeChunk($window, $range, 0,
                     new StructuredResult(StructuredDisposition::Accepted, $fallbackData), $execution);
                 $acceptedCheckpoint = $this->accept($checkpoint, $fallbackChunk);
@@ -182,7 +202,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
                         checkpoint: $acceptedCheckpoint,
                         depths: $progress->depths,
                         reasks: $progress->reasks,
-                        chunk: $fallbackChunk,
+                        chunks: [$fallbackChunk],
+                        calls: $progress->calls,
                         geminiContinuation: $progress->geminiContinuation,
                         repairAttempts: max(0, $progress->repairAttempts - 1),
                         primaryCostUsd: $progress->primaryCostUsd,
@@ -265,12 +286,34 @@ final readonly class EstimateExtractionHandler implements StageHandler
         $depths = $progress->depths;
         $blocked = null;
         $chunk = null;
+        $chunks = [];
+        $partial = null;
+        $manifest = $window->run->source?->positions;
+        if ($range instanceof PositionRange && $manifest?->confidence === 'exact'
+            && $result->disposition === StructuredDisposition::Accepted
+            && ($result->data instanceof PageExtractionOutput || $result->data instanceof PageExtractionOutputV2)) {
+            $batch = ExtractionSemanticValidator::positions($manifest, $range, $result->data->rows);
+            if ($batch->missing !== []) {
+                if ($isRepair) {
+                    // Неполное исправление не должно вытеснить принятую базовую версию.
+                    $result = new StructuredResult(StructuredDisposition::InvalidSemantics);
+                } else {
+                    $partial = $batch;
+                }
+            }
+        }
 
         if ($revisionOf !== null && $result->disposition === StructuredDisposition::Accepted
             && ! $this->planner->validRevision($window, $revisionOf->canonicalRows, $result, $progress->repairPayload ?? [], $execution)) {
             $result = new StructuredResult(StructuredDisposition::Unsupported);
         }
-        if ($result->disposition === StructuredDisposition::Accepted) {
+        if ($partial !== null && ($result->data instanceof PageExtractionOutput || $result->data instanceof PageExtractionOutputV2)) {
+            $artifact = $this->outputs->put(CanonicalJson::encode($result->data->toArray()), $execution);
+            [$checkpoint, $chunks] = $partial->project($window, $checkpoint, $result->data, $artifact);
+            foreach ($partial->missing as $gap) {
+                $depths[$window->subrangeKey($gap)->hex] = $depths[$key] ?? 0;
+            }
+        } elseif ($result->disposition === StructuredDisposition::Accepted) {
             $data = $result->data ?? throw new \LogicException('Missing accepted extraction output.');
             $decision = $revisionOf === null && count($checkpoint->pending) === 1
                 ? $this->planner->evaluate($window, $range, $data, $budget, $execution)
@@ -291,11 +334,13 @@ final readonly class EstimateExtractionHandler implements StageHandler
             $checkpoint = $this->accept($checkpoint, $revisionOf);
             $repairReason = 'repair_response_invalid';
         } elseif ($isRepair) {
-            $fallbackData = $this->restoreFallbackOutput($range, $progress->pendingFallbackChunkJson);
+            $fallbackData = $this->restoreFallbackOutput($progress->pendingFallbackChunkJson);
             $chunk = $this->proposeChunk($window, $range, 0,
                 new StructuredResult(StructuredDisposition::Accepted, $fallbackData), $execution);
             $repairReason = 'repair_response_invalid';
-        } elseif ($result->disposition === StructuredDisposition::SplitRequired) {
+        } elseif ($result->disposition === StructuredDisposition::SplitRequired
+            || ($window->run->usesPositionPlan() && in_array($result->disposition, [StructuredDisposition::InvalidSchema,
+                StructuredDisposition::InvalidSemantics, StructuredDisposition::Incomplete, StructuredDisposition::Unsupported], true))) {
             $split = ExtractionWindowSplitter::split($window, $progress);
             if ($split instanceof BlockedReason) {
                 $blocked = $split;
@@ -343,6 +388,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         }
         if ($chunk !== null) {
             $checkpoint = $this->accept($checkpoint, $chunk);
+            $chunks[] = $chunk;
         }
 
         $continuation = $result->disposition === StructuredDisposition::Accepted
@@ -355,7 +401,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 depths: $depths,
                 reasks: $reasks,
                 blocked: $blocked,
-                chunk: $chunk,
+                chunks: $chunks,
+                calls: $window->run->usesPositionPlan() ? $progress->calls + 1 : 0,
                 physicalCallId: new ProcessUuid($receipt->call->authorization->physicalCallId),
                 receipt: $receipt,
                 consumedRange: $range,
@@ -419,7 +466,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
     /** @param StructuredResult<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $result */
     private function proposeChunk(
         AnalysisWindowSnapshot $window,
-        PageRange|RowRange $range,
+        RowRange|PageRange|PositionRange $range,
         int $revision,
         StructuredResult $result,
         ExecutionContext $execution,
@@ -445,7 +492,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         );
     }
 
-    private function restoreFallbackOutput(PageRange|RowRange $range, string $json): PageExtractionOutput|PageExtractionOutputV2|ExtractionOutput|ExtractionOutputV2
+    private function restoreFallbackOutput(string $json): PageExtractionOutput|PageExtractionOutputV2|ExtractionOutput|ExtractionOutputV2
     {
         $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($decoded)) {
@@ -454,8 +501,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
         $isV2 = array_key_exists('estimate_number', $decoded) || array_key_exists('passport', $decoded);
 
         return match (true) {
-            $range instanceof PageRange && $isV2 => PageExtractionOutputV2::from($decoded),
-            $range instanceof PageRange => PageExtractionOutput::from($decoded),
+            isset($decoded['covered_pages']) && $isV2 => PageExtractionOutputV2::from($decoded),
+            isset($decoded['covered_pages']) => PageExtractionOutput::from($decoded),
             $isV2 => ExtractionOutputV2::from($decoded),
             default => ExtractionOutput::from($decoded),
         };

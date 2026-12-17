@@ -722,7 +722,7 @@ final class ParseEstimateCommand extends Command
                     $windowPartial = $finalizer->finish($windowLease, new StagePartial(
                         new ExtractionProgress(
                             checkpoint: $checkpoint,
-                            chunk: $chunk,
+                            chunks: [$chunk],
                             physicalCallId: new ProcessUuid($windowOutcome['operation']->physicalCallId),
                             receipt: $windowOutcome['receipt'],
                             consumedRange: $windowRange,

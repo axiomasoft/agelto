@@ -13,10 +13,10 @@ final readonly class PositionRange
         }
     }
 
-    /** @return array{start:int,end:int} */
+    /** @return array{start:int,end:int,unit:string} */
     public function fields(): array
     {
-        return ['start' => $this->start, 'end' => $this->end];
+        return ['start' => $this->start, 'end' => $this->end, 'unit' => 'position'];
     }
 
     /** @return array{self,self} */

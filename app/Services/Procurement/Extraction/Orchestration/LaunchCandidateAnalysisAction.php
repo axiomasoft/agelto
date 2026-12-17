@@ -7,6 +7,8 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
+use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
+use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -19,10 +21,12 @@ use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\Execution\CandidateAnalysisRepository;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
@@ -43,9 +47,10 @@ final readonly class LaunchCandidateAnalysisAction
     public function __construct(private AnalysisProviderConnections $profiles, private AnalysisRepository $analyses,
         private AnalysisPlanRepository $plans, private AnalysisRunReadRepository $reader, private WorkStoreRepository $works,
         private RunStoreRepository $runs, private ProcessTransaction $transactions, private ExecutionTargetRepository $targets,
-        private ?AttachedDocumentWorkPlanner $attachedPlanner = null,
+        private AnalysisRepresentation $representation = new AnalysisRepresentation,
         private CandidateAnalysisRepository $candidates = new CandidateAnalysisRepository,
         private ?RunReadRepository $runReads = null,
+        private AnalysisRecipeFactory $recipes = new AnalysisRecipeFactory,
     ) {}
 
     public function launch(CandidateLaunchCommand $command): string
@@ -56,9 +61,24 @@ final readonly class LaunchCandidateAnalysisAction
             $command->targetRef, $command->reasoningEffort, $command->actorId]);
 
         $attached = $command->inputMode === AnalysisInputMode::AttachedDocumentDialogue;
-        $contract = $attached ? AttachedEstimateContract::snapshot() : [];
 
-        return $this->transactions->run(function () use ($command, $id, $reason, $attached, $contract): string {
+        // Старый полнофайловый базис может не иметь даже страниц. Чтение
+        // представления выполняется до блокировки, идентичность проверяем под ней.
+        $prepared = null;
+        $basisKey = $command->basisRunId ?? $this->candidates->defaultBasis($command->documentVersionId, $attached);
+        if ($basisKey !== null && $this->candidates->requestReason($id) === null) {
+            $basis = $this->analyses->getRun(new ProcessUuid($basisKey));
+            if ($basis->documentVersionId !== $command->documentVersionId) {
+                throw new \InvalidArgumentException('Базис другой версии документа.');
+            }
+            $prepared = $basis->source;
+            if ($prepared?->positions === null && ($attached || $prepared !== null || $basis->inputMode === AnalysisInputMode::AttachedDocumentDialogue)) {
+                $prepared = $this->representation->source($this->representation->text($basis), $basis->representationHash,
+                    $this->representation->coverage($basis), (new AnalysisInputRepository)->extractionMetadata($basis->representationId));
+            }
+        }
+
+        return $this->transactions->run(function () use ($command, $id, $reason, $attached, $prepared, $basisKey): string {
             $versionId = $command->documentVersionId;
             $document = $this->candidates->lockDocument($versionId);
             $version = $this->candidates->lockVersion($versionId);
@@ -92,33 +112,46 @@ final readonly class LaunchCandidateAnalysisAction
                 }
             }
             $basis = $this->analyses->getRun($basisId);
-            $planningBasis = $basis;
-            $visited = [$planningBasis->id->value => true];
-            while (! $attached && $planningBasis->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
-                $nextId = $planningBasis->basisRunId ?? $this->analyses->reusedFromRunId($planningBasis->id);
-                if ($nextId === null || isset($visited[$nextId->value])) {
-                    throw new \InvalidArgumentException('Требуется исходный разбор с оконным планом.');
-                }
-                $visited[$nextId->value] = true;
-                $planningBasis = $this->analyses->getRun($nextId);
+            if ($basisKey !== $basisId->value || ($prepared !== null && $prepared->representationHash != $basis->representationHash)) {
+                throw new \InvalidArgumentException('Изменился исходный разбор.');
             }
-            $original = $planningBasis->recipe;
-            $context = $this->context($command, $attached, $contract);
-            $recipe = new AnalysisRecipe($original->preparationHash, $attached ? AttachedEstimateContract::ANALYZER_VERSION : $original->analyzerVersion, $original->tasks,
-                $context, $original->coverage, $original->currency, $original->locale,
-                $original->screening, $original->arithmetic);
+            $original = $basis->recipe;
+            $context = $this->context($command, $attached);
+            // У полнофайлового базиса может отсутствовать контракт rows.
+            // Переход на позиционный рецепт требует закрепить схему окна.
+            $recipe = $prepared !== null && ! $basis->usesPositionPlan()
+                ? $this->recipes->make($original->preparationHash, $context, $original->coverage, $original->currency,
+                    $original->locale, $original->screening, AnalysisRecipe::POSITION_ANALYZER)
+                : new AnalysisRecipe($original->preparationHash, $original->analyzerVersion, $original->tasks,
+                    $context, $original->coverage, $original->currency, $original->locale, $original->screening, $original->arithmetic);
             $run = new AnalysisRunSnapshot(id: $id, documentVersionId: $versionId, representationId: $basis->representationId,
                 representationHash: $basis->representationHash, recipe: $recipe, generation: 1, expectedDocumentHeadGeneration: $document->int('head_generation'),
-                expectedAnalysisGeneration: $version->int('analysis_generation'), requestedReason: $reason, source: $basis->source,
+                expectedAnalysisGeneration: $version->int('analysis_generation'), requestedReason: $reason, source: $prepared,
                 runRole: AnalysisRunRole::Candidate, inputMode: $command->inputMode, basisRunId: $basis->id);
             try {
-                $basisPlans = $attached ? [] : $this->plans->plans($planningBasis);
+                $basisPlans = $this->plans->plans($basis);
             } catch (PublicationBlocked $blocked) {
-                // A basis without sealed estimates is an operator input error here, not a publication failure.
-                throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.', previous: $blocked);
+                if ($prepared === null || $blocked->reason !== BlockedReason::ExtractionIncomplete) {
+                    throw new \InvalidArgumentException('Не удалось восстановить исходный план.', previous: $blocked);
+                }
+                $basisPlans = [];
             }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
-            $plans = $basisPlans === [] ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
+            if ($basisPlans !== [] && ($prepared === null || $basis->source?->positions !== null)) {
+                $plans = $this->plans->copyPlansLocked($basisPlans, $run);
+            } else {
+                $source = $prepared ?? throw new \InvalidArgumentException('Не задан источник окон.');
+                $assignments = array_fill(0, $source->pageCount, 1);
+                foreach ($basisPlans as $plan) {
+                    if ($plan->required instanceof PageRange && $basis->source?->pageCount === $source->pageCount) {
+                        for ($page = $plan->required->start; $page < $plan->required->end; $page++) {
+                            $assignments[$page] = $plan->estimateOrdinal;
+                        }
+                    }
+                }
+                $this->plans->sealDiscoveryLocked($run, new DiscoveryCheckpoint([], $assignments), mappedSheets: $basisPlans === []);
+                $plans = $this->plans->plans($run);
+            }
             $parent = ($this->runReads ?? new RunReadRepository)->latestPrepareTraceForDocumentVersion($versionId);
             $runConfig = [
                 'pipeline' => 'analysis',
@@ -137,17 +170,6 @@ final readonly class LaunchCandidateAnalysisAction
                 ? null
                 : ($this->candidates->platformCode($platformId) ?? (string) $platformId);
             $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode;
-            if ($attached) {
-                $planner = $this->attachedPlanner ?? new AttachedDocumentWorkPlanner;
-                $attachedSegmentRanges = $this->attachedSegmentRanges($planner, $basis);
-                $attachedInputs = $planner->planForRun($run, segmentRanges: $attachedSegmentRanges);
-                foreach ($attachedInputs as $attachedInput) {
-                    $owner = $attachedInput->sliceIndex === null
-                        ? $id
-                        : ProcessUuid::derived($id->value.':slice:'.$attachedInput->sliceIndex);
-                    $this->storeWork($run, $attachedInput, $owner, $cohort, $platformId);
-                }
-            }
             foreach ($plans as $plan) {
                 foreach ($plan->windows as $window) {
                     $this->storeWork($run, new ExtractionWindowInput($id, $window->windowKey, $recipe->hash), $window->id, $cohort, $platformId);
@@ -160,8 +182,7 @@ final readonly class LaunchCandidateAnalysisAction
         });
     }
 
-    /** @param array<string,string> $contract */
-    private function context(CandidateLaunchCommand $command, bool $attached, array $contract): PinnedLlmContext
+    private function context(CandidateLaunchCommand $command, bool $attached): PinnedLlmContext
     {
         if (str_starts_with($command->targetRef, 'direct:')) {
             if ($attached || $command->reasoningEffort !== null) {
@@ -183,7 +204,7 @@ final readonly class LaunchCandidateAnalysisAction
         $snapshot = ExecutionTargetSnapshot::select($target, $command->reasoningEffort, $attached);
         $connection = AgeltoAgentHubConnection::configured($snapshot->connectionId);
 
-        return $snapshot->context($connection->account, $connection->origin, $command->inputMode->value, $contract);
+        return $snapshot->context($connection->account, $connection->origin, $command->inputMode->value);
     }
 
     private function storeWork(AnalysisRunSnapshot $run, WorkInput $input, ProcessUuid $owner, string $cohort, ?int $platformId): void
@@ -192,42 +213,5 @@ final readonly class LaunchCandidateAnalysisAction
         $this->works->storeWork(new StoreWorkData($work, $input, $run->expectedAnalysisGeneration, null, $cohort, $platformId, $run->id, 100,
             ProcessUuid::derived('candidate-work-event:'.$owner->value), ProcessUuid::derived('candidate-work-project:'.$owner->value)));
         $this->works->linkRun($run->id, $work, RunWorkRelation::Created, AccountingRole::Required);
-    }
-
-    /**
-     * @return ?list<array{page_start: int, page_end: int, estimate_ordinal: int}>
-     */
-    private function attachedSegmentRanges(AttachedDocumentWorkPlanner $planner, AnalysisRunSnapshot $basis): ?array
-    {
-        $cursor = $basis;
-        $visited = [$cursor->id->value => true];
-        while ($cursor->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $cursor->basisRunId !== null) {
-            if (isset($visited[$cursor->basisRunId->value])) {
-                break;
-            }
-            $visited[$cursor->basisRunId->value] = true;
-            $cursor = $this->analyses->getRun($cursor->basisRunId);
-        }
-
-        $sourcePageCount = $cursor->source !== null ? $cursor->source->pageCount : null;
-        $repRow = $sourcePageCount === null
-            ? $this->candidates->pageCount($basis->representationId)
-            : null;
-        $pageCount = $sourcePageCount ?? ($repRow !== null ? $repRow->nullableInt('page_count') : null) ?? 0;
-        if ($pageCount < 1) {
-            return null;
-        }
-
-        if ($cursor->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
-            try {
-                $plans = $this->plans->plans($cursor);
-            } catch (PublicationBlocked) {
-                return null;
-            }
-
-            return $planner->segmentRangesFromPlans($plans, $pageCount);
-        }
-
-        return null;
     }
 }

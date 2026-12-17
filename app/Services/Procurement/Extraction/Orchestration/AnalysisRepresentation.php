@@ -7,6 +7,9 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
+use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -14,6 +17,7 @@ use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Settings\DocumentAcquisitionSettings;
 use ControLlm\Errors\OperationDenied;
@@ -103,7 +107,8 @@ final class AnalysisRepresentation
         return $pages;
     }
 
-    public function source(string $text, ContentHash $hash, string $coverage): PageSourceManifest
+    /** @param array<array-key,mixed>|null $metadata */
+    public function source(string $text, ContentHash $hash, string $coverage, ?array $metadata = null): PageSourceManifest
     {
         if (ContentHash::of($text) != $hash) {
             throw new \InvalidArgumentException('Prepared source hash drift.');
@@ -134,10 +139,27 @@ final class AnalysisRepresentation
             throw new \InvalidArgumentException('Preparation omitted original pages.');
         }
 
+        $positions = null;
+        $size = PageSourceManifest::LOGICAL_PAGE_LINES;
+        if ($metadata !== null) {
+            $positions = isset($metadata['position_manifest'])
+                ? (PositionManifest::fromMeta($metadata, $hash->hex) ?? throw new \InvalidArgumentException('Invalid prepared position manifest.'))
+                : new PositionManifest($hash->hex, 'unknown', []);
+            if ($unit === 'row' && $positions->confidence !== 'unknown' && $positions->windowSpans === []) {
+                $positions = PositionManifest::fromMeta(['position_manifest' => PositionManifestBuilder::preparedGrid($text, $positions)], $hash->hex)
+                    ?? throw new \InvalidArgumentException('Invalid grid coordinates.');
+            }
+            if ($positions->confidence === 'estimated' && $positions->entries === []) {
+                $positions = new PositionManifest($hash->hex, 'unknown', []);
+            }
+            if ($unit === 'row' && $positions->confidence === 'unknown') {
+                $size = PageSourceManifest::GRID_WINDOW_LINES;
+            }
+        }
         if (in_array($unit, ['row', 'section'], true)) {
             $logicalPages = $unit === 'section'
                 ? $this->structuredSectionPages($text)
-                : $this->logicalPages($text);
+                : $this->logicalPages($text, $size);
             $anchors = [];
             foreach ($logicalPages as $page => $content) {
                 $anchors['page:'.$page] = $page;
@@ -148,7 +170,7 @@ final class AnalysisRepresentation
                 }
             }
 
-            return new PageSourceManifest($hash, count($logicalPages), $anchors, []);
+            return new PageSourceManifest($hash, count($logicalPages), $anchors, [], $positions, $size);
         }
 
         $pages = $this->pages($text);
@@ -189,21 +211,86 @@ final class AnalysisRepresentation
                     $pageAnchors++;
                 }
             }
-            if ($pageAnchors > 4096) {
+            if ($pageAnchors > 4096 && ($positions === null || $positions->confidence === 'unknown')) {
                 throw new \InvalidArgumentException('An indivisible source page exceeds the anchor bound.');
             }
         }
 
-        return new PageSourceManifest($hash, count($pages), $anchors, $blank);
+        return new PageSourceManifest($hash, count($pages), $anchors, $blank, $positions);
     }
 
-    public function anchored(string $text, ?PageRange $range = null, ?string $coverage = null): string
+    public function gridSlice(string $text, PageSourceManifest $source, RowRange $range): string
+    {
+        $owned = $source->gridAnchors($range);
+        $lines = explode("\n", str_replace("\r\n", "\n", $text));
+        $body = [];
+        for ($i = $range->start; $i < $range->end; $i++) {
+            $coordinate = intdiv($i, $source->logicalPageLines) * 100000 + $i % $source->logicalPageLines;
+            $anchor = PositionManifest::anchor($coordinate);
+            if (isset($owned[$anchor])) {
+                $body[] = "[{$anchor};row_index:{$coordinate}] ".$lines[$i];
+            }
+        }
+
+        return implode("\n", $body);
+    }
+
+    public function positionSlice(string $text, string $coverage, PageSourceManifest $source, PositionRange $range): string
+    {
+        $manifest = $source->positions ?? throw new \InvalidArgumentException('Missing position coordinates.');
+        $pages = $this->resolvePagesForAnchoring($text, $coverage, $source->logicalPageLines);
+        $owned = $source->positionAnchors($range);
+        $first = $manifest->span($range->start)[0];
+        $header = [];
+        $section = null;
+        $body = [];
+        $starts = [];
+        for ($id = $range->start; $id < $range->end; $id++) {
+            [$from,$to] = $manifest->span($id);
+            $starts[$from] = '[pos:'.($id - $range->start + 1).'] '.PositionManifest::anchor($from).'..'.PositionManifest::anchor($to);
+        }
+        // Контекст не содержит строк соседних позиций или их якорей. Даже
+        // повторный запрос внутри одной страницы не видит уже принятые данные.
+        $lastPage = max($owned);
+        foreach ($pages as $page => $content) {
+            if ($page > $lastPage) {
+                break;
+            }
+            foreach (explode("\n", $content) as $line => $value) {
+                $coordinate = $page * 100000 + $line;
+                $anchor = PositionManifest::anchor($coordinate);
+                if ($coordinate > $first && str_starts_with($value, '## SHEET:') && str_starts_with($manifest->entries[$range->start]->containerKey, 'sheet:')) {
+                    break 2;
+                }
+                if ($coordinate < $first && str_starts_with($value, '## SHEET:')) {
+                    $header = [mb_substr($value, 0, 180)];
+                    $section = null;
+                }
+                if (isset($owned[$anchor])) {
+                    if (isset($starts[$coordinate])) {
+                        $body[] = $starts[$coordinate];
+                    }
+                    $body[] = "[{$anchor};row_index:{$coordinate}] ".$value;
+                } elseif ($coordinate < $first && $manifest->locate($coordinate) === null) {
+                    if (preg_match('/^(?:\d+\t)?\s*(?:раздел|глава|подраздел)\b/iu', $value)) {
+                        $section = "[read_only:{$anchor}] ".mb_substr($value, 0, 320);
+                    } elseif (preg_match('/(?:наименование|обоснование|единица измерения|локальн.+смет|ведомость объёмов|^1\s+2\s+3\s+4)/iu', $value)) {
+                        $header[] = "[read_only:{$anchor}] ".mb_substr($value, 0, 512);
+                    }
+                }
+            }
+        }
+
+        return "[read_only]\n".implode("\n", array_slice($header, -4))."\n".$section."\n[/read_only]\n".implode("\n", $body);
+    }
+
+    public function anchored(string $text, ?PageRange $range = null, ?string $coverage = null, int $size = PageSourceManifest::LOGICAL_PAGE_LINES): string
     {
         if (strlen($text) > $this->maxArtifactBytes() || ! mb_check_encoding($text, 'UTF-8')) {
             throw new \InvalidArgumentException('Invalid bounded prepared text.');
         }
 
-        $pages = $this->resolvePagesForAnchoring($text, $coverage);
+        $pages = $this->resolvePagesForAnchoring($text, $coverage, $size);
 
         $result = '';
         foreach ($pages as $page => $content) {
@@ -220,7 +307,7 @@ final class AnalysisRepresentation
     }
 
     /** @return list<string> */
-    private function resolvePagesForAnchoring(string $text, ?string $coverage): array
+    private function resolvePagesForAnchoring(string $text, ?string $coverage, int $size): array
     {
         if ($coverage !== null) {
             $unit = PayloadReader::json($coverage)->string('unit');
@@ -228,7 +315,7 @@ final class AnalysisRepresentation
             return match ($unit) {
                 'page' => $this->pages($text),
                 'section' => $this->structuredSectionPages($text),
-                'row' => $this->logicalPages($text),
+                'row' => $this->logicalPages($text, $size),
                 default => throw new \InvalidArgumentException('Unsupported preparation coverage unit.'),
             };
         }
@@ -381,13 +468,13 @@ final class AnalysisRepresentation
     }
 
     /** @return non-empty-list<string> */
-    private function logicalPages(string $text): array
+    private function logicalPages(string $text, int $size = PageSourceManifest::LOGICAL_PAGE_LINES): array
     {
         if (trim($text) === '') {
             throw new \InvalidArgumentException('Independent page anchors required.');
         }
         $lines = explode("\n", str_replace("\r\n", "\n", $text));
-        $chunks = array_chunk($lines, PageSourceManifest::LOGICAL_PAGE_LINES);
+        $chunks = array_chunk($lines, max(1, $size));
         if (count($chunks) > 4096) {
             throw new \InvalidArgumentException('Source exceeds logical page bound.');
         }

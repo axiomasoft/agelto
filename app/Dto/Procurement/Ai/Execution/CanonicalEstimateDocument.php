@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
@@ -171,7 +172,7 @@ final readonly class CanonicalEstimateDocument
             'passport' => $passportJson,
             'source_page_start' => $sourcePageStart,
             'source_page_end' => $sourcePageEnd,
-            'rows_expected' => $estimate->plan->required instanceof RowRange
+            'rows_expected' => ($estimate->plan->required instanceof RowRange && $run->source === null) || ($estimate->plan->required instanceof PositionRange && $run->source?->positions?->confidence === 'exact')
                 ? $estimate->plan->required->end - $estimate->plan->required->start : null,
             'validation_status' => $validationStatus,
             'validation_notes' => $validationNotes,

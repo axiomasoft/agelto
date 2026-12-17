@@ -35,6 +35,11 @@ final readonly class AnalysisRunSnapshot
         }
     }
 
+    public function usesPositionPlan(): bool
+    {
+        return $this->recipe->analyzerVersion === AnalysisRecipe::POSITION_ANALYZER;
+    }
+
     public function screeningInputHash(): ContentHash
     {
         return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => 'screening', 'run_id' => $this->id->value,
@@ -63,7 +68,7 @@ final readonly class AnalysisRunSnapshot
     public function initialDiscoveryRanges(): array
     {
         $pageCount = $this->source->pageCount ?? throw new \InvalidArgumentException('Independent source page manifest required.');
-        if ($this->recipe->analyzerVersion !== AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER) {
+        if (! $this->usesPositionPlan() && $this->recipe->analyzerVersion !== AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER) {
             return [new PageRange(0, $pageCount)];
         }
 

@@ -14,6 +14,8 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
@@ -29,7 +31,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
      * @param  list<int>  $blankPages
      */
     public function __construct(
-        private RowRange|PageRange $expected,
+        private RowRange|PageRange|PositionRange $expected,
         private int $estimateOrdinal,
         private array $sourceAnchors,
         private array $blankPages = [],
@@ -38,6 +40,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         private bool $allowEmptySubslice = false,
         private bool $validateTotalParents = true,
         private EstimateArithmeticVerifier $verifier = new EstimateArithmeticVerifier,
+        private ?PositionManifest $positions = null,
     ) {}
 
     public static function configuredArithmetic(): ExtractionArithmeticPolicy
@@ -52,6 +55,15 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
     /** @return list<string> */
     public function errors(object $data): array
     {
+        $positionRange = $this->expected instanceof PositionRange;
+        if ($positionRange) {
+            // Контекст шапки не является результатом извлечения. Только явно
+            // помеченные ссылки можно отбросить, чужая координата остаётся ошибкой.
+            $owned = static fn (AnchoredEstimateRow|FlatTotalNode $entry): bool => ! preg_match('/^read_only:page:\d+:line:\d+$/D', $entry->source_anchor);
+            $data->rows = array_values(array_filter($data->rows, $owned));
+            $data->totals = array_values(array_filter($data->totals, $owned));
+        }
+        $grid = $this->expected instanceof RowRange && $this->positions !== null;
         $pageRange = $this->expected instanceof PageRange;
         $expectedPages = $pageRange ? range($this->expected->start, $this->expected->end - 1) : [];
         if ($pageRange && ((! $data instanceof PageExtractionOutput && ! $data instanceof PageExtractionOutputV2) || $data->covered_pages !== $expectedPages)) {
@@ -59,6 +71,14 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         }
         if ($data->rows === [] && $data->totals === [] && ! $this->allowEmptySubslice && (! $pageRange || array_diff($expectedPages, $this->blankPages) !== [])) {
             return ['empty_required_output'];
+        }
+        if ($positionRange || $grid) {
+            $pages = array_values(array_unique($this->sourceAnchors));
+            sort($pages, SORT_NUMERIC);
+            if ((! $data instanceof PageExtractionOutput && ! $data instanceof PageExtractionOutputV2)
+                || array_diff($data->covered_pages, $pages) !== []) {
+                return ['coverage_gap'];
+            }
         }
         $errors = [];
         $indices = [];
@@ -76,10 +96,10 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
             }
             $indices[$row->row_index] = true;
             $anchors[$anchored->source_anchor] = true;
-            if (! $pageRange && ($row->row_index < $this->expected->start || $row->row_index >= $this->expected->end)) {
+            if (! $grid && $this->expected instanceof RowRange && ($row->row_index < $this->expected->start || $row->row_index >= $this->expected->end)) {
                 $errors[] = 'row_out_of_range';
             }
-            if ($pageRange && ($anchored->page_index < $this->expected->start || $anchored->page_index >= $this->expected->end
+            if (($pageRange || $positionRange || $grid) && (($pageRange && ($anchored->page_index < $this->expected->start || $anchored->page_index >= $this->expected->end))
                 || preg_match('/^page:([0-9]+):line:([0-9]+)$/D', $anchored->source_anchor, $position) !== 1
                 || $row->row_index !== (int) $position[1] * 100000 + (int) $position[2])) {
                 $errors[] = 'row_out_of_range';
@@ -91,12 +111,39 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
                 $errors[] = 'invalid_model_quality';
             }
         }
-        if (! $pageRange && count($indices) !== $this->expected->end - $this->expected->start) {
+        if (! $grid && $this->expected instanceof RowRange && count($indices) !== $this->expected->end - $this->expected->start) {
             $errors[] = 'coverage_gap';
+        }
+        if ($positionRange && ! array_any($data->rows, static fn (AnchoredEstimateRow $row): bool => $row->isLineItem())) {
+            $errors[] = 'coverage_gap';
+        }
+        if ($this->expected instanceof PositionRange && $this->positions?->confidence === 'exact') {
+            try {
+                $batch = self::positions($this->positions, $this->expected, $data->rows);
+                if (($this->validateTotalParents && $batch->missing !== []) || $batch->accepted === []) {
+                    $errors[] = 'coverage_gap';
+                }
+            } catch (\InvalidArgumentException) {
+                $errors[] = 'invalid_position_anchor';
+            }
         }
         $errors = [...$errors, ...$this->totalsErrors($data->totals)];
 
         return array_values(array_unique($errors));
+    }
+
+    /** @param array<AnchoredEstimateRow> $rows */
+    public static function positions(PositionManifest $manifest, PositionRange $range, array $rows): PositionBatch
+    {
+        $coordinates = [];
+        foreach ($rows as $anchored) {
+            // До этого проверено равенство row_index и координаты source_anchor.
+            if ($anchored->isLineItem()) {
+                $coordinates[] = $anchored->row->row_index;
+            }
+        }
+
+        return PositionBatch::partition($manifest, $range, $coordinates);
     }
 
     /**

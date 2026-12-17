@@ -80,8 +80,18 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         $schemaName = is_string($context->options['attached_schema_name'] ?? null) && $context->options['attached_schema_name'] !== ''
             ? $context->options['attached_schema_name']
             : ($attachments === [] ? 'agelto_window_v1' : 'agelto_estimates_v1');
+        // Скрининг, маппинг и Discovery имеют собственные схемы и не могут
+        // проверяться валидатором целой сметы из профиля attached.
+        $preparation = $plan->generation !== null && in_array($plan->identity->taskPurpose,
+            ['screening', 'screening:second_opinion', 'column_mapper', 'discovery'], true);
+        if ($preparation || ($isSlice && $plan->generation !== null)) {
+            $schemaName = 'agelto_window_v1';
+        }
         $configuredPreset = $context->options['agenthub_preset'] ?? $this->agentHubOptions->defaultPreset;
         $preset = is_string($configuredPreset) && trim($configuredPreset) !== '' ? trim($configuredPreset) : null;
+        if ($preparation && ($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
+            $preset = 'structured-document-extractor';
+        }
         $passThrough = ($context->options['agenthub_pass_through'] ?? false) === true;
 
         $v11Fields = [];
@@ -98,8 +108,12 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
                 $v11Fields['extra_skills'] = array_values($extraSkills);
             }
             $validatorConfig = self::optionArray($context->options['agenthub_validator_config'] ?? null);
-            if (($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
-                if ($plan->identity->taskPurpose === 'repair') {
+            if ($isSlice && $plan->generation !== null) {
+                $validatorConfig['validation_mode'] = 'slice';
+            } elseif (($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
+                if ($preparation) {
+                    $validatorConfig = null;
+                } elseif ($plan->identity->taskPurpose === 'repair') {
                     $validatorConfig['validation_mode'] = 'repair';
                 } elseif ($isSlice) {
                     $validatorConfig['validation_mode'] = 'slice';

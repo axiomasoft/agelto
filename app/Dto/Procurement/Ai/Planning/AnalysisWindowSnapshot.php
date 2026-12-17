@@ -20,7 +20,7 @@ final readonly class AnalysisWindowSnapshot
         public ProcessUuid $id,
         public AnalysisRunSnapshot $run,
         public string $windowKey,
-        public RowRange|PageRange $range,
+        public RowRange|PageRange|PositionRange $range,
         public int $estimateOrdinal,
         public array $sourceAnchors,
     ) {
@@ -37,7 +37,11 @@ final readonly class AnalysisWindowSnapshot
             || $sourceAnchors != $run->source->anchorsFor($range))) {
             throw new \InvalidArgumentException('Window must use the independently sealed original-page anchors.');
         }
-        if ($range instanceof RowRange && $run->source !== null) {
+        if ($range instanceof PositionRange && ($run->source === null || $run->source->representationHash != $run->representationHash
+            || $range->end - $range->start > 30 || $sourceAnchors != $run->source->positionAnchors($range))) {
+            throw new \InvalidArgumentException('Window must match sealed position coordinates.');
+        }
+        if ($range instanceof RowRange && $run->source !== null && $sourceAnchors != $run->source->gridAnchors($range)) {
             throw new \InvalidArgumentException('Row and page coverage cannot share a run.');
         }
         foreach ($sourceAnchors as $anchor => $page) {
@@ -48,10 +52,26 @@ final readonly class AnalysisWindowSnapshot
         $this->inputHash = new ContentHash(CanonicalJson::hash(['version' => 1, 'window_id' => $id->value,
             'window_key' => $windowKey, 'run_id' => $run->id->value, 'recipe_hash' => $run->recipe->hash->hex,
             'representation_hash' => $run->representationHash->hex, 'range' => $range->fields(),
-            'estimate_ordinal' => $estimateOrdinal, 'anchors' => $sourceAnchors]));
+            'estimate_ordinal' => $estimateOrdinal, 'anchors' => $sourceAnchors,
+            ...($range instanceof PositionRange ? ['positions' => $run->source->positionHash] : [])]));
     }
 
-    public function subrangeKey(RowRange|PageRange $range): ContentHash
+    /** @return array<string,int> */
+    public function anchorsFor(RowRange|PageRange|PositionRange $range): array
+    {
+        $this->subrangeKey($range);
+        if ($range instanceof PositionRange) {
+            return $this->run->source?->positionAnchors($range) ?? throw new \LogicException('Missing position manifest.');
+        }
+
+        if ($range instanceof RowRange && $this->run->source !== null) {
+            return $this->run->source->gridAnchors($range);
+        }
+
+        return $this->sourceAnchors;
+    }
+
+    public function subrangeKey(RowRange|PageRange|PositionRange $range): ContentHash
     {
         if ($range::class !== $this->range::class || $range->start < $this->range->start || $range->end > $this->range->end) {
             throw new \InvalidArgumentException('Subrange escapes parent.');
@@ -62,7 +82,7 @@ final readonly class AnalysisWindowSnapshot
     }
 
     public function subrangeInputHash(
-        RowRange|PageRange $range,
+        RowRange|PageRange|PositionRange $range,
         TaskPurpose $purpose = TaskPurpose::Rows,
         ?string $targetIdentity = null,
     ): ContentHash {

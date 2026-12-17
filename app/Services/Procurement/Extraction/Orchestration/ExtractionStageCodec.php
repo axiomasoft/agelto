@@ -10,6 +10,7 @@ use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -52,7 +53,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
             $payload['gemini_continuation'] = $checkpoint->geminiContinuation;
         }
         // До первого ремонта уже могут быть учтены платные части одного окна.
-        if ($checkpoint->repairAttempts === 0 && $checkpoint->repairReason === null
+        $v5 = $checkpoint->calls > 0 || $checkpoint->local
+            || ($checkpoint->checkpoint->pending[0] ?? null) instanceof PositionRange;
+        if (! $v5 && $checkpoint->repairAttempts === 0 && $checkpoint->repairReason === null
             && $checkpoint->repairPayload === null && $checkpoint->pendingFallbackChunkJson === null
             && $checkpoint->primaryCostUsd === '0.00000000' && $checkpoint->cumulativeRepairCostUsd === '0.00000000') {
             return new VersionedPayload(CanonicalJson::encode($payload), 1);
@@ -60,13 +63,14 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
         return new VersionedPayload(CanonicalJson::encode([
             ...$payload,
+            ...($v5 ? ['calls' => $checkpoint->calls] : []),
             'repair_attempts' => $checkpoint->repairAttempts,
             'primary_cost_usd' => $checkpoint->primaryCostUsd,
             'cumulative_repair_cost_usd' => $checkpoint->cumulativeRepairCostUsd,
             'repair_reason' => $checkpoint->repairReason,
             'repair_payload' => $checkpoint->repairPayload,
             'pending_fallback_chunk_json' => $checkpoint->pendingFallbackChunkJson,
-        ]), 4);
+        ]), $v5 ? 5 : 4);
     }
 
     private function encodeAttachment(AttachedDocumentUpload $checkpoint): VersionedPayload
@@ -109,7 +113,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
         $reader = PayloadReader::json($payload->json ?? throw new \InvalidArgumentException('Missing extraction progress.'));
 
         return match ($payload->schemaVersion) {
-            1, 4 => $this->decodeWindow($reader, $payload->schemaVersion === 4),
+            1, 4, 5 => $this->decodeWindow($reader, $payload->schemaVersion >= 4, $payload->schemaVersion === 5),
             2, 3 => $this->decodeAttachment($reader, $payload->schemaVersion === 3),
             default => throw new \InvalidArgumentException('Unsupported extraction progress codec.'),
         };
@@ -155,11 +159,11 @@ final class ExtractionStageCodec implements StagePayloadCodec
         );
     }
 
-    private function decodeWindow(PayloadReader $r, bool $withBudget): ExtractionProgress
+    private function decodeWindow(PayloadReader $r, bool $withBudget, bool $withCalls): ExtractionProgress
     {
         $hasContinuation = property_exists($r->object, 'gemini_continuation');
         $r->keys([
-            'progress', 'depths', 'reasks', 'blocked',
+            'progress', 'depths', 'reasks', 'blocked', ...($withCalls ? ['calls'] : []),
             ...($withBudget ? [
                 'repair_attempts', 'primary_cost_usd', 'cumulative_repair_cost_usd', 'repair_reason', 'repair_payload', 'pending_fallback_chunk_json',
             ] : []),
@@ -167,6 +171,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
         ]);
 
         return new ExtractionProgress(
+            calls: $withCalls ? $r->integer('calls') : 0,
             checkpoint: $r->isNull('progress') ? null : ExtractionCheckpoint::restore(CanonicalJson::encode($r->object('progress')->object)),
             depths: $this->ordinals($r->object('depths')),
             reasks: $this->ordinals($r->object('reasks')),

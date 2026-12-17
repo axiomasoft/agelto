@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -28,6 +29,7 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Execution\ProviderGenerationInput;
@@ -65,10 +67,17 @@ final class PageRuntimeFixtures
         $domain = DocumentStorageFixtures::domain();
         $version = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload('immutable PDF bytes', $domain));
         $text = "[page:1]\nСмета1 строка1\nСмета1 строка2\n[page:2]\nСмета1 строка3\n[page:3]\nСмета2 строка1\n[page:4]\nСмета2 строка2\n";
+        if ($analyzerVersion === AnalysisRecipe::POSITION_ANALYZER) {
+            $text = "[page:1]\n1 Работа 10\n2 Работа 20\n3 Работа 30\n[page:2]\n4 Работа 40\n[page:3]\n5 Работа 50\n[page:4]\n6 Работа 60\n";
+            $stream = fopen('php://memory', 'w+');
+            fwrite($stream, $text);
+            $meta['position_manifest'] = PositionManifestBuilder::pdf($stream, false)->fields();
+            fclose($stream);
+        }
         $upload = DocumentStorageFixtures::upload($text, $domain);
         $coverage = new RepresentationCoverage(CoverageUnit::Page, 4, [new DocumentRange(0, 4)], [],
             array_map(static fn (int $page): PreparePage => new PreparePage($page, PageTextStatus::NativeText), range(1, 4)), 'complete');
-        $source = (new AnalysisRepresentation)->source($text, ContentHash::of($text), $coverage->json());
+        $source = (new AnalysisRepresentation)->source($text, ContentHash::of($text), $coverage->json(), isset($meta['position_manifest']) ? $meta : null);
         $rep = app(ProcessTransaction::class)->run(function () use ($domain, $version, $upload, $recipe, $coverage, $meta): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
 

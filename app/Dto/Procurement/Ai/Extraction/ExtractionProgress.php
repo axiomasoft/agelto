@@ -6,6 +6,7 @@ namespace App\Dto\Procurement\Ai\Extraction;
 
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -18,6 +19,7 @@ use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 final readonly class ExtractionProgress implements ConsumesProviderOperation, StageCheckpoint
 {
     /**
+     * @param  list<ValidatedChunk>  $chunks
      * @param  array<string,int>  $depths
      * @param  array<string,int>  $reasks
      * @param  ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}  $geminiContinuation
@@ -28,10 +30,10 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
         public array $depths = [],
         public array $reasks = [],
         public ?BlockedReason $blocked = null,
-        public ?ValidatedChunk $chunk = null,
+        public array $chunks = [],
         public ?ProcessUuid $physicalCallId = null,
         public ?VerifiedReceipt $receipt = null,
-        public RowRange|PageRange|null $consumedRange = null,
+        public RowRange|PageRange|PositionRange|null $consumedRange = null,
         public ?RecoveredProviderAsset $recoveredAsset = null,
         public ?array $geminiContinuation = null,
         public int $repairAttempts = 0,
@@ -41,7 +43,12 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
         public ?array $repairPayload = null,
         public ?string $pendingFallbackChunkJson = null,
         public ?string $consumedRepairTargetIdentity = null,
+        public int $calls = 0,
+        public bool $local = false,
     ) {
+        if ($calls < 0 || $calls > 511 || count($chunks) > 40) {
+            throw new \InvalidArgumentException('Invalid extraction batch.');
+        }
         if ($repairAttempts < 0 || $repairAttempts > 2) {
             throw new \InvalidArgumentException('Invalid bounded repair attempts.');
         }
@@ -55,10 +62,13 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
                 }
             }
         }
-        if ($chunk !== null && ($checkpoint === null || ($physicalCallId === null && ! in_array($repairReason, RepairDeclined::REASONS, true)))) {
+        if ($local && ($chunks === [] || $physicalCallId !== null || $receipt !== null || $calls !== 0 || $consumedRange !== null)) {
+            throw new \InvalidArgumentException('Local output cannot consume an extraction receipt.');
+        }
+        if ($chunks !== [] && ($checkpoint === null || ($physicalCallId === null && ! $local && ! in_array($repairReason, RepairDeclined::REASONS, true)))) {
             throw new \InvalidArgumentException('Chunk requires explicit progress and operation consumption.');
         }
-        if ($recoveredAsset !== null && ($chunk !== null || $consumedRange !== null || $blocked !== null
+        if ($recoveredAsset !== null && ($chunks !== [] || $consumedRange !== null || $blocked !== null
             || $receipt !== $recoveredAsset->receipt || $physicalCallId?->value !== $receipt->call->authorization->physicalCallId)) {
             throw new \InvalidArgumentException('Asset recovery cannot accept model output.');
         }
@@ -78,6 +88,6 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
     {
         return new self($this->checkpoint, $this->depths, $this->reasks, $this->blocked, physicalCallId: new ProcessUuid($recovery->receipt->call->authorization->physicalCallId), receipt: $recovery->receipt, recoveredAsset: $recovery, geminiContinuation: $this->geminiContinuation,
             repairAttempts: $this->repairAttempts, primaryCostUsd: $this->primaryCostUsd, cumulativeRepairCostUsd: $this->cumulativeRepairCostUsd,
-            repairReason: $this->repairReason, repairPayload: $this->repairPayload, pendingFallbackChunkJson: $this->pendingFallbackChunkJson);
+            repairReason: $this->repairReason, repairPayload: $this->repairPayload, pendingFallbackChunkJson: $this->pendingFallbackChunkJson, calls: $this->calls);
     }
 }

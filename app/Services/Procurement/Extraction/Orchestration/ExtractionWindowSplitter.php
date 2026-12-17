@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
+use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 
 /** Деление первого незавершённого диапазона. Квитанцию текущей попытки принимает вызывающий обработчик. */
@@ -23,9 +24,13 @@ final class ExtractionWindowSplitter
         $policy = $window->run->recipe->coverage;
         $depths = $progress->depths;
         $depth = $depths[$window->subrangeKey($range)->hex] ?? 0;
-        $minSpan = $inlinePdf ? 2 : 2 * $policy->minSpan;
+        $position = $range instanceof PositionRange;
+        if ($progress->calls >= $policy->maxCallsPerWindow) {
+            return BlockedReason::ExtractionIncomplete;
+        }
+        $minSpan = $inlinePdf || $position ? 2 : 2 * $policy->minSpan;
         if ($range->end - $range->start < $minSpan || $checkpoint->splitCount >= $policy->maxSplits || $depth >= $policy->maxDepth) {
-            return $inlinePdf ? BlockedReason::DocumentQuality : BlockedReason::ExtractionIncomplete;
+            return $inlinePdf && ! $position ? BlockedReason::DocumentQuality : BlockedReason::ExtractionIncomplete;
         }
 
         [$left, $right] = $range->split();
@@ -34,6 +39,7 @@ final class ExtractionWindowSplitter
         $depths[$window->subrangeKey($right)->hex] = $depth + 1;
 
         return new ExtractionProgress(
+            calls: $progress->calls,
             checkpoint: new ExtractionCheckpoint($pending, $checkpoint->acceptedChunks, $checkpoint->splitCount + 1),
             depths: $depths,
             reasks: $progress->reasks,

@@ -232,7 +232,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $effectiveTier = $guard?->complexityTier;
         $effectiveTrack = $guard?->analysisTrack;
         if ($wasHybridEscalated) {
-            $payloadTrack = $accepted->hybridEscalationPayload['target_track'] ?? null;
+            $payloadTrack = $this->mapping->hybridEscalation($run->id)['target_track'] ?? $accepted->hybridEscalationPayload['target_track'] ?? null;
             $effectiveTrack = in_array($payloadTrack, [ComplexityGuard::TRACK_2B_EXCEL_LLM, ComplexityGuard::TRACK_3_LLM], true)
                 ? $payloadTrack
                 : ComplexityGuard::TRACK_3_LLM;
@@ -256,10 +256,22 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                     || ($accepted->hybridOutputHash !== null && ($storedHybrid['output_hash'] ?? null) !== $accepted->hybridOutputHash)) {
                     throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
                 }
+                if ($run->source?->positions !== null) {
+                    // Полностью детерминированный результат уже хранится у ColumnMapper.
+                    // Закрепляем владение позициями без создания пустующих заданий.
+                    $this->plans->sealDiscoveryLocked($run, new DiscoveryCheckpoint([], array_fill(0, $run->source->pageCount, 1)),
+                        mappedSheets: true, deterministic: true);
+                }
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
             } else {
                 if ($run->source !== null) {
-                    $this->plans->sealDiscoveryLocked($run, $accepted->discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete));
+                    $discovery = $accepted->discovery;
+                    if ($wasHybridEscalated && $run->source->positions?->confidence === 'exact'
+                        && str_starts_with($run->source->positions->entries[0]->containerKey ?? '', 'sheet:')) {
+                        $discovery = new DiscoveryCheckpoint([], array_fill(0, $run->source->pageCount, 1));
+                    }
+                    $this->plans->sealDiscoveryLocked($run, $discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete),
+                        mappedSheets: $wasHybridEscalated);
                 }
                 $windows = LedgerRow::all('SELECT window_key FROM prc_analysis_windows WHERE run_id=? ORDER BY window_key COLLATE "C" LIMIT 4097', [$run->id->value]);
                 if ($windows === [] || count($windows) > 4096) {
@@ -291,12 +303,12 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                         );
                     }
                     $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
-                    $resolved = $this->resolveAndStoreExtractionContext($run->id, $targetRequest);
+                    $resolved = $this->resolveAndStoreExtractionContext($run->id, $targetRequest, $run->usesPositionPlan());
                 }
                 $effectiveMode = $this->mapping->effectiveInputMode($run);
                 $isAttached = $resolved?->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
                     || $effectiveMode === AnalysisInputMode::AttachedDocumentDialogue;
-                if ($isAttached) {
+                if ($isAttached && ! $run->usesPositionPlan()) {
                     $successors = $this->buildAttachedSuccessors($run, $metrics, $accepted->discovery);
                 } else {
                     foreach ($windows as $window) {
@@ -469,7 +481,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
     }
 
-    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): ?ResolvedExecutionTarget
+    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request, bool $windowed): ?ResolvedExecutionTarget
     {
         $container = Container::getInstance();
         $hasCatalog = DB::table('llm_routing_policies')->exists()
@@ -494,7 +506,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
 
         $pinned = AnalysisContextFactory::fromTarget($resolved);
-        if ($resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
+        if (! $windowed && $resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
             && ! isset($pinned->options['attached_schema'])
             && DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
             $contract = AttachedEstimateContract::snapshot();
