@@ -16,8 +16,8 @@ use App\Repositories\Procurement\Process\Work\WorkMutationRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Str;
 
-/** Возвращает проверенное оператором окно в очередь с прежним work и историей попыток. */
-final readonly class ReleaseReviewedListing
+/** Возвращает проверенную оператором работу в очередь с прежним work и историей попыток. */
+final readonly class ReleaseReviewedWork
 {
     private const int MAX_RELOADS = 3;
 
@@ -27,7 +27,14 @@ final readonly class ReleaseReviewedListing
         private ProcessTransaction $transaction,
     ) {}
 
-    public function execute(WorkId $workId, string $reason, int $expectedTransitionSeq, int $actorId): WorkMutationResult
+    public static function supports(StageCode $stage, bool $listingOnly): bool
+    {
+        return $listingOnly
+            ? $stage === StageCode::Listing
+            : in_array($stage, [StageCode::Detail, StageCode::Screening], true);
+    }
+
+    public function execute(WorkId $workId, string $reason, int $expectedTransitionSeq, int $actorId, bool $listingOnly = false): WorkMutationResult
     {
         $ids = [
             'event' => new ProcessUuid(Str::lower((string) Str::uuid())),
@@ -39,7 +46,7 @@ final readonly class ReleaseReviewedListing
             if ($snapshot instanceof AuthorityGap) {
                 return WorkMutationResult::refused($snapshot === AuthorityGap::WorkMissing ? WorkMutationStatus::NotFound : WorkMutationStatus::SnapshotChanged);
             }
-            if ($snapshot->handler->stage !== StageCode::Listing) {
+            if (! self::supports($snapshot->handler->stage, $listingOnly)) {
                 return WorkMutationResult::refused(WorkMutationStatus::NotEligible);
             }
             $result = $this->transaction->run(fn (): WorkMutationResult|PrefixFailure => $this->mutations->releaseReviewedWork(

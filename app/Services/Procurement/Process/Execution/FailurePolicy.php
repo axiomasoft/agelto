@@ -53,6 +53,7 @@ final class FailurePolicy
             BlockedReason::ModelRefusal, BlockedReason::ModelResponseIncomplete,
             BlockedReason::UnsupportedProviderOutcome, BlockedReason::ExtractionIncomplete,
             BlockedReason::SemanticReviewRequired, BlockedReason::ChunkConflict,
+            BlockedReason::PdfExtractionRouteUnavailable,
             BlockedReason::InvalidRecipeConfiguration, BlockedReason::PreparationRecipeMismatch => 'structural',
             BlockedReason::Paused, BlockedReason::HandlerHold, BlockedReason::HandlerNotActivated,
             BlockedReason::ProviderResultUnknown, BlockedReason::PolicyReview, null => null,
@@ -63,6 +64,7 @@ final class FailurePolicy
     {
         return match (true) {
             $code === BlockedReason::ProviderResultUnknown->value => 'Сверить квитанцию и оплату до повтора',
+            $code === BlockedReason::PdfExtractionRouteUnavailable->value => 'Проверить маршрут rows и активную цель с raw_pdf_vision для сканированных PDF',
             $tier === 'resource_limit' => 'Проверить размер файла, лимит памяти и минимальный фрагмент',
             $tier === 'structural' => 'Проверить исходник, схему ответа и рецепт до повтора',
             $tier === 'auto_retry_exhausted' => 'Устранить причину и повторить вручную',

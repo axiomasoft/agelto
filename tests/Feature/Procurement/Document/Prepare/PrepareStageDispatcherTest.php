@@ -23,6 +23,7 @@ use App\Dto\Procurement\Process\Execution\LeaseRenewal;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -39,6 +40,7 @@ use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
@@ -211,11 +213,17 @@ test('PrepareStageDispatcher маршрутизирует RTF/DOCX через Wo
     $tools->configure(key: 'pdftotext_bin', code: 'print("Текст договора")');
 
     [$fWord, $docWordId] = seedDispatcherFixture('{\rtf1\ansi Договор}', 'contract.rtf', 'rtf', 'application/rtf');
+    DB::table('prc_documents')->where('id', $docWordId)->update([
+        'status' => 'unprocessable', 'unprocessable_reason' => 'conversion_failed', 'last_error' => 'soffice crashed',
+    ]);
     $ctxWord = $fWord->context();
     $outWord = app(PrepareHandler::class)->execute($fWord->input, $ctxWord);
     expect(app(WorkFinalizer::class)->finish($ctxWord->lease(), $outWord)->status)->toBe(CompletionStatus::Applied);
     $repWord = DB::table('prc_document_representations')->where('document_version_id', $fWord->input->documentVersionId)->where('range_key', 'complete')->first();
-    expect(DB::table('prc_documents')->where('id', $docWordId)->value('status'))->toBe('prepared')
+    $document = DB::table('prc_documents')->find($docWordId);
+    expect($document->status)->toBe('prepared')
+        ->and($document->unprocessable_reason)->toBeNull()
+        ->and($document->last_error)->toBeNull()
         ->and($repWord->kind)->toBe(RepresentationKind::Text->value)
         ->and(Storage::disk($repWord->disk)->get($repWord->storage_path))->toContain('[page:1]', 'Текст договора');
 });
@@ -730,6 +738,7 @@ test('SpreadsheetPrepareStrategy отклоняет нечитаемый XLSB б
     $tools = FakePrepareTools::instance();
     $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
 
+    config(['ai.prepare.rust_excel_prepare_enabled' => false]);
     $corruptXlsb = buildSyntheticXlsbFixture([], rawWorkbookBin: 'corrupt-non-biff12');
     [$fBad, $docBadId] = seedDispatcherFixture($corruptXlsb, 'corrupt.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
     $ctxBad = $fBad->context();
@@ -737,6 +746,7 @@ test('SpreadsheetPrepareStrategy отклоняет нечитаемый XLSB б
     expect($outBad)->toBeInstanceOf(StageSucceeded::class)
         ->and($outBad->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
         ->and($outBad->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($outBad->result->detail)->toContain('прочитать структуру листов')
         ->and($tools->calls('soffice_bin'))->toBe([])
         ->and(app(WorkFinalizer::class)->finish($ctxBad->lease(), $outBad)->status)->toBe(CompletionStatus::Applied)
         ->and(DB::table('prc_documents')->where('id', $docBadId)->value('status'))->toBe('unprocessable');
@@ -1645,3 +1655,34 @@ test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled откатыва�
         @rmdir($binDir);
     }
 });
+
+test('сбой soffice повторяется в чистом каталоге и оставляет работу в карантине', function (string $format): void {
+    config(['ai.prepare.rust_excel_prepare_enabled' => false, 'process.max_consecutive_deferrals' => 12]);
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: false);
+    [$fixture, $id] = $format === 'rtf'
+        ? seedDispatcherFixture('{\rtf1\ansi Test}', 'contract.rtf', 'rtf', 'application/rtf')
+        : seedDispatcherFixture(buildSyntheticXlsbFixture([['name' => 'Смета', 'state' => 0]]), 'estimate.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+    $handler = app(PrepareHandler::class);
+    $context = $fixture->context();
+    for ($i = 0; $i <= 3; $i++) {
+        if ($i > 0) {
+            $context = app(ExecutionContextFactory::class)->open(FinalizeFixtures::rerun($fixture->work));
+        }
+        $outcome = $handler->execute($fixture->input, $context);
+        expect($outcome)->toBeInstanceOf($i < 3 ? StageDeferred::class : StageBlocked::class)
+            ->and($outcome->reason)->toBe($i < 3 ? DeferralReason::ConverterUnavailable : BlockedReason::DeferralLimit)
+            ->and(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    }
+    $work = ExecutionFixtures::work($fixture->work);
+    $attempt = DB::table('prc_process_attempts')->find($work->last_failure_attempt_id);
+    expect($work->quarantine_tier)->toBe('auto_retry_exhausted')
+        ->and($work->last_error_code)->toBe('converter_unavailable')
+        ->and(json_decode($attempt->failure_context, true, flags: JSON_THROW_ON_ERROR))->toMatchArray(['tool' => 'libreoffice', 'exit_code' => 1])
+        ->and(DB::table('prc_documents')->find($id)->status)->not->toBe('unprocessable');
+    $paths = array_map(static fn (array $args): string => $args[array_search('--outdir', $args, true) + 1], $tools->calls('soffice_bin'));
+    expect(array_unique($paths))->toHaveCount(4);
+    foreach ($paths as $path) {
+        expect(is_dir($path))->toBeFalse();
+    }
+})->with(['rtf', 'xlsb']);

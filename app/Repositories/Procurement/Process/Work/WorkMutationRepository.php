@@ -76,12 +76,21 @@ final readonly class WorkMutationRepository
             || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             return WorkMutationResult::refused(WorkMutationStatus::NotEligible);
         }
+        if ($this->works->lockedCheckpoint($work)?->providerRecoveryPlan instanceof ProviderRecoveryPlan
+            || $this->hasActiveProviderRequest($snapshot->workId)) {
+            return WorkMutationResult::refused(WorkMutationStatus::ProviderUnresolved);
+        }
+        // Нестабильные части detail при повторном чтении снова сравнились бы со старым снимком.
+        // В screening сохраняем уже принятый прогресс анализа.
+        $resetDetail = $snapshot->input instanceof DetailInput
+            ? 'checkpoint = NULL, checkpoint_schema_version = NULL, checkpoint_seq = checkpoint_seq + 1,'
+            : '';
         $changed = DB::update("UPDATE prc_process_work SET state = 'ready', reason_code = NULL,
-            transition_seq = transition_seq + 1, updated_at = clock_timestamp()
+            {$resetDetail} transition_seq = transition_seq + 1, updated_at = clock_timestamp()
             WHERE id = ? AND transition_seq = ? AND state = 'blocked' AND reason_code = 'policy_review'",
             [$snapshot->workId->value->value, $expectedTransitionSeq]);
         if ($changed !== 1) {
-            throw new \LogicException('Locked listing work changed during operator review.');
+            throw new \LogicException('Locked work changed during operator review.');
         }
         $this->transitions->recordWork(new TransitionData(
             eventId: $ids['event'], projectionMessageId: $ids['projection'], entityId: $snapshot->workId->value,

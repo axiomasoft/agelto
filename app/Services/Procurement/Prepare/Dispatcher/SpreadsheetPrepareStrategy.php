@@ -83,7 +83,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         if ($rustOutcome['status'] === 'ok') {
             $rendered = $rustOutcome['rendered'];
             if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
-                return $this->emptyAfterFilterOutcome($source);
+                return $this->emptyGridOutcome($source, $rendered['workbook_manifest']);
             }
 
             return $this->publishTextGrid($source, $reservations, $execution, $deadline, $rendered, tool: 'agelto-estimates-kit');
@@ -110,7 +110,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
                 $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter, allowRust: false);
                 if ($rendered !== false) {
                     if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
-                        return $this->emptyAfterFilterOutcome($source);
+                        return $this->emptyGridOutcome($source, $rendered['workbook_manifest']);
                     }
 
                     return $this->publishTextGrid($source, $reservations, $execution, $deadline, $rendered, tool: 'phpspreadsheet');
@@ -119,6 +119,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         }
 
         $fallbackSource = $this->prepareLibreOfficeFallbackSource(
+            source: $source,
             localSource: $localSource,
             extension: $extension,
             workspaceDir: $workspaceDir,
@@ -126,8 +127,8 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             wallDeadline: $wallDeadline,
             execution: $execution,
         );
-        if ($fallbackSource === null) {
-            return $this->emptyAfterFilterOutcome($source);
+        if ($fallbackSource instanceof StageSucceeded) {
+            return $fallbackSource;
         }
 
         // Fallback for .xlsb or workbooks exceeding PhpSpreadsheet grid limits: LibreOffice -> PDF -> anchored text.
@@ -148,6 +149,9 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         } catch (ExecutionInterrupted|PolicyUnavailableException|ToolCleanupUnconfirmed|ToolUnavailable|ArtifactUnavailable $exception) {
             throw $exception;
         } catch (ToolFailed $exception) {
+            if ($exception->tool === 'libreoffice') {
+                throw $exception;
+            }
             if (in_array($exception->reason, ['page_timeout', 'cancelled'], true)) {
                 return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
             }
@@ -182,13 +186,24 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         );
     }
 
+    /** @param array<string,mixed> $manifest */
+    private function emptyGridOutcome(PrepareSource $source, array $manifest): StageSucceeded
+    {
+        if (($manifest['empty_workbook'] ?? false) === true || ($manifest['filtered_service_sheets'] ?? []) === []) {
+            return $this->unreadable($source, 'Книга не содержит строк с данными.');
+        }
+
+        return $this->emptyAfterFilterOutcome($source);
+    }
+
     private function emptyAfterFilterOutcome(PrepareSource $source): StageSucceeded
     {
-        return new StageSucceeded(new UnprocessableDocumentResult(
-            head: $source->head,
-            reason: UnprocessableReason::UnreadableFormat,
-            detail: 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.',
-        ));
+        return $this->unreadable($source, 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.');
+    }
+
+    private function unreadable(PrepareSource $source, string $detail): StageSucceeded
+    {
+        return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::UnreadableFormat, $detail));
     }
 
     /**
@@ -244,13 +259,14 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
     }
 
     private function prepareLibreOfficeFallbackSource(
+        PrepareSource $source,
         string $localSource,
         string $extension,
         string $workspaceDir,
         SpreadsheetSheetFilter $filter,
         float $wallDeadline,
         ExecutionContext $execution,
-    ): ?string {
+    ): string|StageSucceeded {
         $maxDecodedBytes = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
 
         $sheetHeaders = match ($extension) {
@@ -261,20 +277,23 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             default => null,
         };
 
-        if ($sheetHeaders === null || $sheetHeaders === []) {
-            return null;
+        if ($sheetHeaders === null) {
+            return $this->unreadable($source, 'Не удалось прочитать структуру листов книги.');
+        }
+        if ($sheetHeaders === []) {
+            return $this->unreadable($source, 'Книга не содержит листов.');
         }
 
         $selection = $filter->forConversion($sheetHeaders);
         if ($selection === null) {
-            return null;
+            return $this->emptyAfterFilterOutcome($source);
         }
         if (! $selection['rewrite']) {
             return $localSource;
         }
 
         if ($extension !== 'xlsx') {
-            return null;
+            return $this->unreadable($source, 'Формат не поддерживает выборочную конвертацию листов.');
         }
 
         $filteredSource = $workspaceDir.'/source-eligible.xlsx';
@@ -284,6 +303,6 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             targetPath: $filteredSource,
             eligibleIndices: $selection['indices'],
             maxDecodedBytes: $maxDecodedBytes,
-        ) ? $filteredSource : null;
+        ) ? $filteredSource : $this->unreadable($source, 'Не удалось подготовить выбранные листы для конвертации.');
     }
 }

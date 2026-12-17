@@ -423,3 +423,35 @@ test('типовой TextGrid независимо от размера дост�
         new PrepareRoutingMetrics(representationKind: 'text_grid', extension: $extension, excelTotalRows: 20000, excelVisibleSheets: 1));
     expect($guard->analysisTrack)->toBe(ComplexityGuard::TRACK_2A_HYBRID_EXCEL);
 })->with(['xlsb', 'xls', 'xlsx', 'ods']);
+
+test('PDF с 25% OCR допускает текстовые окна только при надёжном покрытии всех страниц', function (
+    bool $degraded, bool $vision, string $status, int $lowConfidence, bool $needsVision,
+): void {
+    $guard = new ComplexityGuard(makeGuardSettings());
+    $screening = makeGuardScreening(ocrDegraded: $degraded, rawVision: $vision);
+    $metrics = PrepareRoutingMetrics::fromRepresentationArray([
+        'kind' => 'text',
+        'filename' => 'ССР.pdf',
+        'meta' => json_encode(['ocr_page_ratio' => 0.25, 'low_confidence_pages' => $lowConfidence], JSON_THROW_ON_ERROR),
+        'coverage_manifest' => json_encode([
+            'unit' => 'page', 'source_units' => 4, 'quality_label' => 'complete', 'complete' => true,
+            'pages' => array_map(static fn (int $page): array => [
+                'page' => $page, 'status' => $page === 1 ? $status : 'native_text',
+            ], range(1, 4)),
+        ], JSON_THROW_ON_ERROR),
+    ]);
+    $result = $guard->evaluate($screening, $metrics);
+    $request = $guard->buildExtractionTargetRequest($screening, $result, $metrics, 42);
+
+    expect($result->requiresRawPdfVision)->toBe($needsVision)
+        ->and($request->requiresRawPdfVision)->toBe($needsVision)
+        ->and($request->isScanned)->toBeTrue()
+        ->and($request->tier)->toBe($degraded || $lowConfidence > 0 ? ComplexityTier::High : ComplexityTier::Medium)
+        ->and($request->preferredMode)->toBe($needsVision ? null : 'windowed_structured');
+})->with([
+    'распознанный текст' => [false, false, 'ocr_text', 0, false],
+    'деградация OCR' => [true, false, 'ocr_text', 0, true],
+    'явное требование vision' => [false, true, 'ocr_text', 0, true],
+    'пропущенная страница' => [false, false, 'not_attempted', 0, true],
+    'низкая уверенность' => [false, false, 'ocr_text', 1, true],
+]);

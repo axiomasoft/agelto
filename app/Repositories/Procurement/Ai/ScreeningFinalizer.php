@@ -19,7 +19,6 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
-use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
@@ -27,9 +26,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -39,12 +36,12 @@ use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use App\Services\Procurement\Screening\ExtractionRoutePolicy;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Enums\ComplexityTier;
@@ -478,22 +475,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $hasCatalog = DB::table('llm_routing_policies')->exists()
             || DB::table('llm_models')->exists()
             || DB::table('llm_accounts')->exists();
-        if (! $hasCatalog) {
-            return;
-        }
-
         $resolver = $this->smartResolver ?? ($container->bound(SmartTargetResolver::class) ? $container->make(SmartTargetResolver::class) : null);
-        if ($resolver === null) {
+        $resolved = ExtractionRoutePolicy::check($request, $hasCatalog ? $resolver?->resolve($request) : null);
+        if ($resolved === null) {
             return;
-        }
-
-        $resolved = $resolver->resolve($request);
-        if ($resolved instanceof AllTargetsExhausted) {
-            throw new PublicationDeferred(
-                reason: DeferralReason::NoRoute,
-                retryAt: new RetryAt($resolved->nextRetryAt),
-                message: 'Extraction targets exhausted; deferring until retry window.',
-            );
         }
 
         $pinned = AnalysisContextFactory::fromTarget($resolved);

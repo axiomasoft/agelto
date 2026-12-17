@@ -109,6 +109,7 @@ final class AdminPresentation
             'converter_policy_incompatible' => 'Способ преобразования файла недоступен',
             'preparation_recipe_mismatch' => 'Изменились настройки подготовки файла',
             'policy_review' => 'Требуется проверка правил обработки',
+            'pdf_extraction_route_unavailable' => 'Нет совместимого маршрута для извлечения из PDF после OCR',
             'invalid_recipe_configuration' => 'Неверные настройки обработки',
             'ai_response_invalid' => 'Ответ модели не прошёл проверку',
             'model_refusal' => 'Модель отказалась выполнить запрос',

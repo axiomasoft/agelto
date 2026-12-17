@@ -57,10 +57,10 @@ test('неделимое окно получает ровно один повт�
 })->with([StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics]);
 
 /** @param list<array<string,string>> $rows */
-function checkedSectionDocument(array $rows): CanonicalEstimateDocument
+function checkedSectionDocument(array $rows, string $type = 'local_estimate'): CanonicalEstimateDocument
 {
     $contract = new AttachedEstimateContract;
-    $raw = CanonicalJson::encode(['e' => [['pp' => ['et' => 'local_estimate', 'cm' => 'base_index'], 'ta' => '100', 'r' => $rows]]]);
+    $raw = CanonicalJson::encode(['e' => [['pp' => ['et' => $type, 'cm' => 'base_index'], 'ta' => '100', 'r' => $rows]]]);
     $estimate = $contract->validateStructure($raw, $contract::schema())['estimates'][0];
 
     return new CanonicalEstimateDocument([], [], [], [], [
@@ -114,4 +114,73 @@ test('позиция без суммы не подтверждает покры�
         ['t' => 'subtotal', 'n' => 'Итого по разделу', 'ct' => '20'],
     ]);
     expect(fn () => EstimatePublisher::assertComplete([$document], null))->toThrow(PublicationBlocked::class);
+});
+
+test('ССР сверяет накопительный итог с позициями выбранных глав после открытия пустой главы', function (string $label, string $total): void {
+    $document = checkedSectionDocument([
+        ['t' => 'section_header', 'n' => 'Глава 1. Подготовка территории'],
+        ['n' => 'Подготовка', 'ct' => '40'],
+        ['t' => 'subtotal', 'n' => 'Итого по главе 1', 'ct' => '40'],
+        ['t' => 'section_header', 'n' => 'Глава 2. Основные объекты'],
+        ['n' => 'Строительство', 'ct' => '60'],
+        ['t' => 'subtotal', 'n' => 'Итого по главе 2', 'ct' => '60'],
+        ['t' => 'section_header', 'n' => 'Глава 7. Благоустройство'],
+        ['t' => 'subtotal', 'n' => $label, 'ct' => $total],
+        ['t' => 'subtotal', 'n' => 'Итого по главам 1–7', 'ct' => '100'],
+    ], 'summary_estimate');
+
+    EstimatePublisher::assertComplete([$document], null);
+    expect($document->verification?->hasCode('section_subtotal_mismatch'))->toBeFalse();
+})->with([
+    ['Итого по Главам 1–7', '100'],
+    ['ВСЕГО ПО ГЛАВАМ 2 — 7', '60'],
+    ['Итого по главам 1-2', '100'],
+    ['Итого по главам с 1 по 7:', '100'],
+    ['Всего по гл. 1−7', '100'],
+]);
+
+test('ССР проверяет диапазон после подытога и не засчитывает заявленную сумму вместо позиций', function (): void {
+    $document = checkedSectionDocument([
+        ['t' => 'section_header', 'n' => 'Глава 1'],
+        ['n' => 'Подготовка', 'ct' => '40'],
+        ['t' => 'section_header', 'n' => 'Глава 2'],
+        ['n' => 'Монтаж', 'ct' => '60'],
+        ['t' => 'subtotal', 'n' => 'Итого по главе 2', 'ct' => '60'],
+        ['t' => 'subtotal', 'n' => 'Итого по главам 1–2', 'ct' => '150'],
+    ], 'summary_estimate');
+
+    $issues = $document->verification?->diagnosticsByCode('section_subtotal_mismatch') ?? [];
+    expect($issues)->toHaveCount(1)
+        ->and($issues[0]->expected)->toBe('100.00')
+        ->and($issues[0]->delta)->toBe('50.00')
+        ->and(fn () => EstimatePublisher::assertComplete([$document], null))->toThrow(PublicationBlocked::class);
+});
+
+test('накопительный итог не закрывает пустую главу с собственным ненулевым подытогом', function (): void {
+    $document = checkedSectionDocument([
+        ['t' => 'section_header', 'n' => 'Глава 1'],
+        ['n' => 'Монтаж', 'ct' => '100'],
+        ['t' => 'section_header', 'n' => 'Глава 7'],
+        ['t' => 'subtotal', 'n' => 'Итого по главам 1–7', 'ct' => '100'],
+        ['t' => 'subtotal', 'n' => 'Итого по главе 7', 'ct' => '20'],
+    ], 'summary_estimate');
+
+    $issues = $document->verification?->diagnosticsByCode('section_subtotal_mismatch') ?? [];
+    expect($issues)->toHaveCount(1)
+        ->and($issues[0]->actual)->toBe('20.00')
+        ->and(fn () => EstimatePublisher::assertComplete([$document], null))->toThrow(PublicationBlocked::class);
+});
+
+test('итог диапазона учитывает открытую главу и не сбрасывает её позиции', function (): void {
+    $document = checkedSectionDocument([
+        ['t' => 'section_header', 'n' => 'Глава 1'],
+        ['n' => 'Подготовка', 'ct' => '25.50'],
+        ['t' => 'section_header', 'n' => 'Глава 2'],
+        ['n' => 'Монтаж', 'ct' => '74.50'],
+        ['t' => 'subtotal', 'n' => 'Итого по главам 1–2', 'ct' => '100'],
+        ['t' => 'subtotal', 'n' => 'Итого по главе 2', 'ct' => '74.50'],
+    ], 'summary_estimate');
+
+    EstimatePublisher::assertComplete([$document], null);
+    expect($document->verification?->hasCode('section_subtotal_mismatch'))->toBeFalse();
 });

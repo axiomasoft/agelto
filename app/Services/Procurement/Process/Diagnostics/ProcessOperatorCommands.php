@@ -8,7 +8,7 @@ use App\Actions\Procurement\Process\AcknowledgeIncident;
 use App\Actions\Procurement\Process\CancelRun;
 use App\Actions\Procurement\Process\CancelWork;
 use App\Actions\Procurement\Process\ReleaseHandlerHold;
-use App\Actions\Procurement\Process\ReleaseReviewedListing;
+use App\Actions\Procurement\Process\ReleaseReviewedWork;
 use App\Actions\Procurement\Process\RetryFailedItem;
 use App\Actions\Procurement\Process\RetryHandlerFaultedWork;
 use App\Actions\Procurement\Process\SetScopeMode;
@@ -34,7 +34,7 @@ final readonly class ProcessOperatorCommands
         private SetScopeMode $scopeMode,
         private CancelWork $cancelWork,
         private CancelRun $cancelRun,
-        private ReleaseReviewedListing $releaseReviewedListing,
+        private ReleaseReviewedWork $releaseReviewedWork,
         private RetryHandlerFaultedWork $retryFaulted,
         private RetryFailedItem $retryFailedItem,
         private AcknowledgeIncident $acknowledgeIncident,
@@ -55,7 +55,14 @@ final readonly class ProcessOperatorCommands
     {
         $this->authorize($actor, ProcessControlPermission::ReleaseReviewedListing, $reason);
 
-        return self::fromWork($this->releaseReviewedListing->execute($workId, $reason, $expectedTransitionSeq, $actor->id));
+        return self::fromWork($this->releaseReviewedWork->execute($workId, $reason, $expectedTransitionSeq, $actor->id, listingOnly: true));
+    }
+
+    public function releaseReviewedWork(User $actor, WorkId $workId, int $expectedTransitionSeq, string $reason): OperatorCommandResult
+    {
+        $this->authorize($actor, ProcessControlPermission::ReleaseReviewedWork, $reason);
+
+        return self::fromWork($this->releaseReviewedWork->execute($workId, $reason, $expectedTransitionSeq, $actor->id, listingOnly: false));
     }
 
     public function cancelWork(User $actor, WorkId $workId, int $expectedTransitionSeq, string $reason): OperatorCommandResult

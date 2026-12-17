@@ -13,6 +13,7 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -21,7 +22,9 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
+use Tests\Support\ProcessCore\FixtureStageCheckpoint;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('acquisition-operations');
 
@@ -194,4 +197,52 @@ test('оператор с правом проверки возвращает т�
         ->and(ExecutionFixtures::work($work)->generation)->toBe($blocked->generation);
     $audit = DB::table('prc_process_transitions')->where('work_id', $work->value->value)->where('reason_code', 'listing_policy_reviewed')->sole();
     expect([$audit->actor_kind, $audit->actor_id, json_decode($audit->details, true)])->toBe(['operator', $admin->id, ['reason' => $reason]]);
+});
+
+test('release-reviewed-work проверяет права и версию и фиксирует возврат в аудит', function (StageCode $stage): void {
+    if ($stage === StageCode::Screening) {
+        [$work, $lease] = ScreeningRuntimeFixtures::work();
+    } else {
+        FinalizeFixtures::authority([$stage]);
+        $work = ExecutionFixtures::detailWork();
+        $lease = FinalizeFixtures::running($work);
+        $saved = app(WorkStoreRepository::class)->checkpoint($lease, new FixtureStageCheckpoint(3, $stage), 0);
+        $lease = $lease->checkpointed($saved);
+    }
+    app(WorkFinalizer::class)->finish($lease, new StageBlocked(BlockedReason::PolicyReview));
+    $blocked = ExecutionFixtures::work($work);
+    $admin = operatorUser(SuperAdminRole::class);
+    $reason = 'Карточка и маршрут проверены';
+    $commands = app(ProcessOperatorCommands::class);
+    expect(fn () => $commands->releaseReviewedWork(operatorUser(AnalystRole::class), $work, $blocked->transition_seq, $reason))
+        ->toThrow(AuthorizationException::class);
+    expect($commands->releaseReviewedListing($admin, $work, $blocked->transition_seq, $reason)->status)->toBe(OperatorCommandStatus::NotEligible)
+        ->and($commands->releaseReviewedWork($admin, $work, $blocked->transition_seq - 1, $reason)->status)->toBe(OperatorCommandStatus::VersionConflict);
+    $this->artisan('process:control', [
+        'action' => 'release-reviewed-work', 'target' => $work->value->value, '--user' => (string) $admin->id,
+        '--expected' => (string) $blocked->transition_seq, '--reason' => $reason,
+    ])->assertSuccessful();
+    $ready = ExecutionFixtures::work($work);
+    if ($stage === StageCode::Detail) {
+        expect($blocked->checkpoint)->not->toBeNull()
+            ->and($ready->checkpoint)->toBeNull()
+            ->and($ready->checkpoint_seq)->toBe($blocked->checkpoint_seq + 1);
+    }
+    expect($ready->state)->toBe('ready')
+        ->and($ready->generation)->toBe($blocked->generation)
+        ->and($ready->transition_seq)->toBe($blocked->transition_seq + 1)
+        ->and($commands->releaseReviewedWork($admin, $work, $ready->transition_seq, $reason)->status)->toBe(OperatorCommandStatus::NotEligible);
+    $audit = DB::table('prc_process_transitions')->where('work_id', $work->value->value)->where('reason_code', $stage->value.'_policy_reviewed')->sole();
+    expect([$audit->actor_kind, $audit->actor_id, json_decode($audit->details, true)])->toBe(['operator', $admin->id, ['reason' => $reason]]);
+})->with([StageCode::Detail, StageCode::Screening]);
+
+test('release-reviewed-work запрещён при активном запросе даже без плана восстановления', function (): void {
+    [$work, $lease, $window, $period] = ScreeningRuntimeFixtures::work();
+    ScreeningRuntimeFixtures::capture($lease, $window, $period, '{}');
+    app(WorkFinalizer::class)->finish($lease, new StageBlocked(BlockedReason::PolicyReview));
+    DB::table('prc_process_work')->where('id', $work->value->value)->update(['checkpoint' => null, 'checkpoint_schema_version' => null]);
+    $blocked = ExecutionFixtures::work($work);
+    $result = app(ProcessOperatorCommands::class)->releaseReviewedWork(operatorUser(SuperAdminRole::class), $work, $blocked->transition_seq, 'Проверка');
+    expect($result->status)->toBe(OperatorCommandStatus::ProviderUnresolved)
+        ->and(ExecutionFixtures::work($work)->transition_seq)->toBe($blocked->transition_seq);
 });

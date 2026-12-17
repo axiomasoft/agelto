@@ -106,6 +106,7 @@ optimistic version, audit transition с actor/before/after/reason. Прямых 
 | `cancelRun` | `transition_seq` run | `cancel_run` | Operator |
 | `acknowledgeIncident` | `transition_seq` incident | `acknowledge_incident` | Operator |
 | `retryHandlerFaultedWork` | `transition_seq` work + `commandId` | `retry_handler_fault` | только SuperAdmin |
+| `releaseReviewedWork` | `transition_seq` работы detail или screening | `release_reviewed_work` | SuperAdmin либо явное назначение |
 | `releaseReviewedListing` | `transition_seq` окна выдачи | `release_reviewed_listing` | SuperAdmin либо явное назначение |
 
 `ResumeScope` снимает только manual pause этой области: `blocked(handler_fault_limit)`, health и handler
@@ -117,7 +118,13 @@ holds он не трогает. Повтор `commandId` возвращает `D
 Команда сохраняет UUID work, связь с запуском, поколение и историю попыток. Обычный admission при следующей
 доставке заново проверяет controls, состояние адаптера, маршруты и бюджеты.
 
-CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident} {target} --user= --reason= --expected=`
+Для `detail` и `screening` после проверки причины `blocked/policy_review` выполните
+`process:control release-reviewed-work WORK_UUID --user=ID --expected=SEQ --reason="основание проверки"`.
+Используйте актуальный `transition_seq`. Активный запрос провайдера или закреплённый план восстановления
+запрещает возврат до завершения сверки. Для `detail` карточка загружается заново, для `screening` сохраняется прогресс.
+Команда сохраняет UUID работы и записывает оператора и основание в журнал переходов.
+
+CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|release-reviewed-work|ack-incident} {target} --user= --reason= --expected=`
 (код 0 — settled, 1 — отказ без записей, 2 — аргументы или права). UI, группа «Сбор и обработка»: «Паузы обработки» (пауза и возобновление), «Сбои» («Принять»), «Запуски»
 («Отменить запуск», учёт обязательной работы, полнота обнаружения) и «Очередь задач» (почему работа ждёт,
 следующая попытка, число попыток; «Отменить», «Повторить задачу», «Повторить после исправления» — последнее

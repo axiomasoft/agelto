@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Services\Procurement\Document\DocumentExtensionDetector;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xls;
 
 test('определяет расширение по названию и URL, отсекая числа и веб-скрипты', function (): void {
     expect(DocumentExtensionDetector::fromName('Локальная смета.xlsx'))->toBe('xlsx')
@@ -96,6 +98,7 @@ test('определяет OOXML/ODS/GSFX/XLSB по структуре ZIP, OLE2
     $wordDocUtf16 = "W\x00o\x00r\x00d\x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
     $pptUtf16 = "P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t\x00 \x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
     expect(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$workbookUtf16, 'wrong.pdf'))->toBe('xls')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader.str_repeat("\0", 512).$workbookUtf16, 'wrong.pdf'))->toBe('xls')
         ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$wordDocUtf16, 'wrong.xls'))->toBe('doc')
         ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$pptUtf16, 'wrong.bin'))->toBe('ppt')
         ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader, 'estimate.xls'))->toBe('xls');
@@ -113,4 +116,43 @@ test('определяет OOXML/ODS/GSFX/XLSB по структуре ZIP, OLE2
         ->and(DocumentExtensionDetector::fromContent('text/plain', $arpsWin1251, 'smeta.txt'))->toBe('arps')
         ->and(DocumentExtensionDetector::fromContent('application/octet-stream', $cmsDer, 'sign.p7s'))->toBe('p7s')
         ->and(DocumentExtensionDetector::fromContent('application/octet-stream', $cmsPem, 'sign.bin'))->toBe('sig');
+});
+
+test('OLE2 не принимает текст Word за таблицу', function (string $text): void {
+    $head = hex2bin('d0cf11e0a1b11ae1').mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
+    expect(DocumentExtensionDetector::fromContent('application/x-ole-storage', $head, 'contract.doc'))->toBe('doc');
+})->with(['WordDocument Bookmark', 'Workbook WordDocument', 'WordDocument Workbook', 'Bookmark', 'Workbook']);
+
+test('OLE2 определяет формат по корневому потоку и не заходит во вложенное хранилище', function (string $main, string $nested, string $expected, string $wrong): void {
+    $entry = static function (string $name, int $type, int $right = -1, int $child = -1): string {
+        $bytes = mb_convert_encoding($name."\0", 'UTF-16LE', 'UTF-8');
+
+        return str_pad(str_pad($bytes, 64, "\0").pack('vCCVVV', strlen($bytes), $type, 1, -1, $right, $child), 128, "\0");
+    };
+    $header = str_pad(hex2bin('d0cf11e0a1b11ae1'), 26, "\0").pack('vvvv', 3, 0xFFFE, 9, 6);
+    $header = str_pad($header, 44, "\0").pack('VV', 1, 1);
+    $header = str_pad($header, 76, "\0").pack('V', 0);
+    $cfb = str_pad($header, 512, "\xff").str_pad(pack('VV', -3, -2), 512, "\xff")
+        .$entry('Root Entry', 5, child: 1).$entry('ObjectPool', 1, right: 3, child: 2)
+        .$entry($nested, 2).$entry($main, 2);
+    expect(DocumentExtensionDetector::fromContent('application/x-ole-storage', $cfb, $wrong))->toBe($expected);
+})->with([
+    ['WordDocument', 'Workbook', 'doc', 'wrong.xls'],
+    ['Workbook', 'WordDocument', 'xls', 'wrong.doc'],
+    ['Book', 'WordDocument', 'xls', 'wrong.doc'],
+    ['PowerPoint Document', 'Workbook', 'ppt', 'wrong.xls'],
+]);
+
+test('OLE2 читает каталог XLS из файла за пределами префикса', function (): void {
+    $book = new Spreadsheet;
+    $book->getActiveSheet()->setCellValue('A1', 'WordDocument');
+    $path = tempnam(sys_get_temp_dir(), 'det-xls-');
+    try {
+        (new Xls($book))->save($path);
+        $head = file_get_contents($path, length: 512);
+        expect(DocumentExtensionDetector::fromContent('application/msword', $head, 'contract.doc', $path))->toBe('xls');
+    } finally {
+        $book->disconnectWorksheets();
+        unlink($path);
+    }
 });

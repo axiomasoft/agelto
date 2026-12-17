@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Screening\ComplexityGuardResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
@@ -114,6 +115,13 @@ final readonly class ComplexityGuard
                 $requiresRawPdfVision = true;
                 $triggered[] = 'pdf_no_vector_layer';
             }
+            // Доля OCR повышает сложность даже при полном постраничном тексте.
+            // При сомнительном распознавании или явном запросе vision оставляем исходный PDF.
+            if ($requiresRawPdfVision && $metrics->hasCompletePageText && $metrics->lowConfidencePages === 0
+                && ! $signals->ocr_degraded && ! $signals->requires_raw_pdf_vision) {
+                $requiresRawPdfVision = false;
+                $triggered[] = 'pdf_text_windows';
+            }
         } elseif ($signals->ocr_degraded) {
             $tier = $this->escalate($tier, ComplexityTier::Medium);
             $triggered[] = 'ocr_degraded_non_pdf';
@@ -203,6 +211,8 @@ final readonly class ComplexityGuard
             ? TaskPurpose::ColumnMapper
             : TaskPurpose::Rows;
 
+        $textWindows = in_array('pdf_text_windows', $guard->triggeredSignals, true);
+
         return new TargetSelectionRequest(
             docType: $screening->document_type->value,
             purpose: $purpose,
@@ -211,7 +221,8 @@ final readonly class ComplexityGuard
             estimatedInputTokens: $metrics->estimatedInputTokens,
             pageCount: max(1, $metrics->pageCount),
             expectedPrefixReuses: max(1, $expectedPrefixReuses),
-            isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
+            preferredMode: $textWindows ? AnalysisInputMode::WindowedStructured->value : null,
+            isScanned: $textWindows || $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
             spendScopeKey: 'doc_ver:'.$documentVersionId,
         );
     }

@@ -272,13 +272,7 @@ final class DocumentExtensionDetector
 
     private static function resolveOle2Extension(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): string
     {
-        $byStream = self::inspectOle2Streams($contentHead);
-        if ($byStream === null && $localPath !== null && is_file($localPath)) {
-            $sample = @file_get_contents($localPath, length: 524288);
-            if (is_string($sample) && $sample !== '') {
-                $byStream = self::inspectOle2Streams($sample);
-            }
-        }
+        $byStream = OleDirectory::extension($contentHead, $localPath, $nameExtension);
         if ($byStream !== null) {
             return $byStream;
         }
@@ -294,22 +288,6 @@ final class DocumentExtensionDetector
         }
 
         return in_array($nameExtension, self::OLE2_EXTENSIONS, true) ? $nameExtension : 'doc';
-    }
-
-    private static function inspectOle2Streams(string $bytes): ?string
-    {
-        $workbookUtf16 = "W\x00o\x00r\x00k\x00b\x00o\x00o\x00k\x00";
-        $bookUtf16 = "B\x00o\x00o\x00k\x00";
-        $wordDocUtf16 = "W\x00o\x00r\x00d\x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
-        $pptUtf16 = "P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t\x00 \x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
-        $pptShortUtf16 = "P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t\x00";
-
-        return match (true) {
-            str_contains($bytes, $workbookUtf16), str_contains($bytes, $bookUtf16) => 'xls',
-            str_contains($bytes, $wordDocUtf16) => 'doc',
-            str_contains($bytes, $pptUtf16), str_contains($bytes, $pptShortUtf16) => 'ppt',
-            default => null,
-        };
     }
 
     private static function resolveZipExtension(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): string

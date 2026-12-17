@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Support\Files\PipelineTemporaryFile;
 use Tests\Support\ProcessCore\FakePrepareTools;
@@ -42,17 +43,22 @@ test('успешная конвертация возвращает путь к P
         ->and(file_get_contents($result))->toBe('%PDF-fake');
 });
 
-test('ненулевой exit — RuntimeException с errorOutput инструмента в сообщении', function () {
+test('ненулевой exit сохраняет код и тип ошибки soffice', function () {
     FakePrepareTools::instance()->soffice(succeeds: false);
 
-    app(LibreOfficeConverter::class)->toPdf(inputPath: $this->inputPath, outputDir: $this->outputDir);
-})->throws(RuntimeException::class, 'soffice: crashed on convert');
+    expect(fn () => app(LibreOfficeConverter::class)->toPdf(inputPath: $this->inputPath, outputDir: $this->outputDir))
+        ->toThrow(function (ToolFailed $failure): void {
+            expect($failure->getMessage())->toContain('soffice: crashed on convert')
+                ->and($failure->exitCode)->toBe(1)
+                ->and($failure->tool)->toBe('libreoffice');
+        });
+});
 
-test('нулевой exit, но выходной файл не появился — тоже RuntimeException', function () {
+test('нулевой exit, но выходной файл не появился — ToolFailed', function () {
     FakePrepareTools::instance()->soffice(pdfContents: []);
 
     app(LibreOfficeConverter::class)->toPdf(inputPath: $this->inputPath, outputDir: $this->outputDir);
-})->throws(RuntimeException::class, 'Не удалось получить выходной файл');
+})->throws(ToolFailed::class, 'Не удалось получить выходной файл');
 
 test('два одновременных вызова конвертера получают разные пути профиля', function () {
     $tools = FakePrepareTools::instance();

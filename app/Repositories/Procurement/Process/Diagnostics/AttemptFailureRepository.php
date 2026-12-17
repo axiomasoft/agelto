@@ -7,11 +7,14 @@ namespace App\Repositories\Procurement\Process\Diagnostics;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
@@ -23,11 +26,38 @@ use Illuminate\Support\Facades\DB;
 
 final class AttemptFailureRepository
 {
+    /** Число завершённых отсрочек этого конвертера. Другие зависимости не расходуют его бюджет. */
+    public static function recordConverterFailure(ExecutionLease $lease, string $tool, string $reason, ?int $exitCode): int
+    {
+        $workId = $lease->workId->value->value;
+        DB::update(<<<'SQL'
+            UPDATE prc_process_attempts SET failure_context_schema_version = 1,
+                failure_context = coalesce(failure_context, '{}'::jsonb) || ?::jsonb
+            WHERE id = ? AND work_id = ? AND generation = ? AND finished_at IS NULL
+            SQL, [json_encode(['tool' => $tool, 'phase' => 'conversion', 'reason' => $reason, 'exit_code' => $exitCode], JSON_THROW_ON_ERROR),
+            $lease->attemptId->value, $workId, $lease->generation]);
+
+        return DB::table('prc_process_attempts')
+            ->where('work_id', $workId)
+            ->where('terminal_kind', 'deferred')
+            ->where('error_code', DeferralReason::ConverterUnavailable->value)
+            ->where('failure_context->tool', $tool)
+            ->count();
+    }
+
     /** @return array<string,int|string> */
     public static function record(string $workId, string $attemptId, WorkState $state, ?string $reason,
         string $code, WorkInput $input, ?StageCheckpoint $progress = null, bool $interrupted = false): array
     {
         CallerTransaction::require('Attempt diagnostics');
+        // При локальном лимите конвертера сохраняем ту же причину, что и при общем лимите отсрочек.
+        if ($code === BlockedReason::DeferralLimit->value && DB::table('prc_process_attempts')
+            ->where('id', $attemptId)
+            ->where('work_id', $workId)
+            ->where('failure_context->phase', 'conversion')
+            ->exists()) {
+            $code = DeferralReason::ConverterUnavailable->value;
+        }
         $tier = FailurePolicy::tier($state, $reason, $code);
         $class = $interrupted ? 'interrupted' : ($tier ?? ($state === WorkState::Deferred ? 'transient' : 'blocked'));
         $action = FailurePolicy::action($code, $tier);

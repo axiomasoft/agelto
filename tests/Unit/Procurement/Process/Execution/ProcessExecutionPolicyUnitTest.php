@@ -214,6 +214,7 @@ test('FailurePolicy::tier исчерпывающе проверяет все Wor
         BlockedReason::ExtractionIncomplete->value => 'structural',
         BlockedReason::SemanticReviewRequired->value => 'structural',
         BlockedReason::ChunkConflict->value => 'structural',
+        BlockedReason::PdfExtractionRouteUnavailable->value => 'structural',
         BlockedReason::InvalidRecipeConfiguration->value => 'structural',
         BlockedReason::PreparationRecipeMismatch->value => 'structural',
         BlockedReason::Paused->value => null,

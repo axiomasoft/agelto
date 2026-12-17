@@ -31,6 +31,7 @@ use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
 use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
@@ -41,11 +42,13 @@ use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
+use App\Services\Procurement\Prepare\LibreOfficeRetryPolicy;
 use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Prepare\PrepareStageDispatcher;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
@@ -302,6 +305,24 @@ final readonly class PrepareHandler implements StageHandler
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+        } catch (ToolFailed $failure) {
+            if ($failure->tool !== 'libreoffice') {
+                throw $failure;
+            }
+            $diagnostic = LibreOfficeRetryPolicy::diagnostic($failure);
+            $previous = AttemptFailureRepository::recordConverterFailure($execution->lease(), $failure->tool, $diagnostic, $failure->exitCode);
+            $outcome = LibreOfficeRetryPolicy::outcome($failure, $previous, $this->clock->dbNow());
+            ProcessLog::deliveryWarning('prepare_converter_failed', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'tool' => $failure->tool,
+                'reason' => $diagnostic,
+                'exit_code' => $failure->exitCode,
+                'attempt' => $previous + 1,
+                'outcome' => $outcome->reason->value,
+            ]);
+
+            return $outcome;
         } catch (ToolUnavailable $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Converter, $failure);
 

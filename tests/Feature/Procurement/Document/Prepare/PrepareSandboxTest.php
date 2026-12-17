@@ -7,6 +7,7 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
@@ -97,7 +98,10 @@ test('срок подготовки останавливает уже запущ
 
     try {
         expect(fn () => app(LibreOfficeConverter::class)->toPdf(inputPath: $input, outputDir: $directory, deadlineAt: microtime(true) + 2.5))
-            ->toThrow(OperationBudgetExceeded::class)
+            ->toThrow(function (ToolFailed $failure): void {
+                expect($failure->reason)->toBe('page_timeout')
+                    ->and($failure->tool)->toBe('libreoffice');
+            })
             ->and($tools->calls('soffice_bin'))->toHaveCount(1)
             ->and(is_file($directory.'/source.pdf'))->toBeFalse();
     } finally {

@@ -208,7 +208,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                 IntentState::Pending);
         }
 
-        DB::update("UPDATE prc_documents SET status='prepared', updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
+        $this->markPrepared($result->head->documentId);
 
         return []; // Independent analysis planning seals the recipe and creates ready screening work.
     }
@@ -264,9 +264,14 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             );
         }
 
-        DB::update("UPDATE prc_documents SET status='prepared', updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
+        $this->markPrepared($result->head->documentId);
 
         return [];
+    }
+
+    private function markPrepared(int $documentId): void
+    {
+        DB::update("UPDATE prc_documents SET status='prepared', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$documentId]);
     }
 
     public function afterSuccessors(WorkInput $input, WorkId $workId, ProcessUuid $eventId, ProcessUuid $projectionId): void {}

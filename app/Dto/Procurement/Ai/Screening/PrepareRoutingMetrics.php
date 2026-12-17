@@ -29,6 +29,7 @@ final readonly class PrepareRoutingMetrics
         public int $sectionCount = 0,
         public bool $mixedTaxOrMethodSignals = false,
         public int $estimatedInputTokens = 0,
+        public bool $hasCompletePageText = false,
     ) {}
 
     public static function fromRepresentationRow(?LedgerRow $row, ?string $filename = null, ?string $contentSample = null): self
@@ -79,11 +80,19 @@ final readonly class PrepareRoutingMetrics
         $nativePages = 0;
         $lowConfFromCoverage = 0;
         $coveragePages = is_array($coverage['pages'] ?? null) ? $coverage['pages'] : [];
-        foreach ($coveragePages as $page) {
+        $hasCompletePageText = $kind === RepresentationKind::Text->value
+            && $coverageUnit === 'page' && $sourceUnits === $pageCount
+            && ($coverage['complete'] ?? false) === true && ($coverage['quality_label'] ?? null) === 'complete'
+            && array_is_list($coveragePages) && count($coveragePages) === $pageCount;
+        foreach ($coveragePages as $index => $page) {
             if (! is_array($page)) {
+                $hasCompletePageText = false;
+
                 continue;
             }
             $status = $page['status'] ?? null;
+            $hasCompletePageText = $hasCompletePageText && is_int($index) && ($page['page'] ?? null) === $index + 1
+                && is_string($status) && PageTextStatus::tryFrom($status)?->covered() === true;
             if ($status === PageTextStatus::OcrText->value) {
                 $ocrPages++;
             } elseif ($status === PageTextStatus::NativeText->value) {
@@ -165,6 +174,7 @@ final readonly class PrepareRoutingMetrics
             sectionCount: $sectionCount,
             mixedTaxOrMethodSignals: $mixedSignals,
             estimatedInputTokens: max(0, $tokenEstimate),
+            hasCompletePageText: $hasCompletePageText && $ocrPages + $nativePages > 0,
         );
     }
 

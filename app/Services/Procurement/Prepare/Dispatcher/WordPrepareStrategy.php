@@ -91,6 +91,9 @@ final readonly class WordPrepareStrategy implements StagePrepareStrategy
         } catch (ExecutionInterrupted|PolicyUnavailableException|ToolCleanupUnconfirmed|ToolUnavailable|ArtifactUnavailable $exception) {
             throw $exception;
         } catch (ToolFailed $exception) {
+            if ($exception->tool === 'libreoffice') {
+                throw $exception;
+            }
             if (in_array($exception->reason, ['page_timeout', 'cancelled'], true)) {
                 return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
             }

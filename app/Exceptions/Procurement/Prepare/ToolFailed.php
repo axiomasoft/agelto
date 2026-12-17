@@ -10,7 +10,9 @@ final class ToolFailed extends \RuntimeException
         string $message,
         public readonly ?string $reason = null,
         public readonly ?int $exitCode = null,
+        public readonly ?string $tool = null,
+        ?\Throwable $previous = null,
     ) {
-        parent::__construct($message);
+        parent::__construct($message, previous: $previous);
     }
 }

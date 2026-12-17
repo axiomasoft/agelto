@@ -16,6 +16,7 @@ enum BlockedReason: string
     case ConverterPolicyIncompatible = 'converter_policy_incompatible';
     case PreparationRecipeMismatch = 'preparation_recipe_mismatch';
     case PolicyReview = 'policy_review';
+    case PdfExtractionRouteUnavailable = 'pdf_extraction_route_unavailable';
     case InvalidRecipeConfiguration = 'invalid_recipe_configuration';
     case AiResponseInvalid = 'ai_response_invalid';
     case ModelRefusal = 'model_refusal';

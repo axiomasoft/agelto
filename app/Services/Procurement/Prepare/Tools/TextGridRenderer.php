@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Prepare\Tools;
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Prepare\DocKitFailure;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -143,7 +144,7 @@ final readonly class TextGridRenderer
         $timeout = TypedConfig::positiveInt('ai.prepare.xlsx_convert_timeout_seconds', 120);
         $remaining = $deadlineAt === null ? $timeout : (int) floor($deadlineAt - microtime(true));
         if ($remaining < 1) {
-            return ['status' => 'fallback'];
+            throw OperationBudgetExceeded::forOperation('чтения книги', $remaining, 1);
         }
 
         $docKit = $this->docKit ?? new DocKitRunner(tools: $this->tools);
@@ -175,6 +176,9 @@ final readonly class TextGridRenderer
             execution: $execution,
         );
 
+        if ($result === DocKitFailure::Timeout) {
+            throw OperationBudgetExceeded::forOperation('чтения книги', 0, 1);
+        }
         if ($result instanceof DocKitFailure) {
             return ['status' => 'fallback'];
         }
@@ -255,7 +259,7 @@ final readonly class TextGridRenderer
         $timeout = TypedConfig::positiveInt('ai.prepare.xlsx_convert_timeout_seconds', 120);
         $remaining = $deadlineAt === null ? $timeout : (int) floor($deadlineAt - microtime(true));
         if ($remaining < 1) {
-            return false;
+            throw OperationBudgetExceeded::forOperation('чтения книги', $remaining, 1);
         }
 
         $filterRules = ($sheetFilter ?? $this->sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
@@ -308,7 +312,11 @@ final readonly class TextGridRenderer
             }
         } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
             throw $exception;
-        } catch (ToolFailed) {
+        } catch (ToolFailed $failure) {
+            if (in_array($failure->reason, ['page_timeout', 'cancelled'], true)) {
+                throw OperationBudgetExceeded::forOperation('чтения книги', 0, 1);
+            }
+
             return false;
         }
 
@@ -415,7 +423,7 @@ final readonly class TextGridRenderer
         $timeout = TypedConfig::positiveInt('ai.prepare.xlsx_convert_timeout_seconds', 120);
         $remaining = $deadlineAt === null ? $timeout : (int) floor($deadlineAt - microtime(true));
         if ($remaining < 1) {
-            return null;
+            throw OperationBudgetExceeded::forOperation('чтения книги', $remaining, 1);
         }
 
         try {
@@ -445,7 +453,11 @@ final readonly class TextGridRenderer
             });
         } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
             throw $exception;
-        } catch (ToolFailed) {
+        } catch (ToolFailed $failure) {
+            if (in_array($failure->reason, ['page_timeout', 'cancelled'], true)) {
+                throw OperationBudgetExceeded::forOperation('чтения книги', 0, 1);
+            }
+
             return null;
         }
 
@@ -454,7 +466,7 @@ final readonly class TextGridRenderer
         }
 
         $decoded = json_decode($rawOutput, true);
-        if (! is_array($decoded)) {
+        if (! is_array($decoded) || ! array_is_list($decoded) || ! str_starts_with(ltrim($rawOutput), '[')) {
             return null;
         }
 
@@ -469,6 +481,8 @@ final readonly class TextGridRenderer
                     'name' => $entry['name'],
                     'state' => $entry['state'],
                 ];
+            } else {
+                return null;
             }
         }
 
@@ -712,6 +726,9 @@ final readonly class TextGridRenderer
                 'previews' => $previews,
             ];
 
+            if ($filtered['sheets'] === []) {
+                $workbookManifest['empty_workbook'] = ! array_any($allSheets, static fn (Worksheet $sheet): bool => $extractSheet($sheet)['values'] !== []);
+            }
             $text = implode("\n", $lines);
 
             return [

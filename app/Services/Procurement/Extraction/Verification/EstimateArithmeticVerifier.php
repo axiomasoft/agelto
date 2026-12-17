@@ -2020,6 +2020,8 @@ final readonly class EstimateArithmeticVerifier
         array &$rowNotes,
         array &$notes,
     ): void {
+        $chapter = null;
+        $chapters = [];
         $sectionTitle = 'Документ';
         $sectionHeaderRowIndex = null;
         $sectionAcc = '0.00';
@@ -2062,6 +2064,7 @@ final readonly class EstimateArithmeticVerifier
                 );
 
                 $sectionTitle = trim($row->name) !== '' ? trim($row->name) : "Раздел #{$row->rowIndex}";
+                $chapter = preg_match('/^(?:глава|гл\.)\s*№?\s*(\d+)\b/iu', $sectionTitle, $match) === 1 ? (int) $match[1] : null;
                 $sectionHeaderRowIndex = $row->rowIndex;
                 $sectionAcc = '0.00';
                 $sectionItemCount = 0;
@@ -2170,8 +2173,17 @@ final readonly class EstimateArithmeticVerifier
                 }
 
                 $amount = EstimateBcMath::parse($row->totalPriceCurr);
+                // Накапливаем только позиции. Подытоги главы и подразделов не добавляют стоимость.
+                if ($chapter !== null) {
+                    $chapters[$chapter] ??= ['sum' => '0.00', 'item_rows' => 0, 'priced_items' => 0, 'base_items' => 0];
+                    $chapters[$chapter]['item_rows']++;
+                }
                 if ($amount !== null) {
                     $rounded = EstimateBcMath::roundMoney($amount);
+                    if ($chapter !== null) {
+                        $chapters[$chapter]['sum'] = EstimateBcMath::add($chapters[$chapter]['sum'], $rounded, 2);
+                        $chapters[$chapter]['priced_items']++;
+                    }
                     $sectionAcc = EstimateBcMath::add($sectionAcc, $rounded, EstimateBcMath::MONEY_PRECISION);
                     $sectionItemCount++;
                     $sectionRowIndexes[] = $row->rowIndex;
@@ -2183,6 +2195,9 @@ final readonly class EstimateArithmeticVerifier
                     }
                 } elseif (EstimateBcMath::parse($row->totalPriceBase) !== null) {
                     $sectionBaseItems++;
+                    if ($chapter !== null) {
+                        $chapters[$chapter]['base_items']++;
+                    }
                     if ($subsectionOpen) {
                         $subsectionBaseItems++;
                     }
@@ -2202,6 +2217,44 @@ final readonly class EstimateArithmeticVerifier
 
             $declared = EstimateBcMath::parse($row->totalPriceCurr);
             if ($declared === null) {
+                continue;
+            }
+
+            // Накопительный итог ССР может следовать и за итогом, и за пустой главой.
+            // Он не закрывает текущую область и не заменяет её собственный подытог.
+            $range = $this->chapterRange($row->name);
+            if ($range !== null) {
+                [$first, $last] = $range;
+                $sum = '0.00';
+                $counts = ['item_rows' => 0, 'priced_items' => 0, 'base_items' => 0];
+                foreach ($chapters as $number => $cost) {
+                    if ($number < $first || $number > $last) {
+                        continue;
+                    }
+                    $sum = EstimateBcMath::add($sum, $cost['sum'], 2);
+                    $counts['item_rows'] += $cost['item_rows'];
+                    $counts['priced_items'] += $cost['priced_items'];
+                    $counts['base_items'] += $cost['base_items'];
+                }
+                $total = EstimateBcMath::roundMoney($declared);
+                $tol = $this->sectionTolerance($counts['priced_items'], $total, $cfg);
+                if (! EstimateBcMath::withinTolerance($sum, $total, $tol, 2)) {
+                    $note = "Итог глав {$first}–{$last} равен {$total}, сумма позиций {$sum} (row_index={$row->rowIndex})";
+                    $this->recordDiagnostic($diagnostics, $notes, new VerificationDiagnostic(
+                        code: 'section_subtotal_mismatch',
+                        level: 2,
+                        severity: 'error',
+                        message: $note,
+                        rowIndex: $row->rowIndex,
+                        expected: $sum,
+                        actual: $total,
+                        delta: EstimateBcMath::sub($total, $sum, 2),
+                        context: [...$counts, 'chapter_range' => $range],
+                    ));
+                    $anomalousRowIndexes[] = $row->rowIndex;
+                    $this->addRowIssue($rowReasons, $rowNotes, $row->rowIndex, RowQualityReason::ArithmeticMismatch, $note);
+                }
+
                 continue;
             }
 
@@ -4319,6 +4372,18 @@ final readonly class EstimateArithmeticVerifier
         }
 
         return preg_match('/^(?:итого\s+|всего\s+)?(?:нр|накладные расходы|сп|сметная прибыль|фот|фонд оплаты труда|оплата труда|озп|зпм|отм|эм|эксплуатация машин|материалы|оборудование)(?:\s|$)/iu', $label) === 1;
+    }
+
+    /** @return array{int, int}|null */
+    private function chapterRange(string $label): ?array
+    {
+        if (preg_match('/^\s*(?:итого|всего)\s+по\s+(?:главам|гл\.)\s*(?:с\s+)?№?\s*(\d+)\s*(?:\p{Pd}|−|по)\s*№?\s*(\d+)\s*[.:]?\s*$/iu', $label, $match) !== 1) {
+            return null;
+        }
+        $first = (int) $match[1];
+        $last = (int) $match[2];
+
+        return $first > 0 && $last >= $first ? [$first, $last] : null;
     }
 
     /** Строка-итог всей сметы (а не раздела), которую модель оставила среди строк таблицы. */

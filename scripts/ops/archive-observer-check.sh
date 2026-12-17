@@ -76,6 +76,23 @@ else
   echo "ok (no 0-item or >15% sum-loss estimates in last 2h)"
 fi
 
+echo "=== 10. ASTRA REVIEW (60 MINUTES) ==="
+docker exec agelto_dev-postgres-1 psql -X -A -v ON_ERROR_STOP=1 -P "null=(none)" -U agelto -d agelto -c "
+SELECT unprocessable_reason, count(*) AS documents,
+       array_agg(id ORDER BY id) AS document_ids
+FROM prc_documents
+WHERE status = 'unprocessable' AND created_at >= now() - interval '60 minutes'
+GROUP BY unprocessable_reason
+ORDER BY documents DESC, unprocessable_reason;
+
+SELECT stage, state, reason_code, last_error_code, count(*) AS works,
+       array_agg(id ORDER BY id) AS work_ids
+FROM prc_process_work
+WHERE state IN ('blocked', 'failed_item', 'deferred') AND created_at >= now() - interval '60 minutes'
+GROUP BY stage, state, reason_code, last_error_code
+ORDER BY works DESC, stage, state, reason_code, last_error_code;
+"
+
 if [ "$ALARM" -ne 0 ]; then
   echo "=== RESULT: ALARM TRIGGERED ==="
   exit 2
