@@ -36,6 +36,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
+use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
@@ -73,7 +74,7 @@ final readonly class BlobRetentionFixture
 
     public string $original;
 
-    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null)
+    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол')
     {
         $procurement = Procurement::factory()->create();
         expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
@@ -103,6 +104,13 @@ final readonly class BlobRetentionFixture
         $domain = DocumentStorageFixtures::domain();
         $this->original = '%PDF-retention-'.$id;
         $this->version = DocumentStorageFixtures::observe(new DocumentHead($id, 1, null), DocumentStorageFixtures::upload($this->original, $domain));
+        if (in_array($scenario, ['unprocessable', 'expanded'], true)) {
+            DB::table('prc_documents')->where('id', $id)->update([
+                'status' => $scenario, 'updated_at' => $finished ?? now(),
+            ]);
+
+            return;
+        }
         $text = DocumentStorageFixtures::upload($body ?? "[page:1]\nПротокол {$id}", $domain);
         $representationId = DB::transaction(function () use ($domain, $text): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
@@ -121,7 +129,7 @@ final readonly class BlobRetentionFixture
             'review' => ScreeningDecisionReason::LowConfidence,
             default => ScreeningDecisionReason::IgnoreRule,
         }, $disposition === 'extract');
-        $result = (new StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1, $decision))->toArray();
+        $result = (new StoredScreeningResult(1.0, $summary, EstimateCardinality::None, [], null, 1, $decision))->toArray();
         DB::table('prc_analysis_runs')->where('id', $this->run->id->value)->update([
             'screening_result' => json_encode(match ($scenario) {
                 'published' => ['document_type' => 'estimate', 'estimate_cardinality' => 'single', 'is_estimate_candidate' => true],
@@ -273,7 +281,7 @@ test('оригинал остаётся защищённым при неполн
     'nested_document', 'child_version', 'shared_blob',
 ]);
 
-test('повторная задача скрининга защищает исходник до завершения работы', function (): void {
+test('активная задача скрининга защищает исходник до завершения работы', function (string $state): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
     $f = new BlobRetentionFixture;
     ScreeningRuntimeFixtures::bind();
@@ -284,9 +292,18 @@ test('повторная задача скрининга защищает исх
         platformId: null, originRunId: null, priority: 100,
         eventId: LedgerFixtures::uuid(), projectionMessageId: LedgerFixtures::uuid(),
     )));
+    if ($state === 'deferred') {
+        DB::table('prc_process_work')->where('document_version_id', $f->version->id)->update([
+            'state' => $state, 'due_at' => now()->addHour(), 'reason_code' => 'retry',
+        ]);
+    } elseif ($state === 'running') {
+        DB::table('prc_process_work')->where('document_version_id', $f->version->id)->update([
+            'state' => $state, 'owner_token' => LedgerFixtures::uuid()->value, 'lease_until' => now()->addMinute(),
+        ]);
+    }
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
     $f->assertRetained();
-});
+})->with(['ready', 'running', 'deferred']);
 
 test('после закрытия срок считается только от последнего канонического изменения статуса', function (string $status): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_closure']);
@@ -592,7 +609,7 @@ test('повторная загрузка тех же байтов и согла
     $fixture->assertRetained();
 });
 
-test('единая очистка повторяет пропущенное удаление и учитывает месяц хранения смет и кандидатов', function (string $status, string $kind): void {
+test('через месяц после закрытия combined освобождает кандидата, но сохраняет смету', function (string $status, string $kind): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
     $f = new BlobRetentionFixture($kind === 'estimate' ? 'extract' : 'candidate');
     if ($kind === 'estimate') {
@@ -609,12 +626,15 @@ test('единая очистка повторяет пропущенное уд
     $f->event($status, $now->copy()->subMonthNoOverflow()->subDays(2));
     app(DocumentBlobEviction::class)->afterScreening($f->version->id);
     $f->assertRetained();
-    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
-    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
-    $this->assertDatabaseHas('prc_analysis_runs', ['id' => $f->run->id->value]);
     if ($kind === 'estimate') {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+        $f->assertRetained();
         $this->assertDatabaseHas('prc_estimates', ['document_version_id' => $f->version->id]);
+    } else {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+        Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
     }
+    $this->assertDatabaseHas('prc_analysis_runs', ['id' => $f->run->id->value]);
 })->with(['completed', 'cancelled'])->with(['candidate', 'estimate']);
 
 test('немедленная очистка затрагивает лишь обработанную версию, а плановый проход подбирает остаток', function (): void {
@@ -669,7 +689,7 @@ test('повреждённый первый объект не мешает оч�
     Storage::disk($next->version->blob->disk)->assertMissing($next->version->blob->objectKey);
 });
 
-test('срок after_analysis учитывает публикацию и защищает незавершённое извлечение', function (): void {
+test('after_analysis сохраняет опубликованную смету и незавершённое извлечение', function (): void {
     config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_analysis',
         'documents.retention.after_analysis_hours' => 24]);
     $then = Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->subHours(25);
@@ -690,11 +710,92 @@ test('срок after_analysis учитывает публикацию и защ�
     config(['documents.retention.after_analysis_hours' => 48]);
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
     config(['documents.retention.after_analysis_hours' => 24]);
-    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=2')->assertSuccessful();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
     $this->assertDatabaseHas('prc_estimates', ['id' => $estimate->id]);
-    foreach ([$negative, $published] as $fixture) {
-        Storage::disk($fixture->version->blob->disk)->assertMissing($fixture->version->blob->objectKey);
-    }
+    Storage::disk($negative->version->blob->disk)->assertMissing($negative->version->blob->objectKey);
+    $published->assertRetained();
     $pending->assertRetained();
     $fresh->assertRetained();
+});
+
+test('GC применяет возраст unprocessable без анализа и не трогает пустой архив или закреплённый файл', function (): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined',
+        'documents.retention.after_analysis_hours' => 6]);
+    $then = Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->subHours(7);
+    $expired = new BlobRetentionFixture('unprocessable', finished: $then);
+    $fresh = new BlobRetentionFixture('unprocessable', finished: $then->copy()->addHours(2));
+    $pinned = new BlobRetentionFixture('unprocessable', finished: $then);
+    $empty = new BlobRetentionFixture('expanded', finished: $then);
+    DB::table('prc_documents')->where('id', $pinned->document->id)->update(['retention_pinned_at' => now()]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    $expired->assertRetained();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    $blob = $expired->version->blob;
+    Storage::disk($blob->disk)->assertMissing($blob->objectKey);
+    $this->assertDatabaseHas('prc_document_versions', ['id' => $expired->version->id, 'blob_id' => $blob->id->value]);
+    $fresh->assertRetained();
+    $empty->assertRetained();
+    $pinned->assertRetained();
+});
+
+test('смета, созданная после отбора, отменяет удаление при захвате во всех режимах', function (RetentionMode $mode): void {
+    $then = Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->subMonthsNoOverflow(2);
+    $f = new BlobRetentionFixture(finished: $then);
+    DB::table('prc_procurements')->where('id', $f->document->procurement_id)->update(['status' => 'completed']);
+    $f->event('completed', $then);
+    $repo = app(BlobRetentionRepository::class);
+    $policy = new BlobRetentionPolicy($mode);
+    $candidate = $repo->candidates($policy)->current();
+    expect($candidate)->not->toBeNull();
+    Estimate::factory()->create([
+        'analysis_id' => null, 'analysis_run_id' => $f->run->id->value, 'document_version_id' => $f->version->id,
+        'procurement_id' => $f->document->procurement_id, 'platform_id' => $f->document->platform_id,
+    ]);
+    expect($repo->claim($candidate, $policy))->toBeNull()
+        ->and($repo->candidates($policy)->current())->toBeNull();
+    $f->assertRetained();
+})->with(RetentionMode::cases());
+
+test('сироты делят лимит с оригиналами, свежие блобы и ссылки на артефакты защищены', function (): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $original = new BlobRetentionFixture;
+    $owner = new BlobRetentionFixture;
+    $domain = DocumentStorageFixtures::domain();
+    $blobs = [];
+    foreach (['old', 'fresh', 'fixture', 'raw'] as $name) {
+        $upload = DocumentStorageFixtures::upload($name, $domain);
+        $blobs[$name] = DB::transaction(function () use ($domain, $upload) {
+            app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+            return app(ArtifactRepository::class)->acquireLocked($upload);
+        });
+    }
+    DB::table('prc_document_blobs')->where('id', '<>', $blobs['fresh']->id->value)
+        ->update(['verified_at' => DB::raw("clock_timestamp()-interval '61 minutes'")]);
+    Fixture::factory()->create(['storage_path' => $blobs['fixture']->objectKey, 'disk' => null]);
+    Estimate::factory()->create([
+        'analysis_id' => null, 'analysis_run_id' => $owner->run->id->value, 'document_version_id' => $owner->version->id,
+        'procurement_id' => $owner->document->procurement_id, 'platform_id' => $owner->document->platform_id,
+        'raw_result_ref' => $blobs['raw']->objectKey, 'raw_result_disk' => $blobs['raw']->disk,
+    ]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=2')->expectsOutputToContain('orphans=1')->assertSuccessful();
+    $this->artisan('documents:blobs:gc --apply --limit=1')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk('local')->assertMissing($original->version->blob->objectKey);
+    Storage::disk('local')->assertExists($blobs['old']->objectKey);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk('local')->assertMissing($blobs['old']->objectKey);
+    $this->assertDatabaseMissing('prc_document_blobs', ['id' => $blobs['old']->id->value]);
+    $this->assertDatabaseHas('prc_storage_domains', ['id' => $domain->value, 'accounted_durable_bytes' => strlen('freshfixtureraw')]);
+    foreach (['fresh', 'fixture', 'raw'] as $name) {
+        Storage::disk('local')->assertExists($blobs[$name]->objectKey);
+    }
+    $owner->assertRetained();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+});
+
+test('combined немедленно удаляет подтверждённый протокол с явным отрицанием', function (): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new BlobRetentionFixture('canonical', 'Протокол. Смета отсутствует.', summary: 'Смета отсутствует');
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
 });

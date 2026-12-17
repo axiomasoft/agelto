@@ -187,13 +187,15 @@ test('DownloadFinalizer переводит активный manual-retry downloa
 
 test('DocumentStorageReconciler удаляет unreferenced blobs старше grace-окна, а DocumentFeeder пропускает удалённые документы', function (): void {
     $domain = DocumentStorageFixtures::domain();
-    $blob = auditDocAcquireBlob($domain, 'unreferenced-bytes', '20 minutes');
+    $blob = auditDocAcquireBlob($domain, 'unreferenced-bytes', '70 minutes');
+    $fresh = auditDocAcquireBlob($domain, 'recent-bytes', '59 minutes');
 
-    expect(app(ArtifactGcRepository::class)->unreferencedCandidates(900, 25))->toHaveCount(1);
+    expect(app(ArtifactGcRepository::class)->unreferencedCandidates())->toHaveCount(1);
     app(DocumentStorageReconciler::class)->reconcile();
 
     expect(DB::table('prc_document_blobs')->where('id', $blob->id->value)->exists())->toBeFalse()
-        ->and(Storage::disk('local')->exists($blob->objectKey))->toBeFalse();
+        ->and(Storage::disk('local')->exists($blob->objectKey))->toBeFalse()
+        ->and(Storage::disk('local')->exists($fresh->objectKey))->toBeTrue();
 
     // Документ с removed_at или без current_version_id не должен порождать prepare intent в DocumentFeeder.
     $removed = Document::factory()->create(['removed_at' => now()]);
@@ -386,15 +388,15 @@ test('ArtifactGcRepository::unreferencedCandidates и DocumentStorageReconciler 
 
     // Создаём 25 старых unreferenced блобов, удерживаемых in-flight writing резервацией на repair.
     for ($i = 0; $i < 25; $i++) {
-        $blob = auditDocAcquireBlob($domain, 'pinned-blob-'.$i, '30 minutes');
+        $blob = auditDocAcquireBlob($domain, 'pinned-blob-'.$i, '90 minutes');
         expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
         $pinnedIds[] = $blob->id->value;
     }
 
     // 26-й блоб моложе всех 25 удерживаемых, но старше grace-окна и не удерживается резервациями.
-    $eligibleBlob = auditDocAcquireBlob($domain, 'eligible-blob-26', '20 minutes');
+    $eligibleBlob = auditDocAcquireBlob($domain, 'eligible-blob-26', '70 minutes');
 
-    $candidates = app(ArtifactGcRepository::class)->unreferencedCandidates(900, 25);
+    $candidates = app(ArtifactGcRepository::class)->unreferencedCandidates();
     expect($candidates)->toHaveCount(1)
         ->and($candidates[0]->id->value)->toBe($eligibleBlob->id->value);
 
@@ -560,8 +562,8 @@ test('DocumentStorageReconciler изолирует сбой удаления о�
     Storage::extend('failing_audit_driver', static fn () => throw new RuntimeException('Simulated storage driver outage'));
 
     $domain = DocumentStorageFixtures::domain(capacity: 500_000);
-    $brokenBlob = auditDocAcquireBlob($domain, 'broken-blob', '30 minutes');
-    $healthyBlob = auditDocAcquireBlob($domain, 'healthy-blob', '20 minutes');
+    $brokenBlob = auditDocAcquireBlob($domain, 'broken-blob', '90 minutes');
+    $healthyBlob = auditDocAcquireBlob($domain, 'healthy-blob', '70 minutes');
 
     DB::table('prc_document_blobs')->where('id', $brokenBlob->id->value)->update([
         'disk' => 'failing_audit_disk',

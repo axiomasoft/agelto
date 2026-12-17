@@ -54,9 +54,12 @@ final class RepresentationEstimateSignals
         if (! $this->hasText) {
             $this->observeBody($text);
         }
-        $this->estimate = $this->estimate || self::containsEstimate($window);
-        // Keep enough normalized characters for a whole phrase across consecutive reads.
-        $this->overlap = mb_substr($window, -96, null, 'UTF-8');
+        // Конец фразы «смета отсутствует» может прийти в следующем блоке.
+        // Оставляем запас и на саму фразу, и на признаки по обе стороны границы.
+        if (mb_strlen($window) > 128) {
+            $this->estimate = $this->estimate || self::containsEstimate($window, pending: true);
+        }
+        $this->overlap = mb_substr($window, -128, null, 'UTF-8');
     }
 
     public static function estimateMarker(string $text): bool
@@ -83,13 +86,20 @@ final class RepresentationEstimateSignals
         $this->hasText = $body !== null && preg_match('/\p{L}/u', $body) === 1;
     }
 
-    public static function containsEstimate(string $text): bool
+    public static function containsEstimate(string $text, bool $pending = false): bool
     {
+        $text = preg_replace_callback('/(?<!\p{L})смета\s+отсутствует(?!\p{L})/iu',
+            static fn (array $match): string => str_repeat(' ', mb_strlen($match[0])), $text) ?? $text;
+        if ($pending) {
+            $text = mb_substr($text, 0, -32);
+        }
+
         return self::estimateMarker($text) || preg_match('/[гл]окальн.{0,30}смет|локальн.{0,20}расч[её]т|сметн.{0,20}(?:стоимост|расч[её]т)|смета.{0,12}№|сводн.{0,16}смет|объектн.{0,20}смет|гранд[- ]?смет|гэсн|(?:фер|тер|тсн|фссц)[- ]?\d{2}[-.]\d{2}|(?:^|\W)лср(?:\W|$)|всего по смете|зимнее удорожание|сметная прибыль|в базисн.{0,10}ценах|прямые затраты|в текущем уровне цен|основание.{0,30}(?:затрат|смет)/isu', $text) !== 0;
     }
 
     public function allowsRemoval(bool $estimateDue): bool
     {
-        return ! $this->invalid && $this->incomplete === '' && $this->hasText && (! $this->estimate || $estimateDue);
+        return ! $this->invalid && $this->incomplete === '' && $this->hasText
+            && ($estimateDue || (! $this->estimate && ! self::containsEstimate($this->overlap)));
     }
 }

@@ -115,12 +115,12 @@ final class DocumentStorageReconciler implements HeartbeatReconcileCategory
             $this->repairCursor = null;
         }
 
-        $candidates = $this->gcRepository->unreferencedBatch(graceSeconds: 900, limit: self::BLOB_BATCH,
+        $candidates = $this->gcRepository->unreferencedBatch(graceSeconds: ArtifactGcRepository::ORPHAN_GRACE_SECONDS, limit: self::BLOB_BATCH,
             afterVerifiedAt: $this->blobVerifiedAtCursor, afterId: $this->blobIdCursor);
         if ($candidates === [] && $this->blobIdCursor !== null) {
             $this->blobVerifiedAtCursor = null;
             $this->blobIdCursor = null;
-            $candidates = $this->gcRepository->unreferencedBatch(graceSeconds: 900, limit: self::BLOB_BATCH);
+            $candidates = $this->gcRepository->unreferencedBatch(graceSeconds: ArtifactGcRepository::ORPHAN_GRACE_SECONDS, limit: self::BLOB_BATCH);
         }
         foreach ($candidates as $candidate) {
             $heartbeat?->__invoke();
@@ -129,7 +129,7 @@ final class DocumentStorageReconciler implements HeartbeatReconcileCategory
             $this->blobIdCursor = $blob->id;
             $heartbeat?->__invoke();
             try {
-                $mark = $this->gcRepository->markDeletion($blob, 900);
+                $mark = $this->gcRepository->markDeletion($blob, ArtifactGcRepository::ORPHAN_GRACE_SECONDS);
                 $heartbeat?->__invoke();
                 if ($mark !== null && $this->gc->deleteMarked($mark, $heartbeat)) {
                     $cleaned++;

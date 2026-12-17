@@ -14,6 +14,7 @@ use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
@@ -197,9 +198,9 @@ test('очистка удаляет только разобранное влож
         $f->assertRetained();
         $policy = new BlobRetentionPolicy(RetentionMode::Combined);
         $repo = app(BlobRetentionRepository::class);
-        expect($repo->candidates($policy)->current())->toBeNull();
+        expect($repo->candidates($policy, $f->parent->id)->current()?->blob)->toEqual($f->archive->blob);
         $f->close(Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
-        $item = $repo->candidates($policy)->current();
+        $item = $repo->candidates($policy, $f->parent->id)->current();
         expect($item?->archive)->toEqual($f->archive->blob)
             ->and($service->evict($item, $policy))->toBeTrue();
     }
@@ -310,3 +311,32 @@ test('после очистки вложения плановая перепро
     expect(fn () => DocumentStorageFixtures::observe($f->archive->head, $replacement))->toThrow(DocumentHeadChanged::class);
     $this->assertDatabaseHas('prc_documents', ['id' => $f->parent->id, 'current_version_id' => $f->archive->id]);
 });
+
+test('GC освобождает распакованный архив с готовой дочерней версией без удаления вложения', function (string $scenario): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new NestedRetentionFixture($scenario);
+    $archive = $f->archive->blob;
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    Storage::disk($archive->disk)->assertExists($archive->objectKey);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk($archive->disk)->assertMissing($archive->objectKey);
+    $this->assertDatabaseHas('prc_document_versions', ['id' => $f->version->id, 'parent_version_id' => $f->archive->id]);
+    $f->assertRetained();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+})->with(['candidate', 'ignore']);
+
+test('после отбора архив защищают закрепление, новая работа и удаление вложения', function (string $change): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new NestedRetentionFixture;
+    $repo = app(BlobRetentionRepository::class);
+    $policy = new BlobRetentionPolicy(RetentionMode::Combined);
+    $candidate = $repo->candidates($policy)->current();
+    expect($candidate?->blob)->toEqual($f->archive->blob);
+    match ($change) {
+        'pinned' => DB::table('prc_documents')->where('id', $f->parent->id)->update(['retention_pinned_at' => now()]),
+        'ready' => DB::transaction(fn () => LedgerFixtures::storeWork(new PrepareInput($f->archive->id, LedgerFixtures::hash('prepare')))),
+        'evicted' => app(DocumentBlobEviction::class)->afterScreening($f->version->id),
+    };
+    expect($repo->claim($candidate, $policy))->toBeNull();
+    Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
+})->with(['pinned', 'ready', 'evicted']);

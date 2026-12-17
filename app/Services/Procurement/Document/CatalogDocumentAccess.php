@@ -18,6 +18,7 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
 use App\Services\Procurement\Platform\PlatformRegistry;
@@ -38,7 +39,12 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
 
     public function resolveDescriptor(DownloadInput $input, bool $refresh = false): DocumentFetchPlan|FetchBlocked
     {
-        $row = $this->reads->descriptor($input);
+        return $this->resolveFromCatalog($input, $this->reads->descriptor($input), $refresh);
+    }
+
+    /** @param  array<string, list<LedgerRow>>|null  $targets  Действующие профили одной площадки по origin. */
+    public function resolveFromCatalog(DownloadInput $input, ?LedgerRow $row, bool $refresh, ?array $targets = null): DocumentFetchPlan|FetchBlocked
+    {
         if ($row === null || $row->int('access_schema_version') !== 1 || $row->string('access_hash') !== $input->accessPolicyHash->hex) {
             throw new \LogicException('Document descriptor/input binding mismatch.');
         }
@@ -61,7 +67,10 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
         ], true)) {
             return new FetchBlocked(NetworkBlockedReason::PolicyReview);
         }
-        $target = $this->catalog->targetForCall($row->int('platform_id'), null, 'download', $url->origin->value());
+        $origin = $url->origin->value();
+        $target = $targets === null
+            ? $this->catalog->targetForCall($row->int('platform_id'), null, 'download', $origin)
+            : (count($targets[$origin] ?? []) === 1 ? $targets[$origin][0] : null);
         if ($target === null) {
             return new FetchBlocked(NetworkBlockedReason::ConfigurationHold);
         }

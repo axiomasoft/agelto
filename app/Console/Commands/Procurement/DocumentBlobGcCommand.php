@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement;
 
+use App\Dto\Procurement\Document\Storage\BlobReference;
+use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
+use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use App\Services\Procurement\Document\Retention\RetentionCursor;
@@ -14,12 +18,16 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
 use Symfony\Component\Console\Attribute\AsCommand;
 
-#[AsCommand(name: 'documents:blobs:gc', description: 'Показать объём исходников ЕИС для очистки или применить включённую политику хранения')]
+#[AsCommand(name: 'documents:blobs:gc', description: 'Показать или очистить оригиналы ЕИС и блобы без ссылок')]
 #[Signature('documents:blobs:gc {--apply : Применить включённую политику} {--limit=100 : Размер партии при удалении} {--policy= : Политика только для отчёта}')]
 final class DocumentBlobGcCommand extends Command
 {
-    public function handle(BlobRetentionRepository $repository, DocumentBlobEviction $eviction): int
-    {
+    public function handle(
+        BlobRetentionRepository $repository,
+        DocumentBlobEviction $eviction,
+        ArtifactGcRepository $artifacts,
+        ArtifactGarbageCollector $collector,
+    ): int {
         $override = $this->option('policy');
         $apply = $this->option('apply') === true;
         if ($apply && ($override !== null || ! Config::boolean('documents.retention.enabled'))) {
@@ -36,37 +44,59 @@ final class DocumentBlobGcCommand extends Command
         }
 
         $hours = Config::get('documents.retention.after_analysis_hours');
-        if ($mode === RetentionMode::AfterAnalysis && (! is_int($hours) || $hours < 1)) {
+        if (! is_int($hours) || $hours < 1) {
             $this->error('Укажите целое число часов хранения не меньше 1.');
 
             return self::INVALID;
         }
         $policy = new BlobRetentionPolicy($mode);
-        $eligible = $bytes = $evicted = $failed = $skipped = 0;
+        $eligible = $orphans = $bytes = $evicted = $failed = $skipped = 0;
         $cursor = RetentionCursor::originals(Config::string('documents.retention.platform'), $mode);
-        $rows = $apply
-            ? $repository->scan($policy, $cursor->position(), max(10, $limit * 2))
-            : $repository->candidates($policy);
+        $budget = $apply ? max(10, $limit * 2) : PHP_INT_MAX;
+        $originals = $repository->scan($policy, $apply ? $cursor->position() : 0, $budget);
         $lastExamined = null;
-        foreach ($rows as $id => $candidate) {
-            $lastExamined = $id;
+        $removedSources = [];
+        foreach ($this->candidates($originals, $artifacts, $budget) as $id => $candidate) {
+            if (is_int($id)) {
+                $lastExamined = $id;
+            }
             if ($candidate === null) {
                 continue;
             }
+            // Страница может содержать и архив, и его вложения. После удаления архива
+            // вложения уже нельзя проверить, а в отчёте нельзя дважды считать место.
+            if ($candidate instanceof BlobRetentionCandidate && isset($removedSources[$candidate->sourceDocumentId])) {
+                continue;
+            }
+            $blob = $candidate instanceof BlobReference ? $candidate : $candidate->blob;
+            $orphans += (int) ($candidate instanceof BlobReference);
             $eligible++;
-            $bytes += $candidate->blob->sizeBytes;
+            $bytes += $blob->sizeBytes;
             if (! $apply) {
+                if ($candidate instanceof BlobRetentionCandidate && $candidate->archive === null) {
+                    $removedSources[$candidate->documentId] = true;
+                }
+
                 continue;
             }
             try {
-                if ($eviction->evict($candidate, $policy)) {
+                if ($candidate instanceof BlobReference) {
+                    $ticket = $artifacts->markDeletion($candidate, ArtifactGcRepository::ORPHAN_GRACE_SECONDS);
+                    $removed = $ticket !== null && $collector->deleteMarked($ticket);
+                } else {
+                    $removed = $eviction->evict($candidate, $policy);
+                }
+                if ($removed) {
                     $evicted++;
+                    if ($candidate instanceof BlobRetentionCandidate && $candidate->archive === null) {
+                        $removedSources[$candidate->documentId] = true;
+                    }
                 } else {
                     $skipped++;
                 }
             } catch (\Throwable $error) {
                 $failed++;
-                $this->error('Ошибка обработки оригинала '.$candidate->blob->id->value.' ('.$error::class.').');
+                $this->error('Ошибка обработки блоба '.$blob->id->value.' ('.$error::class.').');
             }
             if ($evicted >= $limit) {
                 break;
@@ -75,8 +105,31 @@ final class DocumentBlobGcCommand extends Command
         if ($apply && $lastExamined !== null) {
             $cursor->advance($lastExamined);
         }
-        $this->line(($apply ? 'apply' : 'dry-run')." policy={$mode->value} eligible={$eligible} bytes={$bytes} evicted={$evicted} skipped={$skipped} failed={$failed}");
+        $this->line(($apply ? 'apply' : 'dry-run')." policy={$mode->value} eligible={$eligible} bytes={$bytes} evicted={$evicted} skipped={$skipped} failed={$failed} orphans={$orphans}");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * Курсор оригиналов числовой. Сироты идут отдельно по времени проверки и UUID.
+     *
+     * @param  \Generator<int, BlobRetentionCandidate|null>  $originals
+     * @return \Generator<int|string, BlobRetentionCandidate|BlobReference|null>
+     */
+    private function candidates(\Generator $originals, ArtifactGcRepository $artifacts, int $budget): \Generator
+    {
+        yield from $originals;
+
+        $verifiedAt = $id = null;
+        do {
+            $size = min(100, $budget);
+            $batch = $artifacts->unreferencedBatch(ArtifactGcRepository::ORPHAN_GRACE_SECONDS, $size, $verifiedAt, $id);
+            foreach ($batch as $item) {
+                $verifiedAt = $item->verifiedAt;
+                $id = $item->blob->id;
+                yield $id->value => $item->blob;
+            }
+            $budget -= count($batch);
+        } while (count($batch) === $size && $budget > 0);
     }
 }

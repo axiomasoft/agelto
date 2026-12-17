@@ -6,12 +6,12 @@ use App\Enums\Procurement\Document\RetentionMode;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use Carbon\CarbonImmutable;
 
-it('protects unfinished analyses and never evicts estimates under the immediate rule', function (RetentionMode $mode): void {
+it('protects unfinished analyses and never evicts estimates under any policy', function (RetentionMode $mode): void {
     $policy = new BlobRetentionPolicy($mode);
     $then = CarbonImmutable::parse('2026-01-31 13:15:00Z');
     $now = $then->addMonths(3);
     expect($policy->allows(true, false, 'completed', $then, $now))->toBeTrue()
-        ->and($policy->allows(true, true, 'completed', $then, $now))->toBe($mode !== RetentionMode::AfterProcessing)
+        ->and($policy->allows(true, true, 'completed', $then, $now))->toBeFalse()
         ->and($policy->allows(true, true, 'cancelled', $then, $then->addWeek()))->toBeFalse()
         ->and($policy->allows(false, true, 'cancelled', $then, $now))->toBeFalse()
         ->and($policy->allows(false, false, 'cancelled', $then, $now))->toBeFalse();
@@ -64,4 +64,16 @@ it('берёт только согласованные скрининги без
     $uncertain['projection']['decision']['reason'] = 'low_confidence';
     expect($policy->confirmedNonEstimate('Протокол', json_encode([$uncertain], JSON_THROW_ON_ERROR)))->toBeFalse()
         ->and($policy->confirmedNonEstimate('Протокол', json_encode([[...$row, 'schema' => 2]], JSON_THROW_ON_ERROR)))->toBeFalse();
+});
+
+test('combined отсчитывает срок только для необрабатываемых документов', function (): void {
+    $policy = new BlobRetentionPolicy(RetentionMode::Combined);
+    $now = CarbonImmutable::parse('2026-01-31 13:15:00Z');
+    expect($policy->due('prepared', RetentionMode::AfterProcessing, 'active', null, $now, 24, $now))->toBeTrue()
+        ->and($policy->due('prepared', null, 'active', null, null, 24, $now))->toBeFalse()
+        ->and($policy->due('expanded', null, 'active', null, null, 24, $now))->toBeTrue()
+        ->and($policy->due('downloaded', null, 'active', null, null, 24, $now))->toBeFalse()
+        ->and($policy->due('unprocessable', null, 'active', null, null, 24, $now))->toBeFalse()
+        ->and($policy->due('unprocessable', null, 'active', null, $now->subHours(23), 24, $now))->toBeFalse()
+        ->and($policy->due('unprocessable', null, 'active', null, $now->subHours(25), 24, $now))->toBeTrue();
 });

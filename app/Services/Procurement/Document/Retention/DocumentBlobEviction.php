@@ -71,10 +71,12 @@ final readonly class DocumentBlobEviction
 
         $blob = $candidate->blob;
         $disk = GarbageCollectionDisk::for($blob->disk);
-        $signals = new RepresentationEstimateSignals;
-        $this->blobs->verifyBlobReference($candidate->representation, observe: $signals->observe(...));
-        if (! $signals->allowsRemoval($candidate->estimateDue)) {
-            return false;
+        if ($candidate->representation !== null) {
+            $signals = new RepresentationEstimateSignals;
+            $this->blobs->verifyBlobReference($candidate->representation, observe: $signals->observe(...));
+            if (! $signals->allowsRemoval($candidate->candidateDue)) {
+                return false;
+            }
         }
         $this->blobs->verifyBlobReference($blob);
         if ($candidate->archive !== null && ! $this->members->verify($candidate)) {

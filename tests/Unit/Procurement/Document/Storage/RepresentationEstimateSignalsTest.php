@@ -28,3 +28,15 @@ test('пустая выгрузка со служебными метками и 
     'incomplete UTF-8' => [fn () => "Протокол\xD0"],
     'NUL' => [fn () => "Протокол\0"],
 ]);
+
+test('явное отрицание в протоколе не скрывает самостоятельный признак сметы', function (): void {
+    $text = 'Смета отсутствует.';
+    for ($i = 1; $i < strlen($text); $i++) {
+        $signals = new RepresentationEstimateSignals;
+        $signals->observe(str_repeat('Протокол ', 30).substr($text, 0, $i));
+        $signals->observe(substr($text, $i));
+        expect($signals->allowsRemoval(false))->toBeTrue();
+        $signals->observe(' Приложение ЛСР-1');
+        expect($signals->allowsRemoval(false))->toBeFalse();
+    }
+});

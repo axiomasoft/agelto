@@ -23,10 +23,10 @@ final class RetentionStorageSnapshot
         SQL;
 
     /** Вызывается после блокировки доменов, документов и их версий в обоих сценариях очистки. */
-    public static function lock(ProcessUuid $original, ProcessUuid $representation, ?ProcessUuid $archive = null): void
+    public static function lock(ProcessUuid $original, ?ProcessUuid $representation, ?ProcessUuid $archive = null): void
     {
         CallerTransaction::require('Retention storage locks');
-        $ids = [$original->value, $representation->value, $archive?->value];
+        $ids = [$original->value, $representation?->value, $archive?->value];
         LedgerRow::all('SELECT id FROM prc_document_blobs WHERE id IN (?,?,?) ORDER BY id FOR UPDATE', $ids);
         LedgerRow::all('SELECT id FROM prc_storage_reservations WHERE id IN (?,?,?) ORDER BY id FOR UPDATE', $ids);
     }

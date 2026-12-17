@@ -124,11 +124,14 @@ final readonly class BlobRetentionPolicy
 
     /**
      * A missing, conflicting or unfinished decision is never an instruction to delete.
-     * Explicit possible estimates use the same clock as extracted estimates.
+     * Only candidates without an estimate may use the closure clock.
      */
     public function classification(string $names, string $screenings, bool $hasEstimate): ?RetentionMode
     {
-        if (! $hasEstimate && $this->confirmedNonEstimate($names, $screenings)) {
+        if ($hasEstimate) {
+            return null;
+        }
+        if ($this->confirmedNonEstimate($names, $screenings)) {
             return RetentionMode::AfterProcessing;
         }
         $rows = json_decode($screenings, true, 32);
@@ -137,7 +140,7 @@ final readonly class BlobRetentionPolicy
         }
         $seen = [];
         $current = 0;
-        $candidate = $hasEstimate || RepresentationEstimateSignals::estimateMarker($names);
+        $candidate = RepresentationEstimateSignals::estimateMarker($names);
         foreach ($rows as $row) {
             if (! is_array($row) || ! is_string($row['id'] ?? null) || isset($seen[$row['id']])
                 || ! is_bool($row['current'] ?? null) || $row['current'] !== ($row['active'] ?? null)
@@ -173,6 +176,35 @@ final readonly class BlobRetentionPolicy
         return $current === 1 && $candidate ? RetentionMode::AfterClosure : null;
     }
 
+    public function due(
+        string $status,
+        ?RetentionMode $classification,
+        string $procurementStatus,
+        ?CarbonImmutable $closedAt,
+        ?CarbonImmutable $processedAt,
+        int $hours,
+        CarbonImmutable $now,
+    ): bool {
+        if ($status === 'prepared' && $classification === RetentionMode::AfterClosure) {
+            return $this->afterClosure($procurementStatus, $closedAt, $now);
+        }
+
+        $processed = match ($status) {
+            'prepared' => $classification === RetentionMode::AfterProcessing,
+            'expanded', 'unprocessable' => true,
+            default => false,
+        };
+        if (! $this->allows($processed, false, $procurementStatus, $closedAt, $now)) {
+            return false;
+        }
+
+        if ($status === 'unprocessable' || ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis)) {
+            return $hours > 0 && $processedAt !== null && $processedAt->diffInHours($now, false) >= $hours;
+        }
+
+        return true;
+    }
+
     public function allows(
         bool $processed,
         bool $hasEstimate,
@@ -180,13 +212,15 @@ final readonly class BlobRetentionPolicy
         ?CarbonImmutable $closedAt,
         CarbonImmutable $now,
     ): bool {
-        if (! $processed) {
+        if (! $processed || $hasEstimate) {
             return false;
         }
-        if (! $hasEstimate && $this->mode !== RetentionMode::AfterClosure) {
-            return true;
-        }
 
+        return $this->mode !== RetentionMode::AfterClosure || $this->afterClosure($procurementStatus, $closedAt, $now);
+    }
+
+    public function afterClosure(string $procurementStatus, ?CarbonImmutable $closedAt, CarbonImmutable $now): bool
+    {
         return $this->mode !== RetentionMode::AfterProcessing
             && in_array($procurementStatus, ['completed', 'cancelled'], true)
             && $closedAt !== null && $now->greaterThan($closedAt->utc()->addMonthNoOverflow());
