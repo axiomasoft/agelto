@@ -338,6 +338,9 @@ final readonly class EstimateArithmeticVerifier
             $this->checkRequiredItemFields($rows, $rowReasons, $rowNotes);
         }
 
+        // Model-origin unreadable field markings MUST prevent a silent Valid verdict.
+        $this->checkModelQualityMarkings($rows, $diagnostics, $anomalousRowIndexes, $rowReasons, $rowNotes, $notes);
+
         // VOR (BillOfQuantities): strictly NO PRICES mode — skip Levels 1–3 money checks, run Level 4 VOR checks.
         if ($isVor) {
             $vor = new VorVerifier($this->formulaEvaluator, self::QUANTITY_TOLERANCE);
@@ -369,6 +372,15 @@ final readonly class EstimateArithmeticVerifier
         $aliases = $this->resolveTotalLabelAliases();
         $calcMethod = $passport->calcMethod ?? $this->inferCalcMethod($rows);
         $wholeRubleMode = $cfg['legacy_whole_ruble_mode'] || $this->detectWholeRubleMode($rows);
+
+        $this->checkMissingPricesInItems(
+            rows: $rows,
+            estimateType: $estimateType,
+            isKs3: $isKs3,
+            checkRequiredFields: $ctx->checkRequiredFields,
+            diagnostics: $diagnostics,
+            notes: $notes,
+        );
 
         // Level 1: Row & resource arithmetic, unit multipliers, BIM vs RIM, 6 exception classes.
         $nrSpHits = ['integer' => 0, 'two_decimals' => 0, 'unrounded' => 0];
@@ -5007,5 +5019,145 @@ final readonly class EstimateArithmeticVerifier
         }
 
         return self::DEFAULT_TOTAL_LABEL_ALIASES;
+    }
+
+    /**
+     * Prevents false `Valid` verdicts when a non-VOR document has item rows with zero populated prices.
+     *
+     * @param  list<VerifiableRow>  $rows
+     * @param  list<VerificationDiagnostic>  $diagnostics
+     * @param  list<string>  $notes
+     */
+    private function checkMissingPricesInItems(
+        array $rows,
+        ?EstimateType $estimateType,
+        bool $isKs3,
+        bool $checkRequiredFields,
+        array &$diagnostics,
+        array &$notes,
+    ): void {
+        if ($estimateType === EstimateType::BillOfQuantities || $estimateType === EstimateType::DefectList) {
+            return;
+        }
+
+        if ($estimateType === null && $checkRequiredFields) {
+            return;
+        }
+
+        $itemRows = [];
+        foreach ($rows as $row) {
+            if ($row->rowType === RowType::Item) {
+                $itemRows[] = $row;
+            }
+        }
+
+        if ($itemRows === []) {
+            return;
+        }
+
+        $hasAnyComponentCost = false;
+        foreach ($itemRows as $row) {
+            if (self::hasNonEmptyPrice($row->unitPriceCurr)
+                || self::hasNonEmptyPrice($row->unitPriceBase)
+                || self::hasNonEmptyPrice($row->totalPriceCurr)
+                || self::hasNonEmptyPrice($row->totalPriceBase)
+                || ($isKs3 && (
+                    self::hasNonEmptyPrice($row->ks3SinceStart)
+                    || self::hasNonEmptyPrice($row->ks3SinceYearStart)
+                    || self::hasNonEmptyPrice($row->ks3ReportingPeriod)
+                ))
+            ) {
+                return;
+            }
+
+            if ($estimateType === null && (
+                self::hasNonEmptyPrice($row->fotCurr)
+                || self::hasNonEmptyPrice($row->directCostsCurr)
+                || self::hasNonEmptyPrice($row->nrAmount)
+                || self::hasNonEmptyPrice($row->spAmount)
+                || self::hasNonEmptyPrice($row->ozpCurr)
+                || self::hasNonEmptyPrice($row->zpmCurr)
+                || self::hasNonEmptyPrice($row->emCurr)
+                || self::hasNonEmptyPrice($row->matCurr)
+            )) {
+                $hasAnyComponentCost = true;
+            }
+        }
+
+        if ($estimateType === null && $hasAnyComponentCost) {
+            return;
+        }
+
+        $itemCount = count($itemRows);
+        $this->recordDiagnostic(
+            diagnostics: $diagnostics,
+            notes: $notes,
+            diagnostic: new VerificationDiagnostic(
+                code: 'missing_prices',
+                level: 1,
+                severity: 'warning',
+                message: "В документе найдено позиций: {$itemCount}, но ни у одной позиции не заполнена цена.",
+                nonReaskable: true,
+            ),
+        );
+    }
+
+    private static function hasNonEmptyPrice(?string $value): bool
+    {
+        return $value !== null && trim($value) !== '';
+    }
+
+    /**
+     * Фиксирует строки с модельным маркером `quality.reason = 'unreadable'` как ненадёжные (`Suspicious`),
+     * чтобы документ с нечитаемыми полями никогда не получал тихий статус `Valid`.
+     *
+     * @param  list<VerifiableRow>  $rows
+     * @param  list<VerificationDiagnostic>  $diagnostics
+     * @param  list<int>  $anomalousRowIndexes
+     * @param  array<int, list<RowQualityReason>>  $rowReasons
+     * @param  array<int, list<string>>  $rowNotes
+     * @param  list<string>  $notes
+     */
+    private function checkModelQualityMarkings(
+        array $rows,
+        array &$diagnostics,
+        array &$anomalousRowIndexes,
+        array &$rowReasons,
+        array &$rowNotes,
+        array &$notes,
+    ): void {
+        $markedRows = [];
+        foreach ($rows as $row) {
+            if ($row->modelQuality === null) {
+                continue;
+            }
+            $reason = RowQualityReason::tryFrom($row->modelQuality['reason']) ?? RowQualityReason::Unreadable;
+            $fields = array_values(array_filter(
+                $row->modelQuality['fields'],
+                static fn (string $f): bool => trim($f) !== '',
+            ));
+            $fieldsText = $fields !== [] ? implode(', ', $fields) : 'отдельные поля';
+            $this->addRowIssue($rowReasons, $rowNotes, $row->rowIndex, $reason, "не удалось надёжно прочитать: {$fieldsText}");
+            $anomalousRowIndexes[] = $row->rowIndex;
+            $markedRows[] = $row->rowIndex;
+        }
+
+        if ($markedRows === []) {
+            return;
+        }
+
+        $count = count($markedRows);
+        $this->recordDiagnostic(
+            diagnostics: $diagnostics,
+            notes: $notes,
+            diagnostic: new VerificationDiagnostic(
+                code: 'model_unreadable_fields',
+                level: 1,
+                severity: 'warning',
+                message: "Модель отметила нечитаемые/сомнительные поля в {$count} строк(ах); требуется проверка.",
+                nonReaskable: true,
+                context: ['rows' => $markedRows],
+            ),
+        );
     }
 }

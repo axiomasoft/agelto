@@ -57,7 +57,7 @@ final readonly class SafeLlmSettings
             'agenthub_enabled' => true,
             'agenthub_webhooks_enabled' => true,
             'agenthub_poll_interval_seconds' => 5,
-            'agenthub_max_wait_seconds' => 900,
+            'agenthub_max_wait_seconds' => 1260,
             'agenthub_recovery_max_hours' => 24,
             'enable_openai_prompt_caching' => true,
             'openai_prompt_cache_ttl' => '30m',

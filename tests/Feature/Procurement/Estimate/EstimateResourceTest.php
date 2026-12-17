@@ -6,17 +6,25 @@ use App\Enums\Procurement\Estimate\RowQualityReason;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
+use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationManager;
+use App\Filament\Resources\Procurement\Estimates\RelationManagers\SiblingDocumentsRelationManager;
 use App\Filament\Widgets\WeeklyEstimates;
+use App\Guards\Admin\Permissions\EstimatePermission;
+use App\Guards\Admin\Policies\EstimatePolicy;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
+use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -276,4 +284,257 @@ test('без права на index — 403', function (): void {
     expect(EstimateResource::canViewAny())->toBeFalse();
 
     get(EstimateResource::getUrl('index'))->assertForbidden();
+});
+
+test('смежные документы отображаются для сметы из архива без столбца Закупка', function (): void {
+    actingAs(estimateResourceOperator());
+
+    $estimate = Estimate::factory()->create();
+    $document = $estimate->documentVersion->document;
+    $archive = Document::factory()->create([
+        'procurement_id' => $document->procurement_id,
+        'platform_id' => $document->platform_id,
+        'title' => 'Архив документации.zip',
+        'extension' => 'zip',
+    ]);
+    $document->update(['parent_document_id' => $archive->id]);
+
+    $sibling = Document::factory()->create([
+        'procurement_id' => $document->procurement_id,
+        'platform_id' => $document->platform_id,
+        'parent_document_id' => $archive->id,
+        'title' => 'Смежный документ.pdf',
+        'extension' => 'pdf',
+    ]);
+    $unrelated = Document::factory()->create([
+        'procurement_id' => $document->procurement_id,
+        'platform_id' => $document->platform_id,
+        'parent_document_id' => null,
+        'title' => 'Отдельный документ.pdf',
+        'extension' => 'pdf',
+    ]);
+
+    $estimate->refresh();
+
+    Livewire::test(ViewEstimate::class, ['record' => $estimate->getKey()])
+        ->assertSuccessful()
+        ->assertSee('Смежные документы');
+
+    Livewire::test(SiblingDocumentsRelationManager::class, [
+        'ownerRecord' => $estimate,
+        'pageClass' => ViewEstimate::class,
+    ])
+        ->assertSuccessful()
+        ->assertCanSeeTableRecords([$document, $sibling])
+        ->assertCanNotSeeTableRecords([$unrelated])
+        ->assertTableColumnExists('title')
+        ->assertTableColumnDoesNotExist('procurement.title');
+});
+
+test('смежные документы скрыты если документ сметы не из архива', function (): void {
+    actingAs(estimateResourceOperator());
+
+    $estimate = Estimate::factory()->create();
+    $estimate->documentVersion->document->update(['parent_document_id' => null]);
+    $estimate->refresh();
+
+    Livewire::test(ViewEstimate::class, ['record' => $estimate->getKey()])
+        ->assertSuccessful()
+        ->assertDontSee('Смежные документы');
+});
+
+test('ViewEstimate отображает raw_fields, offers, provenance, различает 0/пусто/null, переключатели режимов и экранирует XSS', function (): void {
+    actingAs(estimateResourceOperator());
+
+    $estimate = Estimate::factory()->create();
+
+    $problemItem = Item::factory()->for($estimate)->create([
+        'row_index' => 1,
+        'name' => 'Поставка кабеля ВВГнг',
+        'unit' => '',
+        'quantity' => '0.000000',
+        'unit_price_base' => null,
+        'total_price_base' => null,
+        'index_code' => null,
+        'index_value' => null,
+        'unit_price_curr' => '150.000000',
+        'total_price_curr' => null,
+        'quality' => [
+            'model' => [
+                'reason' => RowQualityReason::Unreadable->value,
+                'fields' => ['quantity', 'total_price_curr'],
+            ],
+        ],
+        'attributes' => [
+            'supplier_name' => 'ООО КабельСнаб',
+            'inn' => '7701234567',
+            'prices' => [
+                'offer_without_vat' => '125.50',
+                'offer_with_vat' => '150.60',
+            ],
+            'raw_fields' => [
+                'Manufacturer' => 'Завод Электро <script>alert("rf")</script>',
+                'Delivery' => ['Region' => 'Москва'],
+            ],
+            'offers' => [
+                [
+                    'supplier_name' => 'ООО КабельСнаб <script>alert("sup")</script>',
+                    'inn' => '7701234567',
+                    'kpp' => '770101001',
+                    'offer_date' => '2026-04-01',
+                    'winner' => true,
+                    'offer_without_vat' => '125.50',
+                    'offer_with_vat' => '150.60',
+                    'transport_cost' => '10.00',
+                    'zsr_cost' => '2.50',
+                ],
+                [
+                    'supplier_name' => 'ООО Альтернатива',
+                    'winner' => false,
+                    'offer_with_vat' => '180.00',
+                ],
+            ],
+        ],
+    ]);
+
+    DB::table('prc_estimate_items')
+        ->where('id', $problemItem->id)
+        ->update([
+            'analysis_provenance' => json_encode(['source_location' => 'gge:item:1 <script>alert("loc")</script>'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'analysis_provenance_schema_version' => 2,
+        ]);
+
+    Livewire::test(ViewEstimate::class, ['record' => $estimate->getKey()])
+        ->assertSuccessful()
+        ->assertSee('С исходными значениями (1)')
+        ->assertSee('Только проблемы (1)')
+        ->assertSee('Показать все колонки')
+        ->assertSee('(пусто)')
+        ->assertSeeHtml('estimate-val-zero')
+        ->assertSeeHtml('estimate-val-null')
+        ->assertSeeHtml('estimate-cell-issue')
+        ->assertSee('Исходные поля документа')
+        ->assertSee('Delivery.Region')
+        ->assertSee('Завод Электро')
+        ->assertSee('Коммерческие предложения поставщиков')
+        ->assertSee('ООО КабельСнаб')
+        ->assertSee('7701234567 / 770101001')
+        ->assertSee('ООО Альтернатива')
+        ->assertSee('Источник в документе')
+        ->assertSee('gge:item:1')
+        ->assertDontSee('<script>alert("rf")</script>', escape: false)
+        ->assertDontSee('<script>alert("sup")</script>', escape: false)
+        ->assertDontSee('<script>alert("loc")</script>', escape: false);
+});
+
+test('ViewEstimate не делает N+1 запросов при большом числе позиций с raw_fields и offers', function (): void {
+    actingAs(estimateResourceOperator());
+
+    $createWithItems = static function (int $count): Estimate {
+        $estimate = Estimate::factory()->create();
+        for ($i = 1; $i <= $count; $i++) {
+            $item = Item::factory()->for($estimate)->create([
+                'row_index' => $i,
+                'attributes' => [
+                    'raw_fields' => ['TagA' => 'Val '.$i, 'TagB' => 'Info '.$i],
+                    'offers' => [['supplier_name' => 'Поставщик '.$i, 'offer_with_vat' => '100.00']],
+                ],
+            ]);
+            DB::table('prc_estimate_items')
+                ->where('id', $item->id)
+                ->update([
+                    'analysis_provenance' => json_encode(['source_location' => "gge:item:{$i}"], JSON_THROW_ON_ERROR),
+                    'analysis_provenance_schema_version' => 2,
+                ]);
+        }
+
+        return $estimate->refresh();
+    };
+
+    $small = $createWithItems(2);
+    $large = $createWithItems(40);
+
+    // Прогрев кэшей AzGuard и Filament до замера.
+    Livewire::test(ViewEstimate::class, ['record' => $small->getKey()])->assertSuccessful();
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    Livewire::test(ViewEstimate::class, ['record' => $small->getKey()])->assertSuccessful();
+    $smallQueries = count(DB::getQueryLog());
+
+    DB::flushQueryLog();
+    Livewire::test(ViewEstimate::class, ['record' => $large->getKey()])->assertSuccessful();
+    $largeQueries = count(DB::getQueryLog());
+    DB::disableQueryLog();
+
+    expect($largeQueries)->toBe($smallQueries);
+});
+
+test('CandidateRunsRelationManager viewNotes авторизуется через estimate.view_notes для Operator и Analyst и запрещён без права', function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    $estimate = Estimate::factory()->create([
+        'validation_notes' => ['Проверка итога по разделу 1'],
+    ]);
+    $version = $estimate->documentVersion;
+    $representation = DocumentRepresentation::factory()->for($version, 'version')->create();
+    $runId = (string) Str::uuid7();
+
+    DB::insert(
+        "INSERT INTO prc_analysis_runs
+            (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version,
+             recipe_hash, generation, expected_document_head_generation, expected_analysis_generation,
+             requested_reason, publication_status)
+         SELECT ?, ?, r.id, r.content_hash, '{}'::jsonb, 1, decode(?, 'hex'), 1, 1, 1, 'view-notes-test', 'pending'
+         FROM prc_document_representations r
+         WHERE r.id = ?",
+        [$runId, $version->id, hash('sha256', "notes-run-{$runId}"), $representation->id],
+    );
+    DB::table('prc_estimates')->where('id', $estimate->id)->update([
+        'analysis_id' => null,
+        'analysis_run_id' => $runId,
+    ]);
+    $estimate->refresh();
+    $run = AnalysisRun::query()->findOrFail($runId);
+
+    $operator = estimateResourceOperator();
+    actingAs($operator);
+    $operatorMounted = Livewire::test(CandidateRunsRelationManager::class, [
+        'ownerRecord' => $estimate,
+        'pageClass' => ViewEstimate::class,
+    ])
+        ->assertSuccessful()
+        ->assertTableActionVisible('viewNotes', $run)
+        ->mountTableAction('viewNotes', $run);
+
+    expect((string) $operatorMounted->instance()->getMountedAction()?->getModalContent())
+        ->toContain('Проверка итога по разделу 1');
+
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    actingAs($analyst);
+    $analystMounted = Livewire::test(CandidateRunsRelationManager::class, [
+        'ownerRecord' => $estimate,
+        'pageClass' => ViewEstimate::class,
+    ])
+        ->assertSuccessful()
+        ->assertTableActionVisible('viewNotes', $run)
+        ->mountTableAction('viewNotes', $run);
+
+    expect((string) $analystMounted->instance()->getMountedAction()?->getModalContent())
+        ->toContain('Проверка итога по разделу 1');
+
+    $viewOnly = User::factory()->create();
+    $viewOnly->grantPermission(EstimatePermission::ViewAny);
+    $viewOnly->grantPermission(EstimatePermission::View);
+    actingAs($viewOnly);
+
+    expect((new EstimatePolicy)->viewNotes($viewOnly, $run))->toBeFalse();
+
+    Livewire::test(CandidateRunsRelationManager::class, [
+        'ownerRecord' => $estimate,
+        'pageClass' => ViewEstimate::class,
+    ])
+        ->assertSuccessful()
+        ->assertTableActionHidden('viewNotes', $run);
 });

@@ -431,9 +431,9 @@ test('Horizon partitions extraction by the screened prompt pack and checks every
     $class = ExtractionQueueGroup::class;
     config(['process.queue_groups' => ['extraction' => $class]]);
     expect(fn () => app(StageQueueMap::class))->toThrow(InvalidArgumentException::class);
-    config(['horizon.defaults.supervisor-process-ai.queue' => ['process-ai', ...$class::queues()]]);
+    config(['horizon.defaults.supervisor-process-ai.queue' => [...$class::queues(), 'process-ai']]);
     $map = app(StageQueueMap::class);
-    expect($map->queueFor($wake))->toBe('process-ai');
+    expect($map->queueFor($wake))->toBe(ExtractionQueueGroup::DEFAULT_QUEUE);
     DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->update([
         'screening_result' => '{"document_type":"estimate","estimate_subtype":"ks3"}',
         'screening_result_schema_version' => 2,

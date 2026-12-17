@@ -69,6 +69,7 @@ use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Domain\Enums\StructuredDisposition;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Database\QueryException;
+use RoundingMode;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -107,6 +108,8 @@ final readonly class HybridExcelTrack
     public const int DEFAULT_TAIL_ROWS = 25;
 
     private const int MONEY_SCALE = 2;
+
+    private const int UNIT_PRICE_SCALE = 6;
 
     private const int QUANTITY_SCALE = 6;
 
@@ -349,6 +352,31 @@ final readonly class HybridExcelTrack
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {
+            if ($denied->getMessage() === 'column_mapper_route_missing') {
+                $telemetry = [
+                    'analysis_run_id' => $run->id->value,
+                    'document_version_id' => $run->documentVersionId,
+                    'reason' => 'column_mapper_route_missing',
+                    'triggers' => ['column_mapper_route_missing'],
+                    'target_track' => ComplexityGuard::TRACK_2B_EXCEL_LLM,
+                ];
+                ProcessLog::deliveryWarning('column_mapper_route_missing', $telemetry);
+
+                return new StagePartial(
+                    new ScreeningProgress(
+                        reaskOrdinal: $progress->reaskOrdinal,
+                        result: $progress->result,
+                        discovery: $progress->discovery,
+                        columnMapperReaskOrdinal: $progress->columnMapperReaskOrdinal,
+                        hybridExcelEscalated: true,
+                        hybridEscalationReason: 'column_mapper_route_missing',
+                        consumedPurpose: TaskPurpose::ColumnMapper,
+                        hybridEscalationPayload: $telemetry,
+                    ),
+                    new MissingParts(['hybrid_escalated_to_llm']),
+                );
+            }
+
             return $this->sendPolicy->deniedOutcome($denied, $progress, 'column_mapper');
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -1270,8 +1298,8 @@ final readonly class HybridExcelTrack
                         'unit' => $this->nullableString($res['unit'] ?? null),
                         'quantity' => $this->roundScale($this->nullableString($res['quantity'] ?? null), self::QUANTITY_SCALE),
                         'is_deductible' => ($res['is_deductible'] ?? false) === true,
-                        'price_base' => $this->scaleMoney($this->nullableString($res['price_base'] ?? null), $unitScaleRub, self::MONEY_SCALE),
-                        'price_curr' => $this->scaleMoney($this->nullableString($res['price_curr'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                        'price_base' => $this->scaleUnitPrice($this->nullableString($res['price_base'] ?? null), $unitScaleRub),
+                        'price_curr' => $this->scaleUnitPrice($this->nullableString($res['price_curr'] ?? null), $unitScaleRub),
                         'index_code' => $this->nullableString($res['index_code'] ?? null),
                         'index_value' => $this->roundScale($this->nullableString($res['index_value'] ?? null), self::QUANTITY_SCALE),
                         'transport_cost' => null,
@@ -1309,8 +1337,8 @@ final readonly class HybridExcelTrack
                 'unit' => $this->nullableString($item['unit'] ?? null),
                 'quantity' => $this->roundScale($this->nullableString($item['quantity'] ?? null), self::QUANTITY_SCALE),
                 'is_deductible' => ($item['is_deductible'] ?? false) === true,
-                'unit_price_base' => $this->scaleMoney($this->nullableString($item['unit_price_base'] ?? null), $unitScaleRub, self::MONEY_SCALE),
-                'unit_price_curr' => $this->scaleMoney($this->nullableString($item['unit_price_curr'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                'unit_price_base' => $this->scaleUnitPrice($this->nullableString($item['unit_price_base'] ?? null), $unitScaleRub),
+                'unit_price_curr' => $this->scaleUnitPrice($this->nullableString($item['unit_price_curr'] ?? null), $unitScaleRub),
                 'index_code' => $this->nullableString($item['index_code'] ?? null),
                 'index_value' => $this->roundScale($this->nullableString($item['index_value'] ?? null), self::QUANTITY_SCALE),
                 'total_price_base' => $this->scaleMoney($this->nullableString($item['total_price_base'] ?? null), $unitScaleRub, self::MONEY_SCALE),
@@ -1851,7 +1879,26 @@ final readonly class HybridExcelTrack
             ? bcmul($normalized, (string) $unitScaleRub, max(6, $scale + 4))
             : $normalized;
 
-        return bcround($scaled, $scale);
+        return bcround($scaled, $scale, RoundingMode::HalfAwayFromZero);
+    }
+
+    /**
+     * Scales unit and resource prices by unit_scale_rub while preserving fractional precision up to UNIT_PRICE_SCALE (6),
+     * trimming excess trailing zeros down to MONEY_SCALE (2) so exact kopeks keep `.00` and sub-kopek prices stay exact.
+     *
+     * @return numeric-string|null
+     */
+    private function scaleUnitPrice(?string $raw, int $unitScaleRub): ?string
+    {
+        $rounded = $this->scaleMoney($raw, $unitScaleRub, self::UNIT_PRICE_SCALE);
+        if ($rounded === null) {
+            return null;
+        }
+
+        $fraction = explode('.', $rounded, 2)[1] ?? '';
+        $scale = max(self::MONEY_SCALE, strlen(rtrim($fraction, '0')));
+
+        return bcround($rounded, $scale, RoundingMode::HalfAwayFromZero);
     }
 
     /** @return numeric-string|null */

@@ -47,6 +47,7 @@ use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 
 final class AdminPresentation
 {
@@ -98,6 +99,7 @@ final class AdminPresentation
             'handler_fault' => 'Ошибка обработки',
         ],
         BlockedReason::class => [
+            'deferral_limit' => 'Исчерпан лимит отсрочек',
             'paused' => 'Приостановлено оператором',
             'handler_hold' => 'Этап обработки приостановлен',
             'handler_not_activated' => 'Этап обработки ещё не включён',
@@ -428,6 +430,31 @@ final class AdminPresentation
             ?? $reason;
     }
 
+    public static function branchReason(?string $reason): ?string
+    {
+        if ($reason === null || trim($reason) === '') {
+            return null;
+        }
+
+        return match (trim($reason)) {
+            'second_opinion_unavailable' => 'Нет доступной альтернативной модели для сверки',
+            'second_opinion_failed' => 'Дополнительная сверка завершилась ошибкой',
+            'second_opinion_conflict' => 'Расхождение между основной и проверяющей моделями',
+            'second_opinion_still_uncertain' => 'Обе модели не уверены в результате',
+            'consensus_borderline_estimate' => 'Пограничная смета подтверждена двумя моделями',
+            'second_opinion_resolved_conflict' => 'Конфликт снят после дополнительной сверки',
+            'low_confidence' => 'Низкая уверенность классификации',
+            'borderline_confidence' => 'Пограничная уверенность (кандидат в сметы)',
+            'reask_exhausted' => 'Исчерпаны попытки автоматического исправления',
+            'budget_pricing_unavailable' => 'Недоступен расчёт бюджета для повторного прогона',
+            'model_unreadable_fields' => 'Модель отметила нечитаемые поля или строки',
+            'arithmetic_discrepancy_flagged' => 'Расхождение арифметики сметы',
+            'suspicious' => 'Есть замечания проверки сметы',
+            'invalid' => 'Есть существенные ошибки проверки сметы',
+            default => trim($reason),
+        };
+    }
+
     /** @param class-string<BackedEnum> $type */
     public static function label(string $type, BackedEnum|string $state): string
     {
@@ -666,6 +693,65 @@ final class AdminPresentation
                 $cache->platforms[$target] = $target;
             }
         }
+    }
+
+    /** Форматирует JSON/массив замечаний для читаемого показа без `\uXXXX`-экранирования. */
+    public static function prettyJson(mixed $value): ?string
+    {
+        if ($value === null || $value === '' || $value === []) {
+            return null;
+        }
+
+        if (is_array($value)) {
+            $encoded = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+            return is_string($encoded) && $encoded !== '' ? $encoded : null;
+        }
+
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+        if ($trimmed === '' || $trimmed === '[]' || $trimmed === '{}' || $trimmed === 'null') {
+            return null;
+        }
+
+        $decoded = json_decode($trimmed, true);
+        if (json_last_error() === JSON_ERROR_NONE) {
+            if ($decoded === [] || $decoded === null) {
+                return null;
+            }
+
+            if (is_array($decoded)) {
+                $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+                return is_string($encoded) && $encoded !== '' ? $encoded : $trimmed;
+            }
+
+            return (string) $decoded;
+        }
+
+        if (str_contains($trimmed, ', ')) {
+            $wrapped = json_decode('['.$trimmed.']', true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($wrapped) && $wrapped !== []) {
+                $encoded = json_encode($wrapped, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+                return is_string($encoded) && $encoded !== '' ? $encoded : $trimmed;
+            }
+        }
+
+        return $trimmed;
+    }
+
+    /** Оборачивает отформатированный текст/JSON в безопасный `<pre>` со скроллом. */
+    public static function jsonPreBlock(?string $content): ?HtmlString
+    {
+        if ($content === null || trim($content) === '') {
+            return null;
+        }
+
+        return new HtmlString('<pre class="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-gray-950/5 p-4 font-mono text-xs dark:bg-white/5">'.e($content).'</pre>');
     }
 
     private static function cache(): AdminPresentationCache

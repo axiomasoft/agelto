@@ -39,6 +39,7 @@ use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanne
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
+use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Services\Procurement\Screening\ScreeningContract;
@@ -65,7 +66,8 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         private AnalysisResultProjectionRepository $projection,
         private ?ComplexityGuard $complexityGuard = null,
         private ?SmartTargetResolver $smartResolver = null,
-        private ?AttachedDocumentWorkPlanner $attachedPlanner = null) {}
+        private ?AttachedDocumentWorkPlanner $attachedPlanner = null,
+        private ?AnalysisDiagnosticsSandbox $diagnosticsSandbox = null) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
@@ -98,6 +100,15 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 if ($progress->deterministicNative && $this->isStructuredXmlRepresentation($run->representationId)) {
                     return;
                 }
+                if ($progress->hybridExcelEscalated
+                    && $progress->consumedPurpose === TaskPurpose::ColumnMapper
+                    && is_array($progress->hybridEscalationPayload)
+                    && ($progress->hybridEscalationPayload['physical_call_id'] ?? null) === null
+                    && $this->matchesCommittedScreeningProgress($input, $progress)) {
+                    $this->mapping->storeHybridEscalationLocked($run->id, $progress->hybridEscalationPayload);
+
+                    return;
+                }
                 if (! $progress->hybridExcelCompleted
                     && ! $progress->hybridExcelEscalated
                     && $progress->blocked === null
@@ -115,8 +126,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         if ($link === null) {
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
-        $expectedLlm = $this->mapping->effectiveContext($run, $link->workId, $progress->consumedPurpose);
+        $expectedContextTarget = $progress->secondOpinionCall ? 'screening_second_opinion' : $progress->consumedPurpose;
+        $expectedLlm = $this->mapping->effectiveContext($run, $link->workId, $expectedContextTarget);
         $expectedInputHash = match (true) {
+            $progress->secondOpinionCall => $run->screeningSecondOpinionInputHash()->hex,
             $progress->consumedPurpose === TaskPurpose::ColumnMapper => $run->columnMapperInputHash()->hex,
             $progress->consumedRange !== null => $run->discoveryInputHash($progress->consumedRange)->hex,
             default => $run->screeningInputHash()->hex,
@@ -219,8 +232,13 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $effectiveTier = $guard?->complexityTier;
         $effectiveTrack = $guard?->analysisTrack;
         if ($wasHybridEscalated) {
-            $effectiveTier = $effectiveTier === ComplexityTier::High ? ComplexityTier::High : ComplexityTier::Medium;
-            $effectiveTrack = ComplexityGuard::TRACK_3_LLM;
+            $payloadTrack = $accepted->hybridEscalationPayload['target_track'] ?? null;
+            $effectiveTrack = in_array($payloadTrack, [ComplexityGuard::TRACK_2B_EXCEL_LLM, ComplexityGuard::TRACK_3_LLM], true)
+                ? $payloadTrack
+                : ComplexityGuard::TRACK_3_LLM;
+            if ($effectiveTrack !== ComplexityGuard::TRACK_2B_EXCEL_LLM || $effectiveTier === null) {
+                $effectiveTier = $effectiveTier === ComplexityTier::High ? ComplexityTier::High : ComplexityTier::Medium;
+            }
         } elseif (! $isTrack2aHybrid && in_array($effectiveTrack, [ComplexityGuard::TRACK_2A_HYBRID_EXCEL, ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED], true)) {
             $effectiveTrack = ComplexityGuard::TRACK_2B_EXCEL_LLM;
         }
@@ -305,11 +323,44 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             }
         }
 
-        $this->projection->screening($run, new StoredScreeningResult($screening->confidence, $screening->summary,
-            $screening->estimate_cardinality, $screening->tags, $screening->classification_note, $run->source?->pageCount, $decision),
-            $screening->document_type);
+        $secondOpinion = $accepted->secondOpinionSummary;
+        $needsReview = $decision->disposition === ScreeningDisposition::Review
+            || in_array($accepted->escalationBranchReason, [
+                'second_opinion_unavailable',
+                'second_opinion_failed',
+                'second_opinion_conflict',
+                'second_opinion_still_uncertain',
+                'consensus_borderline_estimate',
+                'second_opinion_resolved_conflict',
+            ], true);
+        $branchReason = $needsReview
+            ? ($accepted->escalationBranchReason ?? ($decision->disposition === ScreeningDisposition::Review ? 'second_opinion_unavailable' : null))
+            : null;
+        if ($needsReview && $secondOpinion === null && $decision->disposition === ScreeningDisposition::Review) {
+            $secondOpinion = ['status' => 'unavailable', 'reason' => 'no_alternative_target'];
+        }
+        $isEstimateCandidate = $needsReview && $screening instanceof ScreeningOutputV2
+            ? $screening->is_estimate_candidate
+            : null;
+
+        $this->projection->screening($run, new StoredScreeningResult(
+            confidence: $screening->confidence,
+            summary: $screening->summary,
+            estimateCardinality: $screening->estimate_cardinality,
+            tags: $screening->tags,
+            classificationNote: $screening->classification_note,
+            pageCountEstimate: $run->source?->pageCount,
+            decision: $decision,
+            needsReview: $needsReview ? true : null,
+            branchReason: $branchReason,
+            secondOpinion: $secondOpinion,
+            isEstimateCandidate: $isEstimateCandidate,
+        ), $screening->document_type);
         DB::update("UPDATE prc_operation_intents SET state='terminal' WHERE stage='screening' AND subject_kind='prc_document_versions' AND subject_id=? AND state='active'",
             [(string) $input->documentVersionId]);
+        if ($decision->disposition !== ScreeningDisposition::Extract) {
+            ($this->diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox)->scheduleCleanupAfterCommit($run->id->value);
+        }
 
         return $successors;
     }
@@ -380,9 +431,26 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
 
         $docType = $screening->document_type->value;
+        $priorInputs = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+        $mapperRequest = new TargetSelectionRequest(
+            docType: $docType,
+            purpose: TaskPurpose::ColumnMapper,
+            tier: $guard->complexityTier,
+            requiresRawPdfVision: false,
+            estimatedInputTokens: $metrics->estimatedInputTokens > 0
+                ? $metrics->estimatedInputTokens
+                : ($priorInputs['estimated_input_tokens'] ?? 0),
+            pageCount: 1,
+            isScanned: false,
+            expectedPrefixReuses: 1,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+        );
+        $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $mapperRequest);
+
         $hasActivePolicy = DB::table('llm_routing_policies')
             ->where('purpose', TaskPurpose::ColumnMapper->value)
-            ->whereIn('scope_key', [$docType, 'any'])
+            ->whereIn('scope_key', array_values(array_unique([$docType, 'any'])))
+            ->whereIn('complexity_tier', array_values(array_unique([$guard->complexityTier->value, 'any'])))
             ->where('is_active', true)
             ->exists();
         if (! $hasActivePolicy) {
@@ -395,17 +463,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             return;
         }
 
-        $resolved = $resolver->resolve(new TargetSelectionRequest(
-            docType: $docType,
-            purpose: TaskPurpose::ColumnMapper,
-            tier: ComplexityTier::Low,
-            requiresRawPdfVision: false,
-            estimatedInputTokens: $metrics->estimatedInputTokens,
-            pageCount: 1,
-            isScanned: false,
-            expectedPrefixReuses: 1,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
-        ));
+        $resolved = $resolver->resolve($mapperRequest);
         if ($resolved instanceof ResolvedExecutionTarget) {
             $this->mapping->storeColumnMapperContext($run->id, AnalysisContextFactory::fromTarget($resolved));
         }

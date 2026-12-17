@@ -25,6 +25,7 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 /**
  * Операторские действия на карточке анализа: «Проверено», «Отклонить с коррекцией»,
@@ -120,6 +121,8 @@ class ViewAnalysis extends ViewRecord
             ->color('success')
             ->authorize('update')
             ->requiresConfirmation()
+            ->modalSubmitActionLabel('Подтвердить')
+            ->modalCancelActionLabel('Отмена')
             ->visible(fn (Analysis $record): bool => $record->review_status !== ReviewStatus::Approved)
             ->action(function (Analysis $record): void {
                 abort_unless(AnalysisResource::canEdit($record), 403);
@@ -152,6 +155,8 @@ class ViewAnalysis extends ViewRecord
             ->color('danger')
             ->authorize('update')
             ->visible(fn (Analysis $record): bool => $record->document_type !== null)
+            ->modalSubmitActionLabel('Сохранить коррекцию')
+            ->modalCancelActionLabel('Отмена')
             ->form([
                 TextInput::make('field_path')
                     ->label('Поле (JSONPath)')
@@ -159,6 +164,7 @@ class ViewAnalysis extends ViewRecord
                     ->maxLength(255),
                 Select::make('reason')
                     ->label('Причина исправления')
+                    ->placeholder('Выберите значение')
                     ->required()
                     ->options(AdminPresentation::options(CorrectionReason::class)),
                 Textarea::make('content')
@@ -202,14 +208,27 @@ class ViewAnalysis extends ViewRecord
             ->color('warning')
             ->authorize('update')
             ->requiresConfirmation()
+            ->modalSubmitActionLabel('Перезапустить')
+            ->modalCancelActionLabel('Отмена')
             ->action(function (Analysis $record): void {
                 abort_unless(AnalysisResource::canEdit($record), 403);
                 $actor = Auth::id();
                 abort_unless(is_int($actor), 403);
                 try {
                     app(ManualDocumentAnalysis::class)->requestRoutedRerun($record, $actor);
-                } catch (OperationDenied|\InvalidArgumentException) {
-                    Notification::make()->title('Повторный разбор недоступен: проверьте текущую работу и маршруты ИИ.')->warning()->send();
+                } catch (OperationDenied) {
+                    Notification::make()
+                        ->title('Повторный разбор недоступен: все маршруты ИИ сейчас исчерпаны или недоступны.')
+                        ->warning()
+                        ->send();
+
+                    return;
+                } catch (InvalidArgumentException $error) {
+                    Notification::make()
+                        ->title('Повторный разбор недоступен')
+                        ->body($error->getMessage())
+                        ->warning()
+                        ->send();
 
                     return;
                 }

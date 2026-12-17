@@ -144,6 +144,14 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
         ];
         if ($resolved->inputMode === 'attached_document_dialogue') {
             $options += AgentHubDocumentOptions::pin($resolved->target, $connectionId, $this->agentHubOptions->defaultPreset);
+        } else {
+            $server = $resolved->target->capabilities_override['agenthub_server'] ?? null;
+            if (is_array($server) && ($server['connection'] ?? null) === $connectionId
+                && ($server['revision'] ?? null) === $resolved->target->catalog_revision
+                && is_array($server['server_features'] ?? null)
+                && in_array('job_priority', $server['server_features'], true)) {
+                $options['agenthub_supports_job_priority'] = true;
+            }
         }
         if ($hubOrigin !== '') {
             $options['origin'] = $hubOrigin;

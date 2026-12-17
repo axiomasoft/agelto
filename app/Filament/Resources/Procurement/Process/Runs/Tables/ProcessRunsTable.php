@@ -77,6 +77,8 @@ final class ProcessRunsTable
                         && ! self::runState($record)->terminal())
                     ->schema([OperatorActionInput::versionField('cancel_run'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Отменить запуск')
+                    ->modalCancelActionLabel('Отмена')
                     ->modalDescription('Отменяется намерение запуска. Общая работа, нужная другим запускам, не отменяется.')
                     ->action(function (Action $action, ProcessRun $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::CancelRun);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -77,6 +78,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         private FinancialReservationRepository $finance, private AnalysisRepository $analyses,
         private AnalysisRequestRepository $mapping, private ProcessTransaction $transactions,
         private OutboundPolicy $policy,
+        private TaskPurpose|string|null $contextScope = null,
     ) {}
 
     public function target(): ProcessUuid
@@ -88,7 +90,14 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
     public function exchangeAgentHubService(OutboundRequestPlan $plan, ProfileBindings $routes, HttpRequestPayload $payload): TransportOutcome
     {
         $run = $this->analyses->getRun($this->runId);
-        $llm = $this->mapping->effectiveContext($run, $this->context->lease()->workId);
+        $lease = $this->context->lease();
+        $savedProgress = $lease->checkpoint?->stageProgress;
+        $serviceScope = $this->contextScope ?? match (true) {
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'second_opinion' => 'extraction_second_opinion',
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+            default => null,
+        };
+        $llm = $this->mapping->effectiveContext($run, $lease->workId, $serviceScope);
         $path = parse_url($plan->url->reveal(), PHP_URL_PATH);
         if ($llm->provider !== 'agenthub' || $plan->targetId != $this->target
             || ! $this->urlPolicy->allows($plan->url)) {
@@ -125,9 +134,12 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 'sealed_wire_conflict' => ProviderSendDenial::WireMismatch,
                 'full_timeout_does_not_fit' => ProviderSendDenial::SliceExhausted,
                 'network_wait_exhausted' => ProviderSendDenial::RateLimit,
-                'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => ProviderSendDenial::Paused,
+                'paused' => ProviderSendDenial::Paused,
                 'account_cooldown' => ProviderSendDenial::TargetCooldown,
-                'account_unknown_hold', 'account_exposure_hold' => ProviderSendDenial::PolicyReview,
+                'account_unknown_hold', 'account_exposure_hold',
+                'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded',
+                'account_disabled', 'account_unavailable_remote', 'account_unavailable',
+                'target_disabled', 'target_unavailable_remote' => ProviderSendDenial::PolicyReview,
                 'pricing_or_reservation_expired' => ProviderSendDenial::Financial,
                 'authorization_revoked', 'financial_reservation_not_active', 'consumer_operation_drift' => ProviderSendDenial::Revoked,
                 default => ProviderSendDenial::Configuration,
@@ -308,7 +320,15 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $lease = $this->context->lease();
         $link = $this->mapping->active($lease->workId);
         $run = $this->analyses->getRun($this->runId);
-        $purpose = $wire->operation->generation !== null ? TaskPurpose::fromPurpose($wire->operation->generation->purpose) : null;
+        $savedProgress = $lease->checkpoint?->stageProgress;
+        $taskPurpose = $wire->operation->identity->taskPurpose;
+        $purpose = match (true) {
+            $taskPurpose === 'screening:second_opinion', $taskPurpose === 'extraction:second_opinion' => $taskPurpose,
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'second_opinion' => 'extraction_second_opinion',
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+            $wire->operation->generation !== null => TaskPurpose::fromPurpose($wire->operation->generation->purpose),
+            default => null,
+        };
         $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId, $purpose);
         if ($operation->ownerAttemptId !== $lease->attemptId->value || $operation->ownerWorkGeneration !== $lease->generation
             || ! $this->mapping->current($operation->physicalCallId)

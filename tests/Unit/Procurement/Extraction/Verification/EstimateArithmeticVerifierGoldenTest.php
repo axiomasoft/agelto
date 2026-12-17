@@ -1553,3 +1553,70 @@ test('УСН 0.85/0.80 (НР и СП раздельно), переходный �
     expect($nestedRes->status)->toBe(EstimateValidationStatus::Valid)
         ->and($nestedRes->hasCode('equipment_total_mismatch'))->toBeFalse();
 });
+
+test('не-ВОР документ с позициями и нулевым числом заполненных цен получает missing_prices и не возвращает Valid', function (EstimateType $type): void {
+    $verifier = new EstimateArithmeticVerifier;
+    $policy = new ReaskPolicy;
+
+    $estimate = new VerifiableEstimate(
+        passport: new VerifiablePassport(estimateType: $type, rowsExpected: 2),
+        rows: [
+            new VerifiableRow(1, RowType::Item, 'Позиция 1', sourcePositionNumber: '1', code: 'ТЦ-1', unit: 'шт'),
+            new VerifiableRow(2, RowType::Item, 'Позиция 2', sourcePositionNumber: '2', code: 'ТЦ-2', unit: 'м2', quantity: '5'),
+        ],
+    );
+
+    $res = $verifier->verify($estimate);
+
+    expect($res->status)->toBe(EstimateValidationStatus::Suspicious)
+        ->and($res->hasCode('missing_prices'))->toBeTrue()
+        ->and($res->hasMonetaryDiscrepancy())->toBeFalse()
+        ->and($res->diagnosticsByCode('missing_prices')[0]->nonReaskable)->toBeTrue();
+
+    $decision = $policy->decide($res, new ReaskBudgetContext(reaskCount: 0, primaryCostUsd: '1.00', reaskEstimatedCostUsd: '0.05', analysisTrack: 'track_3_llm'));
+    expect($decision->shouldReask)->toBeFalse()
+        ->and($decision->reason)->toBe('only_non_reaskable_diagnostics')
+        ->and($decision->terminalStatus)->toBe(EstimateValidationStatus::Suspicious);
+})->with([
+    'LocalEstimate' => [EstimateType::LocalEstimate],
+    'MarketAnalysis' => [EstimateType::MarketAnalysis],
+    'Act' => [EstimateType::Act],
+    'SummaryCertificate' => [EstimateType::SummaryCertificate],
+    'ResourceCalculation' => [EstimateType::ResourceCalculation],
+    'ObjectEstimate' => [EstimateType::ObjectEstimate],
+    'SummaryEstimate' => [EstimateType::SummaryEstimate],
+    'CommercialProposal' => [EstimateType::CommercialProposal],
+]);
+
+test('КА с unitPriceCurr при quantity=null и ВОР/дефектная ведомость без цен остаются Valid без missing_prices', function (): void {
+    $verifier = new EstimateArithmeticVerifier;
+
+    $validKa = new VerifiableEstimate(
+        passport: new VerifiablePassport(estimateType: EstimateType::MarketAnalysis, rowsExpected: 2),
+        rows: [
+            new VerifiableRow(1, RowType::Item, 'Акустическая плита', sourcePositionNumber: '1', code: 'ТЦ_1', unit: 'м2', quantity: null, unitPriceCurr: '200.00'),
+            new VerifiableRow(2, RowType::Item, 'Расцепитель', sourcePositionNumber: '2', code: 'ТЦ_2', unit: 'шт', quantity: null, unitPriceCurr: '2772.00'),
+        ],
+    );
+    $kaRes = $verifier->verify($validKa);
+    expect($kaRes->status)->toBe(EstimateValidationStatus::Valid)
+        ->and($kaRes->hasCode('missing_prices'))->toBeFalse();
+
+    foreach ([EstimateType::BillOfQuantities, EstimateType::DefectList] as $pricelessType) {
+        $est = new VerifiableEstimate(
+            passport: new VerifiablePassport(estimateType: $pricelessType, rowsExpected: 1),
+            rows: [new VerifiableRow(1, RowType::Item, 'Разработка грунта', sourcePositionNumber: '1', unit: 'м3', quantity: '10')],
+        );
+        $res = $verifier->verify($est);
+        expect($res->status)->toBe(EstimateValidationStatus::Valid)
+            ->and($res->hasCode('missing_prices'))->toBeFalse();
+    }
+
+    // Нетипизированная смета без цен (не через EstimateValidator bridge) также не получает Valid
+    $untypedNoPrice = new VerifiableEstimate(
+        rows: [new VerifiableRow(1, RowType::Item, 'Позиция без цены и типа')],
+    );
+    $untypedRes = $verifier->verify($untypedNoPrice);
+    expect($untypedRes->status)->toBe(EstimateValidationStatus::Suspicious)
+        ->and($untypedRes->hasCode('missing_prices'))->toBeTrue();
+});

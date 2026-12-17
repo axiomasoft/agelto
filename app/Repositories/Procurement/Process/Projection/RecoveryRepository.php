@@ -412,7 +412,7 @@ final readonly class RecoveryRepository
 
             return RecoveryOutcome::Recovered;
         }
-        if ($this->queries()->holdReason($prefix) !== null) {
+        if ($this->queries()->holdReason($prefix) !== null || $this->queries()->blockedByUnavailableCatalogAccount($snapshot->workId)) {
             return RecoveryOutcome::Skipped;
         }
         $row = LedgerRow::one(

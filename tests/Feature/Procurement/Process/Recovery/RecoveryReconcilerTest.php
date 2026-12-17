@@ -2,14 +2,18 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
+use App\Repositories\Procurement\Process\Projection\RecoveryQueryRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Daemons\DaemonLoop;
@@ -20,12 +24,20 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FixtureStageCheckpoint;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('claim-recovery-and-invariants', 'work-controls-and-fences', 'daemon-reconciliation');
 
@@ -354,3 +366,110 @@ test('длинная страница admitted обновляет heartbeat и �
         ->and(array_map(static fn (WorkId $work): int => recoveryWork($work)->dispatch_generation, $works))->toEqualCanonicalizing([2, 2, 1])
         ->and(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(1);
 });
+
+test('работа blocked(paused) при отключённом или недоступном catalog аккаунте не переоткрывается в ready до включения или failover', function (string $disableColumn): void {
+    [$work, $lease, $window] = ScreeningRuntimeFixtures::work();
+    (new LlmCatalogSeeder)->run();
+
+    $provider = Provider::query()->firstOrCreate(
+        ['code' => 'agenthub'],
+        ['driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway', 'is_active' => true, 'connection_config' => []],
+    );
+    $model = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
+    $accountId = (string) Str::uuid();
+    $account = LlmAccount::query()->create([
+        'id' => $accountId,
+        'provider_id' => $provider->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => 'default',
+        'remote_account_id' => (string) Str::uuid(),
+        'remote_provider' => 'agy',
+        'label' => 'recovery-disabled-'.$disableColumn,
+        'budget_account_id' => 'recovery-budget-'.$disableColumn,
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'locally_enabled' => $disableColumn !== 'account_locally_enabled',
+        'is_available_remote' => $disableColumn !== 'account_is_available_remote',
+    ]);
+    $target = ExecutionTarget::query()->create([
+        'id' => (string) Str::uuid(),
+        'account_id' => $account->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gemini-4-hydrogen',
+        'quota_group' => 'agy-recovery',
+        'allowed_efforts' => ['low'],
+        'default_effort' => 'low',
+        'priority' => 10,
+        'locally_enabled' => $disableColumn !== 'target_locally_enabled',
+        'is_available_remote' => $disableColumn !== 'target_is_available_remote',
+        'availability' => $disableColumn === 'target_is_available_remote' ? 'unavailable' : 'ready',
+    ]);
+
+    $pinned = new PinnedLlmContext(
+        'agenthub',
+        $account->budget_account_id,
+        'v1',
+        'gemini-4-hydrogen',
+        'agenthub/1',
+        ['connection_id' => 'default'],
+        ['effort' => 'low'],
+        catalogAccountId: $account->id,
+    );
+    app(PipelineRunStateRepository::class)
+        ->putRunState($window->run->id->value, 'llm_run_column_mapper_context', $pinned->json);
+
+    app(WorkFinalizer::class)->finish($lease, new StageBlocked(BlockedReason::Paused));
+
+    // prc_control_scopes ВСЕ enabled, но pinned catalog аккаунт/цель отключены — releasableBlocked и releaseBlocked НЕ переоткрывают work!
+    $queries = app(RecoveryQueryRepository::class);
+    $reconciler = app(RecoveryReconciler::class);
+    expect($queries->blockedByUnavailableCatalogAccount($work))->toBeTrue()
+        ->and($queries->releasableBlocked(50))->toBe([])
+        ->and($reconciler->releaseBlocked())->toBe(0)
+        ->and(recoveryWork($work)->state)->toBe('blocked');
+
+    // Либо включение исходного аккаунта/цели, либо появление доступной альтернативной цели открывает releaseBlocked:
+    if ($disableColumn === 'account_is_available_remote') {
+        $backup = LlmAccount::query()->create([
+            'id' => (string) Str::uuid(),
+            'provider_id' => $provider->id,
+            'execution_via' => 'agenthub_cli',
+            'remote_connection_id' => 'default',
+            'remote_account_id' => (string) Str::uuid(),
+            'remote_provider' => 'agy',
+            'label' => 'recovery-backup-available',
+            'budget_account_id' => 'recovery-backup-budget',
+            'billing_mode' => 'subscription_quota',
+            'billing_tier' => 'subscription_pro',
+            'status' => 'active',
+            'locally_enabled' => true,
+            'is_available_remote' => true,
+        ]);
+        ExecutionTarget::query()->create([
+            'id' => (string) Str::uuid(),
+            'account_id' => $backup->id,
+            'model_id' => $model->id,
+            'remote_model_id' => 'gemini-4-hydrogen',
+            'quota_group' => 'agy-backup',
+            'allowed_efforts' => ['low'],
+            'default_effort' => 'low',
+            'priority' => 20,
+            'locally_enabled' => true,
+            'is_available_remote' => true,
+            'availability' => 'ready',
+        ]);
+    } else {
+        $account->update(['locally_enabled' => true, 'is_available_remote' => true]);
+        $target->update(['locally_enabled' => true, 'is_available_remote' => true, 'availability' => 'ready']);
+    }
+
+    expect($queries->blockedByUnavailableCatalogAccount($work))->toBeFalse()
+        ->and($reconciler->releaseBlocked())->toBe(1)
+        ->and(recoveryWork($work)->state)->toBe('ready');
+})->with([
+    'account locally_enabled = false' => ['account_locally_enabled'],
+    'account is_available_remote = false' => ['account_is_available_remote'],
+    'target locally_enabled = false' => ['target_locally_enabled'],
+    'target is_available_remote = false' => ['target_is_available_remote'],
+]);

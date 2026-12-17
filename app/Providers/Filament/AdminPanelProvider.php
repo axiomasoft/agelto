@@ -13,8 +13,13 @@ use App\Http\Controllers\Procurement\DownloadEstimateController;
 use App\Services\Procurement\ControLlm\Filament\GoldenEvalGateFilamentExtension;
 use AzGuard\Filament\AzGuardPlugin;
 use BrowseHub\Filament\BrowseHubPlugin;
+use Carbon\Carbon;
 use ControLlm\Contracts\Authorization\Authorizer;
 use ControLlm\Filament\ControLlmPlugin;
+use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Select;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -22,6 +27,7 @@ use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Navigation\NavigationItem;
 use Filament\Panel;
 use Filament\PanelProvider;
+use Filament\Schemas\Schema;
 use Filament\Support\Colors\Color;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -88,7 +94,33 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->bootUsing(static function (): void {
-                Table::configureUsing(static fn (Table $table) => $table->defaultPaginationPageOption(50));
+                app()->setLocale('ru');
+                Carbon::setLocale('ru');
+
+                Table::configureUsing(static fn (Table $table) => $table
+                    ->defaultPaginationPageOption(50)
+                    ->defaultDateDisplayFormat('d.m.Y')
+                    ->defaultDateTimeDisplayFormat('d.m.Y H:i:s'));
+
+                Schema::configureUsing(static fn (Schema $schema) => $schema
+                    ->defaultDateDisplayFormat('d.m.Y')
+                    ->defaultDateTimeDisplayFormat('d.m.Y H:i:s'));
+
+                Select::configureUsing(static fn (Select $select) => $select
+                    ->placeholder('Выберите значение'));
+
+                DateTimePicker::configureUsing(static fn (DateTimePicker $picker) => $picker
+                    ->native(false)
+                    ->locale('ru')
+                    ->defaultDateDisplayFormat('d.m.Y')
+                    ->defaultDateTimeDisplayFormat('d.m.Y H:i')
+                    ->defaultDateTimeWithSecondsDisplayFormat('d.m.Y H:i:s'));
+
+                DatePicker::configureUsing(static fn (DatePicker $picker) => $picker
+                    ->closeOnDateSelection());
+
+                Action::configureUsing(static fn (Action $action) => $action
+                    ->modalCancelActionLabel('Отмена'));
             })
             // Stable navigation order: the enum case order is the sidebar order.
             ->navigationGroups(AdminNavigationGroup::class)

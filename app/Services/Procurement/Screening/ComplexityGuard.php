@@ -11,9 +11,11 @@ use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
+use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Settings\EstimateParsingSettings;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Enums\ComplexityTier;
@@ -46,6 +48,24 @@ final readonly class ComplexityGuard
         ComplexityTier::Low->value => 1,
         ComplexityTier::Medium->value => 2,
         ComplexityTier::High->value => 3,
+    ];
+
+    /** @var list<EstimateSubtype> */
+    private const array TYPICAL_SPREADSHEET_SUBTYPES = [
+        EstimateSubtype::LsrBim,
+        EstimateSubtype::LsrRim,
+        EstimateSubtype::LsrResource,
+        EstimateSubtype::Ks2,
+        EstimateSubtype::Ks3,
+        EstimateSubtype::Vor,
+        EstimateSubtype::OsSsrss,
+    ];
+
+    /** @var list<EstimateFormVariant> */
+    private const array NON_TYPICAL_FORM_VARIANTS = [
+        EstimateFormVariant::MarketAnalysis402,
+        EstimateFormVariant::CommercialFreeform,
+        EstimateFormVariant::Other,
     ];
 
     public function __construct(
@@ -141,7 +161,12 @@ final readonly class ComplexityGuard
             $tier = ComplexityTier::Low;
             $track = self::TRACK_2A_SMETA_RU_STRUCTURED;
             $triggered[] = 'smeta_ru_hidden_structured';
-        } elseif ($isSpreadsheet && $isTextGrid && $tier === ComplexityTier::Low && $hybridExcelEnabled && $metrics->extension !== 'xlsb') {
+        } elseif ($isSpreadsheet
+            && $isTextGrid
+            && in_array($tier, [ComplexityTier::Low, ComplexityTier::Medium], true)
+            && $hybridExcelEnabled
+            && $metrics->extension !== 'xlsb'
+            && $this->isTypicalSpreadsheetTemplate($screening)) {
             $track = self::TRACK_2A_HYBRID_EXCEL;
             $triggered[] = 'hybrid_excel_eligible';
         } elseif ($isSpreadsheet) {
@@ -183,6 +208,20 @@ final readonly class ComplexityGuard
             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
             spendScopeKey: 'doc_ver:'.$documentVersionId,
         );
+    }
+
+    private function isTypicalSpreadsheetTemplate(ScreeningResult|ScreeningOutputV2 $screening): bool
+    {
+        if ($screening instanceof ScreeningOutputV2
+            && in_array($screening->estimate_form_variant, self::NON_TYPICAL_FORM_VARIANTS, true)) {
+            return false;
+        }
+
+        if ($screening->estimate_subtype !== null) {
+            return in_array($screening->estimate_subtype, self::TYPICAL_SPREADSHEET_SUBTYPES, true);
+        }
+
+        return $screening instanceof ScreeningOutputV2 && $screening->estimate_form_variant !== null;
     }
 
     private function fromScreeningTier(ScreeningComplexityTier $tier): ComplexityTier

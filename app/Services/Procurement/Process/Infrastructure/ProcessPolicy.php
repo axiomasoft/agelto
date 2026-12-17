@@ -49,6 +49,11 @@ final readonly class ProcessPolicy
         'extraction' => true,
     ];
 
+    /** @var array<string, list<string>> parent lane → priority-ordered stage values inside admission */
+    private const array PRIORITY_STAGES_BY_PARENT = [
+        'analysis' => ['extraction'],
+    ];
+
     public int $policyVersion;
 
     public int $maxHandlerFaultsPerWorkVersion;
@@ -149,6 +154,16 @@ final readonly class ProcessPolicy
         usort($stages, static fn (StageCode $a, StageCode $b): int => strcmp($a->value, $b->value));
 
         return $stages;
+    }
+
+    /**
+     * Priority-ordered stage values that must be drained ahead of round-robin peers in a parent lane.
+     *
+     * @return list<string>
+     */
+    public function priorityStageValuesOfParentLane(string $parentLane): array
+    {
+        return self::PRIORITY_STAGES_BY_PARENT[$parentLane] ?? [];
     }
 
     /** Hash точного required lane set: membership admission group сверяется с ним под locks. */

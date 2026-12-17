@@ -40,10 +40,75 @@ final readonly class AnalysisResultProjectionRepository
 
     public function activateExtractionLocked(AnalysisRunSnapshot $run, ContentHash $digest, ProcessUuid $activationCommandId): int
     {
-        $result = new StoredExtractionResult($run->id, $digest);
+        $reviewMeta = $this->resolveExtractionReviewMeta($run);
+        $result = new StoredExtractionResult(
+            runId: $run->id,
+            publicationDigest: $digest,
+            needsReview: $reviewMeta['needs_review'],
+            branchReason: $reviewMeta['branch_reason'],
+            secondOpinion: $reviewMeta['second_opinion'],
+        );
 
         return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode($result->toArray()),
             'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
+    }
+
+    /**
+     * @return array{needs_review: ?bool, branch_reason: ?string, second_opinion: ?array<string, mixed>}
+     */
+    private function resolveExtractionReviewMeta(AnalysisRunSnapshot $run): array
+    {
+        $needsReview = null;
+        $branchReason = null;
+        $secondOpinion = null;
+
+        $docSummaryRow = LedgerRow::one(
+            'SELECT validation_summary::text AS summary FROM prc_analysis_document_results WHERE analysis_run_id=? LIMIT 1',
+            [$run->id->value],
+        );
+        if ($docSummaryRow !== null && is_string($raw = $docSummaryRow->nullableString('summary'))) {
+            $summary = json_decode($raw, true);
+            if (is_array($summary)) {
+                if (($summary['needs_review'] ?? false) === true) {
+                    $needsReview = true;
+                }
+                if (is_string($summary['branch_reason'] ?? null) && trim($summary['branch_reason']) !== '') {
+                    $branchReason = trim($summary['branch_reason']);
+                }
+                if (is_array($summary['second_opinion'] ?? null)) {
+                    $secondOpinion = array_filter($summary['second_opinion'], is_string(...), ARRAY_FILTER_USE_KEY);
+                }
+            }
+        }
+
+        $estimates = DB::table('prc_estimates')
+            ->where('analysis_run_id', $run->id->value)
+            ->select(['validation_status', 'validation_notes'])
+            ->get();
+
+        foreach ($estimates as $estimate) {
+            $status = is_string($estimate->validation_status ?? null) ? $estimate->validation_status : null;
+            if (in_array($status, ['suspicious', 'invalid', 'arithmetic_discrepancy_flagged'], true)) {
+                $needsReview = true;
+                $branchReason ??= $status;
+            }
+            $rawNotes = $estimate->validation_notes ?? null;
+            if (is_string($rawNotes) && $rawNotes !== '') {
+                $notes = json_decode($rawNotes, true);
+                if (is_array($notes) && ($notes['needs_review'] ?? false) === true) {
+                    $needsReview = true;
+                    if ($branchReason === null && is_string($notes['branch_reason'] ?? null) && trim($notes['branch_reason']) !== '') {
+                        $branchReason = trim($notes['branch_reason']);
+                    }
+                }
+            }
+        }
+
+        return [
+            'needs_review' => $needsReview,
+            'branch_reason' => $needsReview === true ? $branchReason : null,
+            'second_opinion' => $secondOpinion,
+        ];
     }
 
     private function store(

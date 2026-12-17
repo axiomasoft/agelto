@@ -41,6 +41,8 @@ final class CrawlersTable
             TernaryFilter::make('is_active')->label('Включён сбор'),
         ])->recordActions([
             Action::make('start')->label('Запустить')->requiresConfirmation()
+                ->modalSubmitActionLabel('Запустить')
+                ->modalCancelActionLabel('Отмена')
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false)
                 ->visible(fn (Crawler $record): bool => $record->is_active && (Auth::user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false))
                 ->schema([

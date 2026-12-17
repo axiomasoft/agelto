@@ -7,6 +7,7 @@ namespace App\Services\Procurement\ControLlm\AgentHub;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Configuration\WireOptions;
 use ControLlm\Contracts\Providers\ProviderWireCodec;
 use ControLlm\Domain\Dto\Requests\GenerationResponse;
@@ -47,6 +48,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         object $schema,
         ?string $fileId = null,
         array $extraAttachments = [],
+        bool $isSlice = false,
     ): ProviderWireRequest {
         $context = $plan->context;
         $account = $context->options['remote_account_id'] ?? null;
@@ -96,6 +98,13 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
                 $v11Fields['extra_skills'] = array_values($extraSkills);
             }
             $validatorConfig = self::optionArray($context->options['agenthub_validator_config'] ?? null);
+            if (($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
+                if ($plan->identity->taskPurpose === 'repair') {
+                    $validatorConfig['validation_mode'] = 'repair';
+                } elseif ($isSlice) {
+                    $validatorConfig['validation_mode'] = 'slice';
+                }
+            }
             if ($validatorConfig !== null && $validatorConfig !== []) {
                 $v11Fields['validator_config'] = $validatorConfig;
             }
@@ -105,12 +114,15 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             }
         }
 
+        $priority = self::resolveJobPriority($plan, $attachments);
+        $compiledSchema = self::strictifyWireSchema($schema);
+
         $payload = [
             'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
             'attachments' => $attachments,
             'response_format' => ['type' => 'json_schema', 'json_schema' => [
                 'name' => $schemaName,
-                'strict' => true, 'require_native_schema' => false, 'schema' => $schema,
+                'strict' => true, 'require_native_schema' => false, 'schema' => $compiledSchema,
             ]],
             'target' => [
                 'account_id' => $account,
@@ -121,6 +133,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             'execution_mode' => 'async',
             'max_repair_turns' => 0,
             'allow_paid_fallback' => false,
+            ...($priority !== 0 ? ['priority' => $priority] : []),
             ...($preset !== null ? ['preset' => $preset] : []),
             ...($passThrough ? ['pass_through' => true] : []),
             ...$v11Fields,
@@ -208,6 +221,31 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         return is_array($value) && ! isset($value['previous_job_id']) && ! isset($value['session_id']);
     }
 
+    /**
+     * Maps task purpose to AgentHub queue priority (`extraction > screening`) when the server supports `job_priority`.
+     *
+     * @param  list<array{file_id: string, role: string}>  $attachments
+     */
+    private static function resolveJobPriority(ProviderOperationPlan $plan, array $attachments): int
+    {
+        $options = $plan->context->options;
+        if (($options['agenthub_supports_job_priority'] ?? false) !== true) {
+            return 0;
+        }
+        $explicit = $options['agenthub_priority'] ?? null;
+        if (is_int($explicit)) {
+            return max(-100, min(100, $explicit));
+        }
+
+        return match ($plan->identity->taskPurpose) {
+            'screening', 'screening:second_opinion' => 0,
+            'column_mapper' => 50,
+            'attached_full', 'extraction:second_opinion', 'repair', 'rows', 'discovery' => 100,
+            null => $attachments !== [] ? 100 : 0,
+            default => 0,
+        };
+    }
+
     /** @return array<array-key, mixed>|null */
     private static function optionArray(mixed $value): ?array
     {
@@ -221,5 +259,27 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         }
 
         return null;
+    }
+
+    /**
+     * Compiles schemas declaring object properties through OpenAI Strict mode so
+     * nullable fields (`fot_curr`, `nr_*`, `sp_*`) are included in `required`.
+     *
+     * @return array<string, mixed>|object
+     */
+    private static function strictifyWireSchema(object $schema): array|object
+    {
+        $decoded = json_decode(CanonicalJson::encode($schema), true, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($decoded) || ! is_array($decoded['properties'] ?? null) || $decoded['properties'] === []) {
+            return $schema;
+        }
+
+        /** @var array<string, mixed> $stringKeyed */
+        $stringKeyed = [];
+        foreach ($decoded as $key => $value) {
+            $stringKeyed[(string) $key] = $value;
+        }
+
+        return (new OpenAiStrictSchemaCompiler)->strictify($stringKeyed);
     }
 }

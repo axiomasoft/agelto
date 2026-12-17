@@ -25,6 +25,10 @@ final class AgentHubDocumentOptions
             'agenthub_preset' => $defaultPreset,
             'attach_reference_bundle' => config('llm.agenthub.attach_reference_bundle') === true,
         ];
+        $features = $server['server_features'] ?? null;
+        if (is_array($features) && in_array('job_priority', $features, true)) {
+            $options['agenthub_supports_job_priority'] = true;
+        }
 
         // Only a locally provisioned preset can opt into this external command.
         $preset = config("llm.agenthub.connections.{$connection}.estimate_validator_preset");
@@ -34,7 +38,6 @@ final class AgentHubDocumentOptions
         if (! is_string($preset) || trim($preset) === '' || trim($preset) === 'structured-document-extractor') {
             throw new OperationDenied('agenthub_estimate_preset_invalid');
         }
-        $features = $server['server_features'] ?? null;
         $validators = $server['validators'] ?? null;
         if (! preg_match('/^\d+\.\d+(?:\.\d+)?$/D', $version) || version_compare($version, '1.1', '<')
             || ! is_array($features) || ! in_array('capability_packs', $features, true)

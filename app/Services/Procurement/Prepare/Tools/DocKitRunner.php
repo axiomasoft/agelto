@@ -28,6 +28,14 @@ final readonly class DocKitRunner
     /** Код выхода `validate-estimate`, когда отчёт сформирован, но смета невалидна. */
     private const int VALIDATION_FAILED_EXIT = 2;
 
+    /** Код выхода `excel-prepare`, когда документ отклонён по безопасности или повреждён. */
+    private const int EXCEL_PREPARE_REJECTED_EXIT = 2;
+
+    /** Код выхода `excel-prepare` при превышении лимитов строк/ячеек/текста. */
+    private const int EXCEL_PREPARE_LIMIT_EXIT = 3;
+
+    private const int EXCEL_JSON_HEADROOM_BYTES = 6_291_456;
+
     public function __construct(
         private ?string $binaryPath = null,
         private float $timeoutSeconds = 30.0,
@@ -158,6 +166,137 @@ final readonly class DocKitRunner
     }
 
     /**
+     * Single-pass Rust ZIP/XML security preflight, normalized TextGrid, workbook_manifest,
+     * and candidate_row_candidates for Excel/ODS/XLSB workbooks.
+     *
+     * @param  array{exact_ci?: list<string>, regex_patterns?: list<string>, smeta_ru_sheets?: list<string>}|null  $filterRules
+     * @return array<string, mixed>|DocKitFailure
+     */
+    public function excelPrepare(
+        string $filePath,
+        string $extension,
+        ?array $filterRules = null,
+        int $maxRows = 20_000,
+        int $maxCells = 2_000_000,
+        int $maxZipEntries = 10_000,
+        int $maxDecodedBytes = 134_217_728,
+        int $maxCompressionRatio = 100,
+        int $maxTextBytes = 16_777_216,
+        bool $checkXmlEntities = true,
+        bool $includeRawCells = false,
+        ?float $timeoutSeconds = null,
+        ?ExecutionContext $execution = null,
+        ?string $traceId = null,
+    ): array|DocKitFailure {
+        $cleanExtension = strtolower(trim($extension));
+        if (preg_match('/^[a-z0-9]{1,8}$/', $cleanExtension) !== 1
+            || $maxRows < 1
+            || $maxCells < 1
+            || $maxZipEntries < 1
+            || $maxDecodedBytes < 1
+            || $maxCompressionRatio < 1
+            || $maxTextBytes < 1) {
+            return DocKitFailure::MalformedOutput;
+        }
+
+        $resolved = $this->resolveInput($filePath);
+        if ($resolved instanceof DocKitFailure) {
+            return $resolved;
+        }
+        [$binary, $inputPath] = $resolved;
+
+        $maxJsonBytes = $maxTextBytes + self::EXCEL_JSON_HEADROOM_BYTES;
+        $rawOutput = $this->runSupervised(
+            timeoutSeconds: $timeoutSeconds,
+            operation: function (BoundedToolProcess $tools, string $directory, float $deadline, int $cpuSeconds) use (
+                $binary,
+                $inputPath,
+                $cleanExtension,
+                $filterRules,
+                $maxRows,
+                $maxCells,
+                $maxZipEntries,
+                $maxDecodedBytes,
+                $maxCompressionRatio,
+                $maxTextBytes,
+                $maxJsonBytes,
+                $checkXmlEntities,
+                $includeRawCells,
+                $execution,
+                $traceId,
+            ): string|DocKitFailure {
+                $outputPath = $directory.'/output.json';
+                $args = [
+                    'excel-prepare',
+                    $inputPath,
+                    '--extension',
+                    $cleanExtension,
+                    '--max-rows',
+                    (string) $maxRows,
+                    '--max-cells',
+                    (string) $maxCells,
+                    '--max-zip-entries',
+                    (string) $maxZipEntries,
+                    '--max-decoded-bytes',
+                    (string) $maxDecodedBytes,
+                    '--max-compression-ratio',
+                    (string) $maxCompressionRatio,
+                    '--max-text-bytes',
+                    (string) $maxTextBytes,
+                    '--check-xml-entities='.($checkXmlEntities ? 'true' : 'false'),
+                    '--include-raw-cells='.($includeRawCells ? 'true' : 'false'),
+                    '--output',
+                    $outputPath,
+                ];
+
+                if ($filterRules !== null) {
+                    $filterPath = $directory.'/sheet_filter.json';
+                    $filterJson = json_encode($filterRules, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    if (@file_put_contents($filterPath, $filterJson) !== strlen($filterJson)) {
+                        return DocKitFailure::MalformedOutput;
+                    }
+                    @chmod($filterPath, 0444);
+                    $args[] = '--filter-config';
+                    $args[] = $filterPath;
+                }
+
+                $tools->run(
+                    command: [$binary, ...$this->withTraceIdArgs($binary, $args, $traceId)],
+                    directory: $directory,
+                    execution: $execution,
+                    deadline: $deadline,
+                    cpuSeconds: $cpuSeconds,
+                    tmpBytes: max(1_073_741_824, $maxJsonBytes + 4_194_304),
+                    inputPath: $inputPath,
+                    maxOutputBytes: 1_048_576,
+                    allowedExitCodes: [0, self::EXCEL_PREPARE_REJECTED_EXIT, self::EXCEL_PREPARE_LIMIT_EXIT],
+                );
+
+                if (is_link($outputPath) || ! is_file($outputPath)) {
+                    return DocKitFailure::MalformedOutput;
+                }
+
+                $raw = @file_get_contents(filename: $outputPath, length: $maxJsonBytes + 1);
+                if (! is_string($raw) || $raw === '' || strlen($raw) > $maxJsonBytes) {
+                    return DocKitFailure::MalformedOutput;
+                }
+
+                return $raw;
+            },
+        );
+        if ($rawOutput instanceof DocKitFailure) {
+            return $rawOutput;
+        }
+
+        $decoded = self::decodeObject($rawOutput);
+        if ($decoded instanceof DocKitFailure) {
+            return $decoded;
+        }
+
+        return self::validateExcelPreparePayload($decoded, $maxTextBytes);
+    }
+
+    /**
      * @param  list<string>  $args
      * @return list<string>
      */
@@ -205,23 +344,35 @@ final readonly class DocKitRunner
         ?ExecutionContext $execution = null,
         array $allowedExitCodes = [0],
     ): string|DocKitFailure {
+        return $this->runSupervised(
+            timeoutSeconds: null,
+            operation: static fn (BoundedToolProcess $tools, string $directory, float $deadline, int $cpuSeconds): string => $tools->run(
+                command: [$binary, ...$args],
+                directory: $directory,
+                execution: $execution,
+                deadline: $deadline,
+                cpuSeconds: $cpuSeconds,
+                inputPath: $inputPath,
+                maxOutputBytes: $maxOutputBytes,
+                allowedExitCodes: $allowedExitCodes,
+            ),
+        );
+    }
+
+    /**
+     * @param  callable(BoundedToolProcess, string, float, int): (string|DocKitFailure)  $operation
+     */
+    private function runSupervised(?float $timeoutSeconds, callable $operation): string|DocKitFailure
+    {
         $tools = $this->tools ?? new BoundedToolProcess;
-        $deadline = Monotonic::seconds() + $this->timeoutSeconds;
-        $cpuSeconds = max(200, (int) ceil(max(1.0, $this->timeoutSeconds)) + 10);
+        $effectiveTimeout = max(0.05, $timeoutSeconds ?? $this->timeoutSeconds);
+        $deadline = Monotonic::seconds() + $effectiveTimeout;
+        $cpuSeconds = max(200, (int) ceil(max(1.0, $effectiveTimeout)) + 10);
 
         try {
             return $tools->inWorkspace(
                 prefix: 'dockit_',
-                operation: static fn (string $directory): string => $tools->run(
-                    command: [$binary, ...$args],
-                    directory: $directory,
-                    execution: $execution,
-                    deadline: $deadline,
-                    cpuSeconds: $cpuSeconds,
-                    inputPath: $inputPath,
-                    maxOutputBytes: $maxOutputBytes,
-                    allowedExitCodes: $allowedExitCodes,
-                ),
+                operation: static fn (string $directory): string|DocKitFailure => $operation($tools, $directory, $deadline, $cpuSeconds),
             );
         } catch (ExecutionInterrupted|ToolCleanupUnconfirmed $exception) {
             throw $exception;
@@ -238,6 +389,37 @@ final readonly class DocKitRunner
         } catch (SymfonyProcessRuntimeException) {
             return DocKitFailure::Unavailable;
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $decoded
+     * @return array<string, mixed>|DocKitFailure
+     */
+    private static function validateExcelPreparePayload(array $decoded, int $maxTextBytes): array|DocKitFailure
+    {
+        if (! isset($decoded['ok']) || ! is_bool($decoded['ok'])) {
+            return DocKitFailure::MalformedOutput;
+        }
+
+        if ($decoded['ok'] === true) {
+            if (! isset($decoded['text'], $decoded['sheets'], $decoded['rows'])
+                || ! is_string($decoded['text'])
+                || ! is_int($decoded['sheets'])
+                || ! is_int($decoded['rows'])
+                || strlen($decoded['text']) > $maxTextBytes) {
+                return DocKitFailure::MalformedOutput;
+            }
+
+            return $decoded;
+        }
+
+        if (! is_string($decoded['kind'] ?? null)
+            || ! in_array($decoded['kind'], ['security', 'corrupt', 'limit'], true)
+            || ! is_string($decoded['message'] ?? null)) {
+            return DocKitFailure::MalformedOutput;
+        }
+
+        return $decoded;
     }
 
     /** @return array<string, mixed>|DocKitFailure */

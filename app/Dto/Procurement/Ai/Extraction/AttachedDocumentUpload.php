@@ -32,9 +32,13 @@ final readonly class AttachedDocumentUpload implements StageCheckpoint
         public ?string $previousJobId = null,
         public ?string $pendingCanonicalJson = null,
         public ?array $pendingRepairPayload = null,
+        public ?string $escalationMode = null,
     ) {
         if ($reaskCount < 0 || $reaskCount > 2) {
             throw new \InvalidArgumentException('Attached document reaskCount must be between 0 and 2.');
+        }
+        if ($escalationMode !== null && ! in_array($escalationMode, ['repair_escalated', 'second_opinion'], true)) {
+            throw new \InvalidArgumentException('Invalid attached document escalation mode.');
         }
         $sliceBounds = [$targetStartPage, $targetEndPage, $sliceStartPage, $sliceEndPage, $contextLeadPages];
         $hasExtraSliceFields = $sliceBytes !== null || $uploadedHash !== null || $estimateOrdinal !== null;

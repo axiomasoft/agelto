@@ -3,18 +3,23 @@
 declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\Procurement\ExtractionFixture;
+use Webmozart\Assert\Assert;
 
-test('хеш запроса AgentHub совпадает с Rust для разделителей строк и буквальных escape-последовательностей', function (array $options, string $expected): void {
+test('хеш запроса AgentHub совпадает с Rust для разделителей строк и буквальных escape-последовательностей', function (?string $preset, string $expected): void {
     $context = new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
         'remote_account_id' => AgentHubFixtures::ACCOUNT, 'failover_policy' => 'none',
-        ...$options,
+        ...($preset === null ? [] : ['agenthub_preset' => $preset]),
     ], ['effort' => 'low']);
     $plan = new ProviderOperationPlan(
         new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB),
@@ -28,8 +33,8 @@ test('хеш запроса AgentHub совпадает с Rust для разд�
     // AgentHub 1.1.0, execution.rs: dialogue_body_hash + DialogueManifest::request_digest.
     expect($codec->requestHash($wire, $attachments))->toBe($expected);
 })->with([
-    'без пресета' => [[], 'd7c18e00a11bfe30612d2b41b55a5cda6ab5009636599ec2875a0835a423f0ce'],
-    'с пресетом' => [['agenthub_preset' => 'structured-document-extractor'], '6517b0b59c2b71ac7323c1b416580f6161ea49fe36d20d3401c65001e89e9ada'],
+    'без пресета' => [null, 'd7c18e00a11bfe30612d2b41b55a5cda6ab5009636599ec2875a0835a423f0ce'],
+    'с пресетом' => ['structured-document-extractor', '6517b0b59c2b71ac7323c1b416580f6161ea49fe36d20d3401c65001e89e9ada'],
 ]);
 
 test('AgentHubWireCodec сохраняет явное усилие none отдельно от пропущенного', function (?string $effort): void {
@@ -41,9 +46,9 @@ test('AgentHubWireCodec сохраняет явное усилие none отде
         PinnedLlmContext::restore($context->json), FinancialFixtures::pricing(), 'fixture',
     );
     $wire = (new AgentHubWireCodec)->compile($plan, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object']);
-    $body = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+    $body = CanonicalJson::decodeAssocObject($wire->body);
 
-    expect($body['target']['reasoning_effort'])->toBe($effort);
+    expect(ExtractionFixture::field($body, 'target.reasoning_effort'))->toBe($effort);
 })->with([['none'], [null]]);
 
 test('AgentHubWireCodec шлёт v1.1-поля только при api_version >= 1.1', function (): void {
@@ -64,7 +69,7 @@ test('AgentHubWireCodec шлёт v1.1-поля только при api_version >
         FinancialFixtures::pricing(),
         'fixture',
     );
-    $bodyV10 = json_decode($codec->compile($planV10, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body, true);
+    $bodyV10 = CanonicalJson::decodeAssocObject($codec->compile($planV10, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body);
     expect($bodyV10)->not->toHaveKey('capability_packs')
         ->and($bodyV10)->not->toHaveKey('validator_config');
 
@@ -77,9 +82,9 @@ test('AgentHubWireCodec шлёт v1.1-поля только при api_version >
         FinancialFixtures::pricing(),
         'fixture',
     );
-    $bodyV11 = json_decode($codec->compile($planV11, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body, true);
-    expect($bodyV11['capability_packs'])->toBe(['document-analysis', 'agelto-estimates-kit'])
-        ->and($bodyV11['validator_config'])->toBe(['mode' => 'strict', 'schema_version' => 1]);
+    $bodyV11 = CanonicalJson::decodeAssocObject($codec->compile($planV11, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'])->body);
+    expect($bodyV11['capability_packs'] ?? null)->toBe(['document-analysis', 'agelto-estimates-kit'])
+        ->and($bodyV11['validator_config'] ?? null)->toBe(['mode' => 'strict', 'schema_version' => 1]);
 });
 
 test('AgentHub не позволяет выдать исходный документ за reference с тем же идентификатором', function (): void {
@@ -94,3 +99,110 @@ test('AgentHub не позволяет выдать исходный докум�
         (object) ['type' => 'object'], AgentHubFixtures::FILE, [['file_id' => AgentHubFixtures::FILE, 'role' => 'reference']]))
         ->toThrow(OperationDenied::class, 'invalid_agenthub_attachment');
 });
+
+test('AgentHubWireCodec выставляет priority для extraction > column_mapper > screening при поддержке job_priority', function (
+    ?string $taskPurpose,
+    ?string $fileId,
+    ?int $expectedPriority,
+): void {
+    $context = new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT,
+        'failover_policy' => 'none',
+        'agenthub_supports_job_priority' => true,
+    ], ['effort' => 'low']);
+    $plan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB, taskPurpose: $taskPurpose),
+        $context, FinancialFixtures::pricing(), 'fixture',
+    );
+    $wire = (new AgentHubWireCodec)->compile($plan, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'], $fileId);
+    $body = CanonicalJson::decodeAssocObject($wire->body);
+
+    if ($expectedPriority === null) {
+        expect($body)->not->toHaveKey('priority');
+    } else {
+        expect($body['priority'] ?? null)->toBe($expectedPriority);
+    }
+})->with([
+    'attached extraction (null + file)' => [null, AgentHubFixtures::FILE, 100],
+    'attached_full' => ['attached_full', AgentHubFixtures::FILE, 100],
+    'repair' => ['repair', AgentHubFixtures::FILE, 100],
+    'extraction:second_opinion' => ['extraction:second_opinion', AgentHubFixtures::FILE, 100],
+    'rows' => ['rows', null, 100],
+    'discovery' => ['discovery', null, 100],
+    'column_mapper' => ['column_mapper', null, 50],
+    'screening (omits 0)' => ['screening', AgentHubFixtures::FILE, null],
+    'screening:second_opinion (omits 0)' => ['screening:second_opinion', null, null],
+]);
+
+test('AgentHubWireCodec применяет OpenAiStrictSchemaCompiler::strictify и включает все nullable поля строк в rows.items.required для codex', function (): void {
+    $context = new PinnedLlmContext('agenthub', 'agenthub-default', 'v1', 'gpt-6.1-terra', 'route/1', [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT,
+        'remote_provider' => 'codex',
+        'failover_policy' => 'none',
+    ], ['effort' => 'low']);
+    $plan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB),
+        $context,
+        FinancialFixtures::pricing(),
+        'fixture',
+    );
+
+    $wire = (new AgentHubWireCodec)->compile(
+        $plan,
+        'https://agenthub.example',
+        'sys',
+        'usr',
+        AttachedEstimateContract::schema()->object(),
+        AgentHubFixtures::FILE,
+    );
+    $body = CanonicalJson::decodeAssocObject($wire->body);
+    $wireSchema = Assert::isMap(data_get($body, 'response_format.json_schema.schema'));
+    $rowItemSchema = Assert::isMap(data_get($wireSchema, 'properties.estimates.items.properties.rows.items'));
+
+    expect($wireSchema)->toBeArray()
+        ->and($rowItemSchema)->toBeArray()
+        ->and($rowItemSchema['additionalProperties'] ?? null)->toBeFalse()
+        ->and($rowItemSchema['required'] ?? [])->toContain(
+            'fot_curr',
+            'nr_rate_base',
+            'nr_coeff',
+            'nr_rate_applied',
+            'nr_amount',
+            'nr_table_item',
+            'sp_rate_base',
+            'sp_coeff',
+            'sp_rate_applied',
+            'sp_amount',
+        );
+
+    $propKeys = array_keys(Assert::isArray($rowItemSchema['properties'] ?? null));
+    $requiredKeys = Assert::isList($rowItemSchema['required'] ?? null);
+    sort($propKeys);
+    sort($requiredKeys);
+    expect($requiredKeys)->toBe($propKeys);
+
+    (new OpenAiStrictSchemaCompiler)->audit($wireSchema, OpenAiStrictSchemaCompiler::GEMINI_FSM_WARN_BYTES);
+});
+
+test('AgentHub передаёт режим проверки сметы независимо от строгости диагностики', function (string $purpose, bool $slice, string $expected): void {
+    $context = new PinnedLlmContext('agenthub', 'fixture-account', 'v1', 'fixture-model', 'route/1', [
+        'remote_account_id' => AgentHubFixtures::ACCOUNT,
+        'failover_policy' => 'none',
+        'agenthub_api_version' => '1.1',
+        'agenthub_validator' => 'agelto_estimate_v3',
+        'agenthub_validator_config' => '{"mode":"strict"}',
+    ], []);
+    $plan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, AgentHubFixtures::JOB, taskPurpose: $purpose),
+        $context, FinancialFixtures::pricing(), 'fixture',
+    );
+    $wire = (new AgentHubWireCodec)->compile($plan, 'https://agenthub.example', 'sys', 'usr', (object) ['type' => 'object'], AgentHubFixtures::FILE, isSlice: $slice);
+    $body = CanonicalJson::decodeAssocObject($wire->body);
+    expect(data_get($body, 'validator_config.mode'))->toBe('strict')
+        ->and(data_get($body, 'validator_config.validation_mode', 'full'))->toBe($expected);
+})->with([
+    ['attached_full', false, 'full'],
+    ['attached_full', true, 'slice'],
+    ['repair', true, 'repair'],
+    ['repair', false, 'repair'],
+]);

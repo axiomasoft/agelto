@@ -48,7 +48,7 @@ final class AnalysisResultSection
                     return self::unreadableResult();
                 }
 
-                return [
+                $sections = [
                     Section::make('Публикация смет')
                         ->compact()
                         ->collapsible()
@@ -58,13 +58,20 @@ final class AnalysisResultSection
                             TextEntry::make('publication_checksum')->label('Контрольная сумма публикации')->state($extraction->publicationDigest->hex),
                         ]),
                 ];
+
+                $escalation = self::escalationSection($extraction->needsReview, $extraction->branchReason, $extraction->secondOpinion);
+                if ($escalation !== null) {
+                    $sections[] = $escalation;
+                }
+
+                return $sections;
             });
     }
 
     /** @return list<Section|TextEntry> */
     private static function screening(StoredScreeningResult $result, bool $canListAnalyses): array
     {
-        return [
+        $sections = [
             Section::make('Что найдено в документе')
                 ->compact()
                 ->collapsible()
@@ -118,6 +125,63 @@ final class AnalysisResultSection
                         ->state($result->decision->extractionDispatched ? 'Да' : 'Нет'),
                 ]),
         ];
+
+        $escalation = self::escalationSection($result->needsReview, $result->branchReason, $result->secondOpinion);
+        if ($escalation !== null) {
+            $sections[] = $escalation;
+        }
+
+        return $sections;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $secondOpinion
+     */
+    private static function escalationSection(?bool $needsReview, ?string $branchReason, ?array $secondOpinion): ?Section
+    {
+        if ($needsReview !== true && $branchReason === null && $secondOpinion === null) {
+            return null;
+        }
+
+        $entries = [
+            TextEntry::make('escalation_review_flag')
+                ->label('Статус уверенности')
+                ->badge()
+                ->state($needsReview === true ? 'Требует проверки оператором' : 'Сверка завершена')
+                ->color($needsReview === true ? 'warning' : 'success'),
+            TextEntry::make('escalation_branch_reason')
+                ->label('Причина эскалации')
+                ->state(AdminPresentation::branchReason($branchReason))
+                ->placeholder('—'),
+        ];
+
+        if ($secondOpinion !== null) {
+            $primaryModel = is_string($secondOpinion['primary_model'] ?? null) ? $secondOpinion['primary_model'] : null;
+            $secondModel = is_string($secondOpinion['second_model'] ?? null) ? $secondOpinion['second_model'] : null;
+            $status = is_string($secondOpinion['status'] ?? null) ? $secondOpinion['status'] : null;
+            $agreed = $secondOpinion['agreed'] ?? null;
+
+            $entries[] = TextEntry::make('escalation_second_opinion_status')
+                ->label('Статус второго мнения')
+                ->state($status)
+                ->placeholder('—');
+            $entries[] = TextEntry::make('escalation_models')
+                ->label('Модели сверки')
+                ->state($primaryModel !== null || $secondModel !== null
+                    ? trim(($primaryModel ?? '—').' → '.($secondModel ?? '—'))
+                    : null)
+                ->placeholder('—');
+            $entries[] = TextEntry::make('escalation_agreed')
+                ->label('Согласие моделей')
+                ->state(is_bool($agreed) ? ($agreed ? 'Да' : 'Нет') : null)
+                ->placeholder('—');
+        }
+
+        return Section::make('Контроль уверенности и сверка')
+            ->compact()
+            ->collapsible()
+            ->columns(3)
+            ->schema($entries);
     }
 
     /** @return list<TextEntry> */

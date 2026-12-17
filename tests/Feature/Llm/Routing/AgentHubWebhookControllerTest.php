@@ -5,13 +5,16 @@ declare(strict_types=1);
 use App\Dto\Procurement\Process\Execution\HandlerFaultEvidence;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWebhookController;
@@ -691,4 +694,68 @@ test('несогласованное соединение ControLlmOptions и de
         'HTTP_X_AGENTHUB_SIGNATURE_256' => $headers['X-AgentHub-Signature-256'],
         'CONTENT_TYPE' => 'application/json',
     ], $body))->toThrow(LogicException::class, 'AgentHub webhook requires ControLlm connection');
+});
+
+test('терминальный вебхук на blocked(provider_result_unknown) сдвигает provider_recovery_due_at, next_poll_at и recovery_attempts к немедленному захвату', function (): void {
+    $period = FinancialFixtures::reset();
+    $secret = 'test-agenthub-webhook-unknown-wake';
+    config(['llm.credentials.agenthub_webhook_secret' => $secret]);
+
+    [$work, $lease, , , $authorized] = FinancialFixtures::authorized($period);
+    $physical = $authorized->physicalCallId;
+    $jobId = ProcessUuid::random()->value;
+    $eventId = ProcessUuid::random()->value;
+
+    $repo = app(AsyncOperationRepository::class);
+    $repo->create($physical, 'default', hash('sha256', 'req-unknown-wake'), null, 540);
+    DB::table('llm_async_operations')
+        ->where('physical_call_id', $physical)
+        ->update([
+            'remote_job_id' => $jobId,
+            'remote_status' => AsyncOperationStatus::Running->value,
+            'poll_attempts' => 25,
+            'next_poll_at' => DB::raw("clock_timestamp() + interval '45 minutes'"),
+            'last_error_code' => 'recovery_ttl_expired',
+        ]);
+
+    app(PipelineRunStateRepository::class)->putCallInteraction(
+        $physical,
+        json_encode([
+            'reference_file_ids' => ['11111111-1111-4111-8111-111111111111'],
+            'recovery_attempts' => 5,
+            'unknown_reason' => 'execution_timeout',
+        ], JSON_THROW_ON_ERROR),
+    );
+
+    app(WorkFinalizer::class)->finish(
+        $lease,
+        new StageBlocked(BlockedReason::ProviderResultUnknown),
+    );
+    DB::table('prc_process_work')
+        ->where('id', $work->value->value)
+        ->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() + interval '45 minutes'")]);
+
+    $body = json_encode([
+        'event_id' => $eventId,
+        'job_id' => $jobId,
+        'status' => 'COMPLETED',
+    ], JSON_THROW_ON_ERROR);
+
+    $response = $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => signedWebhookHeaders($body, $secret)['X-AgentHub-Signature-256'],
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body);
+
+    $response->assertStatus(200)
+        ->assertJson(['ok' => true, 'work_woken' => true]);
+
+    expect((bool) DB::scalar('SELECT provider_recovery_due_at <= clock_timestamp() FROM prc_process_work WHERE id = ?', [$work->value->value]))->toBeTrue()
+        ->and((bool) DB::scalar('SELECT next_poll_at <= clock_timestamp() FROM llm_async_operations WHERE physical_call_id = ?', [$physical]))->toBeTrue()
+        ->and(DB::table('llm_async_operations')->where('physical_call_id', $physical)->soleValue('last_error_code'))->toBeNull();
+
+    $callState = json_decode((string) app(PipelineRunStateRepository::class)->getCallInteraction($physical), true, flags: JSON_THROW_ON_ERROR);
+    expect($callState['recovery_attempts'] ?? null)->toBe(0)
+        ->and($callState['reference_file_ids'] ?? null)->toBe(['11111111-1111-4111-8111-111111111111'])
+        ->and($callState['unknown_reason'] ?? null)->toBe('execution_timeout');
 });

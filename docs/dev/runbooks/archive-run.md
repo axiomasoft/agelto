@@ -8,16 +8,17 @@ status: living
 
 > Для браузерного транспорта ЕИС используется **BrowseHub v1** (`browsehub-worker` и `php artisan browsehub:workstation`, см. [обзор ЕИС](../eis/_index.md) и [BrowseHub-воркер](../desktop-worker.md)).
 
-Поэтапный прогон сбора закупок ЕИС на локальном стенде без расхода бюджета на платный ИИ и перенос результата на
+Поэтапный прогон сбора закупок ЕИС на локальном стенде без расхода бюджета на платный ИИ, последующее включение разбора смет и перенос результата на
 рабочий сервер. Устройство стадий — в [сборе закупок](../crawling-pipeline.md), паузы — в
-[управлении стадиями](process-controls.md), планировщик — в [расписании](acquisition-scheduler.md).
+[управлении стадиями](process-controls.md), планировщик — в [расписании](acquisition-scheduler.md), регламент наблюдателя — в [скилле `archive-observer`](../../../.agents/skills/archive-observer/SKILL.md).
 
 ```mermaid
 flowchart LR
     A[Подготовка: сиды, каталог, стадии] --> B[Итерация 1: только листинг]
     B --> C[Итерация 2: карточки]
     C --> D[Итерация 3: изменения и статусы]
-    D --> E[pg_dump] --> F[Рабочий сервер: включить свежий поток]
+    D --> E[Итерация 4: анализ смет и Track 2a]
+    D --> F[pg_dump] --> G[Рабочий сервер: включить свежий поток]
 ```
 
 ## Подготовка
@@ -94,6 +95,28 @@ flowchart LR
 2. Обновление статусов выполняет `process:schedule-acquisition` по `next_status_due_at` (интервалы — в
    [сборе закупок](../crawling-pipeline.md#обновление-статусов)). Чтобы проверить без ожидания, сдвиньте
    `next_status_due_at = now() - interval '1 minute'` у 3–5 тестовых закупок и запустите команду вручную.
+
+## Итерация 4. Контур анализа документов, приоритет смет и мониторинг
+
+Когда сбор ЕИС завершён (или включён целевой прогон разбора документов):
+
+1. **AgentHub, webhook и Rust-тулкит:**
+   - Хостовый AgentHub запускается с `config/agenthub.host.toml` (`execution_mode = "host"`), приложение подключается по `AGENTHUB_BASE_URL=http://172.20.0.1:8095`.
+   - Webhook обратных событий настроен на `http://127.0.0.1:8080/api/agenthub/v1/webhook` (`AGENTHUB_WEBHOOK_CALLBACK_BASE_URL=http://127.0.0.1:8080`) и регистрируется командой `php artisan llm:agenthub:register-webhook`.
+   - Для `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и валидации нужен собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (формирует `agelto_reference.txt` с `role: reference` и валидирует результат в контуре `agelto_estimate_v3`).
+2. **Track 2a и сквозной приоритет `extraction > screening`:**
+   - Подходящие Excel-документы (`low` сложность или скрытые листы Smeta.ru) идут через **`Track 2a` (`HybridExcelTrack`)**: один дешёвый вызов `column_mapper` (`head 30 + tail 25`) + детерминированный BCMath-разбор (`DeterministicSpreadsheetEstimateParser`, `Column10SwapInspector`) с автоэскалацией в `Track 2b`/`3` при >5% ошибок строк, 0 строк или сбое сверки.
+   - Чтобы найденные сметы не застревали за массовым скринингом, на всех уровнях включён **сквозной приоритет `extraction > screening`**:
+     - `WorkFeeder` + `ProcessPolicy::PRIORITY_STAGES_BY_PARENT` (`analysis => ['extraction']`): в линии `analysis` приоритетно допускает `extraction` перед `screening`.
+     - Horizon (`config/horizon.php`, `supervisor-process-ai`): при `PROCESS_AI_SUBTYPE_QUEUES=true` ставит очереди `ExtractionQueueGroup::queues()` (`process-ai-extraction` и подтипы) перед `process-ai` и отключает автобалансировку (`balance => 'off'`).
+     - AgentHub (`AgentHubWireCodec::resolveJobPriority`): передаёт `priority=100` для `attached_full`, `rows`, `discovery`, `repair`, `extraction:second_opinion`; `priority=50` для `column_mapper`; `priority=0` для `screening` / `screening:second_opinion`.
+3. **Обязательный скрипт проверки и снятие блокировок:**
+   - На каждом тике наблюдения запускайте `scripts/ops/archive-observer-check.sh` (**`exit 2` = `ALARM`**). Скрипт проверяет диск (`>=90%`), KPI `prc_estimates` (30м/24ч), активные `prc_process_handler_holds` (исключая устаревшие `analysis/1`, `analysis/2`), `ready`-очередь `extraction`, исходы `extraction` за 30м, задачи AgentHub за 30м, BrowseHub за 5м и зависшие `unknown`-резервы (`llm:reservations:reconcile --dry-run`).
+   - Временный отказ `pool_busy` классифицируется в `AgentHubReceiptPolicy` как `CapacityWait` (defer/retry) и больше не вешает `handler_hold`.
+   - При наличии устаревшего или отработанного hold снимайте его только официальной CLI-командой (запрещён прямой SQL `UPDATE`):
+     ```bash
+     php artisan process:control release-handler-hold <stage>:<handler_version> --user=1 --expected=<v> --reason="..."
+     ```
 
 ## Перенос на рабочий сервер
 

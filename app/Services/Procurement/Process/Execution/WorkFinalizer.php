@@ -35,6 +35,7 @@ use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Infrastructure\PostCommitSinks;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Support\Telemetry\TraceId;
@@ -60,6 +61,7 @@ final readonly class WorkFinalizer
         private ProcessTransaction $transaction,
         private PostCommitSinks $sinks,
         private ProcessClock $clock,
+        private AnalysisDiagnosticsSandbox $diagnosticsSandbox = new AnalysisDiagnosticsSandbox,
     ) {}
 
     public function finish(ExecutionLease $lease, StageOutcome $outcome): CompletionResult
@@ -135,6 +137,7 @@ final readonly class WorkFinalizer
         };
         $prepared = false;
         for ($reload = 0; $reload < self::MAX_RELOADS; $reload++) {
+            $this->diagnosticsSandbox->discardPendingCleanups();
             $snapshot = $this->authority->readAuthoritySnapshot(workId: $lease->workId, executingVersion: $lease->handlerVersion);
             if ($snapshot instanceof AuthorityGap) {
                 return CompletionResult::invariantViolation();
@@ -144,11 +147,21 @@ final readonly class WorkFinalizer
                 $this->finalization->preparePublication(stage: $lease->stage, outcome: $outcome);
                 $prepared = true;
             }
-            $outcomeResult = $this->transaction->run(
-                fn (): FinishLockedResult|PrefixFailure => $this->finalization->finishLocked($snapshot, $lease, $outcome, $ids, $successorIds),
-            );
+            try {
+                $outcomeResult = $this->transaction->run(
+                    fn (): FinishLockedResult|PrefixFailure => $this->finalization->finishLocked($snapshot, $lease, $outcome, $ids, $successorIds),
+                );
+            } catch (\Throwable $failure) {
+                $this->diagnosticsSandbox->discardPendingCleanups();
+                throw $failure;
+            }
             if ($outcomeResult instanceof FinishLockedResult) {
                 $result = $outcomeResult->completion;
+                if ($result->status === CompletionStatus::Applied) {
+                    $this->diagnosticsSandbox->flushTestingPendingCleanups();
+                } else {
+                    $this->diagnosticsSandbox->discardPendingCleanups();
+                }
                 if ($outcomeResult->membershipCorrupt && $result->status === CompletionStatus::InvariantViolation) {
                     $this->transaction->run(fn () => $this->incidents->openMembershipIncident(
                         $snapshot->workId, 'work:'.$snapshot->workId->value->value, 'finalize',
@@ -159,6 +172,7 @@ final readonly class WorkFinalizer
 
                 return $result;
             }
+            $this->diagnosticsSandbox->discardPendingCleanups();
         }
 
         throw new DependencyUnavailable(Dependency::ProcessAuthority);

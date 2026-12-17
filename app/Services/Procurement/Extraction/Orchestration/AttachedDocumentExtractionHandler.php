@@ -10,12 +10,13 @@ use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
-use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -26,7 +27,7 @@ use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
-use App\Enums\Procurement\Estimate\EstimateType;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -56,8 +57,10 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
+use App\Services\Procurement\Extraction\Verification\SecondOpinionExtractionReconciler;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
@@ -100,6 +103,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         private ?PromptScopeRegistry $scopes = null,
         private ?VerificationContextBuilder $contextBuilder = null,
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+        private ?AnalysisAttemptJournal $journal = null,
+        private ?EscalationTargetSelector $escalationSelector = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -108,18 +113,46 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             throw new \InvalidArgumentException('Document extraction input required.');
         }
         $progress = new ExtractionProgress;
+        $lease = $execution->lease();
         $run = null;
         $requests = null;
+        $llmContext = null;
         $sourceHash = null;
+        $saved = $lease->checkpoint?->stageProgress;
+        $workScope = match (true) {
+            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === 'second_opinion' => 'extraction_second_opinion',
+            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === 'repair_escalated' => 'extraction_repair',
+            default => null,
+        };
+        $purpose = match (true) {
+            $workScope === 'extraction_second_opinion' => 'extraction:second_opinion',
+            $input->repairKey !== null || ($saved instanceof AttachedDocumentUpload && $saved->reaskCount > 0) => TaskPurpose::Repair->value,
+            default => TaskPurpose::AttachedFull->value,
+        };
+        $this->journal()->clearAttemptFailureFlag($input->analysisRunId->value, $lease->attemptId->value);
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
-            $lease = $execution->lease();
             $requests = $this->requests ?? app(AnalysisRequestRepository::class);
-            $llmContext = $requests->effectiveContext($run, $lease->workId);
+            $llmContext = $requests->effectiveContext($run, $lease->workId, $workScope);
             $effectiveMode = $requests->effectiveInputMode($run, $lease->workId);
             if ($run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                 || $llmContext->provider !== 'agenthub') {
                 FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+                if ($llmContext->provider === 'agenthub' || $this->journal()->hasSandbox($run->id->value)) {
+                    $this->recordHandlerEvent(
+                        runId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $purpose,
+                        outcome: 'blocked',
+                        llmContext: $llmContext,
+                        errorCode: BlockedReason::InvalidRecipeConfiguration->value,
+                        errorSummary: 'Attached document extraction recipe/provider configuration invalid',
+                        failoverHop: $requests->failoverState($lease->workId, $workScope)['hop_count'] ?? 0,
+                        event: 'stage_blocked',
+                    );
+                }
 
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
@@ -129,6 +162,19 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $user = $options['attached_user'] ?? null;
             if (! is_string($schemaJson) || ! is_string($system) || ! is_string($user)) {
                 FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+                $this->recordHandlerEvent(
+                    runId: $run->id->value,
+                    workId: $lease->workId->value->value,
+                    attemptId: $lease->attemptId->value,
+                    stage: $lease->stage->value,
+                    purpose: $purpose,
+                    outcome: 'blocked',
+                    llmContext: $llmContext,
+                    errorCode: BlockedReason::InvalidRecipeConfiguration->value,
+                    errorSummary: 'Missing attached_schema/attached_system/attached_user in pinned context',
+                    failoverHop: $requests->failoverState($lease->workId, $workScope)['hop_count'] ?? 0,
+                    event: 'stage_blocked',
+                );
 
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
@@ -139,7 +185,6 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $blob = $this->source($run->documentVersionId);
             $sourceHash = new ContentHash($blob->string('blob_hash'));
             $repair = $input->repairKey === null ? null : (new AssembledRepairRepository)->payload($input);
-            $saved = $lease->checkpoint?->stageProgress;
             if ($saved instanceof AttachedDocumentUpload) {
                 if ($saved->sourceHash != $sourceHash
                     || ($repair !== null && ($saved->reaskCount !== 1 || $saved->pendingRepairPayload != $repair))
@@ -154,10 +199,11 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 }
                 $progress = $saved;
             }
-            $receipt = $this->async->resume($run, $execution, $lease->inputHash);
+            $receipt = $this->async->resume($run, $execution, $lease->inputHash, scope: $workScope);
             if ($receipt === null) {
-                $hub = $this->async->connection($run, $lease->workId);
+                $hub = $this->async->connection($run, $lease->workId, $workScope);
                 $this->async->requireBudget($hub);
+                $this->async->assertAccountEligible($llmContext);
                 $extension = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
                 $filename = $input->sliceIndex === null
                     ? ($extension === '' ? 'document' : 'document.'.$extension)
@@ -220,6 +266,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $uploadHashHex,
                     $extraAttachments,
                     $extraAttachmentDigests,
+                    $workScope,
                 );
             }
         } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
@@ -227,30 +274,41 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if ($declined !== null) {
                 return new StageSucceeded($declined);
             }
+            $isPendingSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+            $isNonDeferredFailure = $failure instanceof OperationDenied
+                && (in_array($failure->getMessage(), RepairDeclined::REASONS, true)
+                    || ($isPendingSecondOpinion && ! ($this->sendPolicy->fromFailure($failure, $progress) instanceof StageDeferred)));
             if ($input->repairKey === null && $input->sliceIndex === null
                 && $progress instanceof AttachedDocumentUpload
                 && $progress->reaskCount > 0
                 && $progress->pendingCanonicalJson !== null
                 && $progress->previousJobId !== null
-                && $failure instanceof OperationDenied
-                && in_array($failure->getMessage(), RepairDeclined::REASONS, true)
+                && $isNonDeferredFailure
                 && AssembledRepairGuard::hasNoUnresolvedSend($execution->lease()->checkpoint)) {
-                $primaryCallId = $requests->completedCallIdForRemoteJob($run->id, $execution->lease()->workId, $progress->previousJobId);
+                $primaryCallId = $requests->completedCallIdForRemoteJob($run->id, $lease->workId, $progress->previousJobId);
                 if ($primaryCallId !== null) {
                     $attempts = max(0, $progress->reaskCount - 1);
-                    $requests->recordRunRepairState($run->id, $attempts, $failure->getMessage());
+                    $reason = $failure->getMessage();
+                    $requests->recordRunRepairState($run->id, $attempts, $reason);
 
                     return new StageSucceeded(new DocumentExtractionCompleted(
-                        new ProcessUuid($primaryCallId),
-                        new ProcessUuid($progress->previousJobId),
-                        $sourceHash,
-                        new ContentHash(hash('sha256', $progress->pendingCanonicalJson)),
-                        $progress->pendingCanonicalJson,
+                        physicalCallId: new ProcessUuid($primaryCallId),
+                        remoteJobId: new ProcessUuid($progress->previousJobId),
+                        sourceHash: $sourceHash,
+                        outputHash: new ContentHash(hash('sha256', $progress->pendingCanonicalJson)),
+                        canonicalJson: $progress->pendingCanonicalJson,
                         reaskAttempts: $attempts,
-                        reaskReason: $failure->getMessage(),
+                        reaskReason: $reason,
                         cumulativeReaskCostUsd: $progress->cumulativeReaskCostUsd,
+                        needsReview: $isPendingSecondOpinion ? true : null,
+                        branchReason: $isPendingSecondOpinion ? 'second_opinion_failed' : null,
+                        secondOpinion: $isPendingSecondOpinion ? ['status' => 'failed', 'error' => $reason, 'second_model' => $llmContext->model] : null,
                     ));
                 }
+            }
+
+            if (! $failure instanceof AgentHubPending && ! $failure instanceof DirectBatchPending) {
+                $this->recordSubmissionFailure($run, $requests, $llmContext, $lease, $purpose, $failure);
             }
 
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -262,6 +320,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 'failure_code' => $classified['failure_code'],
                 'failure_recovery' => $classified['failure_recovery'],
             ]);
+            $this->recordSubmissionFailure($run, $requests, $llmContext, $lease, $purpose, $failure);
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
@@ -277,6 +336,16 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             ? $this->toStringKeyedArray($progress->pendingRepairPayload)
             : null;
 
+        $reconciledSecondOpinion = null;
+        $isSecondOpinionRun = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+        $primaryCallId = $isSecondOpinionRun && $progress->previousJobId !== null
+            ? $requests->completedCallIdForRemoteJob($run->id, $lease->workId, $progress->previousJobId)
+            : null;
+        $reconciler = new SecondOpinionExtractionReconciler;
+        $contextBuilder = $this->resolveContextBuilder();
+        $analysisTrack = $this->analysisTrack($run);
+
+        $jobId = null;
         try {
             $remote = $this->codec->remoteReceipt($receipt);
             $jobId = $remote['job_id'] ?? null;
@@ -286,20 +355,66 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if (AgentHubDocumentRead::required($receipt->call->context)) {
                 // Settlement is already durable. Reject before parsing or reusing a pending repair.
                 $documentId = $this->async->documentIdForReceipt($receipt);
+                $referenceFileId = $this->async->referenceFileIdForReceipt($receipt);
                 $reason = $progress instanceof AttachedDocumentUpload && $documentId !== $progress->fileId->value
                     ? 'document_id_mismatch'
-                    : AgentHubDocumentRead::rejection($documentId, $remote['usage'] ?? null);
+                    : AgentHubDocumentRead::rejectionFromReceipt($documentId, $remote, $referenceFileId);
                 if ($reason !== null) {
                     $this->async->consumeSettledLinkage($execution, $receipt);
                     $classified = FailureClassifier::record(LlmFailure::AiResponseInvalid);
                     ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
                         'stage' => 'extraction',
                         'physical_call_id' => $receipt->call->authorization->physicalCallId,
-                        'reason' => 'ungrounded_response',
+                        'reason' => $reason,
                         'evidence_failure' => $reason,
+                        'document_id' => $documentId,
+                        'reference_file_id' => $referenceFileId,
+                        'second_opinion' => $isSecondOpinionRun,
                         'failure_code' => $classified['failure_code'],
                         'failure_recovery' => $classified['failure_recovery'],
                     ]);
+                    $this->recordHandlerEvent(
+                        runId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $purpose,
+                        outcome: $isSecondOpinionRun ? 'failed' : 'blocked',
+                        llmContext: $receipt->call->context,
+                        physicalCallId: $receipt->call->authorization->physicalCallId,
+                        remoteJobId: $jobId,
+                        errorCode: $reason,
+                        errorSummary: 'AgentHubDocumentRead rejected output: '.$reason,
+                        event: 'validation_blocked',
+                    );
+                    if ($isSecondOpinionRun
+                        && $canFallbackToPending
+                        && $pendingCanonicalJson !== null
+                        && $progress->previousJobId !== null) {
+                        if ($primaryCallId !== null) {
+                            $requests->recordRunRepairState($run->id, $budget->attempts, $reason);
+
+                            return new StageSucceeded(new DocumentExtractionCompleted(
+                                physicalCallId: new ProcessUuid($primaryCallId),
+                                remoteJobId: new ProcessUuid($progress->previousJobId),
+                                sourceHash: $sourceHash,
+                                outputHash: new ContentHash(hash('sha256', $pendingCanonicalJson)),
+                                canonicalJson: $pendingCanonicalJson,
+                                reaskAttempts: $budget->attempts,
+                                reaskReason: $reason,
+                                cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+                                needsReview: true,
+                                branchReason: 'second_opinion_failed',
+                                secondOpinion: [
+                                    'status' => 'failed',
+                                    'error' => $reason,
+                                    'primary_physical_call_id' => $primaryCallId,
+                                    'second_opinion_call_id' => $receipt->call->authorization->physicalCallId,
+                                    'second_model' => $receipt->call->context->model,
+                                ],
+                            ));
+                        }
+                    }
 
                     return new StageBlocked(BlockedReason::AiResponseInvalid);
                 }
@@ -310,8 +425,28 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 if ($input->sliceIndex !== null && $input->repairKey === null) {
                     $canonical = $this->contract->validateStructure($result, $schema, allowEmpty: true);
                 } else {
-                    $decodedCanonical = $this->contract->validateStructure($result, $schema);
-                    if ($canFallbackToPending && $pendingCanonicalJson !== null && $pendingRepairPayload !== null) {
+                    $decodedCanonical = $this->contract->validateStructure(
+                        $result,
+                        $schema,
+                        requireNonEmptyRows: $purpose !== TaskPurpose::Repair->value,
+                    );
+                    if ($isSecondOpinionRun && $canFallbackToPending && $pendingCanonicalJson !== null) {
+                        $typedBase = $this->contract->validateStructure($pendingCanonicalJson, $schema, requireNonEmptyRows: true);
+                        $primaryContext = $requests->effectiveContext($run, $lease->workId);
+                        $reconciledSecondOpinion = $reconciler->reconcile(
+                            primary: $typedBase,
+                            secondOpinion: $decodedCanonical,
+                            contract: $this->contract,
+                            contextBuilder: $contextBuilder,
+                            documentVersionId: $run->documentVersionId,
+                            arithmetic: $run->recipe->arithmetic,
+                            analysisTrack: $analysisTrack,
+                            primaryModel: $primaryContext->model,
+                            secondModel: $receipt->call->context->model,
+                        );
+                        $canonical = $reconciledSecondOpinion['canonical'];
+                        $didMergeRepair = true;
+                    } elseif ($canFallbackToPending && $pendingCanonicalJson !== null && $pendingRepairPayload !== null) {
                         $baseCanonical = json_decode($pendingCanonicalJson, true, flags: JSON_THROW_ON_ERROR);
                         if (! is_array($baseCanonical)) {
                             throw new \InvalidArgumentException('Corrupted base canonical JSON before targeted merge.');
@@ -328,22 +463,39 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     }
                 }
             } catch (\InvalidArgumentException|\JsonException $repairStructureFailure) {
-                if ($canFallbackToPending && $pendingCanonicalJson !== null) {
-                    $requests->recordRunRepairState($run->id, $budget->attempts, 'repair_response_invalid');
+                if ($canFallbackToPending && $pendingCanonicalJson !== null && (! $isSecondOpinionRun || $primaryCallId !== null)) {
+                    $fallbackReason = $isSecondOpinionRun ? 'second_opinion_response_invalid' : 'repair_response_invalid';
+                    $requests->recordRunRepairState($run->id, $budget->attempts, $fallbackReason);
+                    $completedCallId = $primaryCallId ?? $receipt->call->authorization->physicalCallId;
+                    $completedJobId = $primaryCallId !== null
+                        ? $progress->previousJobId
+                        : $jobId;
 
                     return new StageSucceeded(new DocumentExtractionCompleted(
-                        new ProcessUuid($receipt->call->authorization->physicalCallId),
-                        new ProcessUuid($jobId),
-                        $sourceHash,
-                        new ContentHash(hash('sha256', $pendingCanonicalJson)),
-                        $pendingCanonicalJson,
+                        physicalCallId: new ProcessUuid($completedCallId),
+                        remoteJobId: new ProcessUuid($completedJobId),
+                        sourceHash: $sourceHash,
+                        outputHash: new ContentHash(hash('sha256', $pendingCanonicalJson)),
+                        canonicalJson: $pendingCanonicalJson,
                         reaskAttempts: $budget->attempts,
-                        reaskReason: 'repair_response_invalid',
+                        reaskReason: $fallbackReason,
                         cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+                        needsReview: $isSecondOpinionRun ? true : null,
+                        branchReason: $isSecondOpinionRun ? 'second_opinion_failed' : null,
+                        secondOpinion: $isSecondOpinionRun ? [
+                            'status' => 'invalid_response',
+                            'primary_physical_call_id' => $primaryCallId,
+                            'second_opinion_call_id' => $receipt->call->authorization->physicalCallId,
+                            'second_model' => $receipt->call->context->model,
+                        ] : null,
                     ));
                 }
 
                 throw $repairStructureFailure;
+            }
+
+            if (($reconciledSecondOpinion['adopted'] ?? null) === 'primary' && $primaryCallId === null) {
+                throw new \InvalidArgumentException('Cannot attribute the selected estimate to a verified primary call.');
             }
         } catch (\InvalidArgumentException|\JsonException $failure) {
             $this->async->consumeSettledLinkage($execution, $receipt);
@@ -355,54 +507,130 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 'failure_code' => $classified['failure_code'],
                 'failure_recovery' => $classified['failure_recovery'],
             ]);
+            $this->recordHandlerEvent(
+                runId: $run->id->value,
+                workId: $lease->workId->value->value,
+                attemptId: $lease->attemptId->value,
+                stage: $lease->stage->value,
+                purpose: $purpose,
+                outcome: 'blocked',
+                llmContext: $receipt->call->context,
+                physicalCallId: $receipt->call->authorization->physicalCallId,
+                remoteJobId: is_string($jobId) ? $jobId : null,
+                errorCode: BlockedReason::AiResponseInvalid->value,
+                errorSummary: $failure->getMessage(),
+                event: 'validation_blocked',
+            );
 
             return new StageBlocked(BlockedReason::AiResponseInvalid);
         }
 
         $policy = $this->reaskPolicy ?? new ReaskPolicy;
-        $analysisTrack = $this->analysisTrack($run);
-        $contextBuilder = $this->resolveContextBuilder();
         $terminalReason = null;
         $repairDecision = null;
+        $repairTargetContext = $llmContext;
+        $repairEscalationMode = null;
+        $verifications = [];
+        $firstNonValidVerification = null;
+        $hasAnyDiscrepancy = false;
         $verificationContextCache = [];
-        if ($input->sliceIndex === null) {
+        if ($input->sliceIndex === null && $reconciledSecondOpinion === null) {
             foreach ($canonical['estimates'] as $estimate) {
-                $passport = $estimate['passport'] ?? null;
-                $rawType = is_array($passport) ? ($passport['estimate_type'] ?? null) : null;
-                $estType = is_string($rawType)
-                    ? (VerifiableEstimate::estimateTypeFromSubtype($rawType) ?? EstimateType::tryFrom($rawType))
-                    : null;
-                $periodStart = is_array($passport) && is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
-                $ctxKey = ($estType !== null ? $estType->value : '').'|'.($periodStart ?? '');
-                $verificationCtx = $verificationContextCache[$ctxKey] ??= $contextBuilder->buildForDocumentVersion(
+                $verification = $reconciler->verifyCanonicalEstimate(
+                    estimate: $estimate,
+                    contract: $this->contract,
+                    contextBuilder: $contextBuilder,
                     documentVersionId: $run->documentVersionId,
                     arithmetic: $run->recipe->arithmetic,
-                    currentEstimateType: $estType,
-                    currentPeriodStart: $periodStart,
+                    analysisTrack: $analysisTrack,
+                    contextCache: $verificationContextCache,
                 );
-                $verification = $this->contract->verifyEstimate($estimate, $run->recipe->arithmetic, context: $verificationCtx, analysisTrack: $analysisTrack);
-                if ($verification->diagnostics === [] && $verification->repairTargets === [] && ! $verification->hasMonetaryDiscrepancy()) {
+                $verifications[] = $verification;
+                $hasNonValidStatus = $verification->status !== EstimateValidationStatus::Valid
+                    || $verification->diagnostics !== []
+                    || $verification->repairTargets !== []
+                    || $verification->hasMonetaryDiscrepancy();
+                if (! $hasNonValidStatus) {
                     continue;
+                }
+                if ($verification->status !== EstimateValidationStatus::Valid || $verification->hasMonetaryDiscrepancy()) {
+                    $firstNonValidVerification ??= $verification;
+                    if ($verification->hasMonetaryDiscrepancy()) {
+                        $hasAnyDiscrepancy = true;
+                    }
                 }
                 $proposedUpperBound = $this->prepareAttachedRepairUpperBound($run, $llmContext, $system, $user, $verification);
                 $decision = $policy->decide($verification, $budget->context($proposedUpperBound, $analysisTrack, $jobId));
                 if ($decision->shouldReask) {
                     $repairDecision = $decision;
+                    $escalatedRepair = $this->resolveEscalationTarget($run, $llmContext, requireSubscriptionIfZeroBudget: false);
+                    if ($escalatedRepair !== null) {
+                        $escalatedUpper = $this->prepareAttachedRepairUpperBound($run, $escalatedRepair, $system, $user, $verification);
+                        $escalatedDecision = $policy->decide($verification, $budget->context($escalatedUpper, $analysisTrack, $jobId));
+                        if ($escalatedDecision->shouldReask) {
+                            $repairDecision = $escalatedDecision;
+                            $repairTargetContext = $escalatedRepair;
+                            $repairEscalationMode = 'repair_escalated';
+                        }
+                    }
                     break;
                 }
                 $terminalReason ??= $decision->reason;
             }
         }
 
-        if ($currentReaskCount > 0 && $repairDecision === null && $terminalReason === null) {
-            $terminalReason = 'repair_succeeded';
+        $needsReview = null;
+        $branchReason = null;
+        $secondOpinionMeta = null;
+
+        if ($reconciledSecondOpinion !== null) {
+            $terminalReason = $reconciledSecondOpinion['reask_reason'];
+            $needsReview = $reconciledSecondOpinion['needs_review'] ? true : null;
+            $branchReason = $reconciledSecondOpinion['branch_reason'];
+            $secondOpinionMeta = [
+                ...$reconciledSecondOpinion['second_opinion'],
+                'primary_physical_call_id' => $primaryCallId,
+                'second_opinion_call_id' => $receipt->call->authorization->physicalCallId,
+            ];
+        } elseif ($currentReaskCount > 0 && $repairDecision === null) {
+            if ($firstNonValidVerification !== null) {
+                $needsReview = true;
+                $branchReason = $terminalReason ?? 'reask_exhausted';
+            } elseif ($terminalReason === null) {
+                $terminalReason = 'repair_succeeded';
+            }
         }
 
         $encodedCanonical = CanonicalJson::encode($canonical);
-        if ($repairDecision !== null) {
+        $secondOpinionTarget = null;
+        if ($repairDecision === null
+            && $firstNonValidVerification !== null
+            && $currentReaskCount === 0) {
+            $candidate = $this->resolveEscalationTarget($run, $llmContext, requireSubscriptionIfZeroBudget: true);
+            if ($candidate !== null && $requests->authorizeSecondOpinion($run->id, 'extraction', $lease->workId->value->value)) {
+                $secondOpinionTarget = $candidate;
+            } else {
+                $needsReview = true;
+                $branchReason = $hasAnyDiscrepancy ? ($terminalReason ?? 'arithmetic_discrepancy_flagged') : 'second_opinion_unavailable';
+                $secondOpinionMeta = ['status' => 'unavailable', 'reason' => 'no_alternative_target'];
+            }
+        }
+
+        if ($repairDecision !== null || $secondOpinionTarget !== null) {
+            $isSecondOpinionSubmit = $repairDecision === null;
+            $submitContext = $isSecondOpinionSubmit ? $secondOpinionTarget : $repairTargetContext;
+            $submitMode = $isSecondOpinionSubmit ? 'second_opinion' : $repairEscalationMode;
+            $submitPurpose = $isSecondOpinionSubmit ? 'extraction:second_opinion' : TaskPurpose::Repair->value;
+            $matchScope = match ($submitMode) {
+                'second_opinion' => 'extraction_second_opinion',
+                'repair_escalated' => 'extraction_repair',
+                default => null,
+            };
+
             $fileId = $progress instanceof AttachedDocumentUpload ? $progress->fileId->value : $this->async->uploadedFile($execution);
             if ($fileId === null) {
-                $requests->recordRunRepairState($run->id, $budget->attempts, 'repair_file_missing');
+                $missingReason = $isSecondOpinionSubmit ? 'second_opinion_file_missing' : 'repair_file_missing';
+                $requests->recordRunRepairState($run->id, $budget->attempts, $missingReason);
 
                 return new StageSucceeded(new DocumentExtractionCompleted(
                     new ProcessUuid($receipt->call->authorization->physicalCallId),
@@ -411,46 +639,158 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     new ContentHash(hash('sha256', $result)),
                     $encodedCanonical,
                     reaskAttempts: $budget->attempts,
-                    reaskReason: 'repair_file_missing',
+                    reaskReason: $missingReason,
                     cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+                    needsReview: $isSecondOpinionSubmit ? true : $needsReview,
+                    branchReason: $isSecondOpinionSubmit ? 'second_opinion_unavailable' : $branchReason,
+                    secondOpinion: $isSecondOpinionSubmit ? ['status' => 'unavailable', 'reason' => 'file_missing'] : $secondOpinionMeta,
                 ));
             }
+            if ($matchScope !== null) {
+                $requests->storeWorkEscalatedContext($lease->workId, $matchScope, $submitContext);
+            }
+            $submitPayload = $repairDecision !== null
+                ? $repairDecision->repairPayload
+                : $this->buildSecondOpinionDiagnosticPayload($canonical, $verifications);
             $nextProgress = new AttachedDocumentUpload(
                 fileId: new ProcessUuid($fileId),
                 sourceHash: $sourceHash,
+                sliceIndex: $progress instanceof AttachedDocumentUpload ? $progress->sliceIndex : null,
+                targetStartPage: $progress instanceof AttachedDocumentUpload ? $progress->targetStartPage : null,
+                targetEndPage: $progress instanceof AttachedDocumentUpload ? $progress->targetEndPage : null,
+                sliceStartPage: $progress instanceof AttachedDocumentUpload ? $progress->sliceStartPage : null,
+                sliceEndPage: $progress instanceof AttachedDocumentUpload ? $progress->sliceEndPage : null,
+                contextLeadPages: $progress instanceof AttachedDocumentUpload ? $progress->contextLeadPages : null,
+                sliceBytes: $progress instanceof AttachedDocumentUpload ? $progress->sliceBytes : null,
+                uploadedHash: $progress instanceof AttachedDocumentUpload ? $progress->uploadedHash : null,
+                estimateOrdinal: $progress instanceof AttachedDocumentUpload ? $progress->estimateOrdinal : null,
                 reaskCount: $budget->attempts + 1,
                 primaryCostUsd: $budget->primaryCostUsd ?? '0.00000000',
                 cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
                 previousJobId: $jobId,
                 pendingCanonicalJson: $encodedCanonical,
-                pendingRepairPayload: $repairDecision->repairPayload,
+                pendingRepairPayload: $submitPayload,
+                escalationMode: $submitMode,
             );
             $execution->checkpoint($nextProgress);
             $this->async->consumeSettledLinkage($execution, $receipt);
             $extension = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
             $filename = $extension === '' ? 'document' : 'document.'.$extension;
+            $uploadBytes = $progress instanceof AttachedDocumentUpload && $progress->sliceBytes !== null
+                ? $progress->sliceBytes
+                : $blob->int('size_bytes');
+            $uploadHashHex = $progress instanceof AttachedDocumentUpload && $progress->uploadedHash !== null
+                ? $progress->uploadedHash->hex
+                : $blob->string('blob_hash');
             try {
-                $this->submitAttachedOperation($run, $execution, $llmContext, $schema, $blob, $filename, $fileId, $system, $user, $nextProgress);
+                $submitHub = $this->async->connection($run, $lease->workId, $matchScope);
+                $this->async->assertAccountEligible($submitContext);
+                $extraAttachments = [];
+                $extraAttachmentDigests = [];
+                $referenceAttachment = $this->maybeUploadReferenceBundle($input, $blob, $submitHub, $execution, $run, $submitContext);
+                if ($referenceAttachment !== null) {
+                    [$refFileId, $refFilename, $refBytes, $refSha256] = $referenceAttachment;
+                    $extraAttachments[] = ['file_id' => $refFileId, 'role' => 'reference'];
+                    $extraAttachmentDigests[] = [$refFilename, $refBytes, $refSha256];
+                }
+                $this->submitAttachedOperation(
+                    $run,
+                    $execution,
+                    $submitContext,
+                    $schema,
+                    $blob,
+                    $filename,
+                    $fileId,
+                    $system,
+                    $user,
+                    $nextProgress,
+                    $uploadBytes,
+                    $uploadHashHex,
+                    $extraAttachments,
+                    $extraAttachmentDigests,
+                    workScope: $matchScope,
+                );
             } catch (AgentHubPending|DirectBatchPending $pending) {
                 return $pending->outcome;
             } catch (AnalysisSendDenied $denied) {
+                if (! $this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
+                    $desc = AnalysisSendPolicy::describeFailure($denied);
+                    $this->recordHandlerEvent(
+                        runId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $submitPurpose,
+                        outcome: $desc['outcome'],
+                        llmContext: $submitContext,
+                        errorCode: $desc['error_code'],
+                        errorSummary: $desc['error_summary'],
+                        event: 'repair_send_denied',
+                    );
+                }
+
                 return $this->sendPolicy->outcome($denied, $nextProgress);
             } catch (OutboundUnavailable $unavailable) {
+                if (! $this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
+                    $desc = AnalysisSendPolicy::describeFailure($unavailable);
+                    $this->recordHandlerEvent(
+                        runId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $submitPurpose,
+                        outcome: $desc['outcome'],
+                        llmContext: $submitContext,
+                        errorCode: $desc['error_code'],
+                        errorSummary: $desc['error_summary'],
+                        event: 'repair_outbound_unavailable',
+                    );
+                }
+
                 return $this->sendPolicy->networkOutcome($unavailable->outcome);
             } catch (OperationDenied $denied) {
-                if (in_array($denied->getMessage(), RepairDeclined::REASONS, true)) {
-                    $requests->recordRunRepairState($run->id, $budget->attempts, $denied->getMessage());
+                if (in_array($denied->getMessage(), RepairDeclined::REASONS, true) || $isSecondOpinionSubmit) {
+                    $outcomeFromDenied = $this->sendPolicy->deniedOutcome($denied, $nextProgress);
+                    if (in_array($denied->getMessage(), RepairDeclined::REASONS, true)
+                        || ! ($outcomeFromDenied instanceof StageDeferred)) {
+                        $requests->recordRunRepairState($run->id, $budget->attempts, $denied->getMessage());
 
-                    return new StageSucceeded(new DocumentExtractionCompleted(
-                        new ProcessUuid($receipt->call->authorization->physicalCallId),
-                        new ProcessUuid($jobId),
-                        $sourceHash,
-                        new ContentHash(hash('sha256', $result)),
-                        $encodedCanonical,
-                        reaskAttempts: $budget->attempts,
-                        reaskReason: $denied->getMessage(),
-                        cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
-                    ));
+                        return new StageSucceeded(new DocumentExtractionCompleted(
+                            new ProcessUuid($receipt->call->authorization->physicalCallId),
+                            new ProcessUuid($jobId),
+                            $sourceHash,
+                            new ContentHash(hash('sha256', $result)),
+                            $encodedCanonical,
+                            reaskAttempts: $budget->attempts,
+                            reaskReason: $denied->getMessage(),
+                            cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+                            needsReview: $isSecondOpinionSubmit ? true : $needsReview,
+                            branchReason: $isSecondOpinionSubmit ? 'second_opinion_failed' : $branchReason,
+                            secondOpinion: $isSecondOpinionSubmit ? [
+                                'status' => 'failed',
+                                'second_model' => $submitContext->model,
+                                'error' => $denied->getMessage(),
+                            ] : $secondOpinionMeta,
+                        ));
+                    }
+
+                    return $outcomeFromDenied;
+                }
+
+                if (! $this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
+                    $desc = AnalysisSendPolicy::describeFailure($denied);
+                    $this->recordHandlerEvent(
+                        runId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $submitPurpose,
+                        outcome: $desc['outcome'],
+                        llmContext: $submitContext,
+                        errorCode: $desc['error_code'],
+                        errorSummary: $desc['error_summary'],
+                        event: 'repair_operation_denied',
+                    );
                 }
 
                 return $this->sendPolicy->deniedOutcome($denied, $nextProgress);
@@ -462,15 +802,37 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $requests->recordRunRepairState($run->id, $budget->attempts, $terminalReason);
         }
 
+        $this->recordHandlerEvent(
+            runId: $run->id->value,
+            workId: $lease->workId->value->value,
+            attemptId: $lease->attemptId->value,
+            stage: $lease->stage->value,
+            purpose: $purpose,
+            outcome: 'succeeded',
+            llmContext: $receipt->call->context,
+            physicalCallId: $receipt->call->authorization->physicalCallId,
+            remoteJobId: $jobId,
+            event: 'stage_succeeded',
+        );
+
+        $adoptedPrimary = $reconciledSecondOpinion !== null
+            && $reconciledSecondOpinion['adopted'] === 'primary'
+            && $primaryCallId !== null;
+        $completedCallId = $adoptedPrimary ? $primaryCallId : $receipt->call->authorization->physicalCallId;
+        $completedJobId = $adoptedPrimary ? $progress->previousJobId : $jobId;
+
         return new StageSucceeded(new DocumentExtractionCompleted(
-            new ProcessUuid($receipt->call->authorization->physicalCallId),
-            new ProcessUuid($jobId),
+            new ProcessUuid($completedCallId),
+            new ProcessUuid($completedJobId),
             $sourceHash,
             new ContentHash(hash('sha256', $didMergeRepair ? $encodedCanonical : $result)),
             $encodedCanonical,
             reaskAttempts: $budget->attempts,
             reaskReason: $terminalReason,
             cumulativeReaskCostUsd: $budget->cumulativeCostUsd,
+            needsReview: $needsReview,
+            branchReason: $branchReason,
+            secondOpinion: $secondOpinionMeta,
         ));
     }
 
@@ -710,6 +1072,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         ?string $uploadHashHex = null,
         array $extraAttachments = [],
         array $extraAttachmentDigests = [],
+        ?string $workScope = null,
     ): never {
         $lease = $execution->lease();
         $connection = $this->connections->for($llmContext);
@@ -718,28 +1081,69 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $effectiveUser = $user;
         $taskPurpose = null;
         $targetIdentity = null;
-        if ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
+        if ($progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion') {
+            $effectiveSystem = $this->composeSecondOpinionSystem($system);
+            $effectiveUser = $this->composeSecondOpinionUser($user, $progress->pendingRepairPayload ?? []);
+            $taskPurpose = 'extraction:second_opinion';
+            $targetIdentity = 'second_opinion';
+        } elseif ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
             $effectiveSystem = $this->composeRepairSystem($system);
             $effectiveUser = $this->composeRepairUser($user, $progress->pendingRepairPayload);
             $taskPurpose = TaskPurpose::Repair->value;
             $targetIdentity = SectionRepairTarget::payloadTargetIdentity($progress->pendingRepairPayload);
         }
-        $plan = new ProviderOperationPlan(
-            identity: new RequestIdentity(
+        $replayScope = $workScope ?? match ($progress instanceof AttachedDocumentUpload ? $progress->escalationMode : null) {
+            'second_opinion' => 'extraction_second_opinion',
+            'repair_escalated' => 'extraction_repair',
+            default => null,
+        };
+        $requests = $this->requests ?? app(AnalysisRequestRepository::class);
+        $replayIntentId = $requests->effectiveReplayIntentId($run->id, $lease->workId, $replayScope);
+        if ($taskPurpose === null) {
+            $primaryIdentity = new RequestIdentity(
                 recipeHash: $run->recipe->hash->hex,
                 inputHash: $lease->inputHash->hex,
                 purpose: OperationPurpose::Generate,
                 semanticReaskOrdinal: $reaskOrdinal,
-                replayIntentId: ($this->requests ?? app(AnalysisRequestRepository::class))->effectiveReplayIntentId($run->id, $lease->workId),
+                replayIntentId: $replayIntentId,
+                taskPurpose: TaskPurpose::AttachedFull->value,
+                targetIdentity: $targetIdentity,
+            );
+            $legacyIdentity = new RequestIdentity(
+                recipeHash: $run->recipe->hash->hex,
+                inputHash: $lease->inputHash->hex,
+                purpose: OperationPurpose::Generate,
+                semanticReaskOrdinal: $reaskOrdinal,
+                replayIntentId: $replayIntentId,
+                taskPurpose: null,
+                targetIdentity: $targetIdentity,
+            );
+            $identity = $requests->logicalRequestIdForKey($primaryIdentity->logicalKey) === null
+                && $requests->logicalRequestIdForKey($legacyIdentity->logicalKey) !== null
+                ? $legacyIdentity
+                : $primaryIdentity;
+        } else {
+            $identity = new RequestIdentity(
+                recipeHash: $run->recipe->hash->hex,
+                inputHash: $lease->inputHash->hex,
+                purpose: OperationPurpose::Generate,
+                semanticReaskOrdinal: $reaskOrdinal,
+                replayIntentId: $replayIntentId,
                 taskPurpose: $taskPurpose,
                 targetIdentity: $targetIdentity,
-            ),
+            );
+        }
+        $plan = new ProviderOperationPlan(
+            identity: $identity,
             context: $llmContext,
             pricing: $connection->pricing,
             consumerCorrelationId: $lease->workId->value->value,
             spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
-        $wire = $this->codec->compile($plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId, $extraAttachments);
+        $wire = $this->codec->compile(
+            $plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId, $extraAttachments,
+            isSlice: $progress instanceof AttachedDocumentUpload && $progress->sliceIndex !== null,
+        );
         $this->async->submit(
             $run,
             $execution,
@@ -749,6 +1153,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 [$filename, $uploadBytes ?? $blob->int('size_bytes'), $uploadHashHex ?? $blob->string('blob_hash')],
                 ...$extraAttachmentDigests,
             ],
+            $replayScope,
         );
     }
 
@@ -1408,6 +1813,68 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         return $baseUser."\n\nРЕЖИМ ТОЧЕЧНОГО РЕМОНТА (extraction:repair):\n".CanonicalJson::encode($repairPayload);
     }
 
+    private function composeSecondOpinionSystem(string $baseSystem): string
+    {
+        return $baseSystem."\n\nВыполни независимую полную проверку и извлечение смет (`extraction:second_opinion`) напрямую по прикреплённому документу без подгонки чисел.";
+    }
+
+    /** @param array<string, mixed> $diagnosticPayload */
+    private function composeSecondOpinionUser(string $baseUser, array $diagnosticPayload): string
+    {
+        return $baseUser."\n\nРЕЖИМ НЕЗАВИСИМОЙ ВТОРОЙ ПРОВЕРКИ (extraction:second_opinion): "
+            ."прочитай прикреплённый файл заново и верни полный канонический JSON без пропусков. Диагностика первичного прогона для сверки:\n"
+            .CanonicalJson::encode($diagnosticPayload);
+    }
+
+    /**
+     * @param  array<string, mixed>  $canonical
+     * @param  list<VerificationResult>  $verifications
+     * @return array<string, mixed>
+     */
+    private function buildSecondOpinionDiagnosticPayload(array $canonical, array $verifications): array
+    {
+        $issues = [];
+        foreach ($verifications as $idx => $verification) {
+            if ($verification->status === EstimateValidationStatus::Valid && ! $verification->hasMonetaryDiscrepancy()) {
+                continue;
+            }
+            $estimates = is_array($canonical['estimates'] ?? null) ? $canonical['estimates'] : [];
+            $estimateEntry = is_array($estimates[$idx] ?? null) ? $estimates[$idx] : [];
+            $issues[] = [
+                'estimate_ordinal' => $estimateEntry['ordinal'] ?? ($idx + 1),
+                'status' => $verification->status->value,
+                'grand_total_delta' => $verification->grandTotalDelta,
+                'anomalous_row_indexes' => array_slice($verification->anomalousRowIndexes, 0, 25),
+                'diagnostic_codes' => array_values(array_unique(array_map(
+                    static fn ($d): string => $d->code,
+                    $verification->diagnostics,
+                ))),
+            ];
+        }
+
+        return ['issues' => $issues];
+    }
+
+    private function resolveEscalationTarget(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $primary,
+        bool $requireSubscriptionIfZeroBudget,
+    ): ?PinnedLlmContext {
+        $requests = $this->requests ?? app(AnalysisRequestRepository::class);
+        $stored = $requests->readDocumentRoutingInputs($run->documentVersionId);
+
+        return ($this->escalationSelector ?? new EscalationTargetSelector)->resolveExtractionEscalation(
+            primary: $primary,
+            docType: $stored['doc_type'] ?? 'estimate',
+            attachedMode: true,
+            requiresRawPdfVision: $stored['requires_raw_pdf_vision'] ?? false,
+            estimatedInputTokens: $stored['estimated_input_tokens'] ?? 0,
+            pageCount: $stored['page_count'] ?? 1,
+            documentVersionId: $run->documentVersionId,
+            requireSubscriptionIfZeroBudget: $requireSubscriptionIfZeroBudget,
+        );
+    }
+
     /**
      * Merges ONLY authorized targeted estimates/sections/rows from a repair response into `$baseCanonical`.
      * Untargeted estimates and untargeted sections/rows are preserved unchanged.
@@ -1759,5 +2226,97 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
     private function analysisTrack(AnalysisRunSnapshot $run): ?string
     {
         return $this->inputs->analysisTrack($run->id->value);
+    }
+
+    private function journal(): AnalysisAttemptJournal
+    {
+        return $this->journal ?? app(AnalysisAttemptJournal::class);
+    }
+
+    private function recordSubmissionFailure(
+        ?AnalysisRunSnapshot $run,
+        ?AnalysisRequestRepository $requests,
+        ?PinnedLlmContext $llmContext,
+        ExecutionLease $lease,
+        string $purpose,
+        AnalysisSendDenied|OutboundUnavailable|OperationDenied|\InvalidArgumentException|\JsonException $failure,
+    ): void {
+        if ($run === null) {
+            return;
+        }
+
+        $invalidRecipe = $failure instanceof \InvalidArgumentException || $failure instanceof \JsonException;
+        if ($invalidRecipe) {
+            if ($llmContext?->provider !== 'agenthub' && ! $this->journal()->hasSandbox($run->id->value)) {
+                return;
+            }
+        } elseif ($this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
+            return;
+        }
+
+        $desc = $invalidRecipe ? [
+            'outcome' => 'blocked',
+            'error_code' => BlockedReason::InvalidRecipeConfiguration->value,
+            'error_summary' => $failure->getMessage(),
+        ] : AnalysisSendPolicy::describeFailure($failure);
+
+        $this->recordHandlerEvent(
+            runId: $run->id->value,
+            workId: $lease->workId->value->value,
+            attemptId: $lease->attemptId->value,
+            stage: $lease->stage->value,
+            purpose: $purpose,
+            outcome: $desc['outcome'],
+            llmContext: $llmContext,
+            errorCode: $desc['error_code'],
+            errorSummary: $desc['error_summary'],
+            failoverHop: $requests?->failoverState($lease->workId)['hop_count'] ?? 0,
+            event: $invalidRecipe ? 'stage_blocked' : 'stage_failure',
+        );
+    }
+
+    private function recordHandlerEvent(
+        string $runId,
+        string $workId,
+        string $attemptId,
+        string $stage,
+        string $purpose,
+        string $outcome,
+        ?PinnedLlmContext $llmContext = null,
+        ?string $physicalCallId = null,
+        ?string $remoteJobId = null,
+        ?string $errorCode = null,
+        ?string $errorSummary = null,
+        ?int $failoverHop = null,
+        ?string $event = null,
+    ): void {
+        $effort = $llmContext !== null && is_string($llmContext->thinking['effort'] ?? null) && trim($llmContext->thinking['effort']) !== ''
+            ? trim($llmContext->thinking['effort'])
+            : null;
+        $remoteProvider = $llmContext !== null && is_string($llmContext->options['remote_provider'] ?? null) && trim($llmContext->options['remote_provider']) !== ''
+            ? trim($llmContext->options['remote_provider'])
+            : null;
+        $provider = $llmContext === null ? null : ($remoteProvider !== null && $remoteProvider !== $llmContext->provider
+            ? $llmContext->provider.'/'.$remoteProvider
+            : $llmContext->provider);
+
+        $this->journal()->recordSafely(
+            analysisRunId: $runId,
+            workId: $workId,
+            attemptId: $attemptId,
+            outcome: $outcome,
+            stage: $stage,
+            purpose: $purpose,
+            physicalCallId: $physicalCallId,
+            remoteJobId: $remoteJobId,
+            model: $llmContext?->model,
+            effort: $effort,
+            provider: $provider,
+            finishedAt: gmdate('c'),
+            errorCode: $errorCode,
+            errorSummary: $errorSummary,
+            failoverHop: $failoverHop,
+            event: $event,
+        );
     }
 }

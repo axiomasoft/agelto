@@ -106,6 +106,7 @@ final class OperatorRole extends BaseRole
             // create/edit/delete-страниц у него нет — грант ограничен просмотром.
             EstimatePermission::ViewAny,
             EstimatePermission::View,
+            EstimatePermission::ViewNotes,
             // История healthcheck: только чтение — витрина не меняет ни ожидания, ни факт.
             PlatformCheckPermission::ViewAny,
             PlatformCheckPermission::View,

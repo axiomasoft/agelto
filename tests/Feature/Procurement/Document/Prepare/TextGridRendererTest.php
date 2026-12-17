@@ -228,3 +228,77 @@ test('разреженная матрица с populatedRows * distinctColumns >
         @unlink($output);
     }
 });
+
+test('TextGridRenderer при rust_excel_prepare_enabled использует DocKitRunner для xlsb/xlsx и откатывается на PHP при DocKitFailure', function (): void {
+    $path = buildXlsx(function (Spreadsheet $spreadsheet): void {
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Смета');
+        $sheet->setCellValue('A1', 'Наименование');
+        $sheet->setCellValue('A2', 'Монтаж кабеля');
+    });
+    $tmpDir = sys_get_temp_dir().'/tg_rust_'.bin2hex(random_bytes(4));
+    mkdir($tmpDir);
+
+    try {
+        // 1. Success via Rust excel-prepare binary
+        $okScript = $tmpDir.'/agelto-estimates-kit';
+        file_put_contents($okScript, <<<'SH'
+#!/bin/sh
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--output" ]; then out="$a"; fi
+  prev="$a"
+done
+printf '%s' '{"ok":true,"text":"## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Смета\n2\tМонтаж из Rust","sheets":1,"rows":1,"hidden_structured_sheets":["Source"],"workbook_manifest":{"visible_sheets":[{"name":"Смета","rows":1,"cols":1,"sheet_state":"visible"}],"candidate_row_candidates":{"total_candidate_rows":1}}}' > "$out"
+exit 0
+SH
+        );
+        chmod($okScript, 0755);
+
+        config([
+            'ai.prepare.rust_excel_prepare_enabled' => true,
+            'llm.agenthub.doc_kit_binary' => $okScript,
+        ]);
+
+        $rendered = app(TextGridRenderer::class)->render($path, 'xlsx');
+        expect($rendered)->not->toBeFalse()
+            ->and($rendered['text'])->toContain('Монтаж из Rust')
+            ->and($rendered['hidden_structured_sheets'])->toBe(['Source'])
+            ->and($rendered['workbook_manifest']['candidate_row_candidates']['total_candidate_rows'])->toBe(1);
+
+        // 2. Exit 2 (security) rejects strictly without PHP fallback
+        $rejectScript = $tmpDir.'/agelto-estimates-kit-reject';
+        file_put_contents($rejectScript, <<<'SH'
+#!/bin/sh
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--output" ]; then out="$a"; fi
+  prev="$a"
+done
+printf '{"ok":false,"kind":"security","code":"zip_xxe","message":"forbidden","all_non_empty_sheets_service":false}' > "$out"
+exit 2
+SH
+        );
+        chmod($rejectScript, 0755);
+
+        config(['llm.agenthub.doc_kit_binary' => $rejectScript]);
+        expect(app(TextGridRenderer::class)->render($path, 'xlsx'))->toBeFalse();
+
+        // 3. Exit 1 (crash/DocKitFailure) falls back cleanly to PHP PhpSpreadsheet for xlsx, and returns false for xlsb
+        $crashScript = $tmpDir.'/agelto-estimates-kit-crash';
+        file_put_contents($crashScript, "#!/bin/sh\nexit 1\n");
+        chmod($crashScript, 0755);
+
+        config(['llm.agenthub.doc_kit_binary' => $crashScript]);
+        $fallback = app(TextGridRenderer::class)->render($path, 'xlsx');
+        expect($fallback)->not->toBeFalse()
+            ->and($fallback['text'])->toContain('Монтаж кабеля')
+            ->and(app(TextGridRenderer::class)->render($path, 'xlsb'))->toBeFalse();
+    } finally {
+        @unlink($path);
+        array_map(static fn (string $f) => @unlink($f), glob($tmpDir.'/*') ?: []);
+        @rmdir($tmpDir);
+    }
+});

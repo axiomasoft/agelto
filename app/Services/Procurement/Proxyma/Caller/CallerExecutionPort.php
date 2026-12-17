@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network as E;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Telemetry\LogChannel;
@@ -34,6 +35,7 @@ use App\Services\Procurement\Proxyma\Transport\StreamingCurlPhysicalTransport;
 use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\Log;
 use Proxyma\Application\Admission\DemandQueue;
 use Proxyma\Application\Admission\OperationCommands;
@@ -431,8 +433,15 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
 
         try {
             $run = app(AnalysisRepository::class)->getRun($link->analysisRunId);
-            $llm = $mapping->effectiveContext($run, $lease->workId);
-            if ($llm->provider !== 'agenthub'
+            $call = app(RequestRepository::class)->get($link->physicalCallId);
+            $scope = match ($call->inputHash) {
+                $run->columnMapperInputHash()->hex => TaskPurpose::ColumnMapper,
+                $run->screeningSecondOpinionInputHash()->hex => 'screening_second_opinion',
+                default => null,
+            };
+            $llm = $mapping->effectiveContext($run, $lease->workId, $scope);
+            if ($llm != $call->context
+                || $llm->provider !== 'agenthub'
                 || $operation->string('connection_id') !== ($llm->options['connection_id'] ?? null)) {
                 return false;
             }

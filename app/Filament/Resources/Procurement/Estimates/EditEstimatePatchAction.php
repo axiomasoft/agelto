@@ -26,6 +26,7 @@ final class EditEstimatePatchAction
             ->authorize(fn (): bool => Auth::user()?->hasPermission(EstimatePermission::Update, panelId: 'admin') ?? false)
             ->modalWidth(Width::SevenExtraLarge)
             ->modalSubmitActionLabel('Сохранить версию')
+            ->modalCancelActionLabel('Отмена')
             ->fillForm(function () use ($estimate): array {
                 $state = app(ReviewEstimatePatch::class)->read($estimate);
                 $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;

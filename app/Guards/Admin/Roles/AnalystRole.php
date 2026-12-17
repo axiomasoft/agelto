@@ -64,6 +64,7 @@ final class AnalystRole extends BaseRole
             // Сметы доступны аналитику для чтения вместе с пометками неопределённости.
             EstimatePermission::ViewAny,
             EstimatePermission::View,
+            EstimatePermission::ViewNotes,
             ProcessControlPermission::DashboardPageView,
             ProcessControlPermission::FinalPromptPageView,
             ProcessControlPermission::LlmSpendChartWidgetView,

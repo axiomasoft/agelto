@@ -1,19 +1,22 @@
-# agelto-doc-kit
+# agelto-estimates-kit
 
 Быстрый статический CLI-инструмент на Rust для конвейера Agelto и агентского режима AgentHub (Grok, Antigravity, Codex, Claude).
 
 ## Команды
 
-- `agelto-doc-kit inspect <file>` — JSON-манифест документа (формат, sha256, листы/страницы, скрытые листы Smeta.ru, текстовый слой vs скан, сметные маркеры, рекомендация трека).
-- `agelto-doc-kit excel-dump <file> [--sheet <name>] [--max-rows <N>] [--format tsv|json]` — быстрый дамп `.xlsx/.xls/.xlsb/.ods` через `calamine` с координатами `sheet:S:row:R` и отсечкой пустых строк/столбцов.
-- `agelto-doc-kit pdf-extract <file> [--pages <start..end>] [--format tsv|json]` — извлечение табличного текста PDF (`pdftotext -layout`) с координатами `page:P:line:L`.
-- `agelto-doc-kit prepare-reference <file> [--max-bytes <N>]` — сборка компактного `reference`-дампа (манифест + координатный дамп) для передачи вторым вложением (`role: reference`) в AgentHub.
-- `agelto-doc-kit validate-estimate <json-file>` — локальная валидация канонического JSON v2/v3 и Compact Wire Format (обязательные поля, десятичный формат, уникальность `row_index`, построчная арифметика `qty * price = total` ±0.05 ₽, сходимость итогов).
+- `agelto-estimates-kit inspect <file>` — JSON-манифест документа (формат, sha256, листы/страницы, скрытые листы Smeta.ru, текстовый слой vs скан, сметные маркеры, рекомендация трека).
+- `agelto-estimates-kit excel-dump <file> [--sheet <name>] [--max-rows <N>] [--format tsv|json]` — быстрый дамп `.xlsx/.xls/.xlsb/.ods` через `calamine` с координатами `sheet:S:row:R` и отсечкой пустых строк/столбцов.
+- `agelto-estimates-kit pdf-extract <file> [--pages <start..end>] [--format tsv|json]` — извлечение табличного текста PDF (`pdftotext -layout`) с координатами `page:P:line:L`.
+- `agelto-estimates-kit prepare-reference <file> [--max-bytes <N>]` — сборка компактного `reference`-дампа (манифест + координатный дамп) для передачи вторым вложением (`role: reference`) в AgentHub.
+- `agelto-estimates-kit excel-prepare <file>` — проверка и подготовка таблицы, выдача `text_grid` и манифеста.
+- `agelto-estimates-kit validate-estimate <json-file> [--config <config.json>]` — проверка смет v2/v3 и Compact Wire Format. С флагом `--diagnostic-json` можно передать смету через stdin и получить массив диагностик AgentHub.
+
+В конфигурации валидатора `validation_mode` задаёт правила полноты. По умолчанию действует `full` и в каждой смете нужна хотя бы одна строка. В режиме `repair` достаточно строк, итогов или общей суммы хотя бы в одной смете. Для пустого фрагмента PDF режим `slice` допускает `{"estimates":[]}`. Параметр `"mode":"strict"` независимо включает предупреждения в диагностику AgentHub.
 
 ## Сборка
 
 ```bash
-cd tools/doc-kit
+cd tools/estimates-kit
 cargo build --release
 cargo test
 ```

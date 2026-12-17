@@ -49,6 +49,13 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  * @phpstan-import-type AttachedResource from AttachedEstimateContract
  * @phpstan-import-type AttachedModifier from AttachedEstimateContract
  * @phpstan-import-type AttachedPassport from AttachedEstimateContract
+ * @phpstan-type NativeSource array{
+ *     parser_tool: string,
+ *     schema_family: ?string,
+ *     schema_version: ?string,
+ *     output_hash: string,
+ *     row_attributes?: array<string, array<string, mixed>>
+ * }
  */
 final readonly class NativeEstimateTrack
 {
@@ -152,7 +159,7 @@ final readonly class NativeEstimateTrack
      *
      * @return array{
      *     attached: AttachedResult,
-     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}
+     *     source: NativeSource
      * }
      */
     public function buildValidatedPayload(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): array
@@ -162,15 +169,97 @@ final readonly class NativeEstimateTrack
         $canonicalJson = CanonicalJson::encode($attached);
         $outputHash = hash('sha256', $canonicalJson);
 
+        /** @var NativeSource $source */
+        $source = [
+            'parser_tool' => $tool,
+            'schema_family' => is_string($meta['schema_family'] ?? null) ? $meta['schema_family'] : null,
+            'schema_version' => is_string($meta['schema_version'] ?? null) ? $meta['schema_version'] : null,
+            'output_hash' => $outputHash,
+        ];
+        $rowAttributes = $this->extractRowAttributes($tool, $json);
+        if ($rowAttributes !== []) {
+            $source['row_attributes'] = $rowAttributes;
+        }
+
         return [
             'attached' => $attached,
-            'source' => [
-                'parser_tool' => $tool,
-                'schema_family' => is_string($meta['schema_family'] ?? null) ? $meta['schema_family'] : null,
-                'schema_version' => is_string($meta['schema_version'] ?? null) ? $meta['schema_version'] : null,
-                'output_hash' => $outputHash,
-            ],
+            'source' => $source,
         ];
+    }
+
+    /**
+     * Extracts structured and raw per-row attributes (MarketAnalysis offers, supplier info,
+     * VAT price variants, and unrecognized XML fields) keyed by canonical `source_location`
+     * so `CanonicalEstimateDocument` persists them in `prc_estimate_items.attributes`.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function extractRowAttributes(string $tool, string $json): array
+    {
+        if ($tool !== 'gge-xml-parser' || trim($json) === '') {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        $payload = $this->toStringMap($decoded);
+        $family = is_string($payload['schema_family'] ?? null) ? $payload['schema_family'] : 'gge_unknown';
+        $rawItems = is_array($payload['items'] ?? null) ? $payload['items'] : [];
+        $attributesByLocation = [];
+
+        foreach ($rawItems as $itemIdx => $rawItem) {
+            if (! is_array($rawItem)) {
+                continue;
+            }
+            $item = $this->toStringMap($rawItem);
+            $rowAttrs = [];
+
+            if ($family === 'gge_market_analysis') {
+                foreach (['supplier_name', 'inn', 'kpp', 'offer_date'] as $metaKey) {
+                    if (is_string($item[$metaKey] ?? null) && trim($item[$metaKey]) !== '') {
+                        $rowAttrs[$metaKey] = trim($item[$metaKey]);
+                    }
+                }
+                if (is_int($item['winner_offer_index'] ?? null)) {
+                    $rowAttrs['winner_offer_index'] = $item['winner_offer_index'];
+                }
+
+                $prices = [];
+                foreach (['estimate_without_vat', 'offer_without_vat', 'offer_with_vat', 'price_cur', 'price_base'] as $priceKey) {
+                    if (isset($item[$priceKey]) && is_scalar($item[$priceKey])) {
+                        $rawPrice = trim((string) $item[$priceKey]);
+                        if ($rawPrice !== '') {
+                            $prices[$priceKey] = $this->normalizeUnitRate($rawPrice) ?? $rawPrice;
+                        }
+                    }
+                }
+                if ($prices !== []) {
+                    $rowAttrs['prices'] = $prices;
+                }
+
+                if (is_array($item['offers'] ?? null) && $item['offers'] !== []) {
+                    $rowAttrs['offers'] = array_values($item['offers']);
+                }
+            }
+
+            if (is_array($item['raw_fields'] ?? null) && $item['raw_fields'] !== []) {
+                $rowAttrs['raw_fields'] = $item['raw_fields'];
+            }
+
+            if ($rowAttrs !== []) {
+                $attributesByLocation["gge:item:{$itemIdx}"] = $rowAttrs;
+            }
+        }
+
+        return $attributesByLocation;
     }
 
     /**
@@ -198,7 +287,7 @@ final readonly class NativeEstimateTrack
 
     /**
      * @param  AttachedResult  $attached
-     * @param  array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}  $source
+     * @param  NativeSource  $source
      * @return non-empty-list<CanonicalEstimateDocument>
      */
     public function canonicalDocumentsFromPayload(
@@ -1008,6 +1097,9 @@ final readonly class NativeEstimateTrack
         }
 
         $guid = is_string($payload['guid'] ?? null) && $payload['guid'] !== '' ? $payload['guid'] : null;
+        $objectName = is_string($payload['object_name'] ?? null) && trim($payload['object_name']) !== ''
+            ? trim($payload['object_name'])
+            : null;
         $schemaVersion = is_string($payload['schema_version'] ?? null) ? $payload['schema_version'] : null;
 
         return [
@@ -1030,7 +1122,7 @@ final readonly class NativeEstimateTrack
                 baseYear: null,
                 priceLevel: null,
                 regulatoryBase: null,
-                objectName: null,
+                objectName: $objectName,
                 software: 'ГГЭ XML '.($schemaVersion ?? $family),
                 laborWorkers: $laborWorkers,
                 laborMachinists: $laborMachinists,
@@ -1089,8 +1181,8 @@ final readonly class NativeEstimateTrack
                         && ! ExtractionSemanticValidator::withinTolerance(ExtractionSemanticValidator::multiply($qty, $unitPriceCurr), $totalCurr, '0.00')) {
                         $unitPriceCurr = null;
                     }
-                } else {
-                    $totalCurr = $this->normalizeScale($rawCurFull, self::MONEY_SCALE);
+                } elseif ($rawCurFull !== null) {
+                    $unitPriceCurr = $this->normalizeUnitRate($rawCurFull);
                 }
 
                 if ($rawBaseFull !== null && $rawQtyFull !== null) {
@@ -1101,8 +1193,8 @@ final readonly class NativeEstimateTrack
                         && ! ExtractionSemanticValidator::withinTolerance(ExtractionSemanticValidator::multiply($qty, $unitPriceBase), $totalBase, '0.00')) {
                         $unitPriceBase = null;
                     }
-                } else {
-                    $totalBase = $this->normalizeScale($rawBaseFull, self::MONEY_SCALE);
+                } elseif ($rawBaseFull !== null) {
+                    $unitPriceBase = $this->normalizeUnitRate($rawBaseFull);
                 }
 
                 $transport = $this->normalizeScale(is_scalar($item['transport_cost'] ?? null) ? (string) $item['transport_cost'] : null, self::COST4_SCALE);

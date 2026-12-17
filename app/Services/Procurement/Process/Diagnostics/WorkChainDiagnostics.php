@@ -82,6 +82,7 @@ use App\Support\Telemetry\TraceId;
  *     analysis_window_id: ?string,
  *     analysis_run_role: ?string,
  *     analysis_publication_status: ?string,
+ *     diagnostics_rel_path: ?string,
  *     window_key: ?string,
  *     state: string,
  *     reason_code: ?string,
@@ -178,6 +179,8 @@ final readonly class WorkChainDiagnostics
         'resource_failures',
         'document_id',
         'document_version_id',
+        'analysis_run_id',
+        'diagnostics_rel_path',
         'file_size_bytes',
         'minimum_chunk_reached',
         'provider',
@@ -197,6 +200,7 @@ final readonly class WorkChainDiagnostics
     public function __construct(
         private WorkChainReadRepository $repository = new WorkChainReadRepository,
         private TelemetrySanitizer $sanitizer = new TelemetrySanitizer,
+        private AnalysisDiagnosticsSandbox $sandbox = new AnalysisDiagnosticsSandbox,
     ) {}
 
     /** @return ChainReport|null */
@@ -326,6 +330,8 @@ final readonly class WorkChainDiagnostics
         $nodes = [];
         $traceIdsSet = [];
         $callsByWork = [];
+        /** @var array<string, ?string> $diagnosticsPathsByRun */
+        $diagnosticsPathsByRun = [];
         foreach ($works as $work) {
             $id = $work['id'];
             $traceId = $workTraceIds[$id] ?? TraceId::fromUuid($id);
@@ -339,6 +345,13 @@ final readonly class WorkChainDiagnostics
             $callsByWork[$id] = $workCalls;
             $workTasks = $tasksByWork[$id] ?? [];
             $failureContext = $lastFailureAttempt['failure_context'] ?? $latestAttempt['failure_context'] ?? null;
+
+            $effectiveRunId = $work['analysis_run_id'] ?? $work['resolved_analysis_run_id'];
+            $diagnosticsRelPath = is_string($failureContext['diagnostics_rel_path'] ?? null)
+                ? $failureContext['diagnostics_rel_path']
+                : ($effectiveRunId !== null
+                    ? ($diagnosticsPathsByRun[$effectiveRunId] ??= $this->resolveRunDiagnosticsPath($effectiveRunId))
+                    : null);
 
             $state = $work['state'];
             $reasonCode = $work['reason_code'];
@@ -381,6 +394,7 @@ final readonly class WorkChainDiagnostics
                 'analysis_window_id' => $work['analysis_window_id'],
                 'analysis_run_role' => $work['analysis_run_role'],
                 'analysis_publication_status' => $work['analysis_publication_status'],
+                'diagnostics_rel_path' => $diagnosticsRelPath,
                 'window_key' => $work['window_key'],
                 'state' => $state,
                 'reason_code' => $reasonCode,
@@ -958,5 +972,14 @@ final readonly class WorkChainDiagnostics
         }
 
         return implode(' | ', $parts);
+    }
+
+    private function resolveRunDiagnosticsPath(string $analysisRunId): ?string
+    {
+        try {
+            return $this->sandbox->persistedRelativePath($analysisRunId);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

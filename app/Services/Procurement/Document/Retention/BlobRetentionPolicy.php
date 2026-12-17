@@ -75,6 +75,9 @@ final readonly class BlobRetentionPolicy
     /** @param  array<array-key, mixed>  $data */
     private function consistent(array $data, string $type, string $disposition): bool
     {
+        if (($data['needs_review'] ?? false) === true) {
+            return false;
+        }
         foreach (['document_type' => $type, 'estimate_cardinality' => 'none', 'is_estimate_candidate' => false,
             'estimate_subtype' => null, 'estimate_form_variant' => null, 'tax_regime' => null] as $key => $expected) {
             if (array_key_exists($key, $data) && $data[$key] !== $expected) {

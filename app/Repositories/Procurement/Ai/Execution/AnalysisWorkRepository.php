@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Execution;
 
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use ControLlm\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
 final readonly class AnalysisWorkRepository
@@ -102,6 +103,38 @@ final readonly class AnalysisWorkRepository
              WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown'",
             [$workId],
         ) === 1;
+    }
+
+    /**
+     * Immediately wakes a blocked(provider_result_unknown) work AND clears async poll backoff
+     * when a terminal AgentHub webhook arrives so recovery fetches the receipt without delay.
+     */
+    public function wakeAsyncProviderRecovery(string $workId, string $physicalCallId): bool
+    {
+        if (! $this->scheduleProviderRecovery($workId)) {
+            return false;
+        }
+
+        $asyncTable = SchemaTables::table('async_operations');
+        DB::update(
+            "UPDATE {$asyncTable}
+             SET next_poll_at = clock_timestamp(),
+                 last_error_code = CASE WHEN last_error_code = 'recovery_ttl_expired' THEN NULL ELSE last_error_code END,
+                 updated_at = clock_timestamp()
+             WHERE physical_call_id = ?",
+            [$physicalCallId],
+        );
+
+        $callScopesTable = SchemaTables::table('call_scopes');
+        DB::update(
+            "UPDATE {$callScopesTable}
+             SET provider_state = jsonb_set(COALESCE(provider_state, '{}'::jsonb), '{recovery_attempts}', '0'::jsonb, true),
+                 updated_at = clock_timestamp()
+             WHERE physical_call_id = ?",
+            [$physicalCallId],
+        );
+
+        return true;
     }
 
     public function state(string $id): ?LedgerRow

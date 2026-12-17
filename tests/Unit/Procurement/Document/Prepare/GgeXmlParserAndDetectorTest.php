@@ -168,3 +168,275 @@ test('не принимает вложенные и закомментирова
     '<!-- <Document ProgramVersion="GRAND"/> --><Other/>',
     '<Document><!-- <Chapters/> --></Document>',
 ]);
+
+test('полностью разбирает MarketAnalysis-1_02.xsd (КАЦ 2023-2026) с Winner не на первом оффере, НДС и сырыми тегами', function (): void {
+    // Структура на основе реальных файлов Раздел ПД №12-КА_02-01-01.gge и №12-КА_02-01-03.gge
+    $xml = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-1_02.xsd">
+  <ObjectName>Капитальный ремонт помещения кинозала ФОК "Светлогорский"</ObjectName>
+  <Resources>
+    <Resource SourceNote="manual">
+      <Num>5</Num>
+      <Name>Акустические минеральные плиты АкуЛайт 1170*610*50 мм</Name>
+      <Unit>м2</Unit>
+      <CustomTag>Дополнительный тег позиции</CustomTag>
+      <CustomNested>
+        <Flag>alpha</Flag>
+        <Tag>T1</Tag>
+        <Tag>T2</Tag>
+      </CustomNested>
+      <Offer>
+        <Code>ТЦ_12.2.05.11_42_4205388864_15.11.2023_01</Code>
+        <Name>67981 Акулайт SE</Name>
+        <Unit>м2</Unit>
+        <OfferDate>2023-11-15</OfferDate>
+        <Company>
+          <Name>ООО "Гермес-Строй"</Name>
+          <KPP>0</KPP>
+          <INN>4205388864</INN>
+          <StorePlace>Кемерово</StorePlace>
+          <Status>2</Status>
+        </Company>
+        <Region>42</Region>
+        <Price>
+          <OfferWithVAT>615.00</OfferWithVAT>
+          <OfferWithoutVAT>615.00</OfferWithoutVAT>
+          <EstimateWithoutVAT>615.00</EstimateWithoutVAT>
+        </Price>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer>
+        <Code>ТЦ_12.2.05.11_39_390603188372_14.11.2023_01</Code>
+        <Name>67981 Акулайт SE</Name>
+        <Unit>м2</Unit>
+        <OfferDate>2023-11-14</OfferDate>
+        <Company>
+          <Name>ИП Вольский Е.Н.</Name>
+          <KPP>0</KPP>
+          <INN>390603188372</INN>
+          <StorePlace>Калининград</StorePlace>
+          <Status>2</Status>
+        </Company>
+        <Region>39</Region>
+        <Price>
+          <OfferWithVAT>585.00</OfferWithVAT>
+          <OfferWithoutVAT>585.00</OfferWithoutVAT>
+          <EstimateWithoutVAT>585.00</EstimateWithoutVAT>
+        </Price>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer Delivery="included">
+        <Code>ТЦ_12.2.05.11_42_420508217568_29.10.2023_01</Code>
+        <Name>Акустические минеральные плиты АкуЛайт</Name>
+        <Unit>м2</Unit>
+        <OfferDate>2023-10-29</OfferDate>
+        <Company>
+          <Name>ИП СТЕРЕХОВА ЕЛЕНА ВАЛЕРЬЕВНА (KENIGZVUK)</Name>
+          <KPP>0</KPP>
+          <INN>420508217568</INN>
+          <StorePlace>Гурьевск</StorePlace>
+          <Status>2</Status>
+        </Company>
+        <Region>42</Region>
+        <Price>
+          <OfferWithVAT>200.00</OfferWithVAT>
+          <OfferWithoutVAT>200.00</OfferWithoutVAT>
+          <EstimateWithoutVAT>200.00</EstimateWithoutVAT>
+        </Price>
+        <OfferExtra>сырое значение оффера</OfferExtra>
+        <Winner>true</Winner>
+      </Offer>
+    </Resource>
+    <Resource>
+      <Num>1</Num>
+      <Name>Независимый расцепитель 24В, 50Гц</Name>
+      <Unit>шт</Unit>
+      <Offer>
+        <Code>ТЦ_62.1.00.00_39_3917046788_08.11.2023_01</Code>
+        <Name>Расцепитель независимый OptiDin BM63-НР24</Name>
+        <Unit>шт</Unit>
+        <OfferDate>2023-11-08</OfferDate>
+        <Company>
+          <Name>ООО "Профи-Центр" (PRO.электро)</Name>
+          <KPP>391701001</KPP>
+          <INN>3917046788</INN>
+          <Status>2</Status>
+        </Company>
+        <Region>39</Region>
+        <Price>
+          <OfferWithVAT>3326.40</OfferWithVAT>
+          <OfferWithoutVAT>2772.00</OfferWithoutVAT>
+          <EstimateWithoutVAT>2772.00</EstimateWithoutVAT>
+        </Price>
+        <Winner>true</Winner>
+      </Offer>
+      <Offer>
+        <Code>ТЦ_62.1.00.00_39_390611637381_08.11.2023_01</Code>
+        <Name>Расцепитель независимый OptiDin BM63-НР24</Name>
+        <Unit>шт</Unit>
+        <OfferDate>2023-11-08</OfferDate>
+        <Company>
+          <Name>ИП Бирюков Кирилл Александрович</Name>
+          <KPP>0</KPP>
+          <INN>390611637381</INN>
+        </Company>
+        <Price>
+          <OfferWithVAT>3659.04</OfferWithVAT>
+          <OfferWithoutVAT>3659.04</OfferWithoutVAT>
+          <EstimateWithoutVAT>3659.04</EstimateWithoutVAT>
+        </Price>
+        <Winner>false</Winner>
+      </Offer>
+    </Resource>
+  </Resources>
+</Construction>
+XML;
+
+    $path = nativeEstimateFile($xml);
+    try {
+        $detector = new NativeEstimateFormatDetector;
+        $parser = new GgeXmlParser;
+
+        expect($detector->detect($path))->toBe('gge_market_analysis');
+        $parsed = $parser->parse($path);
+
+        expect($parsed['schema_family'])->toBe('gge_market_analysis')
+            ->and($parsed['schema_version'])->toBe('1_02')
+            ->and($parsed['object_name'])->toBe('Капитальный ремонт помещения кинозала ФОК "Светлогорский"')
+            ->and($parsed['items'])->toHaveCount(2);
+
+        $first = $parsed['items'][0];
+        expect($first['num'])->toBe('5')
+            ->and($first['code'])->toBe('ТЦ_12.2.05.11_42_420508217568_29.10.2023_01')
+            ->and($first['price_cur'])->toBe('200.00')
+            ->and($first['supplier_name'])->toBe('ИП СТЕРЕХОВА ЕЛЕНА ВАЛЕРЬЕВНА (KENIGZVUK)')
+            ->and($first['inn'])->toBe('420508217568')
+            ->and($first['kpp'])->toBe('0')
+            ->and($first['offer_date'])->toBe('2023-10-29')
+            ->and($first['winner_offer_index'])->toBe(2)
+            ->and($first['offers'])->toHaveCount(3)
+            ->and($first['offers'][0]['supplier_name'])->toBe('ООО "Гермес-Строй"')
+            ->and($first['offers'][0]['winner'])->toBeFalse()
+            ->and($first['offers'][2]['winner'])->toBeTrue()
+            ->and($first['offers'][2]['raw_fields']['@Delivery'])->toBe('included')
+            ->and($first['offers'][2]['raw_fields']['OfferExtra'])->toBe('сырое значение оффера')
+            ->and($first['offers'][2]['raw_fields']['Company']['StorePlace'])->toBe('Гурьевск')
+            ->and($first['raw_fields']['@SourceNote'])->toBe('manual')
+            ->and($first['raw_fields']['CustomTag'])->toBe('Дополнительный тег позиции')
+            ->and($first['raw_fields']['CustomNested'])->toBe(['Flag' => 'alpha', 'Tag' => ['T1', 'T2']]);
+
+        $second = $parsed['items'][1];
+        expect($second['code'])->toBe('ТЦ_62.1.00.00_39_3917046788_08.11.2023_01')
+            ->and($second['price_cur'])->toBe('2772.00')
+            ->and($second['estimate_without_vat'])->toBe('2772.00')
+            ->and($second['offer_without_vat'])->toBe('2772.00')
+            ->and($second['offer_with_vat'])->toBe('3326.40')
+            ->and($second['supplier_name'])->toBe('ООО "Профи-Центр" (PRO.электро)')
+            ->and($second['inn'])->toBe('3917046788')
+            ->and($second['kpp'])->toBe('391701001')
+            ->and($second['offers'][0]['offer_with_vat'])->toBe('3326.40');
+    } finally {
+        unlink($path);
+    }
+});
+
+test('MarketAnalysis соблюдает приоритет цен EstimateWithoutVAT -> OfferWithoutVAT -> OfferWithVAT, fallback на 1-й оффер и поддерживает 4_02', function (): void {
+    $xml102PriorityAndFallback = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-1_02.xsd">
+  <Resources>
+    <Resource>
+      <Num>1</Num>
+      <Name>Приоритет OfferWithoutVAT без EstimateWithoutVAT и без Winner</Name>
+      <Unit>шт</Unit>
+      <Offer>
+        <Code>CODE-01</Code>
+        <Company><Name>Поставщик А</Name><INN>7701000001</INN></Company>
+        <Price><OfferWithVAT>1220.00</OfferWithVAT><OfferWithoutVAT>1000.00</OfferWithoutVAT></Price>
+      </Offer>
+      <Offer>
+        <Code>CODE-02</Code>
+        <Company><Name>Поставщик Б</Name></Company>
+        <Price><EstimateWithoutVAT>950.00</EstimateWithoutVAT></Price>
+      </Offer>
+    </Resource>
+    <Resource>
+      <Num>2</Num>
+      <Name>Только OfferWithVAT при Winner=false у всех</Name>
+      <Unit>шт</Unit>
+      <Offer>
+        <Code>VAT-ONLY-01</Code>
+        <Company><Name>Поставщик В</Name></Company>
+        <Price><OfferWithVAT>610.00</OfferWithVAT></Price>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer>
+        <Code>VAT-ONLY-02</Code>
+        <Price><OfferWithVAT>700.00</OfferWithVAT></Price>
+        <Winner>false</Winner>
+      </Offer>
+    </Resource>
+  </Resources>
+</Construction>
+XML;
+
+    $xml402Winner = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-4_02.xsd">
+  <ItemFSBC>
+    <Num>1</Num>
+    <FSBCCode>01.2.03.04-0001</FSBCCode>
+    <Name>Бетон В25</Name>
+    <Measure>м3</Measure>
+    <Quantity>10</Quantity>
+    <Offers>
+      <Offer>
+        <SupplierName>Поставщик 1</SupplierName>
+        <INN>1111111111</INN>
+        <PriceCur>6200.00</PriceCur>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer>
+        <SupplierName>Поставщик 2</SupplierName>
+        <INN>2222222222</INN>
+        <PriceCur>5900.00</PriceCur>
+        <Transport><PriceTotalCur>410.00</PriceTotalCur></Transport>
+        <Winner>true</Winner>
+      </Offer>
+    </Offers>
+  </ItemFSBC>
+</Construction>
+XML;
+
+    $path102 = nativeEstimateFile($xml102PriorityAndFallback);
+    $path402 = nativeEstimateFile($xml402Winner);
+    try {
+        $parser = new GgeXmlParser;
+
+        $p102 = $parser->parse($path102);
+        expect($p102['items'][0]['winner_offer_index'])->toBe(0)
+            ->and($p102['items'][0]['code'])->toBe('CODE-01')
+            ->and($p102['items'][0]['price_cur'])->toBe('1000.00')
+            ->and($p102['items'][0]['offer_without_vat'])->toBe('1000.00')
+            ->and($p102['items'][0]['offer_with_vat'])->toBe('1220.00')
+            ->and($p102['items'][0]['estimate_without_vat'])->toBeNull()
+            ->and($p102['items'][1]['winner_offer_index'])->toBe(0)
+            ->and($p102['items'][1]['code'])->toBe('VAT-ONLY-01')
+            ->and($p102['items'][1]['price_cur'])->toBe('610.00')
+            ->and($p102['items'][1]['offer_with_vat'])->toBe('610.00');
+
+        $p402 = $parser->parse($path402);
+        expect($p402['schema_family'])->toBe('gge_market_analysis')
+            ->and($p402['schema_version'])->toBe('4_02')
+            ->and($p402['items'][0]['code'])->toBe('01.2.03.04-0001')
+            ->and($p402['items'][0]['winner_offer_index'])->toBe(1)
+            ->and($p402['items'][0]['price_cur'])->toBe('5900.00')
+            ->and($p402['items'][0]['supplier_name'])->toBe('Поставщик 2')
+            ->and($p402['items'][0]['transport_cost'])->toBe('410.00')
+            ->and($p402['items'][0]['offers'])->toHaveCount(2);
+    } finally {
+        unlink($path102);
+        unlink($path402);
+    }
+});

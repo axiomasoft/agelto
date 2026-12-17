@@ -305,6 +305,7 @@ final class PipelineSettingsPage extends Page
                             ]),
                         Select::make('llm_routing.triage_effort')
                             ->label('Уровень effort для triage')
+                            ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Глубина рассуждений (reasoning effort) при быстрой сортировке/триаже документов. Значение none отключает рассуждения и ускоряет обработку.')
                             ->options([
                                 'none' => 'none (temperature=0, 0 reasoning)',
                                 'low' => 'low',

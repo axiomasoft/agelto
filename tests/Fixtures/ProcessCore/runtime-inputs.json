@@ -218,19 +218,19 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/screening-classify/0-screening-classify.md",
-            "sha256": "22d2ba25fd3d49b899615ce3b33b59ea14c7d657a2b00abc99f1ea2d18e4bb4d",
+            "sha256": "41e13b51d330ee8d567bbadfb13834edc91752ad63fe4b15f12106092bf552fb",
             "source": "resources/ai/prompts/screening-classify/0-screening-classify.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/screening-global/0-screening-global.md",
-            "sha256": "e3b99798dabbedb56c684821e631dc852cee8cdec62d8efc5ae217966bf9b8cc",
+            "sha256": "1d7f1a5381b3e621eccef08e27ea2887d03ce804aa1a3174fa3d83c56468d684",
             "source": "resources/ai/prompts/screening-global/0-screening-global.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md",
-            "sha256": "383916b350302e40648728d4bd41997d2695c2fef4f2240dba5c2ece099cdf85",
+            "sha256": "e69d987a595b90035251f4b7f381be90ee6d89511b24edd88a11092d05287e90",
             "source": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md"
         },
         {
@@ -266,13 +266,13 @@
         {
             "provenance": "versioned AgentHub wire contract v2",
             "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json",
-            "sha256": "f4f03c4c6212f29178df96d2b510aa77a6a548b1f8ef1b6d4398a1827b9e0531",
+            "sha256": "713131f51f97191f2d8a915fd8b2795b48b4ceb4625b8af2cacbb15fe3e24768",
             "source": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
-            "sha256": "643bf5677cc1725d5945483653ebaa5845abe0c5d5e3f0d0802e57107b28308f",
+            "sha256": "1e6fd9a231dfdd933e9ca1a7d3b1f098de973c4697146830c0bc21ade31b1653",
             "source": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md"
         },
         {
@@ -284,7 +284,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md",
-            "sha256": "bc755f2520da5a542881fb1234b29f46008272ea3190f25d8dc03abf76e9ea1b",
+            "sha256": "0f3ce19d569f24f495cfb1b93e0099f7578932d39a89d16618f9a2b1ecb44d51",
             "source": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md"
         }
     ],

@@ -23,6 +23,52 @@ final class GgeXmlParser
         'а' => 'a', 'е' => 'e', 'о' => 'o', 'р' => 'p', 'с' => 'c', 'у' => 'y', 'х' => 'x',
     ];
 
+    /** @var list<string> */
+    private const array MARKET_RESOURCE_KNOWN_LEAF_PATHS = [
+        'Num', 'Code', 'FSBCCode', 'Name', 'Unit', 'Measure', 'Quantity',
+        'PriceCur', 'PriceBase', 'Cost',
+        'Price/EstimateWithoutVAT', 'Price/OfferWithoutVAT', 'Price/OfferWithVAT', 'Price/PriceBase',
+        'EstimateWithoutVAT', 'OfferWithoutVAT', 'OfferWithVAT',
+        'SupplierName', 'INN', 'KPP', 'OfferDate',
+        'Supplier/Name', 'Supplier/INN', 'Supplier/KPP',
+        'Company/Name', 'Company/INN', 'Company/KPP',
+        'Organization/Name', 'Organization/INN', 'Organization/KPP',
+        'Transport/PriceTotalCur', 'Transport/PriceCur', 'TransportCur', 'Transport',
+        'WarehouseCur', 'ZsrCost',
+    ];
+
+    /** @var list<string> */
+    private const array MARKET_OFFER_KNOWN_LEAF_PATHS = [
+        'Code', 'FSBCCode', 'Name', 'Unit', 'Measure', 'OfferDate',
+        'SupplierName', 'INN', 'KPP',
+        'Supplier/Name', 'Supplier/INN', 'Supplier/KPP',
+        'Company/Name', 'Company/INN', 'Company/KPP',
+        'Organization/Name', 'Organization/INN', 'Organization/KPP',
+        'PriceCur', 'PriceBase', 'Cost', 'Price',
+        'Price/EstimateWithoutVAT', 'Price/OfferWithoutVAT', 'Price/OfferWithVAT', 'Price/PriceBase',
+        'EstimateWithoutVAT', 'OfferWithoutVAT', 'OfferWithVAT',
+        'Transport/PriceTotalCur', 'Transport/PriceCur', 'TransportCur', 'Transport',
+        'WarehouseCur', 'ZsrCost',
+        'Winner', 'winner', 'IsWinner', 'isWinner',
+    ];
+
+    /** @var list<string> */
+    private const array ITEM_KNOWN_LEAF_PATHS = [
+        'Num', 'Prefix', 'Code', 'Name', 'Unit', 'Quantity', 'QuantityFormula', 'QuantityTotal',
+        'isReturn', 'IsReturnMat', 'isReturnMat', 'IsDeductible', 'is_deductible',
+        'Cost/Num', 'Cost/Prefix', 'Cost/Code', 'Cost/Name', 'Cost/Unit',
+        'Cost/Quantity', 'Cost/QuantityFormula', 'Cost/QuantityTotal',
+        'Cost/isReturn', 'Cost/IsReturnMat', 'Cost/IsDeductible',
+        'Cost/Totals/PriceCur', 'Cost/Totals/PriceBase', 'Totals/PriceCur', 'Totals/PriceBase',
+        'Overheads/PriceCur', 'Profits/PriceCur',
+        'Natural/LaborCosts', 'Natural/MachinistLaborCosts',
+    ];
+
+    /** @var list<string> */
+    private const array WORK_KNOWN_LEAF_PATHS = [
+        'Num', 'Type', 'Name', 'Unit', 'Quantity', 'QuantityFormula', 'Comment',
+    ];
+
     /** @return Generator<int, array<string, mixed>> */
     public function streamItems(string $xmlFilePath): Generator
     {
@@ -38,6 +84,7 @@ final class GgeXmlParser
      *     schema_family: string,
      *     schema_version: ?string,
      *     guid: ?string,
+     *     object_name: ?string,
      *     sections: list<array<string, mixed>>,
      *     items: list<array<string, mixed>>
      * }
@@ -48,6 +95,7 @@ final class GgeXmlParser
             'schema_family' => 'gge_unknown',
             'schema_version' => null,
             'guid' => null,
+            'object_name' => null,
             'sections' => [],
             'items' => [],
         ];
@@ -60,6 +108,8 @@ final class GgeXmlParser
                 $result['schema_version'] = is_string($version) ? $version : null;
             } elseif ($node['kind'] === 'guid') {
                 $result['guid'] ??= is_string($node['guid'] ?? null) ? $node['guid'] : null;
+            } elseif ($node['kind'] === 'object_name') {
+                $result['object_name'] ??= is_string($node['object_name'] ?? null) ? $node['object_name'] : null;
             } elseif ($node['kind'] === 'section') {
                 $num = $node['num'] ?? null;
                 $name = $node['name'] ?? null;
@@ -209,6 +259,11 @@ final class GgeXmlParser
                     $guidVal = trim($reader->readString());
                     if ($guidVal !== '') {
                         yield ['kind' => 'guid', 'guid' => $guidVal];
+                    }
+                } elseif ($schemaFamily !== 'gge_explanatory_note' && $name === 'ObjectName' && $sectionDepth === -1 && $reader->depth === 1) {
+                    $objectNameVal = trim($reader->readString());
+                    if ($objectNameVal !== '') {
+                        yield ['kind' => 'object_name', 'object_name' => $objectNameVal];
                     }
                 } elseif ($name === 'Section') {
                     $section = [
@@ -437,8 +492,13 @@ final class GgeXmlParser
     private function item(SimpleXMLElement $node, array $section): array
     {
         $isDeductible = $this->boolField($node, ['isReturn', 'IsReturnMat', 'isReturnMat', 'IsDeductible', 'is_deductible', 'Cost/isReturn', 'Cost/IsReturnMat', 'Cost/IsDeductible']);
+        $rawFields = $this->extractUnmappedXmlFields(
+            node: $node,
+            knownLeafPaths: self::ITEM_KNOWN_LEAF_PATHS,
+            excludedBranchTags: ['Resources', 'Material', 'Machine', 'Equipment', 'Transport', 'Worker'],
+        );
 
-        return [
+        $item = [
             'kind' => 'item',
             'section_index' => $section['index'],
             'section_num' => $section['num'],
@@ -460,6 +520,12 @@ final class GgeXmlParser
             'is_deductible' => $isDeductible,
             'resources' => $this->extractTypedResources($node),
         ];
+
+        if ($rawFields !== []) {
+            $item['raw_fields'] = $rawFields;
+        }
+
+        return $item;
     }
 
     /**
@@ -468,7 +534,13 @@ final class GgeXmlParser
      */
     private function work(SimpleXMLElement $node, array $section): array
     {
-        return [
+        $rawFields = $this->extractUnmappedXmlFields(
+            node: $node,
+            knownLeafPaths: self::WORK_KNOWN_LEAF_PATHS,
+            excludedBranchTags: ['Links', 'Resources', 'Material', 'Machine', 'Equipment', 'Transport', 'Worker'],
+        );
+
+        $work = [
             'kind' => 'work',
             'section_index' => $section['index'],
             'section_num' => $section['num'],
@@ -483,6 +555,12 @@ final class GgeXmlParser
             'links' => $this->children($node, 'Links/Link'),
             'resources' => $this->extractTypedResources($node),
         ];
+
+        if ($rawFields !== []) {
+            $work['raw_fields'] = $rawFields;
+        }
+
+        return $work;
     }
 
     /**
@@ -492,68 +570,169 @@ final class GgeXmlParser
     private function marketEntry(SimpleXMLElement $node, array $section): array
     {
         $offers = $this->extractMarketOffers($node);
-        $firstOffer = $offers[0] ?? null;
+        $selectedOffer = null;
+        $selectedOfferIndex = null;
+        foreach ($offers as $idx => $offer) {
+            if (($offer['winner'] ?? null) === true) {
+                $selectedOffer = $offer;
+                $selectedOfferIndex = $idx;
+                break;
+            }
+        }
+        if ($selectedOffer === null && $offers !== []) {
+            $selectedOffer = $offers[0];
+            $selectedOfferIndex = 0;
+        }
+
+        $isDirectOfferNode = $node->getName() === 'Offer';
+        $estimateWithoutVat = $isDirectOfferNode
+            ? ($selectedOffer['estimate_without_vat'] ?? null)
+            : ($this->scalarNonEmptyField($node, 'Price/EstimateWithoutVAT')
+                ?? $this->scalarNonEmptyField($node, 'EstimateWithoutVAT')
+                ?? ($selectedOffer['estimate_without_vat'] ?? null));
+        $offerWithoutVat = $isDirectOfferNode
+            ? ($selectedOffer['offer_without_vat'] ?? null)
+            : ($this->scalarNonEmptyField($node, 'Price/OfferWithoutVAT')
+                ?? $this->scalarNonEmptyField($node, 'OfferWithoutVAT')
+                ?? ($selectedOffer['offer_without_vat'] ?? null));
+        $offerWithVat = $isDirectOfferNode
+            ? ($selectedOffer['offer_with_vat'] ?? null)
+            : ($this->scalarNonEmptyField($node, 'Price/OfferWithVAT')
+                ?? $this->scalarNonEmptyField($node, 'OfferWithVAT')
+                ?? ($selectedOffer['offer_with_vat'] ?? null));
+
+        $priceCur = $isDirectOfferNode
+            ? ($selectedOffer['price_cur'] ?? null)
+            : ($this->scalarNonEmptyField($node, 'PriceCur')
+                ?? $this->scalarNonEmptyField($node, 'Price')
+                ?? $this->scalarNonEmptyField($node, 'Cost')
+                ?? $estimateWithoutVat
+                ?? $offerWithoutVat
+                ?? $offerWithVat
+                ?? ($selectedOffer['price_cur'] ?? null));
+
+        $rawFields = $isDirectOfferNode
+            ? []
+            : $this->extractUnmappedXmlFields(
+                node: $node,
+                knownLeafPaths: self::MARKET_RESOURCE_KNOWN_LEAF_PATHS,
+                excludedBranchTags: ['Offer', 'Offers'],
+            );
 
         return [
             'kind' => 'market_resource',
             'section_index' => $section['index'],
             'section_num' => $section['num'],
             'section_name' => $section['name'],
-            'num' => $this->nonEmptyField($node, 'Num'),
-            'code' => $this->nonEmptyField($node, 'Code') ?? $this->nonEmptyField($node, 'FSBCCode'),
-            'name' => $this->nonEmptyField($node, 'Name'),
-            'unit' => $this->nonEmptyField($node, 'Unit') ?? $this->nonEmptyField($node, 'Measure'),
-            'quantity' => $this->nonEmptyField($node, 'Quantity'),
-            'price_cur' => $this->nonEmptyField($node, 'PriceCur')
-                ?? $this->nonEmptyField($node, 'Price')
-                ?? $this->nonEmptyField($node, 'Cost')
-                ?? ($firstOffer['price_cur'] ?? null),
-            'price_base' => $this->nonEmptyField($node, 'PriceBase')
-                ?? ($firstOffer['price_base'] ?? null),
-            'transport_cost' => $this->nonEmptyField($node, 'Transport/PriceTotalCur')
-                ?? $this->nonEmptyField($node, 'Transport/PriceCur')
-                ?? $this->nonEmptyField($node, 'TransportCur')
-                ?? $this->nonEmptyField($node, 'Transport')
-                ?? ($firstOffer['transport_cost'] ?? null),
-            'zsr_cost' => $this->nonEmptyField($node, 'WarehouseCur')
-                ?? $this->nonEmptyField($node, 'ZsrCost')
-                ?? ($firstOffer['zsr_cost'] ?? null),
+            'num' => $isDirectOfferNode ? null : $this->scalarNonEmptyField($node, 'Num'),
+            'code' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'Code') ?? $this->scalarNonEmptyField($node, 'FSBCCode')))
+                ?? ($selectedOffer['code'] ?? null),
+            'name' => ($isDirectOfferNode ? null : $this->scalarNonEmptyField($node, 'Name'))
+                ?? ($selectedOffer['name'] ?? null),
+            'unit' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'Unit') ?? $this->scalarNonEmptyField($node, 'Measure')))
+                ?? ($selectedOffer['unit'] ?? null),
+            'quantity' => $isDirectOfferNode ? null : $this->scalarNonEmptyField($node, 'Quantity'),
+            'price_cur' => $priceCur,
+            'price_base' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'PriceBase') ?? $this->scalarNonEmptyField($node, 'Price/PriceBase')))
+                ?? ($selectedOffer['price_base'] ?? null),
+            'estimate_without_vat' => $estimateWithoutVat,
+            'offer_without_vat' => $offerWithoutVat,
+            'offer_with_vat' => $offerWithVat,
+            'transport_cost' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'Transport/PriceTotalCur')
+                ?? $this->scalarNonEmptyField($node, 'Transport/PriceCur')
+                ?? $this->scalarNonEmptyField($node, 'TransportCur')
+                ?? $this->scalarNonEmptyField($node, 'Transport')))
+                ?? ($selectedOffer['transport_cost'] ?? null),
+            'zsr_cost' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'WarehouseCur')
+                ?? $this->scalarNonEmptyField($node, 'ZsrCost')))
+                ?? ($selectedOffer['zsr_cost'] ?? null),
+            'supplier_name' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'SupplierName')
+                ?? $this->scalarNonEmptyField($node, 'Supplier/Name')
+                ?? $this->scalarNonEmptyField($node, 'Company/Name')
+                ?? $this->scalarNonEmptyField($node, 'Organization/Name')))
+                ?? ($selectedOffer['supplier_name'] ?? null),
+            'inn' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'INN')
+                ?? $this->scalarNonEmptyField($node, 'Supplier/INN')
+                ?? $this->scalarNonEmptyField($node, 'Company/INN')
+                ?? $this->scalarNonEmptyField($node, 'Organization/INN')))
+                ?? ($selectedOffer['inn'] ?? null),
+            'kpp' => ($isDirectOfferNode ? null : ($this->scalarNonEmptyField($node, 'KPP')
+                ?? $this->scalarNonEmptyField($node, 'Supplier/KPP')
+                ?? $this->scalarNonEmptyField($node, 'Company/KPP')
+                ?? $this->scalarNonEmptyField($node, 'Organization/KPP')))
+                ?? ($selectedOffer['kpp'] ?? null),
+            'offer_date' => ($isDirectOfferNode ? null : $this->scalarNonEmptyField($node, 'OfferDate'))
+                ?? ($selectedOffer['offer_date'] ?? null),
+            'winner_offer_index' => $selectedOfferIndex,
             'offers' => $offers,
+            'raw_fields' => $rawFields,
         ];
     }
 
-    /** @return list<array<string, ?string>> */
+    /** @return list<array<string, mixed>> */
     private function extractMarketOffers(SimpleXMLElement $node): array
     {
         $offerNodes = [];
-        if (isset($node->Offers->Offer)) {
-            foreach ($node->Offers->Offer as $offerNode) {
-                $offerNodes[] = $offerNode;
+        if ($node->getName() === 'Offer') {
+            $offerNodes[] = $node;
+        } else {
+            if (isset($node->Offers->Offer)) {
+                foreach ($node->Offers->Offer as $offerNode) {
+                    $offerNodes[] = $offerNode;
+                }
             }
-        }
-        if (isset($node->Offer)) {
-            foreach ($node->Offer as $offerNode) {
-                $offerNodes[] = $offerNode;
+            if (isset($node->Offer)) {
+                foreach ($node->Offer as $offerNode) {
+                    $offerNodes[] = $offerNode;
+                }
             }
         }
 
         $offers = [];
         foreach ($offerNodes as $offer) {
+            $estimateWithoutVat = $this->scalarNonEmptyField($offer, 'Price/EstimateWithoutVAT')
+                ?? $this->scalarNonEmptyField($offer, 'EstimateWithoutVAT');
+            $offerWithoutVat = $this->scalarNonEmptyField($offer, 'Price/OfferWithoutVAT')
+                ?? $this->scalarNonEmptyField($offer, 'OfferWithoutVAT');
+            $offerWithVat = $this->scalarNonEmptyField($offer, 'Price/OfferWithVAT')
+                ?? $this->scalarNonEmptyField($offer, 'OfferWithVAT');
+            $priceCur = $this->scalarNonEmptyField($offer, 'PriceCur')
+                ?? $this->scalarNonEmptyField($offer, 'Price')
+                ?? $this->scalarNonEmptyField($offer, 'Cost')
+                ?? $estimateWithoutVat
+                ?? $offerWithoutVat
+                ?? $offerWithVat;
+
             $offers[] = [
-                'supplier_name' => $this->nonEmptyField($offer, 'SupplierName')
-                    ?? $this->nonEmptyField($offer, 'Supplier/Name')
-                    ?? $this->nonEmptyField($offer, 'Organization/Name')
-                    ?? $this->nonEmptyField($offer, 'Name'),
-                'inn' => $this->nonEmptyField($offer, 'INN') ?? $this->nonEmptyField($offer, 'Supplier/INN'),
-                'price_cur' => $this->nonEmptyField($offer, 'PriceCur')
-                    ?? $this->nonEmptyField($offer, 'Price')
-                    ?? $this->nonEmptyField($offer, 'Cost'),
-                'price_base' => $this->nonEmptyField($offer, 'PriceBase'),
-                'transport_cost' => $this->nonEmptyField($offer, 'Transport/PriceTotalCur')
-                    ?? $this->nonEmptyField($offer, 'Transport/PriceCur')
-                    ?? $this->nonEmptyField($offer, 'TransportCur')
-                    ?? $this->nonEmptyField($offer, 'Transport'),
-                'zsr_cost' => $this->nonEmptyField($offer, 'WarehouseCur') ?? $this->nonEmptyField($offer, 'ZsrCost'),
+                'code' => $this->scalarNonEmptyField($offer, 'Code') ?? $this->scalarNonEmptyField($offer, 'FSBCCode'),
+                'name' => $this->scalarNonEmptyField($offer, 'Name'),
+                'unit' => $this->scalarNonEmptyField($offer, 'Unit') ?? $this->scalarNonEmptyField($offer, 'Measure'),
+                'offer_date' => $this->scalarNonEmptyField($offer, 'OfferDate'),
+                'supplier_name' => $this->scalarNonEmptyField($offer, 'SupplierName')
+                    ?? $this->scalarNonEmptyField($offer, 'Supplier/Name')
+                    ?? $this->scalarNonEmptyField($offer, 'Company/Name')
+                    ?? $this->scalarNonEmptyField($offer, 'Organization/Name'),
+                'inn' => $this->scalarNonEmptyField($offer, 'INN')
+                    ?? $this->scalarNonEmptyField($offer, 'Supplier/INN')
+                    ?? $this->scalarNonEmptyField($offer, 'Company/INN')
+                    ?? $this->scalarNonEmptyField($offer, 'Organization/INN'),
+                'kpp' => $this->scalarNonEmptyField($offer, 'KPP')
+                    ?? $this->scalarNonEmptyField($offer, 'Supplier/KPP')
+                    ?? $this->scalarNonEmptyField($offer, 'Company/KPP')
+                    ?? $this->scalarNonEmptyField($offer, 'Organization/KPP'),
+                'winner' => $this->nullableBoolField($offer, ['Winner', 'winner', 'IsWinner', 'isWinner']),
+                'price_cur' => $priceCur,
+                'price_base' => $this->scalarNonEmptyField($offer, 'PriceBase')
+                    ?? $this->scalarNonEmptyField($offer, 'Price/PriceBase'),
+                'estimate_without_vat' => $estimateWithoutVat,
+                'offer_without_vat' => $offerWithoutVat,
+                'offer_with_vat' => $offerWithVat,
+                'transport_cost' => $this->scalarNonEmptyField($offer, 'Transport/PriceTotalCur')
+                    ?? $this->scalarNonEmptyField($offer, 'Transport/PriceCur')
+                    ?? $this->scalarNonEmptyField($offer, 'TransportCur')
+                    ?? $this->scalarNonEmptyField($offer, 'Transport'),
+                'zsr_cost' => $this->scalarNonEmptyField($offer, 'WarehouseCur') ?? $this->scalarNonEmptyField($offer, 'ZsrCost'),
+                'raw_fields' => $this->extractUnmappedXmlFields($offer, self::MARKET_OFFER_KNOWN_LEAF_PATHS),
             ];
         }
 
@@ -798,13 +977,156 @@ final class GgeXmlParser
         return $text;
     }
 
+    /**
+     * Reads a strictly scalar non-empty value, returning `null` if the target node is a container element with children.
+     */
+    private function scalarNonEmptyField(SimpleXMLElement $node, string $path): ?string
+    {
+        foreach (explode('/', $path) as $part) {
+            if (isset($node[$part])) {
+                $value = trim((string) $node[$part]);
+
+                return $value !== '' ? $value : null;
+            }
+            if (! isset($node->{$part})) {
+                return null;
+            }
+            $child = $node->{$part};
+            if (! $child instanceof SimpleXMLElement) {
+                return null;
+            }
+            $node = $child;
+        }
+
+        if (isset($node['Value'])) {
+            $value = trim((string) $node['Value']);
+
+            return $value !== '' ? $value : null;
+        }
+
+        if ($node->children()->count() > 0) {
+            return null;
+        }
+
+        $text = trim((string) $node);
+
+        return $text !== '' ? $text : null;
+    }
+
+    /**
+     * @param  list<string>  $knownLeafPaths
+     * @param  list<string>  $excludedBranchTags
+     * @return array<string, mixed>
+     */
+    private function extractUnmappedXmlFields(
+        SimpleXMLElement $node,
+        array $knownLeafPaths = [],
+        array $excludedBranchTags = [],
+        string $prefix = '',
+    ): array {
+        $result = [];
+
+        foreach ($node->attributes() ?? [] as $attrName => $attrVal) {
+            $attrText = trim((string) $attrVal);
+            if ($attrText !== '') {
+                $result['@'.(string) $attrName] = $attrText;
+            }
+        }
+
+        $seenKeys = [];
+        $listKeys = [];
+
+        foreach ($node->children() ?? [] as $child) {
+            $tag = $child->getName();
+            if ($prefix === '' && in_array($tag, $excludedBranchTags, true)) {
+                continue;
+            }
+
+            $path = $prefix === '' ? $tag : $prefix.'/'.$tag;
+            $hasChildren = $child->children()->count() > 0;
+            $hasAttributes = ($child->attributes()?->count() ?? 0) > 0;
+
+            if (! $hasChildren && ! $hasAttributes) {
+                if (in_array($path, $knownLeafPaths, true)) {
+                    continue;
+                }
+                $text = trim((string) $child);
+                if ($text === '') {
+                    continue;
+                }
+                $value = $text;
+            } elseif ($hasChildren) {
+                $nested = $this->extractUnmappedXmlFields($child, $knownLeafPaths, [], $path);
+                $directText = trim((string) $child);
+                if ($directText !== '' && ! in_array($path, $knownLeafPaths, true)) {
+                    $nested['#text'] = $directText;
+                }
+                if ($nested === []) {
+                    continue;
+                }
+                $value = $nested;
+            } else {
+                $attrMap = [];
+                foreach ($child->attributes() ?? [] as $aName => $aVal) {
+                    $aText = trim((string) $aVal);
+                    if ($aText !== '') {
+                        $attrMap['@'.(string) $aName] = $aText;
+                    }
+                }
+                $text = trim((string) $child);
+                if ($text !== '' && ! in_array($path, $knownLeafPaths, true)) {
+                    $attrMap['#text'] = $text;
+                }
+                if ($attrMap === []) {
+                    continue;
+                }
+                $value = $attrMap;
+            }
+
+            if (! isset($seenKeys[$tag])) {
+                $seenKeys[$tag] = true;
+                $result[$tag] = $value;
+            } elseif (! isset($listKeys[$tag])) {
+                $listKeys[$tag] = true;
+                $result[$tag] = [$result[$tag], $value];
+            } else {
+                /** @var list<mixed> $existingList */
+                $existingList = $result[$tag];
+                $existingList[] = $value;
+                $result[$tag] = $existingList;
+            }
+        }
+
+        return $result;
+    }
+
+    /** @param list<string> $paths */
+    private function nullableBoolField(SimpleXMLElement $node, array $paths): ?bool
+    {
+        foreach ($paths as $path) {
+            $val = $this->scalarNonEmptyField($node, $path);
+            if ($val === null) {
+                continue;
+            }
+            $normalized = mb_strtolower(trim($val), 'UTF-8');
+            if (in_array($normalized, ['1', 'true', 'yes', 'да'], true)) {
+                return true;
+            }
+            if (in_array($normalized, ['0', 'false', 'no', 'нет'], true)) {
+                return false;
+            }
+        }
+
+        return null;
+    }
+
     /** @param list<string> $paths */
     private function boolField(SimpleXMLElement $node, array $paths): bool
     {
         foreach ($paths as $path) {
             $val = $this->field($node, $path);
             if ($val !== null && $val !== '') {
-                return in_array(strtolower(trim($val)), ['1', 'true', 'yes', 'да'], true);
+                return in_array(mb_strtolower(trim($val), 'UTF-8'), ['1', 'true', 'yes', 'да'], true);
             }
         }
 

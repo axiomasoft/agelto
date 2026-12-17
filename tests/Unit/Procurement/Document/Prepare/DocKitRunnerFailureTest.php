@@ -183,3 +183,56 @@ test('DocKitRunner передаёт --trace-id в конец аргументо�
         }
     }
 });
+
+test('excelPrepare читает --output при exit 0/2/3 и отклоняет exit 1 или сломанный JSON', function (): void {
+    $writeOut = <<<'SH'
+out=""
+trace=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--output" ]; then out="$a"; fi
+  if [ "$prev" = "--trace-id" ]; then trace="$a"; fi
+  prev="$a"
+done
+SH;
+
+    $okBinary = makeFakeDocKitBinary($this->docKitDir, $writeOut."\n".<<<'SH'
+printf '%s' '{"ok":true,"text":"## SHEET: S1\n1\tA","sheets":1,"rows":1,"hidden_structured_sheets":[],"workbook_manifest":{"visible_sheets":[],"candidate_row_candidates":{"total_candidate_rows":0}},"trace":"'"$trace"'"}' > "$out"
+exit 0
+SH
+    );
+    $okRunner = new DocKitRunner($okBinary, supportsTraceIdArg: true);
+    $ok = $okRunner->excelPrepare($this->docKitInput, 'xlsx', filterRules: ['exact_ci' => ['RV_DATA']], traceId: '0123456789abcdef0123456789abcdef');
+    expect($ok)->toBeArray()
+        ->and($ok['ok'])->toBeTrue()
+        ->and($ok['text'])->toBe("## SHEET: S1\n1\tA")
+        ->and($ok['sheets'])->toBe(1)
+        ->and($ok['trace'])->toBe('0123456789abcdef0123456789abcdef');
+
+    $secBinary = makeFakeDocKitBinary($this->docKitDir, $writeOut."\n".<<<'SH'
+printf '%s' '{"ok":false,"kind":"security","code":"zip_xxe","message":"DOCTYPE forbidden","all_non_empty_sheets_service":false}' > "$out"
+exit 2
+SH
+    );
+    $sec = (new DocKitRunner($secBinary))->excelPrepare($this->docKitInput, 'xlsx');
+    expect($sec)->toBeArray()
+        ->and($sec['ok'])->toBeFalse()
+        ->and($sec['kind'])->toBe('security');
+
+    $limitBinary = makeFakeDocKitBinary($this->docKitDir, $writeOut."\n".<<<'SH'
+printf '%s' '{"ok":false,"kind":"limit","code":"max_rows","message":"limit reached","all_non_empty_sheets_service":true}' > "$out"
+exit 3
+SH
+    );
+    $limit = (new DocKitRunner($limitBinary))->excelPrepare($this->docKitInput, 'xlsb');
+    expect($limit)->toBeArray()
+        ->and($limit['ok'])->toBeFalse()
+        ->and($limit['kind'])->toBe('limit')
+        ->and($limit['all_non_empty_sheets_service'])->toBeTrue();
+
+    $crashBinary = makeFakeDocKitBinary($this->docKitDir, 'exit 1');
+    expect((new DocKitRunner($crashBinary))->excelPrepare($this->docKitInput, 'xlsx'))->toBe(DocKitFailure::ExitFailure);
+
+    $missingOutBinary = makeFakeDocKitBinary($this->docKitDir, 'exit 0');
+    expect((new DocKitRunner($missingOutBinary))->excelPrepare($this->docKitInput, 'xlsx'))->toBe(DocKitFailure::MalformedOutput);
+});

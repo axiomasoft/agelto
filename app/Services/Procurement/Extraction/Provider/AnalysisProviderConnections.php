@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Provider;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
@@ -18,12 +19,10 @@ use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use Illuminate\Container\Attributes\Singleton;
 use Illuminate\Container\Container;
-use Illuminate\Support\Str;
 
 /** Explicit provisioned account/pricing bindings; missing configuration fails before authorization. */
 #[Singleton]
@@ -121,6 +120,30 @@ final class AnalysisProviderConnections
         return $this->preferred === null ? throw new OperationDenied('provider_configuration_hold') : $this->for($this->preferred);
     }
 
+    /**
+     * Checks catalog account, execution target, cooldown, and billing-group eligibility
+     * BEFORE file upload or authorize(), distinguishing disabled/exhausted catalog items
+     * from process-level control pauses. Safe to skip during active-job poll/resume.
+     */
+    public function assertCatalogEligibleForSend(PinnedLlmContext $context): void
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('db')) {
+            return;
+        }
+
+        if ($context->provider !== 'agenthub' && isset($this->connections[hash('sha256', $context->json)])) {
+            return;
+        }
+
+        $account = $this->catalog->catalogAccount($context);
+        if ($account === null) {
+            return;
+        }
+
+        $this->assertResolvedCatalogEligible($account, $this->catalog->model($context));
+    }
+
     private function resolveFromCatalog(PinnedLlmContext $context): ?AnalysisProviderConnection
     {
         $container = Container::getInstance();
@@ -132,37 +155,16 @@ final class AnalysisProviderConnections
             return null;
         }
 
-        /** @var LlmAccount|null $account */
-        $account = null;
-        if ($context->catalogAccountId !== null) {
-            if (! Str::isUuid($context->catalogAccountId)) {
-                return null;
-            }
-            $account = $this->catalog->pinnedAccount($context);
-            if ($account === null || $account->budget_account_id !== $context->account) {
-                return null;
-            }
-        } else {
-            $account = $this->catalog->preferredAccount($context);
-        }
+        $account = $this->catalog->catalogAccount($context);
+        $model = $this->catalog->model($context);
 
-        /** @var LlmModel|null $model */
-        $model = $this->catalog->activeModel($context);
-
-        if ($account === null || $model === null || ! $account->locally_enabled || ! $account->is_available_remote) {
+        if ($account === null || $model === null) {
             return null;
         }
 
-        if ($account->status !== 'active') {
-            throw new OperationDenied('paused');
-        }
+        $this->assertResolvedCatalogEligible($account, $model);
 
-        /** @var ExecutionTarget|null $target */
         $target = $this->catalog->executionTarget($account, $model);
-
-        if ($target !== null && (! $target->locally_enabled || ! $target->is_available_remote)) {
-            throw new OperationDenied('paused');
-        }
 
         $origin = $account->provider->base_url;
         if (! is_string($origin) || $origin === '') {
@@ -261,6 +263,63 @@ final class AnalysisProviderConnections
         $urlPolicy = $this->urlPolicies[rtrim($origin, '/')] ?? null;
 
         return new AnalysisProviderConnection($context, $origin, $pricing, '', $profile, $secret, $urlPolicy);
+    }
+
+    private function assertResolvedCatalogEligible(LlmAccount $account, ?LlmModel $model): void
+    {
+        if (! $account->provider->is_active) {
+            throw new OperationDenied('provider_configuration_hold');
+        }
+        if (! $account->locally_enabled) {
+            throw new OperationDenied('account_disabled');
+        }
+        if (! $account->is_available_remote) {
+            throw new OperationDenied('account_unavailable_remote');
+        }
+        if ($account->status !== 'active') {
+            throw new OperationDenied(match ($account->status) {
+                'balance_exhausted' => 'account_balance_exhausted',
+                'spend_limit_exceeded' => 'account_spend_limit_exceeded',
+                default => 'account_unavailable',
+            });
+        }
+        $now = null;
+        if ($account->cooldown_until !== null) {
+            $now = self::dbClockNow();
+            if ($account->cooldown_until->gt($now)) {
+                throw new OperationDenied('account_cooldown', retryAfterSeconds: max(1, $account->cooldown_until->getTimestamp() - $now->getTimestamp()));
+            }
+        }
+        if ($this->catalog->isBillingGroupHeld($account)) {
+            throw new OperationDenied('billing_group_balance_exhausted');
+        }
+        if ($model !== null) {
+            if (! $model->is_active) {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+            $target = $this->catalog->executionTarget($account, $model);
+            if ($target !== null) {
+                if (! $target->locally_enabled) {
+                    throw new OperationDenied('target_disabled');
+                }
+                if (! $target->is_available_remote) {
+                    throw new OperationDenied('target_unavailable_remote');
+                }
+                if ($target->cooldown_until !== null) {
+                    $now ??= self::dbClockNow();
+                    if ($target->cooldown_until->gt($now)) {
+                        throw new OperationDenied('target_cooldown', retryAfterSeconds: max(1, $target->cooldown_until->getTimestamp() - $now->getTimestamp()));
+                    }
+                }
+            }
+        }
+    }
+
+    private static function dbClockNow(): CarbonImmutable
+    {
+        $row = LedgerRow::one('SELECT clock_timestamp()::text AS now');
+
+        return $row === null ? CarbonImmutable::now('UTC') : CarbonImmutable::parse($row->string('now'));
     }
 
     private static function sameOrigin(mixed $pinnedOrigin, string $configuredOrigin): bool

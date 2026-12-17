@@ -240,7 +240,10 @@ final readonly class SourceTargetProxymaSynchronizer
         }
 
         $desired = [];
+        $isLocalProvider = $source->string('capability') === 'provider'
+            && \App\Services\Procurement\Proxyma\Budget\ProxymaBudgetGuard::isLocalHost($origin->host);
         $egressPolicy = $policy['egress_origin_budget'] ?? $policy['route_origin_budget']
+            ?? ($isLocalProvider ? ($policy['origin_budget'] ?? null) : null)
             ?? ($source->string('capability') === 'provider' ? config('outbound.egress_origin_budget') : null);
         $originBudget = self::constraintFromArray($origin->budgetScopeKey(), $policy['origin_budget'] ?? null);
         if ($originBudget !== null) {

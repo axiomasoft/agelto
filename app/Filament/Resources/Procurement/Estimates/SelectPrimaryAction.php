@@ -28,6 +28,8 @@ final class SelectPrimaryAction
     public static function make(Estimate|Closure $owner, int|Closure $revision, string|Closure $selectionToken, ?string $target = null, string $label = 'Сделать основной'): Action
     {
         return Action::make('selectPrimary')->label($label)->requiresConfirmation()
+            ->modalSubmitActionLabel('Подтвердить')
+            ->modalCancelActionLabel('Отмена')
             ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Update, panelId: 'admin') ?? false)
             ->visible(fn (?Model $record): bool => $record instanceof AnalysisRun
                 ? $record->publication_status === 'published' && ! $record->is_primary

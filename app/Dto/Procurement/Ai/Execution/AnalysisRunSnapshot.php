@@ -42,6 +42,13 @@ final readonly class AnalysisRunSnapshot
             'recipe_hash' => $this->recipe->hash->hex]));
     }
 
+    public function screeningSecondOpinionInputHash(): ContentHash
+    {
+        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => 'screening_second_opinion', 'run_id' => $this->id->value,
+            'document_version_id' => $this->documentVersionId, 'representation_hash' => $this->representationHash->hex,
+            'recipe_hash' => $this->recipe->hash->hex]));
+    }
+
     public function discoveryInputHash(PageRange $range): ContentHash
     {
         if ($this->source === null || $range->end > $this->source->pageCount) {

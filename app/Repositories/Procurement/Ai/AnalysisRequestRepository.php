@@ -16,8 +16,10 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\FinancialAmount;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
@@ -46,6 +48,8 @@ final class AnalysisRequestRepository
 
     private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
 
+    private const string CAPACITY_RETRY_EPOCH_GROUP = 'llm_work_capacity_epoch';
+
     private const string HYBRID_EXCEL_RESULT_GROUP = 'hybrid_excel_result';
 
     private const string HYBRID_EXCEL_ESCALATION_GROUP = 'hybrid_excel_escalation';
@@ -55,6 +59,10 @@ final class AnalysisRequestRepository
     private const string RUN_REPAIR_STATE_GROUP = 'llm_run_repair_state';
 
     private const string DOC_REPAIR_STATE_GROUP = 'llm_doc_repair_state';
+
+    private const string ESCALATED_CONTEXT_GROUP = 'llm_work_escalated_context';
+
+    private const string SECOND_OPINION_AUTH_GROUP = 'llm_run_second_opinion';
 
     private const string BUDGET_FRACTION = '0.35';
 
@@ -95,12 +103,17 @@ final class AnalysisRequestRepository
         return $row === null ? null : $this->link($row);
     }
 
-    public function physical(string $physical): AnalysisRequestLink
+    public function findPhysical(string $physical): ?AnalysisRequestLink
     {
         $row = LedgerRow::one("SELECT *,encode(expected_input_hash,'hex') AS input_hex,encode(recipe_hash,'hex') AS recipe_hex
-            FROM prc_analysis_llm_requests WHERE physical_call_id=?", [$physical]) ?? throw new \LogicException('Missing exact analysis provider mapping.');
+            FROM prc_analysis_llm_requests WHERE physical_call_id=?", [$physical]);
 
-        return $this->link($row);
+        return $row === null ? null : $this->link($row);
+    }
+
+    public function physical(string $physical): AnalysisRequestLink
+    {
+        return $this->findPhysical($physical) ?? throw new \LogicException('Missing exact analysis provider mapping.');
     }
 
     /** Missing physical identity is an invariant failure; a different immutable input is not a match. */
@@ -127,6 +140,135 @@ final class AnalysisRequestRepository
             WHERE m.physical_call_id=? AND m.recovery_active AND m.recipe_hash=r.recipe_hash
               AND d.current_version_id=v.id AND d.head_generation=r.expected_document_head_generation
               AND '.self::CURRENT_RUN, [$physical]) !== null;
+    }
+
+    /** Counts attempted non-capacity generation calls for a work item and logical input across retries and failover hops. */
+    public function countAttemptedGenerationCalls(WorkId $workId, string $inputHashHex, string $logicalRequestId): int
+    {
+        $rows = LedgerRow::all(
+            "SELECT c.outcome, c.cost_actual::text AS cost_actual, c.failure_code, a.terminal_receipt_body
+             FROM prc_analysis_llm_requests m
+             JOIN llm_provider_calls c ON c.physical_call_id = m.physical_call_id
+             JOIN llm_provider_requests q ON q.logical_request_id = c.logical_request_id
+             LEFT JOIN llm_async_operations a ON a.physical_call_id = c.physical_call_id
+             WHERE m.work_id = ?
+               AND q.purpose = 'generate'
+               AND q.input_hash = decode(?, 'hex')
+               AND COALESCE(c.outcome, '') <> 'not_sent'
+               AND q.semantic_reask_ordinal = COALESCE(
+                   (SELECT q2.semantic_reask_ordinal FROM llm_provider_requests q2 WHERE q2.logical_request_id = ?),
+                   q.semantic_reask_ordinal
+               )",
+            [$workId->value->value, $inputHashHex, $logicalRequestId],
+        );
+
+        $count = 0;
+        foreach ($rows as $row) {
+            if (! $this->isTransientCapacityCall($row)) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    public function logicalRequestIdForKey(string $logicalKeyHex): ?string
+    {
+        return LedgerRow::one(
+            "SELECT logical_request_id::text AS id
+             FROM llm_provider_requests
+             WHERE logical_key = decode(?, 'hex')
+             LIMIT 1",
+            [$logicalKeyHex],
+        )?->nullableString('id');
+    }
+
+    /**
+     * @return array{spent_attempts: int, max_physical_attempts: int, has_capacity_rejection: bool, last_capacity_code: ?string}
+     */
+    public function logicalRequestCapacityState(string $logicalRequestId): array
+    {
+        $maxAttempts = LedgerRow::one(
+            'SELECT max_physical_attempts FROM llm_provider_requests WHERE logical_request_id = ? LIMIT 1',
+            [$logicalRequestId],
+        )?->int('max_physical_attempts') ?? 3;
+
+        $rows = LedgerRow::all(
+            'SELECT c.outcome, c.receipt_state, c.charge_evidence, c.send_claimed_at, c.sent_at, c.response_at,
+                    c.http_status, c.receipt_hash, c.cost_actual::text AS cost_actual, c.failure_code,
+                    r.operation_id, r.state AS reservation_state, r.settled_amount::text AS settled_amount,
+                    a.terminal_receipt_body
+             FROM llm_provider_calls c
+             LEFT JOIN llm_budget_reservations r ON r.id = c.reservation_id
+             LEFT JOIN llm_async_operations a ON a.physical_call_id = c.physical_call_id
+             WHERE c.logical_request_id = ?
+             ORDER BY c.ordinal ASC',
+            [$logicalRequestId],
+        );
+
+        $spentAttempts = 0;
+        $hasCapacityRejection = false;
+        $lastCapacityCode = null;
+
+        foreach ($rows as $row) {
+            $costActual = $row->nullableString('cost_actual');
+            $settledAmount = $row->nullableString('settled_amount');
+            $isUnclaimedRevoked = $row->nullableString('outcome') === 'not_sent'
+                && $row->nullableString('receipt_state') === 'not_sent'
+                && $row->nullableString('charge_evidence') === 'unclaimed_authorization_revoked'
+                && $row->nullableString('send_claimed_at') === null
+                && $row->nullableString('sent_at') === null
+                && $row->nullableString('response_at') === null
+                && $row->nullableInt('http_status') === null
+                && $row->nullableString('receipt_hash') === null
+                && $costActual !== null
+                && bccomp(FinancialAmount::normalize($costActual), '0', 8) === 0
+                && $row->nullableString('operation_id') !== null
+                && $row->nullableString('reservation_state') === 'settled'
+                && $settledAmount !== null
+                && bccomp(FinancialAmount::normalize($settledAmount), '0', 8) === 0;
+
+            if (! $isUnclaimedRevoked) {
+                $spentAttempts++;
+            }
+
+            $capacityCode = $this->transientCapacityDeferralCodeForCall($row);
+            if ($capacityCode !== null) {
+                $hasCapacityRejection = true;
+                $lastCapacityCode = $capacityCode;
+            }
+        }
+
+        return [
+            'spent_attempts' => $spentAttempts,
+            'max_physical_attempts' => $maxAttempts,
+            'has_capacity_rejection' => $hasCapacityRejection,
+            'last_capacity_code' => $lastCapacityCode,
+        ];
+    }
+
+    private function isTransientCapacityCall(LedgerRow $row): bool
+    {
+        return $this->transientCapacityDeferralCodeForCall($row) !== null;
+    }
+
+    private function transientCapacityDeferralCodeForCall(LedgerRow $row): ?string
+    {
+        if ($row->nullableString('outcome') !== 'known_retryable_nonbillable') {
+            return null;
+        }
+        $cost = $row->nullableString('cost_actual');
+        if ($cost !== null && bccomp(FinancialAmount::normalize($cost), '0', 8) !== 0) {
+            return null;
+        }
+
+        $signal = $row->nullableString('failure_code');
+        if ($signal === null || trim($signal) === '') {
+            $body = $row->nullableString('terminal_receipt_body');
+            $signal = is_string($body) ? AgentHubReceiptPolicy::extractHubErrorCode($body) : null;
+        }
+
+        return AgentHubReceiptPolicy::transientCapacityDeferralCode($signal);
     }
 
     /** Caller has committed the associated chunk/progress or explicit next workflow step. */
@@ -205,7 +347,7 @@ final class AnalysisRequestRepository
         PinnedLlmContext $context,
         int $hopCount,
         array $excludedAccountIds,
-        ?TaskPurpose $purpose = null,
+        TaskPurpose|string|null $purpose = null,
     ): void {
         $now = now();
         $payload = json_encode([
@@ -221,7 +363,7 @@ final class AnalysisRequestRepository
     /**
      * @return ?array{context: PinnedLlmContext, hop_count: int, excluded_account_ids: list<string>}
      */
-    public function failoverState(WorkId $workId, ?TaskPurpose $purpose = null): ?array
+    public function failoverState(WorkId $workId, TaskPurpose|string|null $purpose = null): ?array
     {
         $raw = $this->runStates->getWorkState($workId->value->value, self::FAILOVER_STATE_GROUP, $this->failoverStateScope($purpose));
 
@@ -614,9 +756,51 @@ final class AnalysisRequestRepository
         }
     }
 
-    public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId, ?TaskPurpose $purpose = null): PinnedLlmContext
+    public function storeWorkEscalatedContext(WorkId $workId, string $scope, PinnedLlmContext $context): void
     {
-        if ($purpose === TaskPurpose::ColumnMapper) {
+        $this->runStates->putWorkState($workId->value->value, self::ESCALATED_CONTEXT_GROUP, $context->json, $scope);
+    }
+
+    public function workEscalatedContext(WorkId $workId, string $scope): ?PinnedLlmContext
+    {
+        $raw = $this->runStates->getWorkState($workId->value->value, self::ESCALATED_CONTEXT_GROUP, $scope);
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            return PinnedLlmContext::restore($raw);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Атомарный предохранитель: не более одного второго мнения на стадию в рамках прогона.
+     */
+    public function authorizeSecondOpinion(ProcessUuid $runId, string $stage, string $authKey): bool
+    {
+        $payload = json_encode(['auth_key' => $authKey], JSON_THROW_ON_ERROR);
+        $inserted = $this->runStates->insertRunStateIfAbsent(
+            runId: $runId->value,
+            namespace: self::SECOND_OPINION_AUTH_GROUP,
+            payloadJson: $payload,
+            stateKey: $stage,
+            locked: true,
+        );
+        if ($inserted) {
+            return true;
+        }
+
+        $existing = $this->decodeStringKeyedJson($this->runStates->getRunState($runId->value, self::SECOND_OPINION_AUTH_GROUP, $stage));
+
+        return ($existing['auth_key'] ?? null) === $authKey;
+    }
+
+    public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId, TaskPurpose|string|null $purpose = null): PinnedLlmContext
+    {
+        if ($purpose === TaskPurpose::ColumnMapper || $purpose === TaskPurpose::ColumnMapper->value) {
             if ($workId !== null && ($mapperFailover = $this->failoverState($workId, TaskPurpose::ColumnMapper)) !== null) {
                 return $mapperFailover['context'];
             }
@@ -636,6 +820,16 @@ final class AnalysisRequestRepository
             return $failover['context'];
         }
 
+        $scope = $this->failoverStateScope($purpose);
+        if (in_array($scope, ['screening_second_opinion', 'extraction_second_opinion', 'extraction_repair'], true)) {
+            if (($escalated = $this->workEscalatedContext($workId, $scope)) !== null) {
+                return $escalated;
+            }
+            if ($scope === 'screening_second_opinion') {
+                throw new OperationDenied('second_opinion_context_missing');
+            }
+        }
+
         if ($this->isExtractionWork($workId) && ($resolved = $this->extractionContext($run->id)) !== null) {
             return $resolved;
         }
@@ -643,13 +837,15 @@ final class AnalysisRequestRepository
         return $run->recipe->llm;
     }
 
-    private function failoverStateScope(?TaskPurpose $purpose = null): string
+    private function failoverStateScope(TaskPurpose|string|null $purpose = null): string
     {
-        if ($purpose === TaskPurpose::ColumnMapper) {
-            return $purpose->value;
-        }
-
-        return '';
+        return match ($purpose) {
+            TaskPurpose::ColumnMapper, TaskPurpose::ColumnMapper->value => TaskPurpose::ColumnMapper->value,
+            'screening:second_opinion', 'screening_second_opinion' => 'screening_second_opinion',
+            'extraction:second_opinion', 'extraction_second_opinion' => 'extraction_second_opinion',
+            'extraction:repair_escalated', 'extraction_repair' => 'extraction_repair',
+            default => '',
+        };
     }
 
     private function isExtractionWork(WorkId $workId): bool
@@ -660,18 +856,56 @@ final class AnalysisRequestRepository
         ) !== null;
     }
 
-    public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId, ?TaskPurpose $purpose = null): string
+    public function capacityRetryEpoch(WorkId $workId, TaskPurpose|string|null $purpose = null): int
     {
-        $failover = $this->failoverState($workId, $purpose);
-        if ($failover === null || $failover['hop_count'] <= 0) {
-            return $runId->value;
+        $raw = $this->runStates->getWorkState($workId->value->value, self::CAPACITY_RETRY_EPOCH_GROUP, $this->failoverStateScope($purpose));
+        if (! is_string($raw) || $raw === '') {
+            return 0;
         }
 
-        $suffix = $purpose === TaskPurpose::ColumnMapper
-            ? ':'.$purpose->value
-            : '';
+        $decoded = json_decode($raw, true);
+        $epoch = is_array($decoded) ? ($decoded['epoch'] ?? 0) : 0;
 
-        return ProcessUuid::derived('failover:'.$runId->value.':'.$workId->value->value.$suffix.':'.$failover['hop_count'])->value;
+        return is_int($epoch) && $epoch >= 0 ? $epoch : 0;
+    }
+
+    public function advanceCapacityRetryEpoch(WorkId $workId, TaskPurpose|string|null $purpose = null): int
+    {
+        $next = $this->capacityRetryEpoch($workId, $purpose) + 1;
+        $now = now();
+        $this->runStates->putWorkState(
+            $workId->value->value,
+            self::CAPACITY_RETRY_EPOCH_GROUP,
+            json_encode(['epoch' => $next, 'updated_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR),
+            $this->failoverStateScope($purpose),
+            at: $now,
+        );
+
+        return $next;
+    }
+
+    public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId, TaskPurpose|string|null $purpose = null): string
+    {
+        $scope = $this->failoverStateScope($purpose);
+        $failover = $this->failoverState($workId, $purpose);
+        if ($failover === null || $failover['hop_count'] <= 0) {
+            $base = in_array($scope, ['screening_second_opinion', 'extraction_second_opinion', 'extraction_repair'], true)
+                ? ProcessUuid::derived('escalated:'.$runId->value.':'.$workId->value->value.':'.$scope)->value
+                : $runId->value;
+        } else {
+            $suffix = $scope !== ''
+                ? ':'.$scope
+                : '';
+
+            $base = ProcessUuid::derived('failover:'.$runId->value.':'.$workId->value->value.$suffix.':'.$failover['hop_count'])->value;
+        }
+
+        $capacityEpoch = $this->capacityRetryEpoch($workId, $purpose);
+        if ($capacityEpoch > 0) {
+            return ProcessUuid::derived('capacity:'.$base.':'.$capacityEpoch)->value;
+        }
+
+        return $base;
     }
 
     /**
@@ -842,7 +1076,7 @@ final class AnalysisRequestRepository
              FROM prc_analysis_llm_requests l
              JOIN llm_provider_calls c ON c.physical_call_id = l.physical_call_id
              WHERE l.analysis_run_id = ?
-               AND l.consumed_at IS NOT NULL
+               AND NOT l.recovery_active
                AND c.recipe_hash = decode(?, 'hex')
                AND c.purpose = 'generate'
                AND c.input_hash = decode(?, 'hex')
@@ -865,7 +1099,7 @@ final class AnalysisRequestRepository
                AND a.remote_status = 'completed'
                AND c.receipt_state = 'verified'
                AND c.outcome = 'success'
-             ORDER BY l.created_at DESC
+             ORDER BY a.created_at DESC, c.ordinal DESC
              LIMIT 1",
             [$runId->value, $workId->value->value, $remoteJobId],
         )?->nullableString('physical_call_id');
@@ -1134,6 +1368,8 @@ final class AnalysisRequestRepository
 
     private function link(LedgerRow $row): AnalysisRequestLink
     {
+        $attemptId = $row->nullableString('attempt_id');
+
         return new AnalysisRequestLink(
             analysisRunId: new ProcessUuid($row->string('analysis_run_id')),
             workId: new WorkId(new ProcessUuid($row->string('work_id'))),
@@ -1141,6 +1377,7 @@ final class AnalysisRequestRepository
             physicalCallId: $row->string('physical_call_id'),
             expectedWorkInputHash: new ContentHash($row->string('input_hex')),
             recipeHash: new ContentHash($row->string('recipe_hex')),
+            attemptId: $attemptId !== null ? new ProcessUuid($attemptId) : null,
         );
     }
 }

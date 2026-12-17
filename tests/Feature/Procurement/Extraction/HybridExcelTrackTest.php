@@ -13,6 +13,7 @@ use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
@@ -29,6 +30,8 @@ use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -40,11 +43,13 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\EstimateType;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use App\Repositories\Llm\ParsingDictionaryRepository;
@@ -53,6 +58,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
@@ -75,6 +81,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Services\Procurement\Screening\ScreeningHandler;
+use App\Support\Numbers\EstimateBcMath;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderTransportOutcome;
@@ -95,6 +102,7 @@ use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
@@ -104,6 +112,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as PhpSpreadsheetXlsxWriter;
+use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ChunkAssemblyFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -111,10 +120,13 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\PrepareFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
+use Tests\Support\Procurement\ExtractionFixture;
+use Webmozart\Assert\Assert;
 
 beforeEach(function (): void {
     ExecutionFixtures::truncateLedger();
@@ -123,6 +135,14 @@ beforeEach(function (): void {
     app(ParsingDictionaryRepository::class)->invalidateAll();
 });
 
+function hybridScreeningProgress(StageOutcome $outcome): ScreeningProgress
+{
+    Assert::isInstanceOf($outcome, StagePartial::class);
+
+    return Assert::isInstanceOf($outcome->checkpoint, ScreeningProgress::class);
+}
+
+/** @param  array<string, list<list<mixed>>>  $sheetsSpec */
 function buildSampleXlsxBytes(array $sheetsSpec): string
 {
     $spreadsheet = new Spreadsheet;
@@ -308,19 +328,19 @@ test('HybridExcelTrack разбирает многолистовую книгу 
 
     expect($outcome->escalated)->toBeFalse()
         ->and($outcome->attachedResult)->not->toBeNull()
-        ->and($outcome->attachedResult['estimates'])->toHaveCount(2)
-        ->and($outcome->telemetry['column10_swap_corrected_sheets'])->toBe(['ЛСР-РИМ'])
-        ->and($outcome->column10Inspections['ЛСР-РИМ']['swap_corrected'])->toBeTrue();
+        ->and(ExtractionFixture::field($outcome->attachedResult, 'estimates'))->toHaveCount(2)
+        ->and(ExtractionFixture::field($outcome->telemetry, 'column10_swap_corrected_sheets'))->toBe(['ЛСР-РИМ'])
+        ->and(ExtractionFixture::field($outcome->column10Inspections, 'ЛСР-РИМ.swap_corrected'))->toBeTrue();
 
-    $bimEstimate = $outcome->attachedResult['estimates'][0];
-    expect($bimEstimate['source_sheet_name'])->toBe('ЛСР-БИМ')
-        ->and($bimEstimate['estimate_number'])->toBe('ЛСР-01-БИМ')
-        ->and($bimEstimate['total_amount'])->toBe('24400.00')
-        ->and($bimEstimate['passport']['form_variant'])->toBe(EstimateFormVariant::Bim421_12Col->value)
-        ->and($bimEstimate['passport']['tax_regime'])->toBe(TaxRegime::OsnoVat22->value)
-        ->and($bimEstimate['passport']['vat_rate'])->toBe('22.00')
-        ->and($bimEstimate['rows'][1]['source_location'])->toBe('sheet:1:row:5')
-        ->and($bimEstimate['rows'][1]['resources'])->toHaveCount(1)
+    $bimEstimate = $outcome->attachedResult['estimates'][0] ?? throw new RuntimeException('Нет сметы');
+    expect(ExtractionFixture::field($bimEstimate, 'source_sheet_name'))->toBe('ЛСР-БИМ')
+        ->and(ExtractionFixture::field($bimEstimate, 'estimate_number'))->toBe('ЛСР-01-БИМ')
+        ->and(ExtractionFixture::field($bimEstimate, 'total_amount'))->toBe('24400.00')
+        ->and(ExtractionFixture::field($bimEstimate, 'passport.form_variant'))->toBe(EstimateFormVariant::Bim421_12Col->value)
+        ->and(ExtractionFixture::field($bimEstimate, 'passport.tax_regime'))->toBe(TaxRegime::OsnoVat22->value)
+        ->and(ExtractionFixture::field($bimEstimate, 'passport.vat_rate'))->toBe('22.00')
+        ->and(ExtractionFixture::field($bimEstimate, 'rows.1.source_location'))->toBe('sheet:1:row:5')
+        ->and(ExtractionFixture::field($bimEstimate, 'rows.1.resources'))->toHaveCount(1)
         ->and(array_column($bimEstimate['totals'], 'kind'))->toContain(
             TotalKind::SubtotalNoVat->value,
             TotalKind::Vat->value,
@@ -328,15 +348,15 @@ test('HybridExcelTrack разбирает многолистовую книгу 
             TotalKind::ReturnableInformational->value,
         );
 
-    $rimEstimate = $outcome->attachedResult['estimates'][1];
-    expect($rimEstimate['source_sheet_name'])->toBe('ЛСР-РИМ')
-        ->and($rimEstimate['total_amount'])->toBe('11550.00')
-        ->and($rimEstimate['passport']['form_variant'])->toBe(EstimateFormVariant::Rim421_12Col->value)
-        ->and($rimEstimate['passport']['calc_method'])->toBe(CalcMethod::ResourceIndex->value)
-        ->and($rimEstimate['passport']['tax_regime'])->toBe(TaxRegime::UsnVat5->value)
-        ->and($rimEstimate['passport']['input_vat_compensation_amount'])->toBe('1000.00')
-        ->and($rimEstimate['rows'][1]['unit_price_curr'])->toBe('250.00')
-        ->and($rimEstimate['rows'][1]['total_price_curr'])->toBe('3000.00')
+    $rimEstimate = $outcome->attachedResult['estimates'][1] ?? throw new RuntimeException('Нет сметы');
+    expect(ExtractionFixture::field($rimEstimate, 'source_sheet_name'))->toBe('ЛСР-РИМ')
+        ->and(ExtractionFixture::field($rimEstimate, 'total_amount'))->toBe('11550.00')
+        ->and(ExtractionFixture::field($rimEstimate, 'passport.form_variant'))->toBe(EstimateFormVariant::Rim421_12Col->value)
+        ->and(ExtractionFixture::field($rimEstimate, 'passport.calc_method'))->toBe(CalcMethod::ResourceIndex->value)
+        ->and(ExtractionFixture::field($rimEstimate, 'passport.tax_regime'))->toBe(TaxRegime::UsnVat5->value)
+        ->and(ExtractionFixture::field($rimEstimate, 'passport.input_vat_compensation_amount'))->toBe('1000.00')
+        ->and(ExtractionFixture::field($rimEstimate, 'rows.1.unit_price_curr'))->toBe('250.00')
+        ->and(ExtractionFixture::field($rimEstimate, 'rows.1.total_price_curr'))->toBe('3000.00')
         ->and(array_column($rimEstimate['totals'], 'kind'))->toContain(
             TotalKind::InputVatCompensation->value,
             TotalKind::SubtotalWithCompensation->value,
@@ -415,9 +435,9 @@ test('строго соблюдает порог эскалации >5% (ров�
 
     $exactlyFive = $track->extractFromTextGrid($buildUnparsedGrid(19, 1), $map);
     expect($exactlyFive->escalated)->toBeFalse()
-        ->and($exactlyFive->telemetry['error_rate'])->toBe('0.050000')
-        ->and($exactlyFive->telemetry['rows_extracted'])->toBe(19)
-        ->and($exactlyFive->telemetry['unparsed_rows'])->toBe(1);
+        ->and(ExtractionFixture::field($exactlyFive->telemetry, 'error_rate'))->toBe('0.050000')
+        ->and(ExtractionFixture::field($exactlyFive->telemetry, 'rows_extracted'))->toBe(19)
+        ->and(ExtractionFixture::field($exactlyFive->telemetry, 'unparsed_rows'))->toBe(1);
 
     $aboveFive = $track->extractFromTextGrid($buildUnparsedGrid(18, 1), $map);
     expect($aboveFive->escalated)->toBeTrue()
@@ -425,7 +445,7 @@ test('строго соблюдает порог эскалации >5% (ров�
         ->and($aboveFive->targetTrack)->toBe(ComplexityGuard::TRACK_3_LLM)
         ->and($aboveFive->targetComplexityTier)->toBe(ComplexityTier::Medium)
         ->and($aboveFive->escalationTriggers)->toContain('unparsed_row_ratio_exceeded')
-        ->and(bccomp($aboveFive->telemetry['error_rate'], '0.050000', 6))->toBe(1);
+        ->and(bccomp(EstimateBcMath::parse(Assert::string($aboveFive->telemetry['error_rate'] ?? null)) ?? throw new RuntimeException('Некорректная доля ошибок'), '0.050000', 6))->toBe(1);
 
     // Arithmetic >5% also escalates cleanly
     $badArith = $track->extractFromTextGrid($buildGrid(10, 2), $map);
@@ -529,8 +549,8 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
     // 2. AnalysisFeeder -> creates Screening work with pinned TaskPurpose::ColumnMapper
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
     $runId = DB::table('prc_analysis_runs')->soleValue('id');
-    $run = app(AnalysisRepository::class)->getRun(new ProcessUuid($runId));
-    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('id')));
+    $run = app(AnalysisRepository::class)->getRun(new ProcessUuid(Assert::string($runId)));
+    $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('id'))));
     $input = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
     $handler = app(ScreeningHandler::class);
 
@@ -590,22 +610,22 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
     captureColumnMapperReceipt($lease3, $run, $period, $mapperJson);
     $out3 = $handler->execute($input, $contexts->open($lease3));
     expect($out3)->toBeInstanceOf(StagePartial::class)
-        ->and($out3->checkpoint->hybridExcelCompleted)->toBeTrue()
-        ->and($out3->checkpoint->hybridExcelEscalated)->toBeFalse();
+        ->and(hybridScreeningProgress($out3)->hybridExcelCompleted)->toBeTrue()
+        ->and(hybridScreeningProgress($out3)->hybridExcelEscalated)->toBeFalse();
     expect($finalizer->finish($lease3, $out3)->status)->toBe(CompletionStatus::Applied);
 
     // Tick 4: Screening finishes -> directly spawns PublicationInput (0 Extraction windows!)
     $lease4 = FinalizeFixtures::running($work);
     $out4 = $handler->execute($input, $contexts->open($lease4));
     expect($out4)->toBeInstanceOf(StageSucceeded::class)
-        ->and($out4->result->hybridExcel)->toBeTrue();
+        ->and(Assert::isInstanceOf(Assert::isInstanceOf($out4, StageSucceeded::class)->result, ScreeningCompleted::class)->hybridExcel)->toBeTrue();
     expect($finalizer->finish($lease4, $out4)->state?->value)->toBe('succeeded');
 
     expect(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBe(0)
         ->and(DB::table('prc_process_work')->where('stage', 'publication')->count())->toBe(1);
 
     // 3. Publication -> EstimateWriter persists prc_estimates, sections, items, totals
-    $pubWork = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id')));
+    $pubWork = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id'))));
     $pubLease = FinalizeFixtures::running($pubWork);
     $pubOutcome = app(PublicationHandler::class)->execute(
         new PublicationInput($run->id, $run->recipe->hash, $run->generation),
@@ -617,7 +637,7 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
     $estimate = DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->sole();
     $items = DB::table('prc_estimate_items')->orderBy('row_index')->get();
     $totals = DB::table('prc_estimate_totals')->orderBy('position')->get();
-    $provenance = json_decode($estimate->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
+    $provenance = CanonicalJson::decodeAssocObject(Assert::string($estimate->analysis_provenance));
 
     expect($runRow->analysis_track)->toBe(ComplexityGuard::TRACK_2A_HYBRID_EXCEL)
         ->and($runRow->complexity_tier)->toBe('low')
@@ -626,10 +646,10 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
         ->and($estimate->total_amount)->toBe('19520.00')
         ->and($estimate->tax_regime)->toBe(TaxRegime::OsnoVat22->value)
         ->and($estimate->validation_status)->toBe('valid')
-        ->and($provenance['provenance_kind'])->toBe('hybrid_excel_mapper')
+        ->and(ExtractionFixture::field($provenance, 'provenance_kind'))->toBe('hybrid_excel_mapper')
         ->and($items)->toHaveCount(2)
-        ->and($items[0]->total_price_curr)->toBe('10000.00')
-        ->and($items[1]->total_price_curr)->toBe('6000.00')
+        ->and($items[0]?->total_price_curr)->toBe('10000.00')
+        ->and($items[1]?->total_price_curr)->toBe('6000.00')
         ->and($totals->pluck('kind')->all())->toContain(
             TotalKind::SubtotalNoVat->value,
             TotalKind::Vat->value,
@@ -689,8 +709,8 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
 
     $runId = DB::table('prc_analysis_runs')->soleValue('id');
-    $run = app(AnalysisRepository::class)->getRun(new ProcessUuid($runId));
-    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('id')));
+    $run = app(AnalysisRepository::class)->getRun(new ProcessUuid(Assert::string($runId)));
+    $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('id'))));
     $input = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
     $handler = app(ScreeningHandler::class);
 
@@ -746,8 +766,8 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
     captureColumnMapperReceipt($lease3, $run, $period, $mapperJson);
     $out3 = $handler->execute($input, $contexts->open($lease3));
     expect($out3)->toBeInstanceOf(StagePartial::class)
-        ->and($out3->checkpoint->hybridExcelEscalated)->toBeTrue()
-        ->and($out3->checkpoint->hybridEscalationReason)->toBe(HybridExcelTrack::ESCALATION_REASON);
+        ->and(hybridScreeningProgress($out3)->hybridExcelEscalated)->toBeTrue()
+        ->and(hybridScreeningProgress($out3)->hybridEscalationReason)->toBe(HybridExcelTrack::ESCALATION_REASON);
     $finalizer->finish($lease3, $out3);
 
     // Tick 4: Escalated run seamlessly executes DiscoveryStep
@@ -756,14 +776,14 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
         'pages' => [['page_index' => 0, 'estimate_ordinal' => 1]],
         'ambiguous_pages' => [],
     ], JSON_THROW_ON_ERROR);
-    PageRuntimeFixtures::capture($lease4, $run, $period, $discoveryJson, new PageRange(0, $run->source->pageCount));
+    PageRuntimeFixtures::capture($lease4, $run, $period, $discoveryJson, new PageRange(0, $run->source->pageCount ?? throw new RuntimeException('Нет числа страниц')));
     $finalizer->finish($lease4, $handler->execute($input, $contexts->open($lease4)));
 
     // Tick 5: Screening completes -> escalates prc_analysis_runs to track_3_llm + medium & spawns ExtractionWindowInput!
     $lease5 = FinalizeFixtures::running($work);
     $out5 = $handler->execute($input, $contexts->open($lease5));
     expect($out5)->toBeInstanceOf(StageSucceeded::class)
-        ->and($out5->result->hybridExcel)->toBeFalse();
+        ->and(Assert::isInstanceOf(Assert::isInstanceOf($out5, StageSucceeded::class)->result, ScreeningCompleted::class)->hybridExcel)->toBeFalse();
     expect($finalizer->finish($lease5, $out5)->state?->value)->toBe('succeeded');
 
     $runRow = DB::table('prc_analysis_runs')->where('id', $run->id->value)->sole();
@@ -773,8 +793,8 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
     expect($runRow->analysis_track)->toBe(ComplexityGuard::TRACK_3_LLM)
         ->and($runRow->complexity_tier)->toBe(ComplexityTier::Medium->value)
         ->and($escalation)->not->toBeNull()
-        ->and($escalation['reason'])->toBe(HybridExcelTrack::ESCALATION_REASON)
-        ->and($routing['tier'])->toBe(ComplexityTier::Medium)
+        ->and(ExtractionFixture::field($escalation, 'reason'))->toBe(HybridExcelTrack::ESCALATION_REASON)
+        ->and(ExtractionFixture::field($routing, 'tier'))->toBe(ComplexityTier::Medium)
         ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBeGreaterThan(0)
         ->and(DB::table('prc_process_work')->where('stage', 'publication')->count())->toBe(0);
 
@@ -805,10 +825,10 @@ test('HybridExcelTrack поддерживает 11-гр. МДС 81-35, КС-3, �
         ]);
         $out = $track->extractFromTextGrid($grid, $map);
         expect($out->escalated)->toBeFalse()
-            ->and($out->attachedResult['estimates'][0]['passport']['form_variant'])->toBe(EstimateFormVariant::Mds8135_11Col->value)
-            ->and($out->attachedResult['estimates'][0]['passport']['tax_regime'])->toBe(TaxRegime::UsnNoVatCompensation->value)
-            ->and($out->attachedResult['estimates'][0]['passport']['input_vat_compensation_amount'])->toBe('2400.00')
-            ->and($out->attachedResult['estimates'][0]['total_amount'])->toBe('22400.00');
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.passport.form_variant'))->toBe(EstimateFormVariant::Mds8135_11Col->value)
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.passport.tax_regime'))->toBe(TaxRegime::UsnNoVatCompensation->value)
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.passport.input_vat_compensation_amount'))->toBe('2400.00')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.total_amount'))->toBe('22400.00');
     } elseif ($scenario === 'ks3_usn_7') {
         $grid = implode("\n", [
             '## SHEET: КС-3',
@@ -832,11 +852,11 @@ test('HybridExcelTrack поддерживает 11-гр. МДС 81-35, КС-3, �
         ]);
         $out = $track->extractFromTextGrid($grid, $map);
         expect($out->escalated)->toBeFalse()
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['row_type'])->toBe('summary_row')
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['ks3_amounts']['since_start'])->toBe('50000.00')
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['ks3_amounts']['reporting_period'])->toBe('10000.00')
-            ->and($out->attachedResult['estimates'][0]['passport']['tax_regime'])->toBe(TaxRegime::UsnVat7->value)
-            ->and($out->attachedResult['estimates'][0]['total_amount'])->toBe('11235.00');
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.row_type'))->toBe('summary_row')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.ks3_amounts.since_start'))->toBe('50000.00')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.ks3_amounts.reporting_period'))->toBe('10000.00')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.passport.tax_regime'))->toBe(TaxRegime::UsnVat7->value)
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.total_amount'))->toBe('11235.00');
     } else {
         // ВОР без ценовых колонок (П11.1)
         $grid = implode("\n", [
@@ -851,10 +871,10 @@ test('HybridExcelTrack поддерживает 11-гр. МДС 81-35, КС-3, �
         ]);
         $out = $track->extractFromTextGrid($grid, $map);
         expect($out->escalated)->toBeFalse()
-            ->and($out->attachedResult['estimates'][0]['total_amount'])->toBeNull()
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['quantity'])->toBe('120.500000')
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['vor_formula'])->toBe('10*12.05')
-            ->and($out->attachedResult['estimates'][0]['rows'][0]['vor_project_link'])->toBe('АР-02 лист 4');
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.total_amount'))->toBeNull()
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.quantity'))->toBe('120.500000')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.vor_formula'))->toBe('10*12.05')
+            ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.vor_project_link'))->toBe('АР-02 лист 4');
     }
 })->with(['mds_usn_no_vat', 'ks3_usn_7', 'vor_no_prices']);
 
@@ -987,6 +1007,7 @@ function captureRound2ColumnMapperReceipt(
             OperationPurpose::Generate,
             0,
             $run->id->value,
+            taskPurpose: $purpose->value,
         ),
         $ctx,
         FinancialFixtures::pricing(),
@@ -1051,12 +1072,12 @@ test('каноническая 12-гр. БИМ (qty=2, col9=100, col10=3, col11=
     $out = app(HybridExcelTrack::class)->extractFromTextGrid($grid, $map);
 
     expect($out->escalated)->toBeFalse()
-        ->and($out->telemetry['arithmetic_anomalies'])->toBe(0)
-        ->and($out->attachedResult['estimates'][0]['rows'][0]['unit_price_base'])->toBe('100.00')
-        ->and($out->attachedResult['estimates'][0]['rows'][0]['index_value'])->toBe('3.000000')
-        ->and($out->attachedResult['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('300.00')
-        ->and($out->attachedResult['estimates'][0]['rows'][0]['total_price_curr'])->toBe('600.00')
-        ->and($out->attachedResult['estimates'][0]['total_amount'])->toBe('600.00');
+        ->and(ExtractionFixture::field($out->telemetry, 'arithmetic_anomalies'))->toBe(0)
+        ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.unit_price_base'))->toBe('100.00')
+        ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.index_value'))->toBe('3.000000')
+        ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.unit_price_curr'))->toBe('300.00')
+        ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.rows.0.total_price_curr'))->toBe('600.00')
+        ->and(ExtractionFixture::field($out->attachedResult, 'estimates.0.total_amount'))->toBe('600.00');
 });
 
 test('per-sheet preview budget сохраняет второй лист и пропущенный сметный лист эскалирует в TRACK_3_LLM', function (): void {
@@ -1109,7 +1130,7 @@ test('per-sheet preview budget сохраняет второй лист и пр�
     expect($omittedOut->escalated)->toBeTrue()
         ->and($omittedOut->targetTrack)->toBe(ComplexityGuard::TRACK_3_LLM)
         ->and($omittedOut->escalationTriggers)->toContain('omitted_estimate_sheet')
-        ->and($omittedOut->telemetry['omitted_estimate_sheets'])->toBe(['ЛСР №2']);
+        ->and(ExtractionFixture::field($omittedOut->telemetry, 'omitted_estimate_sheets'))->toBe(['ЛСР №2']);
 
     $suppressedMap = new ColumnMapperOutput([
         new ColumnMapperSheet('ЛСР №1', true, EstimateType::LocalEstimate, EstimateFormVariant::Rim421_12Col, CalcMethod::ResourceIndex, 1, 0, 0, 1, 1, 2, round2SimpleCols(), []),
@@ -1152,29 +1173,29 @@ test('многострочность, обязательные операнды,
     ]);
     $scaledOut = $track->extractFromTextGrid($scaledGrid, $scaledMap);
     $itemRows = array_values(array_filter(
-        $scaledOut->attachedResult['estimates'][0]['rows'],
-        static fn (array $r): bool => ($r['row_type'] ?? null) === 'item',
+        $scaledOut->attachedResult['estimates'][0]['rows'] ?? throw new RuntimeException('Нет строк'),
+        static fn (array $r): bool => $r['row_type'] === 'item',
     ));
     expect($scaledOut->escalated)->toBeFalse()
-        ->and($scaledOut->attachedResult['estimates'][0]['rows'])->toHaveCount(2)
-        ->and($scaledOut->attachedResult['estimates'][0]['rows'][0]['row_type'])->toBe('section_header')
+        ->and(ExtractionFixture::field($scaledOut->attachedResult, 'estimates.0.rows'))->toHaveCount(2)
+        ->and(ExtractionFixture::field($scaledOut->attachedResult, 'estimates.0.rows.0.row_type'))->toBe('section_header')
         ->and($itemRows)->toHaveCount(1)
-        ->and($itemRows[0]['name'])->toContain("\n")
-        ->and($itemRows[0]['unit_price_curr'])->toBe('2468.00')
-        ->and($itemRows[0]['total_price_curr'])->toBe('2468.00')
-        ->and($scaledOut->attachedResult['estimates'][0]['total_amount'])->toBe('3010.96');
+        ->and(ExtractionFixture::field($itemRows, '0.name'))->toContain("\n")
+        ->and(ExtractionFixture::field($itemRows, '0.unit_price_curr'))->toBe('2468.00')
+        ->and(ExtractionFixture::field($itemRows, '0.total_price_curr'))->toBe('2468.00')
+        ->and(ExtractionFixture::field($scaledOut->attachedResult, 'estimates.0.total_amount'))->toBe('3010.96');
     $vatTotals = array_values(array_filter(
         $scaledOut->attachedResult['estimates'][0]['totals'],
         static fn (array $t): bool => ($t['kind'] ?? null) === TotalKind::Vat->value,
     ));
     expect($vatTotals)->toHaveCount(1)
-        ->and($vatTotals[0]['value'])->toBe('542.96');
+        ->and(ExtractionFixture::field($vatTotals, '0.value'))->toBe('542.96');
     $chapterTotals = array_values(array_filter(
         $scaledOut->attachedResult['estimates'][0]['totals'],
         static fn (array $t): bool => ($t['chapter_number'] ?? null) === 2,
     ));
     expect($chapterTotals)->toHaveCount(1)
-        ->and($chapterTotals[0]['value'])->toBe('2468.00');
+        ->and(ExtractionFixture::field($chapterTotals, '0.value'))->toBe('2468.00');
 
     // 2. Finding 5a: costed sheet missing quantity column -> missing_critical_columns -> TRACK_3_LLM
     $missingColGrid = implode("\n", [
@@ -1210,7 +1231,7 @@ test('многострочность, обязательные операнды,
     ]));
     expect($missingOpOut->escalated)->toBeTrue()
         ->and($missingOpOut->targetTrack)->toBe(ComplexityGuard::TRACK_3_LLM)
-        ->and($missingOpOut->telemetry['arithmetic_anomalies'])->toBe(1);
+        ->and(ExtractionFixture::field($missingOpOut->telemetry, 'arithmetic_anomalies'))->toBe(1);
 
     // 4. Finding 5b: #REF! in mapped total cell must NOT fall back to other column's number and must report sheet+row anchor
     $refErrorGrid = implode("\n", [
@@ -1228,7 +1249,7 @@ test('многострочность, обязательные операнды,
     expect($refErrorOut->escalated)->toBeTrue()
         ->and($refErrorOut->targetTrack)->toBe(ComplexityGuard::TRACK_3_LLM)
         ->and($refErrorOut->escalationTriggers)->toContain('totals_verification_failed')
-        ->and($refErrorOut->telemetry['sheets']['Ошибка формулы']['totals_error_location'])->toContain('row:3');
+        ->and(ExtractionFixture::field($refErrorOut->telemetry, 'sheets.Ошибка формулы.totals_error_location'))->toContain('row:3');
 
     // 5. Finding 6a: 1 item worth 20 + lone grand total 999 -> must escalate instead of 0% pass!
     $loneGrandGrid = implode("\n", [
@@ -1270,10 +1291,10 @@ test('многострочность, обязательные операнды,
         new ColumnMapperSheet('КС-3', true, EstimateType::SummaryCertificate, EstimateFormVariant::Ks3Okud0322001, null, 1, 0, 0, 1, 1, 2, $ks3Cols, []),
     ]));
     expect($ks3Out->escalated)->toBeFalse()
-        ->and($ks3Out->attachedResult['estimates'][0]['total_amount'])->toBe('10000.00')
-        ->and($ks3Out->attachedResult['estimates'][0]['totals'][0]['kind'])->toBe(TotalKind::GrandTotal->value)
-        ->and($ks3Out->attachedResult['estimates'][0]['rows'][0]['ks3_amounts']['since_start'])->toBe('50000.00')
-        ->and($ks3Out->attachedResult['estimates'][0]['rows'][0]['ks3_amounts']['reporting_period'])->toBe('10000.00');
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.total_amount'))->toBe('10000.00')
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.totals.0.kind'))->toBe(TotalKind::GrandTotal->value)
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.rows.0.ks3_amounts.since_start'))->toBe('50000.00')
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.rows.0.ks3_amounts.reporting_period'))->toBe('10000.00');
 });
 
 test('локальный payload >1 MiB (1000 строк) проходит validateLocalPayload без падения, а CanonicalSchemaValidator отвергает >1 MiB удалённый ответ', function (): void {
@@ -1305,7 +1326,7 @@ test('локальный payload >1 MiB (1000 строк) проходит valid
     expect($remoteCheck->valid())->toBeFalse()
         ->and($remoteCheck->splitRequired)->toBeTrue()
         ->and($remoteCheck->errors)->toBe(['response_size_limit']);
-    expect($contract->validateLocalPayload($out->attachedResult, $schema)['estimates'][0]['rows'])->toHaveCount(1000)
+    expect($contract->validateLocalPayload($out->attachedResult ?? throw new RuntimeException('Нет результата'), $schema)['estimates'][0]['rows'])->toHaveCount(1000)
         ->and($contract->validate($encoded, $schema)['estimates'][0]['rows'])->toHaveCount(1000);
 });
 
@@ -1374,7 +1395,7 @@ test('resource source_location сохраняется отдельно от ро
     $lease3 = FinalizeFixtures::running($work);
     expect($finalizer->finish($lease3, $handler->execute($input, $contexts->open($lease3)))->status)->toBe(CompletionStatus::Applied);
 
-    $pubWork = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id')));
+    $pubWork = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id'))));
     $pubLease = FinalizeFixtures::running($pubWork);
     $pubOutcome = app(PublicationHandler::class)->execute(
         new PublicationInput($run->id, $run->recipe->hash, 1),
@@ -1384,12 +1405,12 @@ test('resource source_location сохраняется отдельно от ро
 
     $items = DB::table('prc_estimate_items')->orderBy('row_index')->get();
     $resources = DB::table('prc_estimate_resources')->orderBy('id')->get();
-    $itemProvenance = json_decode((string) $items[0]->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
-    $resProvenance = json_decode((string) $resources[0]->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
+    $itemProvenance = CanonicalJson::decodeAssocObject(Assert::string($items[0]?->analysis_provenance));
+    $resProvenance = CanonicalJson::decodeAssocObject(Assert::string($resources[0]?->analysis_provenance));
     expect($items)->toHaveCount(1)
-        ->and($itemProvenance['source_location'])->toBe('sheet:1:row:2')
+        ->and(ExtractionFixture::field($itemProvenance, 'source_location'))->toBe('sheet:1:row:2')
         ->and($resources)->toHaveCount(1)
-        ->and($resProvenance['source_location'])->toBe('sheet:1:row:3');
+        ->and(ExtractionFixture::field($resProvenance, 'source_location'))->toBe('sheet:1:row:3');
 });
 
 test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ровно 1 вызов без повторного запроса при InvalidSchema/InvalidSemantics -> TRACK_3_LLM', function (string $badCase): void {
@@ -1473,7 +1494,7 @@ test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ро
     // Register provider connection for dedicated gpt-6-luna context as well if queried
     app(AnalysisProviderConnections::class)->register(
         new AnalysisProviderConnection(
-            $mapperCtx,
+            $mapperCtx ?? throw new RuntimeException('Нет контекста'),
             'https://fixture.test',
             FinancialFixtures::pricing(),
             $lunaPeriod,
@@ -1492,7 +1513,7 @@ test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ро
     captureRound2ColumnMapperReceipt($lease2, $run, $lunaPeriod, $badRaw);
     $out2 = $handler->execute($input, $contexts->open($lease2));
     expect($out2)->toBeInstanceOf(StagePartial::class)
-        ->and($out2->checkpoint->hybridEscalationPayload['triggers'] ?? [])->toContain(
+        ->and(hybridScreeningProgress($out2)->hybridEscalationPayload['triggers'] ?? [])->toContain(
             $badCase === 'invalid_schema'
                 ? 'column_mapper_llm_rejected:ai_response_invalid'
                 : 'column_mapper_llm_rejected:semantic_review_required',
@@ -1529,7 +1550,7 @@ test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ро
         'pages' => [['page_index' => 0, 'estimate_ordinal' => 1]],
         'ambiguous_pages' => [],
     ], JSON_THROW_ON_ERROR);
-    PageRuntimeFixtures::capture($lease3, $run, $period, $discoveryJson, new PageRange(0, $run->source->pageCount));
+    PageRuntimeFixtures::capture($lease3, $run, $period, $discoveryJson, new PageRange(0, $run->source->pageCount ?? throw new RuntimeException('Нет числа страниц')));
     expect($finalizer->finish($lease3, $handler->execute($input, $contexts->open($lease3)))->status)->toBe(CompletionStatus::Applied);
 
     $lease4 = FinalizeFixtures::running($work);
@@ -1568,7 +1589,7 @@ test('EstimatePublisher публикует legacy Track 2a run с завершё
         app(ExtractionHandler::class)->execute($extInput, app(ExecutionContextFactory::class)->open($leaseDone)),
     );
 
-    $pubWork = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id')));
+    $pubWork = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id'))));
     $pubLease = FinalizeFixtures::running($pubWork);
     $pubOutcome = app(PublicationHandler::class)->execute(
         new PublicationInput($window->run->id, $window->run->recipe->hash, 1),
@@ -1640,12 +1661,12 @@ test('просроченный worker получает LostOwnership и не м�
     expect($finalizer->finish($lease2, $winnerOutcome)->status)->toBe(CompletionStatus::Applied);
     $accepted = $repo->hybridExcelResult($run->id);
     expect($accepted)->not->toBeNull();
-    $acceptedHash = $accepted['output_hash'];
+    $acceptedHash = ExtractionFixture::field($accepted, 'output_hash');
 
     // Reclaim lease to increment fence token, then attempt finalization with expired $staleLease -> LostOwnership!
     FinalizeFixtures::running($work);
-    /** @var ScreeningProgress $winnerProgress */
-    $winnerProgress = $winnerOutcome->checkpoint;
+    Assert::isInstanceOf($winnerOutcome, StagePartial::class);
+    $winnerProgress = hybridScreeningProgress($winnerOutcome);
     $tamperedOutcome = new StagePartial(
         new ScreeningProgress(
             reaskOrdinal: $winnerProgress->reaskOrdinal,
@@ -1671,8 +1692,8 @@ test('просроченный worker получает LostOwnership и не м�
     expect($staleResult->status)->toBe(CompletionStatus::LostOwnership);
 
     $after = $repo->hybridExcelResult($run->id);
-    expect($after['output_hash'])->toBe($acceptedHash)
-        ->and($after['canonical_json'])->toBe($accepted['canonical_json']);
+    expect(ExtractionFixture::field($after, 'output_hash'))->toBe($acceptedHash)
+        ->and(ExtractionFixture::field($after, 'canonical_json'))->toBe(ExtractionFixture::field($accepted, 'canonical_json'));
 });
 
 test('требует disposition для каждого непустого не-служебного листа (включая 2-колоночный ВОР и is_estimate_like=false)', function (): void {
@@ -1700,7 +1721,7 @@ test('требует disposition для каждого непустого не-�
     $omittedVor = $track->extractFromTextGrid($gridWithVor, new ColumnMapperOutput([$lsrSheet]));
     expect($omittedVor->escalated)->toBeTrue()
         ->and($omittedVor->escalationTriggers)->toContain('omitted_estimate_sheet')
-        ->and($omittedVor->telemetry['omitted_estimate_sheets'])->toBe(['ВОР']);
+        ->and(ExtractionFixture::field($omittedVor->telemetry, 'omitted_estimate_sheets'))->toBe(['ВОР']);
 
     // 2. Suppressed 2-column VOR sheet (is_estimate_sheet=false) MUST ALSO fail and escalate!
     $suppressedVor = $track->extractFromTextGrid($gridWithVor, new ColumnMapperOutput([
@@ -1726,7 +1747,7 @@ test('требует disposition для каждого непустого не-�
     $omittedCover = $track->extractFromTextGrid($gridWithCover, new ColumnMapperOutput([$lsrSheet]));
     expect($omittedCover->escalated)->toBeTrue()
         ->and($omittedCover->escalationTriggers)->toContain('omitted_estimate_sheet')
-        ->and($omittedCover->telemetry['omitted_estimate_sheets'])->toBe(['Примечания']);
+        ->and(ExtractionFixture::field($omittedCover->telemetry, 'omitted_estimate_sheets'))->toBe(['Примечания']);
 
     // Explicit is_estimate_sheet=false on true non-estimate cover sheet succeeds cleanly!
     $explicitCover = $track->extractFromTextGrid($gridWithCover, new ColumnMapperOutput([
@@ -1734,7 +1755,7 @@ test('требует disposition для каждого непустого не-�
         new ColumnMapperSheet('Примечания', false, null, null, null, 1, null, null, null, null, null, ColumnMapperColumns::unmapped(), []),
     ]));
     expect($explicitCover->escalated)->toBeFalse()
-        ->and($explicitCover->attachedResult['estimates'])->toHaveCount(1);
+        ->and(ExtractionFixture::field($explicitCover->attachedResult, 'estimates'))->toHaveCount(1);
 });
 
 test('независимая сверка GrandTotal при совпадении subtotal + классификация «Всего»/«Всего за отчетный период» как GrandTotal', function (): void {
@@ -1757,7 +1778,7 @@ test('независимая сверка GrandTotal при совпадении
     ]));
     expect($disagreeOut->escalated)->toBeTrue()
         ->and($disagreeOut->escalationTriggers)->toContain('totals_verification_failed')
-        ->and($disagreeOut->telemetry['sheets']['ЛСР Расхождение']['totals_error'])->toBe('items_sum_grand_total_mismatch');
+        ->and(ExtractionFixture::field($disagreeOut->telemetry, 'sheets.ЛСР Расхождение.totals_error'))->toBe('items_sum_grand_total_mismatch');
 
     // 2. Bare «Всего» matching item sum passes AND has kind === grand_total
     $agreeGrandGrid = str_replace("\t9999", "\t100", $disagreeGrandGrid);
@@ -1765,8 +1786,8 @@ test('независимая сверка GrandTotal при совпадении
         new ColumnMapperSheet('ЛСР Расхождение', true, EstimateType::LocalEstimate, EstimateFormVariant::Mds8135_11Col, CalcMethod::ResourceIndex, 1, 0, 0, 1, 1, 2, round2SimpleCols(), []),
     ]));
     expect($agreeOut->escalated)->toBeFalse()
-        ->and($agreeOut->attachedResult['estimates'][0]['totals'][1]['kind'])->toBe(TotalKind::GrandTotal->value)
-        ->and($agreeOut->attachedResult['estimates'][0]['total_amount'])->toBe('100.00');
+        ->and(ExtractionFixture::field($agreeOut->attachedResult, 'estimates.0.totals.1.kind'))->toBe(TotalKind::GrandTotal->value)
+        ->and(ExtractionFixture::field($agreeOut->attachedResult, 'estimates.0.total_amount'))->toBe('100.00');
 
     // 3. KS-3 «Всего за отчетный период» mismatching items MUST also fail and escalate!
     $ks3BadGrid = implode("\n", [
@@ -1815,8 +1836,8 @@ test('безымянная строка (1000) не учитывается в с
     ]));
     expect($out->escalated)->toBeTrue()
         ->and($out->escalationTriggers)->toContain('totals_verification_failed')
-        ->and($out->telemetry['sheets']['ЛСР Безымянная']['rows_extracted'])->toBe(1)
-        ->and($out->telemetry['sheets']['ЛСР Безымянная']['unnamed_items_dropped'])->toBe(1);
+        ->and(ExtractionFixture::field($out->telemetry, 'sheets.ЛСР Безымянная.rows_extracted'))->toBe(1)
+        ->and(ExtractionFixture::field($out->telemetry, 'sheets.ЛСР Безымянная.unnamed_items_dropped'))->toBe(1);
 });
 
 test('КС-3 ненумерованные строки + пустой ks3_period, и БИМ с col 8 cost_coefficients (qty=2, coeff=1.2, 100, 3, 300, 720)', function (): void {
@@ -1845,8 +1866,8 @@ test('КС-3 ненумерованные строки + пустой ks3_period
         new ColumnMapperSheet('КС-3 Две строки', true, EstimateType::SummaryCertificate, EstimateFormVariant::Ks3Okud0322001, null, 1, 0, 0, 1, 2, 3, $ks3Cols, []),
     ]));
     expect($ks3Out->escalated)->toBeFalse()
-        ->and($ks3Out->attachedResult['estimates'][0]['rows'])->toHaveCount(2)
-        ->and($ks3Out->attachedResult['estimates'][0]['total_amount'])->toBe('300.00');
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.rows'))->toHaveCount(2)
+        ->and(ExtractionFixture::field($ks3Out->attachedResult, 'estimates.0.total_amount'))->toBe('300.00');
 
     // 2. Canonical 12-col BIM with col 8 cost_coefficients = 1.2 (qty=2, coeff=1.2, col9=100, col10=3, col11=300, col12=720)
     $bimCoeffGrid = implode("\n", [
@@ -1878,9 +1899,9 @@ test('КС-3 ненумерованные строки + пустой ks3_period
         ),
     ]));
     expect($bimOut->escalated)->toBeFalse()
-        ->and($bimOut->attachedResult['estimates'][0]['total_amount'])->toBe('720.00')
-        ->and($bimOut->attachedResult['estimates'][0]['rows'][0]['modifiers'][0]['value'])->toBe('1.200000')
-        ->and($bimOut->attachedResult['estimates'][0]['rows'][0]['total_price_curr'])->toBe('720.00');
+        ->and(ExtractionFixture::field($bimOut->attachedResult, 'estimates.0.total_amount'))->toBe('720.00')
+        ->and(ExtractionFixture::field($bimOut->attachedResult, 'estimates.0.rows.0.modifiers.0.value'))->toBe('1.200000')
+        ->and(ExtractionFixture::field($bimOut->attachedResult, 'estimates.0.rows.0.total_price_curr'))->toBe('720.00');
 });
 
 test('обновление стоковых паттернов глав в существующей БД без затирания правок оператора и распознавание «Глава 2»', function (): void {
@@ -1917,8 +1938,8 @@ test('обновление стоковых паттернов глав в су�
         new ColumnMapperSheet('Глава тест', true, EstimateType::LocalEstimate, EstimateFormVariant::Mds8135_11Col, CalcMethod::ResourceIndex, 1, 0, 0, 1, 2, 3, round2SimpleCols(), []),
     ]);
     $directBeforeSeed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid, $map);
-    expect($directBeforeSeed['sections'])->toHaveCount(1)
-        ->and($directBeforeSeed['sections'][0]['chapter_number'])->toBe(2);
+    expect(ExtractionFixture::field($directBeforeSeed, 'sections'))->toHaveCount(1)
+        ->and(ExtractionFixture::field($directBeforeSeed, 'sections.0.chapter_number'))->toBe(2);
 
     // 2. Re-running ParsingDictionarySeeder upgrades untouched legacy stock sectionEntry WITHOUT clobbering operator edit on posEntry
     app(ParsingDictionarySeeder::class)->run();
@@ -1970,7 +1991,7 @@ test('failover изолирован по TaskPurpose и column_mapper никог
 
 test('5% граница арифметики end-to-end с сохранением quality, удаление escalateRunToFullLlm, и SliceExhausted без фолта', function (): void {
     // 11b: unfenced public escalateRunToFullLlm() helper must not exist
-    expect(method_exists(HybridExcelTrack::class, 'escalateRunToFullLlm'))->toBeFalse();
+    expect((new ReflectionClass(HybridExcelTrack::class))->hasMethod('escalateRunToFullLlm'))->toBeFalse();
 
     // 11a: End-to-end 20 items with 1 arithmetic anomaly (5.00% <= 5%) passes HybridExcelTrack + validateLocalPayload + Publication with quality diagnostic preserved!
     $lines = [
@@ -2082,14 +2103,14 @@ test('5% граница арифметики end-to-end с сохранение�
     $lease2 = FinalizeFixtures::running($work);
     $out2 = $handler->execute($input, $contexts->open($lease2));
     expect($out2)->toBeInstanceOf(StagePartial::class)
-        ->and($out2->checkpoint->hybridExcelCompleted)->toBeTrue()
-        ->and($out2->checkpoint->hybridExcelEscalated)->toBeFalse()
+        ->and(hybridScreeningProgress($out2)->hybridExcelCompleted)->toBeTrue()
+        ->and(hybridScreeningProgress($out2)->hybridExcelEscalated)->toBeFalse()
         ->and($finalizer->finish($lease2, $out2)->status)->toBe(CompletionStatus::Applied);
 
     $lease3 = FinalizeFixtures::running($work);
     expect($finalizer->finish($lease3, $handler->execute($input, $contexts->open($lease3)))->status)->toBe(CompletionStatus::Applied);
 
-    $pubWork = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id')));
+    $pubWork = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('stage', 'publication')->soleValue('id'))));
     $pubLease = FinalizeFixtures::running($pubWork);
     $pubOutcome = app(PublicationHandler::class)->execute(
         new PublicationInput($run->id, $run->recipe->hash, 1),
@@ -2100,10 +2121,10 @@ test('5% граница арифметики end-to-end с сохранение�
     $savedEstimate = DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->sole();
     $savedItems = DB::table('prc_estimate_items')->where('estimate_id', $savedEstimate->id)->orderBy('row_index')->get();
     $anomalousItem = $savedItems->last();
-    $quality = json_decode((string) $anomalousItem->quality, true, flags: JSON_THROW_ON_ERROR);
+    $quality = CanonicalJson::decodeAssocObject(Assert::string($anomalousItem?->quality));
     expect($savedEstimate->total_amount)->toBe('2150.00')
         ->and($savedItems)->toHaveCount(20)
-        ->and($quality['validator']['reasons'] ?? [])->toContain('arithmetic_mismatch');
+        ->and(data_get($quality, 'validator.reasons', []))->toContain('arithmetic_mismatch');
 
     // 2 of 20 (10.00% > 5%) MUST escalate!
     $grid10Pct = str_replace(
@@ -2117,4 +2138,370 @@ test('5% граница арифметики end-to-end с сохранение�
     ]));
     expect($overOut->escalated)->toBeTrue()
         ->and($overOut->escalationTriggers)->toContain('arithmetic_error_ratio_exceeded');
+});
+
+test('Track 2a Medium tier закрепляет column_mapper с complexity_tier=any, пробрасывает scope в AgentHub submit/resume/failover без identity_drift и откладывает/эскалирует при проблемах маршрута', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: ЛСР Medium',
+        '[sheet:1:row:1]',
+        "1\t№\tШифр\tНаименование\tЕд. изм.\tКоличество\tЦена за ед.\tВсего",
+        '[sheet:1:row:2]',
+        "2\t1\tФЕР-01\tМонтаж кабеля\tм\t10\t50\t500",
+        '[sheet:1:row:3]',
+        "3\t\t\tИтого по смете\t\t\t\t500",
+    ]);
+    $wire = new WireFixture;
+    try {
+        [$work, $lease1, $run, $period] = setupRound2TextGridProcessRun($grid, rowCount: 3);
+        (new LlmCatalogSeeder)->run();
+        AgentHubFixtures::install($wire);
+        $finance = app(FinancialReservationRepository::class);
+        $finance->configureAccount('agenthub-fixture', 'USD', 1, null, 'fixture', 'column mapper failover fixture');
+        $finance->openPeriod('agenthub-fixture', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '0');
+
+        $hydrogen = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
+        $terra = LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole();
+
+        // Replace low-only column_mapper policy with 'any' tier policy on AgentHub CLI models
+        DB::table('llm_routing_policies')->where('purpose', TaskPurpose::ColumnMapper->value)->delete();
+        LlmRoutingPolicy::query()->create([
+            'scope_key' => 'estimate',
+            'purpose' => 'column_mapper',
+            'complexity_tier' => 'any',
+            'priority' => 0,
+            'model_id' => $hydrogen->id,
+            'preferred_execution_via' => 'agenthub_cli',
+            'pinned_account_id' => null,
+            'input_mode' => 'hybrid_mapper',
+            'service_tier' => 'standard',
+            'effort' => 'low',
+            'max_output_tokens' => null,
+            'criteria' => ['requires_raw_pdf_vision' => false],
+            'criteria_schema_version' => 1,
+            'is_active' => true,
+        ]);
+        LlmRoutingPolicy::query()->create([
+            'scope_key' => 'estimate',
+            'purpose' => 'column_mapper',
+            'complexity_tier' => 'any',
+            'priority' => 1,
+            'model_id' => $terra->id,
+            'preferred_execution_via' => 'agenthub_cli',
+            'pinned_account_id' => null,
+            'input_mode' => 'hybrid_mapper',
+            'service_tier' => 'standard',
+            'effort' => 'low',
+            'max_output_tokens' => null,
+            'criteria' => ['requires_raw_pdf_vision' => false],
+            'criteria_schema_version' => 1,
+            'is_active' => true,
+        ]);
+
+        $primaryAcctId = '77777777-1111-4111-8111-111111111111';
+        $backupAcctId = '88888888-2222-4222-8222-222222222222';
+        AgentHubFixtures::json($wire, '/v1/catalog', [
+            'revision' => 30,
+            'observed_at' => '2026-12-17T06:00:00Z',
+            'targets' => [
+                [
+                    'account_id' => $primaryAcctId,
+                    'kind' => 'cli',
+                    'provider' => 'agy',
+                    'label' => 'mapper-agy-1',
+                    'model_id' => 'gemini-4-hydrogen',
+                    'display_name' => 'gemini-4-hydrogen',
+                    'allowed_efforts' => ['low', 'medium'],
+                    'default_effort' => 'low',
+                    'capabilities' => ['schema_mode' => 'native_file', 'normalized_files' => false, 'supports_attachments' => false],
+                    'quota_group' => 'mapper-agy',
+                    'billing_mode' => 'subscription_quota',
+                    'billing_tier' => 'subscription_pro',
+                    'availability' => 'ready',
+                    'cooldown_until' => null,
+                ],
+                [
+                    'account_id' => $backupAcctId,
+                    'kind' => 'cli',
+                    'provider' => 'codex',
+                    'label' => 'mapper-codex-2',
+                    'model_id' => 'gpt-6.1-terra',
+                    'display_name' => 'gpt-6.1-terra',
+                    'allowed_efforts' => ['low', 'medium'],
+                    'default_effort' => 'low',
+                    'capabilities' => ['schema_mode' => 'native_file', 'normalized_files' => false, 'supports_attachments' => false],
+                    'quota_group' => 'mapper-codex',
+                    'billing_mode' => 'subscription_quota',
+                    'billing_tier' => 'subscription_pro',
+                    'availability' => 'ready',
+                    'cooldown_until' => null,
+                ],
+            ],
+        ]);
+        app(AgentHubCatalogSynchronizer::class)->sync();
+
+        $handler = app(ScreeningHandler::class);
+        $contexts = app(ExecutionContextFactory::class);
+        $finalizer = app(WorkFinalizer::class);
+        $input = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
+
+        $screeningJson = json_encode([
+            'document_type' => 'estimate',
+            'confidence' => 0.94,
+            'summary' => 'Смета среднего уровня сложности',
+            'estimate_cardinality' => 'single',
+            'tags' => ['ЛСР'],
+            'complexity_tier' => 'medium',
+            'complexity_signals' => [
+                'has_two_level_pricing' => true,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => false,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => 'medium',
+            ],
+            'estimate_subtype' => 'lsr_rim',
+            'is_estimate_candidate' => true,
+            'detected_signals' => [],
+            'classification_note' => null,
+        ], JSON_THROW_ON_ERROR);
+        PageRuntimeFixtures::capture($lease1, $run, $period, $screeningJson);
+        expect($finalizer->finish($lease1, $handler->execute($input, $contexts->open($lease1)))->status)->toBe(CompletionStatus::Applied);
+
+        $repo = app(AnalysisRequestRepository::class);
+        $mapperCtx = $repo->columnMapperContext($run->id);
+        $storedInputs = $repo->readDocumentRoutingInputs($run->documentVersionId);
+        expect($mapperCtx)->not->toBeNull()
+            ->and($mapperCtx?->model)->toBe('gpt-6.1-terra')
+            ->and($storedInputs['doc_type'] ?? null)->toBe('estimate')
+            ->and($storedInputs['tier'] ?? null)->toBe(ComplexityTier::Medium);
+
+        // 1. Simulate submit -> 429 rate_limit failover: MUST resolve backup TaskPurpose::ColumnMapper (gemini-4-hydrogen), NOT Rows!
+        $lease2 = FinalizeFixtures::running($work);
+        $job1 = '94000000-0000-4000-8000-000000000001';
+        $wire->respond('/v1/jobs', json_encode(['job_id' => $job1, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        $deferred = $handler->execute($input, $contexts->open($lease2));
+        expect($deferred)->toBeInstanceOf(StageDeferred::class)
+            ->and($finalizer->finish($lease2, $deferred)->status)->toBe(CompletionStatus::Applied);
+
+        $op1 = DB::table('llm_async_operations')
+            ->where('remote_job_id', $job1)
+            ->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")
+            ->sole();
+        $logicalKeyHex = DB::table('llm_provider_requests')
+            ->where('logical_request_id', DB::table('llm_provider_calls')->where('physical_call_id', $op1->physical_call_id)->soleValue('logical_request_id'))
+            ->selectRaw("encode(logical_key, 'hex') AS hex")
+            ->soleValue('hex');
+        $expectedMapperId = new RequestIdentity(
+            recipeHash: $run->recipe->hash->hex,
+            inputHash: $run->columnMapperInputHash()->hex,
+            purpose: OperationPurpose::Generate,
+            semanticReaskOrdinal: 0,
+            replayIntentId: $run->id->value,
+            taskPurpose: TaskPurpose::ColumnMapper->value,
+        );
+        expect($logicalKeyHex)->toBe($expectedMapperId->logicalKey);
+
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job1, ['job_id' => $job1, 'status' => 'FAILED', 'request_sha256' => $op1->request_hash]);
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job1.'/receipt', [
+            'schema_version' => '1.0',
+            'job_id' => $job1,
+            'status' => 'FAILED',
+            'request_sha256' => $op1->request_hash,
+            'idempotency_key' => $op1->physical_call_id,
+            'actual_account_id' => $backupAcctId,
+            'provider' => 'codex',
+            'requested_model' => 'gpt-6.1-terra',
+            'reported_model' => 'gpt-6.1-terra',
+            'requested_effort' => 'low',
+            'cost_confirmed' => true,
+            'total_cost_usd' => '0.000000',
+            'billing_mode' => 'subscription_quota',
+            'error_code' => 'rate_limit',
+            'usage' => ['input_tokens' => 50, 'cached_read_tokens' => 0, 'output_tokens' => 0, 'reasoning_tokens' => 0, 'tool_calls_count' => 0],
+            'resolved_route' => 'mapper-codex-2',
+            'created_at' => '2026-12-17T06:00:00Z',
+            'finished_at' => '2026-12-17T06:00:05Z',
+            'attempts' => [[
+                'attempt_id' => ProcessUuid::random()->value,
+                'account_id' => $backupAcctId,
+                'cost_usd' => '0.000000',
+                'attempt_number' => 1,
+                'call_index' => 0,
+                'is_repair' => false,
+                'status' => 'FAILED',
+                'error_code' => 'rate_limit',
+                'http_status' => 429,
+                'usage' => ['input_tokens' => 50, 'cached_read_tokens' => 0, 'output_tokens' => 0, 'reasoning_tokens' => 0],
+            ]],
+        ]);
+        DB::table('llm_async_operations')->where('physical_call_id', $op1->physical_call_id)->update([
+            'remote_status' => 'failed',
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+        ]);
+        AgentHubFixtures::tickRemote(Assert::string($op1->physical_call_id));
+
+        $lease3 = FinalizeFixtures::rerun($work);
+        $failoverDeferred = $handler->execute($input, $contexts->open($lease3));
+        expect($failoverDeferred)->toBeInstanceOf(StageDeferred::class)
+            ->and(Assert::isInstanceOf($failoverDeferred, StageDeferred::class)->reason)->toBe(DeferralReason::TargetCooldown)
+            ->and($repo->failoverState($work, TaskPurpose::ColumnMapper)['context']->model ?? null)->toBe('gemini-4-hydrogen')
+            ->and($repo->readDocumentRoutingInputs($run->documentVersionId)['doc_type'] ?? null)->toBe('estimate')
+            ->and($finalizer->finish($lease3, $failoverDeferred)->status)->toBe(CompletionStatus::Applied);
+
+        $lease4 = FinalizeFixtures::rerun($work);
+        $job2 = '94000000-0000-4000-8000-000000000002';
+        $wire->respond('/v1/jobs', json_encode(['job_id' => $job2, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        $secondSubmit = $handler->execute($input, $contexts->open($lease4));
+        expect($secondSubmit)->toBeInstanceOf(StageDeferred::class)
+            ->and(Assert::isInstanceOf($secondSubmit, StageDeferred::class)->reason)->toBe(DeferralReason::WaitingRemoteJob)
+            ->and($finalizer->finish($lease4, $secondSubmit)->status)->toBe(CompletionStatus::Applied);
+        $op2 = DB::table('llm_async_operations')->where('remote_job_id', $job2)->sole();
+        expect(DB::table('llm_provider_calls')->where('physical_call_id', $op2->physical_call_id)->soleValue('model'))->toBe('gemini-4-hydrogen');
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('отсутствие и временная недоступность column_mapper маршрута разделяются: cooldown -> StageDeferred(NoRoute), нет политики -> Track 2b', function (bool $temporaryExhaustion): void {
+    $grid = implode("\n", [
+        '## SHEET: ЛСР Тест',
+        '[sheet:1:row:1]',
+        "1\t№\tШифр\tНаименование\tЕд. изм.\tКоличество\tЦена за ед.\tВсего",
+        '[sheet:1:row:2]',
+        "2\t1\tФЕР-01\tМонтаж кабеля\tм\t10\t50\t500",
+    ]);
+    [$work, $lease1, $run, $period] = setupRound2TextGridProcessRun($grid, rowCount: 2);
+    (new LlmCatalogSeeder)->run();
+
+    $handler = app(ScreeningHandler::class);
+    $contexts = app(ExecutionContextFactory::class);
+    $finalizer = app(WorkFinalizer::class);
+    $input = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
+
+    if ($temporaryExhaustion) {
+        // Policy exists for estimate/low, but 0 active execution targets exist -> temporary AllTargetsExhausted -> StageDeferred(NoRoute)
+        $screeningJson = json_encode([
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'ЛСР',
+            'estimate_cardinality' => 'single',
+            'tags' => [],
+            'complexity_tier' => 'low',
+            'complexity_signals' => [
+                'has_two_level_pricing' => false,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => false,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => 'small',
+            ],
+            'estimate_subtype' => 'lsr_rim',
+            'is_estimate_candidate' => true,
+            'detected_signals' => [],
+            'classification_note' => null,
+        ], JSON_THROW_ON_ERROR);
+    } else {
+        // Disable column_mapper policies completely -> missing route must escalate explicitly to Track 2b
+        DB::table('llm_routing_policies')->where('purpose', TaskPurpose::ColumnMapper->value)->update(['is_active' => false]);
+        $screeningJson = json_encode([
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'ЛСР',
+            'estimate_cardinality' => 'single',
+            'tags' => [],
+            'complexity_tier' => 'medium',
+            'complexity_signals' => [
+                'has_two_level_pricing' => true,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => false,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => 'medium',
+            ],
+            'estimate_subtype' => 'lsr_rim',
+            'is_estimate_candidate' => true,
+            'detected_signals' => [],
+            'classification_note' => null,
+        ], JSON_THROW_ON_ERROR);
+    }
+
+    PageRuntimeFixtures::capture($lease1, $run, $period, $screeningJson);
+    expect($finalizer->finish($lease1, $handler->execute($input, $contexts->open($lease1)))->status)->toBe(CompletionStatus::Applied);
+    expect(app(AnalysisRequestRepository::class)->columnMapperContext($run->id))->toBeNull();
+
+    $lease2 = FinalizeFixtures::running($work);
+    $out2 = $handler->execute($input, $contexts->open($lease2));
+    if ($temporaryExhaustion) {
+        expect($out2)->toBeInstanceOf(StageDeferred::class)
+            ->and(Assert::isInstanceOf($out2, StageDeferred::class)->reason)->toBe(DeferralReason::NoRoute);
+    } else {
+        expect($out2)->toBeInstanceOf(StagePartial::class)
+            ->and(hybridScreeningProgress($out2)->hybridExcelEscalated)->toBeTrue()
+            ->and(hybridScreeningProgress($out2)->hybridEscalationReason)->toBe('column_mapper_route_missing')
+            ->and(hybridScreeningProgress($out2)->hybridEscalationPayload['target_track'] ?? null)->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM)
+            ->and($finalizer->finish($lease2, $out2)->status)->toBe(CompletionStatus::Applied);
+    }
+})->with([
+    'временная недоступность цели переводит в StageDeferred(NoRoute)' => true,
+    'отсутствие политики явно эскалирует в Track 2b' => false,
+]);
+
+test('P0.6: HybridExcelTrack сохраняет 4-6 знаков unit_price_curr и цен ресурсов без преждевременного округления до копеек', function (): void {
+    $textGrid = implode("\n", [
+        '## SHEET: ЛСР',
+        '[sheet:1:row:1]',
+        "1\t№\tШифр\tНаименование\tЕд. изм.\tКол-во\tЦена за ед.\tВсего",
+        '[sheet:1:row:2]',
+        "2\t1\tГЭСН01-01-001\tМонтаж конструкции\tшт\t100\t12,3456\t1 234,56",
+        '[sheet:1:row:3]',
+        "3\t\t01.1.01.01\tРасходник (ресурс)\tшт\t1000\t1,234567\t1 234,57",
+        '[sheet:1:row:4]',
+        "4\t\t\tИтого по смете\t\t\t\t1 234,56",
+    ]);
+
+    $mapperOutput = new ColumnMapperOutput([
+        new ColumnMapperSheet(
+            sheet_name: 'ЛСР',
+            is_estimate_sheet: true,
+            estimate_type: EstimateType::LocalEstimate,
+            form_variant: EstimateFormVariant::CommercialFreeform,
+            calc_method: CalcMethod::ResourceIndex,
+            unit_scale_rub: 1,
+            header_row_start: 0,
+            header_row_end: 0,
+            data_row_start: 1,
+            data_row_end: 2,
+            totals_row_start: 3,
+            columns: ColumnMapperColumns::fromPartial([
+                'position_no' => 0,
+                'code' => 1,
+                'name' => 2,
+                'unit' => 3,
+                'quantity' => 4,
+                'unit_price_curr' => 5,
+                'total_price_curr' => 6,
+            ]),
+            passport_cells: [
+                new ColumnMapperPassportCell('estimate_number', 'ЛСР-P06'),
+            ],
+        ),
+    ]);
+
+    $track = new HybridExcelTrack(new AnalysisRepresentation);
+    $outcome = $track->extractFromTextGrid($textGrid, $mapperOutput, filename: 'unit-precision.xlsx');
+
+    expect($outcome->escalated)->toBeFalse()
+        ->and($outcome->attachedResult)->not->toBeNull()
+        ->and(data_get($outcome->telemetry, 'sheets.ЛСР.arithmetic_anomalies'))->toBe(0);
+
+    $estimate = $outcome->attachedResult['estimates'][0] ?? throw new RuntimeException('Нет сметы');
+    $itemRow = collect($estimate['rows'])->firstWhere('row_type', 'item');
+    expect($itemRow)->toBeArray()
+        ->and($itemRow['unit_price_curr'] ?? null)->toBe('12.3456')
+        ->and($itemRow['total_price_curr'] ?? null)->toBe('1234.56')
+        ->and($itemRow['resources'][0]['price_curr'] ?? null)->toBe('1.234567');
+
+    $verification = (new AttachedEstimateContract)->verifyEstimate($estimate);
+    expect($verification->status)->toBe(EstimateValidationStatus::Valid)
+        ->and($verification->diagnostics)->toBe([]);
 });

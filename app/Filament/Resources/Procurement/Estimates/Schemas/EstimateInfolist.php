@@ -15,6 +15,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
+use Illuminate\Support\HtmlString;
 
 class EstimateInfolist
 {
@@ -80,15 +81,16 @@ class EstimateInfolist
                     ])
                     ->columns(3),
                 Section::make('Замечания по смете')
+                    ->collapsible()
+                    ->collapsed()
                     ->columnSpanFull()
                     ->schema([
                         // Пометка уровня сметы — сигнал
                         // валидатора, не адресующий конкретную строку (полнота, grand total).
                         TextEntry::make('validation_notes')
                             ->label('Замечания к смете')
-                            ->state(fn (Estimate $record): array => $record->validation_notes?->all() ?? [])
-                            ->listWithLineBreaks()
-                            ->bulleted()
+                            ->state(static fn (Estimate $record): ?string => AdminPresentation::prettyJson($record->validation_notes?->all()))
+                            ->formatStateUsing(static fn (?string $state): ?HtmlString => AdminPresentation::jsonPreBlock($state))
                             ->placeholder('—')
                             ->columnSpanFull(),
                         TextEntry::make('created_at')

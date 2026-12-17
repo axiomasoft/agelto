@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Actions\Procurement\Process\CancelWork;
 use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
@@ -43,6 +46,7 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         private RerunAnalysisAction $reruns,
         private RunStoreRepository $runs,
         private ProcessTransaction $transactions,
+        private ?CancelWork $cancelWork = null,
     ) {}
 
     public function request(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId, bool $forceFresh = false): void
@@ -58,17 +62,37 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
      */
     public function requestRoutedRerun(Analysis $analysis, int $actorId): void
     {
-        $this->requestRerun($analysis, $this->reruns->routedContextForVersion($analysis->document_version_id), $actorId);
+        // Resolve the target route before cancelling blocked work so an exhausted routing state aborts cleanly.
+        $context = $this->reruns->routedContextForVersion($analysis->document_version_id);
+        $this->requestRerun($analysis, $context, $actorId);
     }
 
     public function requestRerun(Analysis $analysis, PinnedLlmContext $context, int $actorId): void
     {
-        $command = ProcessUuid::random();
-        $previous = $this->analyses->getRun(new ProcessUuid($analysis->analysis_run_id
-            ?? throw new InvalidArgumentException('Для повторного анализа нужен текущий результат.')));
         $documentId = $analysis->documentVersion->document_id
             ?? throw new InvalidArgumentException('Документ не найден.');
-        $this->transactions->run(function () use ($previous, $command, $documentId, $context, $actorId): void {
+        $effectiveRunId = $this->analyses->effectiveRunIdForVersion(
+            documentVersionId: $analysis->document_version_id,
+            fallbackRunId: $analysis->analysis_run_id,
+            isActiveProjection: $analysis->superseded_at === null,
+        );
+        $blockers = $this->analyses->analyzeRerunBlockers($effectiveRunId);
+        if ($blockers['has_unresolved_provider']) {
+            throw new InvalidArgumentException('Невозможно перезапустить анализ: есть незавершённый или неподтверждённый запрос к провайдеру ИИ.');
+        }
+        if ($blockers['has_in_flight']) {
+            throw new InvalidArgumentException('Дождитесь завершения или отмените текущую задачу анализа.');
+        }
+        if ($blockers['uncancelable_blocked_reasons'] !== []) {
+            throw new InvalidArgumentException('Текущая задача заблокирована системным ограничением ('.implode(', ', $blockers['uncancelable_blocked_reasons']).') и требует решения через «Очередь задач».');
+        }
+        if ($blockers['cancelable_blocked_works'] !== []) {
+            $this->cancelBlockedWorks($blockers['cancelable_blocked_works'], $actorId, throwOnRefusal: true);
+        }
+
+        $command = ProcessUuid::random();
+        $this->transactions->run(function () use ($effectiveRunId, $command, $documentId, $context, $actorId): void {
+            $previous = $this->analyses->getRun($effectiveRunId);
             $this->analyses->rerunSourceLocked($previous, ProcessUuid::derived('analysis-command:'.$command->value));
             $this->requests->enqueueLocked($documentId, $command, $context, $actorId);
         });
@@ -167,6 +191,19 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         $documentId = $command->documentId;
         $id = $command->requestId;
         $versionId = $request->nullableInt('current_version_id');
+        if ($command->previousRunId !== null) {
+            try {
+                $blockers = $this->analyses->analyzeRerunBlockers($command->previousRunId);
+                if (! $blockers['has_unresolved_provider']
+                    && ! $blockers['has_in_flight']
+                    && $blockers['uncancelable_blocked_reasons'] === []
+                    && $blockers['cancelable_blocked_works'] !== []) {
+                    $this->cancelBlockedWorks($blockers['cancelable_blocked_works'], $command->actorId, throwOnRefusal: false);
+                }
+            } catch (InvalidArgumentException) {
+                // Missing/drifted previous run is handled cleanly inside the locked transaction below.
+            }
+        }
 
         return $this->transactions->run(function () use ($request, $command, $hasFile, $documentId, $id, $versionId): bool {
             $head = $this->requests->lockDocumentHead($documentId);
@@ -262,5 +299,31 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
     {
         $this->runs->failCreatedRunLocked($id, $reason, ProcessUuid::derived('document-analysis-failed:'.$id->value),
             ProcessUuid::derived('document-analysis-failed-project:'.$id->value));
+    }
+
+    /**
+     * @param  list<array{id: string, transition_seq: int}>  $works
+     */
+    private function cancelBlockedWorks(array $works, int $actorId, bool $throwOnRefusal): void
+    {
+        $canceller = $this->cancelWork ?? app(CancelWork::class);
+        foreach ($works as $work) {
+            $result = $canceller->execute(
+                workId: new WorkId(new ProcessUuid($work['id'])),
+                reason: 'manual_analysis_rerun',
+                expectedTransitionSeq: $work['transition_seq'],
+                actorId: $actorId,
+            );
+            if (in_array($result->status, [
+                WorkMutationStatus::Applied,
+                WorkMutationStatus::Terminal,
+                WorkMutationStatus::NotFound,
+            ], true)) {
+                continue;
+            }
+            if ($throwOnRefusal) {
+                throw new InvalidArgumentException('Не удалось отменить заблокированную задачу перед повторным запуском.');
+            }
+        }
     }
 }

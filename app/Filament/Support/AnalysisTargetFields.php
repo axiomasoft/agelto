@@ -140,9 +140,12 @@ final class AnalysisTargetFields
         if ($includeTierSelector) {
             $fields[] = Select::make('target_mode')
                 ->label('Способ выбора модели')
+                ->placeholder('Выберите значение')
+                ->selectablePlaceholder(false)
                 ->default('model')
                 ->required()
                 ->live()
+                ->hintIcon('heroicon-o-question-mark-circle', tooltip: self::targetModeTooltip())
                 ->options([
                     'model' => 'Конкретная модель / AgentHub',
                     'tier' => 'По уровню сложности (SmartTargetResolver)',
@@ -154,9 +157,11 @@ final class AnalysisTargetFields
 
             $fields[] = Select::make('complexity_tier')
                 ->label('Целевой уровень сложности')
+                ->placeholder('Выберите значение')
                 ->visible(static fn (Get $get): bool => $get('target_mode') === 'tier')
                 ->required(static fn (Get $get): bool => $get('target_mode') === 'tier')
                 ->default(ComplexityTier::High->value)
+                ->hintIcon('heroicon-o-question-mark-circle', tooltip: self::complexityTierTooltip())
                 ->options([
                     ComplexityTier::Low->value => 'Низкая сложность (low)',
                     ComplexityTier::Medium->value => 'Средняя сложность (medium)',
@@ -166,6 +171,7 @@ final class AnalysisTargetFields
 
         $fields[] = Select::make('model')
             ->label('Модель для анализа')
+            ->placeholder('Выберите значение')
             ->searchable()
             ->optionsLimit(50)
             ->live()
@@ -180,6 +186,7 @@ final class AnalysisTargetFields
             ->label('Глубина анализа')
             ->visible(static fn (Get $get): bool => $usesExplicitModel($get) && $isAgentHub($get) && $efforts($get) !== [])
             ->placeholder('По умолчанию для модели')
+            ->hintIcon('heroicon-o-question-mark-circle', tooltip: self::effortTooltip())
             ->options(static function (Get $get) use ($efforts): array {
                 $allowed = $efforts($get);
 
@@ -188,15 +195,42 @@ final class AnalysisTargetFields
 
         $fields[] = Select::make('mode')
             ->label('Режим')
+            ->placeholder('Выберите значение')
             ->visible(static fn (Get $get): bool => $usesExplicitModel($get) && $isAgentHub($get))
             ->required(static fn (Get $get): bool => $usesExplicitModel($get) && $isAgentHub($get))
             ->default(AnalysisInputMode::AttachedDocumentDialogue->value)
+            ->hintIcon('heroicon-o-question-mark-circle', tooltip: self::modeTooltip())
             ->options([
                 AnalysisInputMode::AttachedDocumentDialogue->value => 'Диалог с исходным документом',
                 AnalysisInputMode::WindowedStructured->value => 'Оконный разбор',
             ]);
 
         return $fields;
+    }
+
+    public static function targetModeTooltip(): string
+    {
+        return '«Конкретная модель / AgentHub» — ручной выбор модели. «По уровню сложности» — автоматический подбор доступной модели нужного тира с учётом квот и отказоустойчивости.';
+    }
+
+    public static function complexityTierTooltip(): string
+    {
+        return "Автовыбор модели через SmartTargetResolver по уровню сложности:\n"
+            ."• low — простые однолистные сметы;\n"
+            ."• medium — типовые сметы средней сложности;\n"
+            .'• high — сложные, многораздельные или проблемные документы.';
+    }
+
+    public static function effortTooltip(): string
+    {
+        return 'Глубина рассуждений (reasoning effort) модели: выше значение — тщательнее проверка сметы, но дольше и дороже запрос. Оставьте «По умолчанию для модели», если усиленный режим не нужен.';
+    }
+
+    public static function modeTooltip(): string
+    {
+        return "Способ передачи документа в модель:\n"
+            ."• Диалог с исходным документом — передаёт модели исходный файл (Excel/PDF) целиком в одном диалоге; лучше сохраняет структуру разделов, формулы и итоги.\n"
+            .'• Оконный разбор — делит извлечённые строки таблицы на отдельные фрагменты (окна) со строгой JSON-схемой; подходит для очень больших документов или моделей без поддержки вложений.';
     }
 
     /**

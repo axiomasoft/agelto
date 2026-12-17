@@ -1156,3 +1156,144 @@ XML;
         ->and(json_decode($dupArpsRes['sections'][0]->analysis_provenance, true, flags: JSON_THROW_ON_ERROR)['source_location'])->toBe('arps:section:0')
         ->and(json_decode($dupArpsRes['sections'][1]->analysis_provenance, true, flags: JSON_THROW_ON_ERROR)['source_location'])->toBe('arps:section:1');
 });
+
+test('NativeEstimateTrack для MarketAnalysis-1_02.xsd сохраняет unit_price_curr без quantity, все Offer в attributes и предотвращает ложный valid без цен', function (): void {
+    // 1. Валидный КАЦ 1_02: quantity=null -> цена в unit_price_curr (total_price_curr=null),
+    //    выбран 3-й оффер с Winner=true, все офферы + НДС-цены + нестандартные теги сохранены в attributes.
+    $ka102Xml = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-1_02.xsd">
+  <ObjectName>Капитальный ремонт кинозала ФОК "Светлогорский"</ObjectName>
+  <Resources>
+    <Resource CustomPosTag="special-attr">
+      <Num>1</Num>
+      <Name>Акустические минеральные плиты АкуЛайт</Name>
+      <Unit>м2</Unit>
+      <Offer>
+        <Code>ТЦ_12.2.05.11_42_4205388864_15.11.2023_01</Code>
+        <OfferDate>2023-11-15</OfferDate>
+        <Company><Name>ООО "Гермес-Строй"</Name><KPP>0</KPP><INN>4205388864</INN><StorePlace>Кемерово</StorePlace></Company>
+        <Price><OfferWithVAT>615.00</OfferWithVAT><OfferWithoutVAT>615.00</OfferWithoutVAT><EstimateWithoutVAT>615.00</EstimateWithoutVAT></Price>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer>
+        <Code>ТЦ_12.2.05.11_39_390603188372_14.11.2023_01</Code>
+        <OfferDate>2023-11-14</OfferDate>
+        <Company><Name>ИП Вольский Е.Н.</Name><KPP>0</KPP><INN>390603188372</INN></Company>
+        <Price><OfferWithVAT>585.00</OfferWithVAT><OfferWithoutVAT>585.00</OfferWithoutVAT><EstimateWithoutVAT>585.00</EstimateWithoutVAT></Price>
+        <Winner>false</Winner>
+      </Offer>
+      <Offer>
+        <Code>ТЦ_12.2.05.11_42_420508217568_29.10.2023_01</Code>
+        <OfferDate>2023-10-29</OfferDate>
+        <Company><Name>ИП СТЕРЕХОВА ЕЛЕНА ВАЛЕРЬЕВНА (KENIGZVUK)</Name><KPP>0</KPP><INN>420508217568</INN><StorePlace>Гурьевск</StorePlace></Company>
+        <Price><OfferWithVAT>240.00</OfferWithVAT><OfferWithoutVAT>200.00</OfferWithoutVAT><EstimateWithoutVAT>200.00</EstimateWithoutVAT></Price>
+        <OfferCustom>extra-offer-data</OfferCustom>
+        <Winner>true</Winner>
+      </Offer>
+    </Resource>
+  </Resources>
+</Construction>
+XML;
+
+    $kaRes = runTrack1Pipeline($ka102Xml, 'Раздел ПД №12-КА_02-01-01.gge', 'gge', 'application/xml');
+    $kaPassport = json_decode($kaRes['estimate']->passport, true, flags: JSON_THROW_ON_ERROR);
+    $kaAttrs = json_decode($kaRes['items'][0]->attributes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($kaRes['estimate']->validation_status)->toBe('valid')
+        ->and($kaRes['estimate']->total_amount)->toBeNull()
+        ->and($kaPassport['type'])->toBe('market_analysis')
+        ->and($kaPassport['object_name'])->toBe('Капитальный ремонт кинозала ФОК "Светлогорский"')
+        ->and($kaRes['items'][0]->code)->toBe('ТЦ_12.2.05.11_42_420508217568_29.10.2023_01')
+        ->and($kaRes['items'][0]->quantity)->toBeNull()
+        ->and($kaRes['items'][0]->unit_price_curr)->toBe('200.00')
+        ->and($kaRes['items'][0]->total_price_curr)->toBeNull()
+        ->and($kaAttrs['supplier_name'])->toBe('ИП СТЕРЕХОВА ЕЛЕНА ВАЛЕРЬЕВНА (KENIGZVUK)')
+        ->and($kaAttrs['inn'])->toBe('420508217568')
+        ->and($kaAttrs['kpp'])->toBe('0')
+        ->and($kaAttrs['offer_date'])->toBe('2023-10-29')
+        ->and($kaAttrs['winner_offer_index'])->toBe(2)
+        ->and($kaAttrs['prices']['estimate_without_vat'])->toBe('200.00')
+        ->and($kaAttrs['prices']['offer_without_vat'])->toBe('200.00')
+        ->and($kaAttrs['prices']['offer_with_vat'])->toBe('240.00')
+        ->and($kaAttrs['offers'])->toHaveCount(3)
+        ->and($kaAttrs['offers'][2]['raw_fields']['OfferCustom'])->toBe('extra-offer-data')
+        ->and($kaAttrs['raw_fields']['@CustomPosTag'])->toBe('special-attr');
+
+    // 2. Нестандартный КА без распознанных цен: сырые офферы сохраняются, а статус НЕ может быть valid!
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $unpricedKaXml = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-1_02.xsd">
+  <Resources>
+    <Resource>
+      <Num>1</Num>
+      <Name>Ресурс с нестандартной структурой без стандартной цены</Name>
+      <Unit>шт</Unit>
+      <UnknownPrice>999.00</UnknownPrice>
+      <Offer>
+        <Code>CUSTOM-1</Code>
+        <Company><Name>ООО "Тест"</Name><INN>7701234567</INN></Company>
+        <VendorPriceTag>123.45</VendorPriceTag>
+      </Offer>
+    </Resource>
+  </Resources>
+</Construction>
+XML;
+
+    $unpricedRes = runTrack1Pipeline($unpricedKaXml, 'unpriced-ka.gge', 'gge', 'application/xml');
+    $unpricedNotes = json_decode((string) $unpricedRes['estimate']->validation_notes, true, flags: JSON_THROW_ON_ERROR);
+    $unpricedAttrs = json_decode((string) $unpricedRes['items'][0]->attributes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($unpricedRes['estimate']->validation_status)->toBe('suspicious')
+        ->and($unpricedNotes['diagnostic_codes'])->toContain('missing_prices')
+        ->and($unpricedAttrs['raw_fields']['UnknownPrice'])->toBe('999.00')
+        ->and($unpricedAttrs['offers'])->toHaveCount(1)
+        ->and($unpricedAttrs['offers'][0]['raw_fields']['VendorPriceTag'])->toBe('123.45');
+
+    // 3. MarketAnalysis 4_02 с Offers и Quantity: unit_price_curr + total_price_curr + offers в attributes
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $ka402Xml = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="MarketAnalysis-4_02.xsd">
+  <Sections>
+    <Section Num="1" Name="Материалы">
+      <Items>
+        <ItemFSBC>
+          <Num>1</Num>
+          <FSBCCode>01.2.03.04-0001</FSBCCode>
+          <Name>Бетон В25</Name>
+          <Measure>м3</Measure>
+          <Quantity>10</Quantity>
+          <Offers>
+            <Offer>
+              <SupplierName>Поставщик 1</SupplierName>
+              <INN>1111111111</INN>
+              <PriceCur>6200.00</PriceCur>
+            </Offer>
+            <Offer>
+              <SupplierName>Поставщик 2</SupplierName>
+              <INN>2222222222</INN>
+              <PriceCur>5900.00</PriceCur>
+              <Winner>true</Winner>
+            </Offer>
+          </Offers>
+        </ItemFSBC>
+      </Items>
+    </Section>
+  </Sections>
+</Construction>
+XML;
+
+    $ka402Res = runTrack1Pipeline($ka402Xml, 'ka-402.gge', 'gge', 'application/xml');
+    $ka402Attrs = json_decode((string) $ka402Res['items'][0]->attributes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($ka402Res['estimate']->validation_status)->toBe('valid')
+        ->and($ka402Res['items'][0]->unit_price_curr)->toBe('5900.00')
+        ->and($ka402Res['items'][0]->total_price_curr)->toBe('59000.00')
+        ->and($ka402Res['estimate']->total_amount)->toBe('59000.00')
+        ->and($ka402Attrs['supplier_name'])->toBe('Поставщик 2')
+        ->and($ka402Attrs['offers'])->toHaveCount(2);
+});

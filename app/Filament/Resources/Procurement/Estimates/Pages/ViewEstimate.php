@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Filament\Resources\Procurement\Estimates\EditEstimatePatchAction;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
+use App\Filament\Resources\Procurement\Estimates\RelationManagers\SiblingDocumentsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\AnalysisTargetFields;
@@ -28,6 +29,8 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Resources\RelationManagers\RelationGroup;
+use Filament\Resources\RelationManagers\RelationManagerConfiguration;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Support\Htmlable;
@@ -54,11 +57,31 @@ class ViewEstimate extends ViewRecord
         $this->selectionRevision = app(AnalysisPromotionRepository::class)->selectionRevision($this->getRecord()->document_version_id);
     }
 
+    public function getTitle(): string|Htmlable
+    {
+        return 'Просмотр сметы';
+    }
+
     public function getBreadcrumb(): string
     {
         $title = $this->getRecordTitle();
 
         return Str::limit($title instanceof Htmlable ? strip_tags($title->toHtml()) : $title, 60);
+    }
+
+    /** @return array<class-string|RelationGroup|RelationManagerConfiguration> */
+    public function getRelationManagers(): array
+    {
+        $managers = parent::getRelationManagers();
+
+        if ($this->getRecord()->documentVersion?->document?->parent_document_id === null) {
+            return array_values(array_filter(
+                $managers,
+                static fn (string|RelationGroup|RelationManagerConfiguration $manager): bool => $manager !== SiblingDocumentsRelationManager::class,
+            ));
+        }
+
+        return $managers;
     }
 
     protected function getHeaderActions(): array
@@ -67,6 +90,8 @@ class ViewEstimate extends ViewRecord
 
         return [
             Action::make('launchCandidate')->label('Разобрать другой моделью')
+                ->modalSubmitActionLabel('Запустить')
+                ->modalCancelActionLabel('Отмена')
                 ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                 ->visible($estimate->analysis_run_id !== null)
                 ->schema($this->candidateFields())
@@ -133,13 +158,13 @@ class ViewEstimate extends ViewRecord
 
         return [
             Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
-            Select::make('source')->label('Способ подключения')->visible(fn (): bool => config('llm.agenthub.enabled') === true)->default('local')->required()->live()
+            Select::make('source')->label('Способ подключения')->placeholder('Выберите значение')->selectablePlaceholder(false)->visible(fn (): bool => config('llm.agenthub.enabled') === true)->default('local')->required()->live()
                 ->options(fn (): array => ['local' => 'Модель через API или настроенный профиль',
                     ...(config('llm.agenthub.enabled') === true ? ['agenthub' => 'AgentHub'] : [])]),
-            Select::make('profile')->label('Модель для повторного разбора')->searchable()->visible(fn (Get $get): bool => ! $hub($get))
+            Select::make('profile')->label('Модель для повторного разбора')->placeholder('Выберите значение')->searchable()->visible(fn (Get $get): bool => ! $hub($get))
                 ->required(fn (Get $get): bool => ! $hub($get))
                 ->options(fn (): array => array_filter(['Модели по API' => DirectAnalysisModels::options(), 'Настроенные модели' => app(AnalysisProviderConnections::class)->profileOptions()])),
-            Select::make('account')->label('Аккаунт')->visible($hub)->required($hub)->live()
+            Select::make('account')->label('Аккаунт')->placeholder('Выберите значение')->visible($hub)->required($hub)->live()
                 ->searchable()
                 ->optionsLimit(50)
                 ->options(static fn (): array => self::accountOptions())
@@ -149,7 +174,7 @@ class ViewEstimate extends ViewRecord
                     $set('target', null);
                     $set('effort', null);
                 }),
-            Select::make('target')->label('Модель')->visible($hub)->required($hub)->live()
+            Select::make('target')->label('Модель')->placeholder('Выберите значение')->visible($hub)->required($hub)->live()
                 ->searchable()
                 ->optionsLimit(50)
                 ->options(static fn (Get $get): array => self::targetOptions($get('account')))
@@ -167,9 +192,11 @@ class ViewEstimate extends ViewRecord
                 ->afterStateUpdated(fn (Set $set) => $set('effort', null)),
             Select::make('effort')->label('Глубина анализа')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])
                 ->placeholder('По умолчанию для модели')
+                ->hintIcon('heroicon-o-question-mark-circle', tooltip: AnalysisTargetFields::effortTooltip())
                 ->options(fn (Get $get): array => array_combine($efforts($get), $efforts($get))),
-            Select::make('mode')->label('Режим')->visible($hub)->required($hub)
+            Select::make('mode')->label('Режим')->placeholder('Выберите значение')->visible($hub)->required($hub)
                 ->default(AnalysisInputMode::AttachedDocumentDialogue->value)
+                ->hintIcon('heroicon-o-question-mark-circle', tooltip: AnalysisTargetFields::modeTooltip())
                 ->options([AnalysisInputMode::AttachedDocumentDialogue->value => 'Диалог с исходным документом',
                     AnalysisInputMode::WindowedStructured->value => 'Оконный разбор']),
         ];

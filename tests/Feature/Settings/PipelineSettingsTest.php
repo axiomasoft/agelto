@@ -59,7 +59,7 @@ test('all 6 Spatie Settings classes load exact defaults from prc_settings after 
         ->and($routing->agenthub_enabled)->toBeTrue()
         ->and($routing->agenthub_webhooks_enabled)->toBeTrue()
         ->and($routing->agenthub_poll_interval_seconds)->toBe(45)
-        ->and($routing->agenthub_max_wait_seconds)->toBe(900)
+        ->and($routing->agenthub_max_wait_seconds)->toBe(1260)
         ->and($routing->agenthub_recovery_max_hours)->toBe(24)
         ->and($routing->openai_use_responses_api)->toBeTrue()
         ->and($routing->enable_openai_prompt_caching)->toBeTrue()

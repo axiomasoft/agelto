@@ -525,7 +525,7 @@ final readonly class StandaloneLlmCallRunner
         if ($attached && AgentHubDocumentRead::required($receipt->call->context)) {
             $operation = $this->asyncRepo()->get($receipt->call->authorization->physicalCallId);
             $remote = $this->codec()->remoteReceipt($receipt);
-            $reason = AgentHubDocumentRead::rejection($operation?->nullableString('remote_file_id'), $remote['usage'] ?? null);
+            $reason = AgentHubDocumentRead::rejectionFromReceipt($operation?->nullableString('remote_file_id'), $remote);
             if ($reason !== null) {
                 throw new OperationDenied('ungrounded_response:'.$reason);
             }

@@ -78,12 +78,106 @@ final readonly class RecoveryQueryRepository
         [$control, $bindings] = $this->controlPredicate();
 
         return $this->selectWorkIds(
-            where: "state = 'blocked' AND reason_code IN ('paused', 'handler_hold') AND NOT ({$control})",
+            where: "state = 'blocked' AND reason_code IN ('paused', 'handler_hold') AND NOT ({$control}) AND NOT ({$this->unavailableCatalogAccountPredicate()})",
             sortColumn: 'updated_at',
             bindings: $bindings,
             limit: $limit,
             cursor: $cursor,
         );
+    }
+
+    public function blockedByUnavailableCatalogAccount(WorkId $workId): bool
+    {
+        return LedgerRow::one(
+            "SELECT 1 AS blocked FROM prc_process_work WHERE id = ? AND state = 'blocked' AND ({$this->unavailableCatalogAccountPredicate()})",
+            [$workId->value->value],
+        ) !== null;
+    }
+
+    private function unavailableCatalogAccountPredicate(): string
+    {
+        return "(prc_process_work.reason_code = 'paused'
+            AND prc_process_work.stage IN ('screening', 'extraction')
+            AND EXISTS (
+                WITH pinned AS (
+                    SELECT ctx
+                    FROM (
+                        SELECT 1 AS ord, (wrs.payload->'context') AS ctx, wrs.updated_at AS ts
+                        FROM prc_work_runtime_states wrs
+                        WHERE wrs.work_id = prc_process_work.id
+                          AND wrs.namespace = 'llm_work_failover'
+                        UNION ALL
+                        SELECT 2 AS ord, wrs.payload AS ctx, wrs.updated_at AS ts
+                        FROM prc_work_runtime_states wrs
+                        WHERE wrs.work_id = prc_process_work.id
+                          AND wrs.namespace = 'llm_work_escalated_context'
+                        UNION ALL
+                        SELECT 3 AS ord, q.context_json AS ctx, COALESCE(c.sent_at, c.send_claimed_at, to_timestamp(0)) AS ts
+                        FROM prc_analysis_llm_requests alr
+                        JOIN llm_provider_requests q ON q.logical_request_id = alr.logical_request_id
+                        JOIN llm_provider_calls c ON c.physical_call_id = alr.physical_call_id
+                        WHERE alr.work_id = prc_process_work.id
+                        UNION ALL
+                        SELECT 4 AS ord, ars.payload AS ctx, ars.updated_at AS ts
+                        FROM prc_analysis_runs r
+                        JOIN prc_analysis_run_states ars ON ars.analysis_run_id = r.id
+                        WHERE (
+                            r.id = prc_process_work.analysis_run_id
+                            OR r.id = (SELECT aw.run_id FROM prc_analysis_windows aw WHERE aw.id = prc_process_work.analysis_window_id)
+                            OR (prc_process_work.stage = 'screening' AND r.run_role = 'default' AND r.document_version_id = prc_process_work.document_version_id
+                                AND EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id = prc_process_work.document_version_id AND v.current_analysis_run_id = r.id))
+                        )
+                          AND ars.namespace = CASE WHEN prc_process_work.stage = 'extraction' THEN 'llm_run_extraction_context' ELSE 'llm_run_column_mapper_context' END
+                        UNION ALL
+                        SELECT 5 AS ord, (r.recipe_json->'llm') AS ctx, to_timestamp(0) AS ts
+                        FROM prc_analysis_runs r
+                        WHERE (
+                            r.id = prc_process_work.analysis_run_id
+                            OR r.id = (SELECT aw.run_id FROM prc_analysis_windows aw WHERE aw.id = prc_process_work.analysis_window_id)
+                            OR (prc_process_work.stage = 'screening' AND r.run_role = 'default' AND r.document_version_id = prc_process_work.document_version_id
+                                AND EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id = prc_process_work.document_version_id AND v.current_analysis_run_id = r.id))
+                        )
+                    ) candidates
+                    WHERE ctx IS NOT NULL
+                    ORDER BY ord ASC, ts DESC
+                    LIMIT 1
+                )
+                SELECT 1
+                FROM pinned p
+                JOIN llm_accounts a ON (
+                    ((p.ctx->>'catalog_account_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND a.id = (p.ctx->>'catalog_account_id')::uuid)
+                    OR (COALESCE(p.ctx->>'catalog_account_id', '') = '' AND a.budget_account_id = (p.ctx->>'account')
+                        AND EXISTS (SELECT 1 FROM llm_providers pr WHERE pr.id = a.provider_id AND pr.driver = (p.ctx->>'provider')))
+                )
+                WHERE (
+                    NOT a.locally_enabled
+                    OR NOT a.is_available_remote
+                    OR a.status <> 'active'
+                    OR EXISTS (
+                        SELECT 1
+                        FROM llm_execution_targets t
+                        JOIN llm_models m ON m.id = t.model_id
+                        WHERE t.account_id = a.id
+                          AND m.model_key = (p.ctx->>'model')
+                          AND (NOT t.locally_enabled OR NOT t.is_available_remote)
+                    )
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM llm_execution_targets t2
+                    JOIN llm_accounts a2 ON a2.id = t2.account_id
+                    JOIN llm_models m2 ON m2.id = t2.model_id
+                    JOIN llm_providers pr2 ON pr2.id = a2.provider_id
+                    WHERE m2.model_key = (p.ctx->>'model')
+                      AND t2.account_id <> a.id
+                      AND t2.locally_enabled
+                      AND t2.is_available_remote
+                      AND a2.locally_enabled
+                      AND a2.is_available_remote
+                      AND a2.status = 'active'
+                      AND pr2.is_active
+                )
+            ))";
     }
 
     /**

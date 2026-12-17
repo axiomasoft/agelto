@@ -14,6 +14,7 @@ final readonly class VerifiableRow
     /**
      * @param  list<VerifiableModifier>  $modifiers
      * @param  list<VerifiableResource>  $resources
+     * @param  array{reason: string, fields: list<string>}|null  $modelQuality
      */
     public function __construct(
         public int $rowIndex,
@@ -73,5 +74,6 @@ final readonly class VerifiableRow
         public ?string $ks3SinceYearStart = null,
         public ?string $ks3ReportingPeriod = null,
         public ?string $estimatePositionNo = null,
+        public ?array $modelQuality = null,
     ) {}
 }

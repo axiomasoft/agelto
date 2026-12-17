@@ -56,9 +56,11 @@ final readonly class ReaskPolicy
         'vor_lsr_volume_mismatch',
         'vor_lsr_unit_mismatch',
         'vor_unexpected_price',
+        'missing_prices',
         'audit_209_pr_banned_coeff',
         'audit_210_pr_sp_range',
         'nmck_variance_recorded',
+        'model_unreadable_fields',
     ];
 
     /** @var list<string> Запрещённые модели эскалации (02 / R1 policy). */

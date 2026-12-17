@@ -13,14 +13,18 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
+use App\Filament\Support\LlmPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\WorkItem;
+use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Ramsey\Uuid\Uuid;
 
 final class WorkItemsTable
@@ -35,6 +39,7 @@ final class WorkItemsTable
                 ->formatStateUsing(fn (mixed $state): string => $state instanceof WorkState ? AdminPresentation::label(WorkState::class, $state) : '—')
                 ->color(fn (mixed $state): string => $state instanceof WorkState ? AdminPresentation::color(WorkState::class, $state) : 'gray'),
             TextColumn::make('why')->label('Ход обработки')->state(static fn (WorkItem $record): string => self::why($record))->wrap(),
+            TextColumn::make('last_error_code')->label('Деталь ошибки')->badge()->color('gray')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('due_at')->label('Следующая попытка')->dateTime()->placeholder('—')->sortable(),
             TextColumn::make('updated_at')->label('Изменена')->dateTime()->sortable(),
             TextColumn::make('execution_attempts')->label('Попыток')->description(static fn (WorkItem $record): string => sprintf('отказов по объекту %d из 3', $record->item_failures)),
@@ -44,6 +49,23 @@ final class WorkItemsTable
             TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([
+                Filter::make('problematic')
+                    ->label('Проблемные / Заблокированные')
+                    ->toggle()
+                    ->query(static fn (Builder $query): Builder => $query->whereIn('prc_process_work.state', [WorkState::Blocked->value, WorkState::FailedItem->value])),
+                SelectFilter::make('reason_code')
+                    ->label('Причина ошибки')
+                    ->options(LlmPresentation::blockedReasonOptions())
+                    ->query(static function (Builder $query, array $data): Builder {
+                        $reason = is_string($data['value'] ?? null) ? $data['value'] : '';
+                        if ($reason === '') {
+                            return $query;
+                        }
+                        $query->whereIn('prc_process_work.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
+                        AnalysisRunReadRepository::applyWorkReasonFilter($query, $reason, alias: 'prc_process_work');
+
+                        return $query;
+                    }),
                 SelectFilter::make('state')->label('Статус задачи')->options(AdminPresentation::options(WorkState::class)),
                 SelectFilter::make('stage')->label('Что выполняется')->options(AdminPresentation::options(StageCode::class)),
             ])
@@ -55,6 +77,8 @@ final class WorkItemsTable
                     ->visible(static fn (WorkItem $record): bool => ! in_array($record->state, [WorkState::Succeeded, WorkState::FailedItem, WorkState::Cancelled, WorkState::Superseded], true))
                     ->schema([OperatorActionInput::versionField('cancel_work'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Отменить работу')
+                    ->modalCancelActionLabel('Отмена')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::CancelWork);
                         $version = OperatorActionInput::confirmedVersion($action, 'cancel_work', $record->id, $data);
@@ -71,6 +95,8 @@ final class WorkItemsTable
                         && $record->reason_code === BlockedReason::PolicyReview->value)
                     ->schema([OperatorActionInput::versionField('release_reviewed_listing'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Вернуть в очередь')
+                    ->modalCancelActionLabel('Отмена')
                     ->modalDescription('Возвращает проверенное оператором окно листинга в очередь с сохранением истории попыток.')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::ReleaseReviewedListing);
@@ -86,6 +112,8 @@ final class WorkItemsTable
                     ->visible(static fn (WorkItem $record): bool => $record->state === WorkState::FailedItem)
                     ->schema([OperatorActionInput::versionField('retry_failed_item'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Повторить')
+                    ->modalCancelActionLabel('Отмена')
                     ->modalDescription('Создаётся новая попытка обработки объекта; завершённая работа сохраняется в истории.')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::RetryFailedItem);
@@ -102,6 +130,8 @@ final class WorkItemsTable
                     ->visible(static fn (WorkItem $record): bool => $record->state === WorkState::Blocked && $record->reason_code === self::FAULT_LIMIT)
                     ->schema([OperatorActionInput::versionField('retry_handler_fault'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Повторить')
+                    ->modalCancelActionLabel('Отмена')
                     ->modalDescription('Создаётся новая работа со свежим бюджетом ошибок; прежняя заменяется, история сохраняется.')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::RetryHandlerFault);
@@ -121,6 +151,8 @@ final class WorkItemsTable
                         && $record->reason_code !== self::FAULT_LIMIT)
                     ->schema([OperatorActionInput::versionField('retry_quarantine'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Снять карантин')
+                    ->modalCancelActionLabel('Отмена')
                     ->modalDescription('Снимает карантин и создаёт новую работу со свежим бюджетом; история прежней работы сохраняется.')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
                         $actor = OperatorActionReporter::authorizeActor(ProcessControlPermission::RetryHandlerFault);

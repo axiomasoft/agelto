@@ -87,6 +87,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
         }
         if ($checkpoint->reaskCount === 0 && $checkpoint->previousJobId === null
             && $checkpoint->pendingCanonicalJson === null && $checkpoint->pendingRepairPayload === null
+            && $checkpoint->escalationMode === null
             && $checkpoint->primaryCostUsd === '0.00000000' && $checkpoint->cumulativeReaskCostUsd === '0.00000000') {
             return new VersionedPayload(CanonicalJson::encode($payload), 2);
         }
@@ -99,6 +100,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
             'previous_job_id' => $checkpoint->previousJobId,
             'pending_canonical_json' => $checkpoint->pendingCanonicalJson,
             'pending_repair_payload' => $checkpoint->pendingRepairPayload,
+            ...($checkpoint->escalationMode !== null ? ['escalation_mode' => $checkpoint->escalationMode] : []),
         ]), 3);
     }
 
@@ -117,6 +119,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
     {
         $hasSlice = property_exists($r->object, 'slice_index');
         $hasOrdinal = $hasSlice && property_exists($r->object, 'estimate_ordinal');
+        $hasEscalationMode = $withBudget && property_exists($r->object, 'escalation_mode');
         $r->keys([
             'file_id', 'source_hash',
             ...($hasSlice ? [
@@ -127,6 +130,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
             ...($withBudget ? [
                 'reask_count', 'primary_cost_usd', 'cumulative_reask_cost_usd', 'previous_job_id', 'pending_canonical_json', 'pending_repair_payload',
             ] : []),
+            ...($hasEscalationMode ? ['escalation_mode'] : []),
         ]);
 
         return new AttachedDocumentUpload(
@@ -147,6 +151,7 @@ final class ExtractionStageCodec implements StagePayloadCodec
             previousJobId: $withBudget && ! $r->isNull('previous_job_id') ? $r->string('previous_job_id') : null,
             pendingCanonicalJson: $withBudget && ! $r->isNull('pending_canonical_json') ? $r->string('pending_canonical_json') : null,
             pendingRepairPayload: $withBudget ? $this->repairPayload($r, 'pending_repair_payload') : null,
+            escalationMode: $hasEscalationMode && ! $r->isNull('escalation_mode') ? $r->string('escalation_mode') : null,
         );
     }
 
@@ -243,7 +248,8 @@ final class ExtractionStageCodec implements StagePayloadCodec
             return new VersionedPayload(CanonicalJson::encode(['repair_key' => $result->repairKey->hex, 'reason' => $result->reason]), 4);
         }
         if ($result instanceof DocumentExtractionCompleted) {
-            if ($result->reaskAttempts === 0 && $result->reaskReason === null) {
+            if ($result->reaskAttempts === 0 && $result->reaskReason === null
+                && $result->needsReview === null && $result->branchReason === null && $result->secondOpinion === null) {
                 return new VersionedPayload(CanonicalJson::encode([
                     'physical_call_id' => $result->physicalCallId->value, 'remote_job_id' => $result->remoteJobId->value,
                     'source_hash' => $result->sourceHash->hex, 'output_hash' => $result->outputHash->hex, 'canonical_json' => $result->canonicalJson,
@@ -259,6 +265,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
                 'reask_attempts' => $result->reaskAttempts,
                 'reask_reason' => $result->reaskReason,
                 'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
+                ...($result->needsReview !== null ? ['needs_review' => $result->needsReview] : []),
+                ...($result->branchReason !== null ? ['branch_reason' => $result->branchReason] : []),
+                ...($result->secondOpinion !== null ? ['second_opinion' => $result->secondOpinion] : []),
             ]), 3);
         }
         if (! $result instanceof ExtractionCompleted) {
@@ -285,7 +294,17 @@ final class ExtractionStageCodec implements StagePayloadCodec
         }
         if ($payload->schemaVersion === 3 && $payload->json !== null) {
             $r = PayloadReader::json($payload->json);
-            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json', 'reask_attempts', 'reask_reason', 'cumulative_reask_cost_usd']);
+            $optionalV3 = array_values(array_filter(
+                ['needs_review', 'branch_reason', 'second_opinion'],
+                static fn (string $k): bool => property_exists($r->object, $k),
+            ));
+            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json', 'reask_attempts', 'reask_reason', 'cumulative_reask_cost_usd', ...$optionalV3]);
+
+            $needsReview = property_exists($r->object, 'needs_review') && is_bool($r->object->needs_review) ? $r->object->needs_review : null;
+            $branchReason = property_exists($r->object, 'branch_reason') && ! $r->isNull('branch_reason') ? $r->string('branch_reason') : null;
+            $secondOpinion = property_exists($r->object, 'second_opinion') && $r->object->second_opinion instanceof \stdClass
+                ? CanonicalJson::decodeAssocObject(CanonicalJson::encode($r->object('second_opinion')->object))
+                : null;
 
             return new DocumentExtractionCompleted(
                 physicalCallId: new ProcessUuid($r->string('physical_call_id')),
@@ -296,6 +315,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
                 reaskAttempts: $r->integer('reask_attempts'),
                 reaskReason: is_string($r->object->reask_reason) ? $r->object->reask_reason : null,
                 cumulativeReaskCostUsd: $r->string('cumulative_reask_cost_usd'),
+                needsReview: $needsReview,
+                branchReason: $branchReason,
+                secondOpinion: $secondOpinion,
             );
         }
         if ($payload->schemaVersion !== 1 || $payload->json === null) {

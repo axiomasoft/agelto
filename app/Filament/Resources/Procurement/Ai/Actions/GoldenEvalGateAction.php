@@ -41,11 +41,14 @@ final class GoldenEvalGateAction
             ->requiresConfirmation()
             ->modalHeading('Прогнать на эталонах (prc_ai_fixtures)')
             ->modalDescription('Запуск Golden Eval Gate (EvalRunJob + SmartTargetResolver) для проверки точности строк, сходимости итогов, налогового режима, стоимости и латентности до активации.')
+            ->modalSubmitActionLabel('Запустить')
+            ->modalCancelActionLabel('Отмена')
             ->authorize(static fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create) ?? false)
             ->visible(static fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create) ?? false)
             ->schema([
                 Select::make('task')
                     ->label('Задача')
+                    ->placeholder('Выберите значение')
                     ->options([
                         'extraction' => 'extraction (извлечение строк и итогов)',
                         'screening' => 'screening (классификация документов)',
@@ -54,6 +57,8 @@ final class GoldenEvalGateAction
                     ->required(),
                 Select::make('split')
                     ->label('Подвыборка')
+                    ->placeholder('Выберите значение')
+                    ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'tune — рабочая выборка для настройки промптов, holdout — контрольная выборка для финальной проверки, all — обе подвыборки.')
                     ->options([
                         'all' => 'all (tune + holdout, полная проверка гейта)',
                         'tune' => 'tune (рабочая подвыборка)',
@@ -66,6 +71,7 @@ final class GoldenEvalGateAction
                     ->default($defaultBackground),
                 Toggle::make('dry_run')
                     ->label('Dry-run (симуляция без вызовов LLM — гейт не проходит)')
+                    ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Проверяет сборку промптов и выбор целей без реальных обращений к LLM; не считается успешным прохождением гейта.')
                     ->default(false),
             ])
             ->action(function (array $data, ?Model $record = null) use ($defaultBackground): void {

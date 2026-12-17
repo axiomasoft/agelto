@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -41,6 +42,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Orchestration\EscalationTargetSelector;
 use App\Services\Procurement\Extraction\Pipeline\DiscoveryStep;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
@@ -48,11 +50,14 @@ use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use ControLlm\Domain\Enums\StructuredDisposition;
 use ControLlm\Errors\OperationDenied;
 
@@ -65,6 +70,8 @@ final readonly class ScreeningHandler implements StageHandler
         private ?NativeEstimateTrack $nativeTrack = null,
         private ?HybridExcelTrack $hybridTrack = null,
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
+        private ?AnalysisAttemptJournal $journal = null,
+        private ?EscalationTargetSelector $escalationSelector = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -112,6 +119,15 @@ final readonly class ScreeningHandler implements StageHandler
             return new StageBlocked($progress->blocked);
         }
         if ($progress->result !== null) {
+            if (! $progress->deterministicNative
+                && ! $progress->secondOpinionAttempted
+                && ! $progress->hybridExcelCompleted
+                && $this->policy->requiresSecondOpinion($progress->result, $run->recipe->screening)) {
+                $secondOpinionOutcome = $this->tryExecuteSecondOpinion($run, $snapshot, $progress, $execution);
+                if ($secondOpinionOutcome !== null) {
+                    return $secondOpinionOutcome;
+                }
+            }
             if ($progress->hybridExcelCompleted) {
                 return new StageSucceeded(new ScreeningCompleted(
                     runId: $run->id,
@@ -182,12 +198,36 @@ final readonly class ScreeningHandler implements StageHandler
                 return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
             }
         }
+        $lease = $execution->lease();
         try {
             if (($asset = $this->assetRecovery->inspect($run, $execution)) !== null) {
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['next_declared_provider_operation']));
             }
             $receipt = $this->generation->screeningReceipt($run, $progress->reaskOrdinal, $task, $execution);
         } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            if (! $failure instanceof AgentHubPending && ! $failure instanceof DirectBatchPending) {
+                $llmContext = $this->safeEffectiveContext($run, $lease->workId);
+                if (($this->journal()->hasSandbox($run->id->value) || $llmContext?->provider === 'agenthub')
+                    && ! $this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
+                    $desc = AnalysisSendPolicy::describeFailure($failure);
+                    $this->journal()->recordSafely(
+                        analysisRunId: $run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        outcome: $desc['outcome'],
+                        stage: $lease->stage->value,
+                        purpose: TaskPurpose::Screening->value,
+                        model: $llmContext?->model,
+                        effort: is_string($llmContext?->thinking['effort'] ?? null) ? $llmContext->thinking['effort'] : null,
+                        provider: $llmContext?->provider,
+                        finishedAt: gmdate('c'),
+                        errorCode: $desc['error_code'],
+                        errorSummary: $desc['error_summary'],
+                        event: 'stage_failure',
+                    );
+                }
+            }
+
             return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (DependencyUnavailable) {
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
@@ -240,6 +280,33 @@ final readonly class ScreeningHandler implements StageHandler
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
             StructuredDisposition::SplitRequired => BlockedReason::ModelResponseIncomplete,
         };
+        if ($blocked !== null && ($this->journal()->hasSandbox($run->id->value) || $receipt->call->context->provider === 'agenthub')) {
+            $effort = is_string($receipt->call->context->thinking['effort'] ?? null)
+                ? $receipt->call->context->thinking['effort']
+                : null;
+            $remoteProvider = is_string($receipt->call->context->options['remote_provider'] ?? null)
+                ? $receipt->call->context->options['remote_provider']
+                : null;
+            $provider = $remoteProvider !== null && $remoteProvider !== $receipt->call->context->provider
+                ? $receipt->call->context->provider.'/'.$remoteProvider
+                : $receipt->call->context->provider;
+            $this->journal()->recordSafely(
+                analysisRunId: $run->id->value,
+                workId: $lease->workId->value->value,
+                attemptId: $lease->attemptId->value,
+                outcome: 'blocked',
+                stage: $lease->stage->value,
+                purpose: TaskPurpose::Screening->value,
+                physicalCallId: $receipt->call->authorization->physicalCallId,
+                model: $receipt->call->context->model,
+                effort: $effort,
+                provider: $provider,
+                finishedAt: gmdate('c'),
+                errorCode: $blocked->value,
+                errorSummary: 'Screening response rejected: disposition='.$result->disposition->value.', errors='.count($result->errors),
+                event: 'validation_blocked',
+            );
+        }
         $screening = ($result->data instanceof ScreeningOutputV2
             || $result->data instanceof ScreeningResult
             || $result->data instanceof LegacyScreeningResult
@@ -254,5 +321,183 @@ final readonly class ScreeningHandler implements StageHandler
     private function hasActiveProviderRequest(WorkId $workId): bool
     {
         return $this->inputs->hasActiveRequest($workId->value->value);
+    }
+
+    private function journal(): AnalysisAttemptJournal
+    {
+        return $this->journal ?? app(AnalysisAttemptJournal::class);
+    }
+
+    private function safeEffectiveContext(AnalysisRunSnapshot $run, WorkId $workId): ?PinnedLlmContext
+    {
+        try {
+            return app(AnalysisRequestRepository::class)->effectiveContext($run, $workId, TaskPurpose::Screening);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function tryExecuteSecondOpinion(
+        AnalysisRunSnapshot $run,
+        TaskSnapshot $snapshot,
+        ScreeningProgress $progress,
+        ExecutionContext $execution,
+    ): ?StageOutcome {
+        $primary = $progress->result;
+        if ($primary === null) {
+            return null;
+        }
+
+        $task = $this->contract->taskForSnapshot($snapshot);
+        if ($task === null) {
+            return null;
+        }
+
+        $lease = $execution->lease();
+        $requests = app(AnalysisRequestRepository::class);
+        $secondContext = $requests->workEscalatedContext($lease->workId, 'screening_second_opinion');
+        if ($secondContext === null) {
+            $primaryContext = $this->safeEffectiveContext($run, $lease->workId) ?? $run->recipe->llm;
+            $secondContext = ($this->escalationSelector ?? new EscalationTargetSelector)->resolveScreeningSecondOpinion(
+                primary: $primaryContext,
+                screening: $primary,
+                metrics: null,
+                documentVersionId: $run->documentVersionId,
+            );
+            if ($secondContext === null) {
+                return null;
+            }
+            if (! $requests->authorizeSecondOpinion($run->id, 'screening', $lease->workId->value->value)) {
+                return null;
+            }
+            $requests->storeWorkEscalatedContext($lease->workId, 'screening_second_opinion', $secondContext);
+        }
+
+        $primarySummary = [
+            'document_type' => $primary->document_type->value,
+            'confidence' => $primary->confidence,
+            'estimate_cardinality' => $primary->estimate_cardinality->value,
+            'summary' => $primary->summary,
+        ];
+
+        try {
+            $secondReceipt = $this->generation->screeningSecondOpinionReceipt($run, $task, $execution, $primarySummary);
+        } catch (AgentHubPending|DirectBatchPending $pending) {
+            return $this->sendPolicy->fromFailure($pending, $progress);
+        } catch (AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            $fallback = $this->sendPolicy->fromFailure($failure, $progress);
+            if (! $fallback instanceof StageBlocked || $requests->active($lease->workId) !== null) {
+                return $fallback;
+            }
+
+            return new StagePartial(
+                new ScreeningProgress(
+                    reaskOrdinal: $progress->reaskOrdinal,
+                    result: $primary,
+                    discovery: $progress->discovery,
+                    consumedPurpose: TaskPurpose::Screening,
+                    secondOpinionAttempted: true,
+                    secondOpinionAvailable: false,
+                    secondOpinionSummary: [
+                        'status' => 'failed',
+                        'second_model' => $secondContext->model,
+                        'error' => $failure->getMessage(),
+                    ],
+                    escalationBranchReason: 'second_opinion_failed',
+                ),
+                new MissingParts(['screening_finalization']),
+            );
+        } catch (DependencyUnavailable) {
+            return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+        } catch (\InvalidArgumentException) {
+            return new StagePartial(
+                new ScreeningProgress(
+                    reaskOrdinal: $progress->reaskOrdinal,
+                    result: $primary,
+                    discovery: $progress->discovery,
+                    consumedPurpose: TaskPurpose::Screening,
+                    secondOpinionAttempted: true,
+                    secondOpinionAvailable: false,
+                    secondOpinionSummary: [
+                        'status' => 'failed',
+                        'second_model' => $secondContext->model,
+                        'error' => 'invalid_recipe_configuration',
+                    ],
+                    escalationBranchReason: 'second_opinion_failed',
+                ),
+                new MissingParts(['screening_finalization']),
+            );
+        }
+
+        $primaryModel = ($this->safeEffectiveContext($run, $lease->workId) ?? $run->recipe->llm)->model;
+        $secondModel = $secondReceipt->call->context->model;
+
+        try {
+            $decoded = $this->executor->decodeGeneration($secondReceipt);
+            $validated = $this->validator->validate($task, $decoded->modelJson, $decoded->finishReason, unexpectedContent: $decoded->unexpectedContent);
+        } catch (\JsonException) {
+            $validated = new StructuredResult(StructuredDisposition::Unsupported);
+        }
+
+        if ($validated->disposition !== StructuredDisposition::Accepted
+            || ! ($validated->data instanceof ScreeningOutputV2
+                || $validated->data instanceof ScreeningResult
+                || $validated->data instanceof LegacyScreeningResult
+                || $validated->data instanceof LegacyOptionalFieldsScreeningResult)) {
+            return new StagePartial(
+                new ScreeningProgress(
+                    reaskOrdinal: $progress->reaskOrdinal,
+                    result: $primary,
+                    physicalCallId: new ProcessUuid($secondReceipt->call->authorization->physicalCallId),
+                    receipt: $secondReceipt,
+                    discovery: $progress->discovery,
+                    consumedPurpose: TaskPurpose::Screening,
+                    secondOpinionAttempted: true,
+                    secondOpinionCall: true,
+                    secondOpinionAvailable: true,
+                    secondOpinionSummary: [
+                        'status' => 'invalid_response',
+                        'primary_model' => $primaryModel,
+                        'second_model' => $secondModel,
+                        'disposition' => $validated->disposition->value,
+                    ],
+                    escalationBranchReason: 'second_opinion_failed',
+                ),
+                new MissingParts(['screening_finalization']),
+            );
+        }
+
+        $reconciled = (new ScreeningSecondOpinionReconciler)->reconcile(
+            primary: $primary,
+            secondOpinion: $validated->data,
+            policySnapshot: $run->recipe->screening,
+            policy: $this->policy,
+        );
+
+        return new StagePartial(
+            new ScreeningProgress(
+                reaskOrdinal: $progress->reaskOrdinal,
+                result: $reconciled['result'],
+                physicalCallId: new ProcessUuid($secondReceipt->call->authorization->physicalCallId),
+                receipt: $secondReceipt,
+                discovery: $progress->discovery,
+                consumedPurpose: TaskPurpose::Screening,
+                secondOpinionAttempted: true,
+                secondOpinionCall: true,
+                secondOpinionAvailable: true,
+                secondOpinionSummary: [
+                    'status' => $reconciled['outcome'],
+                    'primary_model' => $primaryModel,
+                    'second_model' => $secondModel,
+                    'primary_type' => $primary->document_type->value,
+                    'primary_confidence' => $primary->confidence,
+                    'second_type' => $validated->data->document_type->value,
+                    'second_confidence' => $validated->data->confidence,
+                    'agreed' => $reconciled['agreed'],
+                ],
+                escalationBranchReason: $reconciled['branch_reason'],
+            ),
+            new MissingParts(['screening_finalization']),
+        );
     }
 }

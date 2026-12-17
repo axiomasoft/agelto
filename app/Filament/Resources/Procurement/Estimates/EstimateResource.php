@@ -10,6 +10,7 @@ use App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
+use App\Filament\Resources\Procurement\Estimates\RelationManagers\SiblingDocumentsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
 use App\Filament\Support\AdminNavigationGroup;
@@ -132,6 +133,7 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
     {
         return [
             CandidateRunsRelationManager::class,
+            SiblingDocumentsRelationManager::class,
         ];
     }
 

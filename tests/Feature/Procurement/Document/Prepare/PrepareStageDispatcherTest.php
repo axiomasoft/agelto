@@ -1482,3 +1482,166 @@ test('WordPrepareStrategy не переводит документ в unprocessa
     expect($outcome)->toBeInstanceOf(StageBlocked::class)
         ->and($outcome->reason)->toBe(BlockedReason::ConverterPolicyIncompatible);
 });
+
+/** @return non-empty-string */
+function makeFakeExcelPrepareScript(string $dir, string $name, int $exitCode, string $jsonPayload = ''): string
+{
+    $path = $dir.'/'.$name;
+    if ($exitCode === 1) {
+        file_put_contents($path, "#!/bin/sh\nexit 1\n");
+    } else {
+        file_put_contents($path, "#!/bin/sh\nout=\"\"\nprev=\"\"\nfor a in \"\$@\"; do\n  if [ \"\$prev\" = \"--output\" ]; then out=\"\$a\"; fi\n  prev=\"\$a\"\ndone\nprintf '%s' ".escapeshellarg($jsonPayload)." > \"\$out\"\nexit {$exitCode}\n");
+    }
+    chmod($path, 0755);
+
+    return $path;
+}
+
+test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled обрабатывает XLSB в TextGrid без LibreOffice', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    $binDir = sys_get_temp_dir().'/sp_rust_ok_'.bin2hex(random_bytes(4));
+    mkdir($binDir);
+
+    try {
+        $script = makeFakeExcelPrepareScript(
+            $binDir,
+            'agelto-estimates-kit',
+            0,
+            '{"ok":true,"text":"## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Смета\n1\tНаименование\n2\tКабель АВВГ","sheets":1,"rows":2,"hidden_structured_sheets":["Source"],"workbook_manifest":{"visible_sheets":[{"name":"Смета","rows":2,"cols":1,"sheet_state":"visible"}],"candidate_row_candidates":{"total_candidate_rows":1,"total_priced_rows":0,"total_quantity_rows":0,"sheets":[]}}}',
+        );
+
+        config([
+            'ai.prepare.rust_excel_prepare_enabled' => true,
+            'llm.agenthub.doc_kit_binary' => $script,
+        ]);
+
+        $validXlsb = buildSyntheticXlsbFixture([['name' => 'Смета', 'state' => 0]]);
+        [$fOk, $docOkId] = seedDispatcherFixture($validXlsb, 'rust-xlsb.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+        $ctxOk = $fOk->context();
+        $outOk = app(PrepareHandler::class)->execute($fOk->input, $ctxOk);
+
+        expect($outOk)->toBeInstanceOf(StageSucceeded::class)
+            ->and($tools->calls('soffice_bin'))->toBe([])
+            ->and(app(WorkFinalizer::class)->finish($ctxOk->lease(), $outOk)->status)->toBe(CompletionStatus::Applied)
+            ->and(DB::table('prc_documents')->where('id', $docOkId)->value('status'))->toBe('prepared');
+
+        $rep = DB::table('prc_document_representations')->where('document_version_id', $fOk->input->documentVersionId)->where('range_key', 'complete')->first();
+        $meta = json_decode($rep->meta, true, flags: JSON_THROW_ON_ERROR);
+        expect($rep->kind)->toBe(RepresentationKind::TextGrid->value)
+            ->and($meta['tool'])->toBe('agelto-estimates-kit')
+            ->and($meta['workbook_manifest']['candidate_row_candidates']['total_candidate_rows'])->toBe(1);
+    } finally {
+        array_map(static fn (string $f) => @unlink($f), glob($binDir.'/*') ?: []);
+        @rmdir($binDir);
+    }
+});
+
+test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled падает закрыто на exit 2 (security)', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    $binDir = sys_get_temp_dir().'/sp_rust_sec_'.bin2hex(random_bytes(4));
+    mkdir($binDir);
+
+    try {
+        $script = makeFakeExcelPrepareScript(
+            $binDir,
+            'agelto-estimates-kit',
+            2,
+            '{"ok":false,"kind":"security","code":"zip_xxe","message":"DOCTYPE forbidden","all_non_empty_sheets_service":false}',
+        );
+        config([
+            'ai.prepare.rust_excel_prepare_enabled' => true,
+            'llm.agenthub.doc_kit_binary' => $script,
+        ]);
+
+        $validXlsb = buildSyntheticXlsbFixture([['name' => 'Смета', 'state' => 0]]);
+        [$fSec] = seedDispatcherFixture($validXlsb, 'rust-sec.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+        $outSec = app(PrepareHandler::class)->execute($fSec->input, $fSec->context());
+        expect($outSec)->toBeInstanceOf(StageSucceeded::class)
+            ->and($outSec->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+            ->and($outSec->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+            ->and($tools->calls('soffice_bin'))->toBe([]);
+    } finally {
+        array_map(static fn (string $f) => @unlink($f), glob($binDir.'/*') ?: []);
+        @rmdir($binDir);
+    }
+});
+
+test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled отклоняет service-only limit и отправляет estimate limit в LibreOffice', function (bool $serviceOnly): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+    $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
+    $tools->configure(key: 'pdftotext_bin', code: 'print("Fallback PDF text")');
+
+    $binDir = sys_get_temp_dir().'/sp_rust_lim_'.bin2hex(random_bytes(4));
+    mkdir($binDir);
+
+    try {
+        $payload = json_encode([
+            'ok' => false,
+            'kind' => 'limit',
+            'code' => 'max_rows',
+            'message' => 'too many rows',
+            'all_non_empty_sheets_service' => $serviceOnly,
+        ], JSON_THROW_ON_ERROR);
+        $script = makeFakeExcelPrepareScript($binDir, 'agelto-estimates-kit', 3, $payload);
+
+        config([
+            'ai.prepare.rust_excel_prepare_enabled' => true,
+            'llm.agenthub.doc_kit_binary' => $script,
+        ]);
+
+        $validXlsb = buildSyntheticXlsbFixture([['name' => 'Смета', 'state' => 0]]);
+        [$f] = seedDispatcherFixture($validXlsb, 'rust-limit.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+        $out = app(PrepareHandler::class)->execute($f->input, $f->context());
+
+        expect($out)->toBeInstanceOf(StageSucceeded::class);
+        if ($serviceOnly) {
+            expect($out->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+                ->and($tools->calls('soffice_bin'))->toBe([]);
+        } else {
+            expect($tools->calls('soffice_bin'))->toHaveCount(1);
+        }
+    } finally {
+        array_map(static fn (string $f) => @unlink($f), glob($binDir.'/*') ?: []);
+        @rmdir($binDir);
+    }
+})->with([
+    'service-only limit' => [true],
+    'estimate limit fallback' => [false],
+]);
+
+test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled откатывается на PHP PhpSpreadsheet при exit 1', function (): void {
+    $binDir = sys_get_temp_dir().'/sp_rust_fb_'.bin2hex(random_bytes(4));
+    mkdir($binDir);
+
+    try {
+        $script = makeFakeExcelPrepareScript($binDir, 'agelto-estimates-kit', 1);
+        config([
+            'ai.prepare.rust_excel_prepare_enabled' => true,
+            'llm.agenthub.doc_kit_binary' => $script,
+        ]);
+
+        $book = new Spreadsheet;
+        $book->getActiveSheet()->setTitle('Смета');
+        $book->getActiveSheet()->setCellValue('A1', 'PHP фолбэк позиция');
+        $tmpXlsx = tempnam(sys_get_temp_dir(), 'fb_xlsx_').'.xlsx';
+        (new XlsxWriter($book))->save($tmpXlsx);
+        $book->disconnectWorksheets();
+        $xlsxBytes = (string) file_get_contents($tmpXlsx);
+        @unlink($tmpXlsx);
+
+        [$fPhp] = seedDispatcherFixture($xlsxBytes, 'php-fallback.xlsx', 'xlsx');
+        $ctxPhp = $fPhp->context();
+        $outPhp = app(PrepareHandler::class)->execute($fPhp->input, $ctxPhp);
+        expect(app(WorkFinalizer::class)->finish($ctxPhp->lease(), $outPhp)->status)->toBe(CompletionStatus::Applied);
+        $repPhp = DB::table('prc_document_representations')->where('document_version_id', $fPhp->input->documentVersionId)->where('range_key', 'complete')->first();
+        expect(Storage::disk($repPhp->disk)->get($repPhp->storage_path))->toContain('PHP фолбэк позиция');
+    } finally {
+        array_map(static fn (string $f) => @unlink($f), glob($binDir.'/*') ?: []);
+        @rmdir($binDir);
+    }
+});

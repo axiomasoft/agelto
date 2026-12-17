@@ -12,9 +12,15 @@ final readonly class StoredExtractionResult
 {
     public const int SchemaVersion = 3;
 
+    /**
+     * @param  array<string, mixed>|null  $secondOpinion
+     */
     public function __construct(
         public ProcessUuid $runId,
         public ContentHash $publicationDigest,
+        public ?bool $needsReview = null,
+        public ?string $branchReason = null,
+        public ?array $secondOpinion = null,
     ) {}
 
     /** @param array<array-key, mixed> $value */
@@ -27,16 +33,38 @@ final readonly class StoredExtractionResult
             throw new InvalidArgumentException('Invalid stored extraction result.');
         }
 
-        return new self(new ProcessUuid($runId), new ContentHash($digest));
+        $secondOpinion = null;
+        if (is_array($value['second_opinion'] ?? null)) {
+            $secondOpinion = array_filter($value['second_opinion'], is_string(...), ARRAY_FILTER_USE_KEY);
+        }
+
+        return new self(
+            runId: new ProcessUuid($runId),
+            publicationDigest: new ContentHash($digest),
+            needsReview: is_bool($value['needs_review'] ?? null) ? $value['needs_review'] : null,
+            branchReason: is_string($value['branch_reason'] ?? null) && trim($value['branch_reason']) !== '' ? trim($value['branch_reason']) : null,
+            secondOpinion: $secondOpinion,
+        );
     }
 
-    /** @return array{schema_version: 3, analysis_run_id: string, publication_digest: string} */
+    /** @return array<string, mixed> */
     public function toArray(): array
     {
-        return [
+        $payload = [
             'schema_version' => self::SchemaVersion,
             'analysis_run_id' => $this->runId->value,
             'publication_digest' => $this->publicationDigest->hex,
         ];
+        if ($this->needsReview !== null) {
+            $payload['needs_review'] = $this->needsReview;
+        }
+        if ($this->branchReason !== null) {
+            $payload['branch_reason'] = $this->branchReason;
+        }
+        if ($this->secondOpinion !== null) {
+            $payload['second_opinion'] = $this->secondOpinion;
+        }
+
+        return $payload;
     }
 }

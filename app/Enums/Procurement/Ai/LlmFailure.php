@@ -138,10 +138,15 @@ enum LlmFailure: string implements ClassifiedFailure
             'target_cooldown' => self::TargetCooldown,
 
             'capacity_wait',
+            'pool_busy',
+            'concurrent_job_limit',
             'direct_batch_account_limit_reached' => self::CapacityWait,
 
             'provider_send_not_sent',
             'provider_unavailable',
+            'route_unavailable',
+            'no_eligible_route',
+            'node_unavailable',
             'provider_file_processing' => self::ProviderUnavailable,
 
             'provider_upload_unavailable' => self::ProviderUploadUnavailable,
@@ -156,9 +161,9 @@ enum LlmFailure: string implements ClassifiedFailure
             'invalid_receipt_capture' => self::ProviderResultUnknown,
 
             'ai_response_invalid' => self::AiResponseInvalid,
-            'agenthub_upload_input_rejected' => self::UploadInputRejected,
+            'agenthub_upload_input_rejected', 'document_quality' => self::UploadInputRejected,
             'inline_pdf_memory_limit' => self::InlinePdfMemoryLimit,
-            'agenthub_upload_access_denied' => self::Configuration,
+            'agenthub_upload_access_denied', 'invalid_recipe_configuration' => self::Configuration,
             'agenthub_upload_attempts_exhausted' => self::UploadAttemptsExhausted,
 
             'provider_error_review',
@@ -167,6 +172,11 @@ enum LlmFailure: string implements ClassifiedFailure
             'physical_attempt_budget_exhausted',
             'account_unknown_hold',
             'account_exposure_hold',
+            'account_disabled',
+            'account_unavailable_remote',
+            'account_unavailable',
+            'target_disabled',
+            'target_unavailable_remote',
             'max_cost_per_document_exceeded',
             'repair_budget_exceeded' => self::PolicyReview,
 

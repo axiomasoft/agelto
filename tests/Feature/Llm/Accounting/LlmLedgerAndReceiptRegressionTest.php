@@ -48,6 +48,7 @@ use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Pulse\Cards\LlmSpendCard;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryQueryRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
@@ -2537,4 +2538,86 @@ test('non-USD (RUB) unknown-экспозиция нормализуется к U
         ->and($captured[0]['key'])->toBe('unknown_exposure_cap_exceeded:astra2-rub-acc:RUB')
         ->and($captured[0]['details'])->toContain('600.00 RUB ($6.0000)')
         ->and($captured[0]['details'])->not->toContain('$600.00');
+});
+
+test('AgentHub unknown recovery использует отдельный счётчик recovery_attempts (<=30s после 25 poll_attempts) и диагностирует подпричины', function (): void {
+    $server = new WireFixture;
+    try {
+        AgentHubFixtures::install($server);
+        config(['llm.agenthub.connections.default.poll_interval_seconds' => 30]);
+        $finance = app(FinancialReservationRepository::class);
+        $finance->configureAccount('agenthub-fixture', 'USD', 1, null, 'fixture', 'unknown backoff regression');
+        $period = $finance->openPeriod('agenthub-fixture', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '0');
+
+        $pinnedLlm = new PinnedLlmContext('agenthub', 'agenthub-fixture', 'v1', 'fixture-model', 'policy/1', [
+            'connection_id' => 'default',
+            'failover_policy' => 'none',
+            'billing_mode' => 'subscription_quota',
+            'max_output_tokens' => 4096,
+        ], ['enabled' => false]);
+        $window = AiFixtures::window(context: $pinnedLlm, sealPlan: false);
+        $requests = app(RequestRepository::class);
+        $asyncRepo = app(AsyncOperationRepository::class);
+        $async = app(AgentHubAsyncGeneration::class);
+        $callStates = app(PipelineRunStateRepository::class);
+
+        $plan = new ProviderOperationPlan(
+            new RequestIdentity($window->run->recipe->hash->hex, hash('sha256', 'unknown-backoff-in'), OperationPurpose::Generate, 0, $window->run->id->value),
+            $pinnedLlm,
+            FinancialFixtures::zeroPricing(),
+            'unknown-backoff-work',
+        );
+        $authorized = DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $period));
+        expect(FinancialFixtures::claim($authorized))->toBeTrue();
+        $physical = $authorized->physicalCallId;
+        $jobId = '95000000-0000-4000-8000-000000000001';
+        $reqHash = hash('sha256', 'unknown-backoff-req');
+
+        $asyncRepo->create($physical, 'default', $reqHash, null, 1260);
+        $callStates->putCallInteraction($physical, json_encode(['reference_file_ids' => ['22222222-2222-4222-8222-222222222222']], JSON_THROW_ON_ERROR));
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+            'remote_job_id' => $jobId,
+            'remote_status' => 'running',
+            'poll_attempts' => 25,
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+        ]);
+
+        // Hub still running -> 404 /receipt on recovery probe.
+        $server->respond('/v1/jobs/'.$jobId.'/receipt', '{}', 404);
+        $call = $requests->get($physical);
+        $opRow = $asyncRepo->get($physical);
+        expect($async->recoverRemoteReceipt($call, $opRow, recoverResult: false))->toBeNull();
+
+        // First recovery attempt MUST schedule short delay (15s +/- 20% = 12..18s <= 30s), NOT 3600s despite poll_attempts = 25!
+        $secsUntilNextPoll = (float) DB::scalar('SELECT extract(epoch FROM (next_poll_at - clock_timestamp())) FROM llm_async_operations WHERE physical_call_id = ?', [$physical]);
+        expect($secsUntilNextPoll)->toBeGreaterThan(5.0)
+            ->and($secsUntilNextPoll)->toBeLessThanOrEqual(30.0);
+
+        $savedState = json_decode((string) $callStates->getCallInteraction($physical), true, flags: JSON_THROW_ON_ERROR);
+        expect($savedState['recovery_attempts'] ?? null)->toBe(1)
+            ->and($savedState['reference_file_ids'] ?? null)->toBe(['22222222-2222-4222-8222-222222222222']);
+
+        // Second recovery attempt scales gently (~30s +/- 20% <= 45s).
+        AgentHubFixtures::tickRemote($physical);
+        expect($async->recoverRemoteReceipt($call, $asyncRepo->get($physical), recoverResult: false))->toBeNull();
+        $secsSecondPoll = (float) DB::scalar('SELECT extract(epoch FROM (next_poll_at - clock_timestamp())) FROM llm_async_operations WHERE physical_call_id = ?', [$physical]);
+        expect($secsSecondPoll)->toBeGreaterThan(18.0)
+            ->and($secsSecondPoll)->toBeLessThanOrEqual(45.0);
+
+        // Verify explicit diagnostic sub-reason classification for poll() timeout cases:
+        $classify = new ReflectionMethod($async, 'classifyUnknownSubReason');
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_job_id' => null, 'last_error_code' => 'registration_pending']);
+        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('registration_pending');
+
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_job_id' => $jobId, 'remote_status' => 'running', 'last_error_code' => null]);
+        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('execution_timeout');
+
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_status' => 'completed', 'last_error_code' => 'terminal_receipt_unavailable', 'terminal_receipt_body' => null]);
+        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('receipt_unavailable');
+
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_status' => 'completed', 'last_error_code' => 'result_unavailable', 'terminal_receipt_body' => '{}']);
+        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('result_unavailable');
+    } finally {
+        $server->stop();
+    }
 });

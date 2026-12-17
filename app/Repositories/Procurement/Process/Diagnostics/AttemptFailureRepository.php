@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Execution\FailurePolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Process\FailureClassifier;
@@ -48,6 +49,8 @@ final class AttemptFailureRepository
             WITH source AS (
                 SELECT v.id, v.size_bytes, p.page_count,
                     coalesce(v.document_id, w.document_id) AS document_id,
+                    r.id::text AS analysis_run_id,
+                    rs.payload->>'diagnostics_rel_path' AS diagnostics_rel_path,
                     coalesce(r.recipe_json #>> '{coverage,minSpan}', '1') AS min_span,
                     coalesce(?::numeric, CASE WHEN aw.input_range_schema_version = 1
                         AND aw.input_range->>'start' ~ '^[0-9]{1,18}$' AND aw.input_range->>'end' ~ '^[0-9]{1,18}$'
@@ -58,6 +61,7 @@ final class AttemptFailureRepository
                 LEFT JOIN prc_analysis_runs r ON r.id = coalesce(w.analysis_run_id, aw.run_id, sv.current_analysis_run_id)
                     AND (sv.id IS NULL OR (r.document_version_id = sv.id AND r.expected_analysis_generation = sv.analysis_generation
                         AND r.representation_hash = decode(?, 'hex') AND r.recipe_hash = decode(?, 'hex')))
+                LEFT JOIN prc_analysis_run_states rs ON rs.analysis_run_id = r.id AND rs.namespace = ? AND rs.state_key = ''
                 LEFT JOIN prc_document_versions v ON v.id = coalesce(w.document_version_id, r.document_version_id)
                 LEFT JOIN prc_document_representations p ON p.id = r.representation_id
                 WHERE w.id = ?
@@ -66,6 +70,7 @@ final class AttemptFailureRepository
                 failure_context_schema_version = 1,
                 failure_context = coalesce(a.failure_context, '{}'::jsonb) || ?::jsonb ||
                     jsonb_strip_nulls(jsonb_build_object('document_id', s.document_id, 'document_version_id', s.id,
+                        'analysis_run_id', s.analysis_run_id, 'diagnostics_rel_path', s.diagnostics_rel_path,
                         'file_size_bytes', s.size_bytes, 'page_count', s.page_count,
                         'window_span', CASE WHEN s.span > 0 THEN s.span END,
                         'minimum_chunk_reached', CASE WHEN s.span > 0 AND s.min_span ~ '^[1-9][0-9]{0,18}$'
@@ -74,6 +79,7 @@ final class AttemptFailureRepository
             RETURNING a.failure_context::text AS context, a.failure_context->>'window_span' AS span
             SQL, [
             $details['window_span'] ?? null, $screening?->representationHash->hex, $screening?->screeningRecipeHash->hex,
+            AnalysisDiagnosticsSandbox::RUN_STATE_NAMESPACE,
             $workId, $class, $code, $code.' — '.$action, json_encode($details, JSON_THROW_ON_ERROR), $attemptId, $workId,
         ])
             ?? throw new \LogicException('Missing finished attempt.');

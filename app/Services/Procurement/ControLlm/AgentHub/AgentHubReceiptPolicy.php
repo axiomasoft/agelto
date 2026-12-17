@@ -32,15 +32,65 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
     private const int MAX_RETRY_AFTER_SECONDS = 86_400;
 
     /** @var list<string> */
+    public const array CAPACITY_WAIT_CODES = [
+        'pool_busy',
+        'concurrent_job_limit',
+    ];
+
+    /** @var list<string> */
+    public const array ROUTE_UNAVAILABLE_CODES = [
+        'route_unavailable',
+        'no_eligible_route',
+        'node_unavailable',
+    ];
+
+    /** @var list<string> */
+    public const array TRANSIENT_CAPACITY_OR_ROUTE_CODES = [
+        ...self::CAPACITY_WAIT_CODES,
+        ...self::ROUTE_UNAVAILABLE_CODES,
+    ];
+
+    /** @var list<string> */
     private const array TRANSIENT_SUBMIT_REJECTION_CODES = [
         'concurrent_job_limit',
         'rate_limit',
+        'rate_limit_exceeded',
         'too_many_requests',
         'quota_exhausted',
         'pool_busy',
         'route_unavailable',
         'no_eligible_route',
         'node_unavailable',
+        'provider_error',
+        'service_unavailable',
+    ];
+
+    /** @var list<string> */
+    private const array TRANSIENT_SUBSCRIPTION_FAILURE_CODES = [
+        'timeout',
+        'gateway_timeout',
+        'print_timeout',
+        'provider_error',
+        'service_unavailable',
+        'upstream_error',
+        'upstream_unavailable',
+        'pool_busy',
+        'route_unavailable',
+        'no_eligible_route',
+        'node_unavailable',
+        'concurrent_job_limit',
+        'rate_limit',
+        'rate_limit_exceeded',
+        'too_many_requests',
+        'quota_exhausted',
+    ];
+
+    /** @var list<string> */
+    private const array STRUCTURAL_CLIENT_REJECTION_CODES = [
+        'ingest_invalid_input',
+        'validation_failed',
+        'invalid_request',
+        'unsupported_parameter',
     ];
 
     /** @param (Closure(string): ?bool)|null $thinkingIncludedLookup */
@@ -59,6 +109,63 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
     public function isNonTerminalAsyncStatus(int $httpStatus): bool
     {
         return $httpStatus === 202;
+    }
+
+    public static function extractHubErrorCode(string $body): ?string
+    {
+        return self::extractErrorSignal($body);
+    }
+
+    public static function isTransientCapacityOrRouteCode(?string $code): bool
+    {
+        return self::transientCapacityDeferralCode($code) !== null;
+    }
+
+    public static function transientCapacityDeferralCode(?string $code): ?string
+    {
+        if ($code === null) {
+            return null;
+        }
+        $normalized = strtolower(trim($code));
+        if ($normalized === '') {
+            return null;
+        }
+        if (in_array($normalized, self::CAPACITY_WAIT_CODES, true)) {
+            return 'capacity_wait';
+        }
+        if (in_array($normalized, self::ROUTE_UNAVAILABLE_CODES, true)) {
+            return 'provider_unavailable';
+        }
+
+        return null;
+    }
+
+    /** @param numeric-string $normalizedCost */
+    private static function isTransientSubscriptionReceiptFailure(
+        string $status,
+        bool $isSubscriptionCli,
+        string $normalizedCost,
+        string $body,
+    ): bool {
+        if ($status !== 'FAILED' || bccomp($normalizedCost, '0', 8) !== 0) {
+            return false;
+        }
+
+        $signal = self::extractErrorSignal($body);
+        if ($signal === null) {
+            return false;
+        }
+
+        $normalized = strtolower(trim($signal));
+        if (self::isTransientCapacityOrRouteCode($normalized)) {
+            return true;
+        }
+
+        if (! $isSubscriptionCli) {
+            return false;
+        }
+
+        return in_array($normalized, self::TRANSIENT_SUBSCRIPTION_FAILURE_CODES, true);
     }
 
     /** @param array<string, string|list<string>> $headers */
@@ -126,9 +233,14 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
         }
 
         $result = $value['result'] ?? null;
-        $outcome = $status === 'COMPLETED' && is_string($result)
-            && hash('sha256', $result) === ($receipt['result_sha256'] ?? null)
-            ? ReceiptOutcome::Success : ReceiptOutcome::BilledError;
+        $isSubscriptionCli = $mode === 'subscription_quota'
+            || ($receipt['execution_via'] ?? $value['execution_via'] ?? null) === 'agenthub_cli';
+        $outcome = match (true) {
+            $status === 'COMPLETED' && is_string($result)
+                && hash('sha256', $result) === ($receipt['result_sha256'] ?? null) => ReceiptOutcome::Success,
+            self::isTransientSubscriptionReceiptFailure($status, $isSubscriptionCli, $cost, $body) => ReceiptOutcome::NonbillableRetry,
+            default => ReceiptOutcome::BilledError,
+        };
 
         $model = $receipt['reported_model'] ?? null;
         $thinkingIncludedInOutput = $this->resolveThinkingIncludedInOutput($receipt);
@@ -140,6 +252,9 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
             $this->usage($receipt['usage'] ?? null, $thinkingIncludedInOutput),
             is_string($model) && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._\/:+-]{0,127}$/D', $model) === 1 ? $model : null,
             $outcome === ReceiptOutcome::Success ? 'STOP' : null,
+            retryAfterSeconds: $outcome === ReceiptOutcome::NonbillableRetry
+                ? self::resolvedRetryAfterSeconds($headers)
+                : null,
         );
     }
 
@@ -160,12 +275,21 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
     public static function isTransientSubmitRejection(int $httpStatus, string $body): bool
     {
+        $code = self::extractStructuredErrorCode($body) ?? self::extractErrorSignal($body);
+        if ($code === null) {
+            return false;
+        }
+
+        $normalized = strtolower($code);
+        if (in_array($httpStatus, [429, 502, 503, 504], true) && self::isTransientCapacityOrRouteCode($normalized)) {
+            return true;
+        }
+
         if (! in_array($httpStatus, [429, 503], true)) {
             return false;
         }
-        $code = self::extractStructuredErrorCode($body);
 
-        return $code !== null && in_array(strtolower($code), self::TRANSIENT_SUBMIT_REJECTION_CODES, true);
+        return in_array($normalized, self::TRANSIENT_SUBMIT_REJECTION_CODES, true);
     }
 
     private static function extractStructuredErrorCode(string $body): ?string
@@ -196,9 +320,10 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
             $hubCode = strtolower(trim($signal));
             $mapped = match ($hubCode) {
                 'quota_budget_exceeded' => ProviderErrorCode::BillingHardLimitReached,
-                'quota_exhausted', 'rate_limit', 'too_many_requests' => ProviderErrorCode::RateLimitExceeded,
-                'auth_required', 'invalid_token', 'unauthorized' => ProviderErrorCode::AuthExpired,
-                'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable' => ProviderErrorCode::ServiceUnavailable,
+                'quota_exhausted', 'rate_limit', 'rate_limit_exceeded', 'too_many_requests', 'concurrent_job_limit' => ProviderErrorCode::RateLimitExceeded,
+                'auth_required', 'invalid_token', 'unauthorized', 'invalid_api_key' => ProviderErrorCode::AuthExpired,
+                'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable',
+                'provider_error', 'service_unavailable', 'upstream_error', 'upstream_unavailable' => ProviderErrorCode::ServiceUnavailable,
                 'timeout', 'gateway_timeout', 'print_timeout' => ProviderErrorCode::Timeout,
                 'context_length_exceeded' => ProviderErrorCode::ContextLengthExceeded,
                 default => $resolved,
@@ -212,6 +337,14 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
                     pauseBillingGroup: $mapped->isBalanceExhausted(),
                     shouldFailFast: $mapped->kind()->shouldDeactivateAccount(),
                     errorCode: $mapped,
+                );
+            }
+
+            if (in_array($hubCode, self::STRUCTURAL_CLIENT_REJECTION_CODES, true)) {
+                return new ProviderErrorClassification(
+                    kind: ProviderErrorKind::ClientRejected,
+                    providerCode: $hubCode,
+                    retryAfterSeconds: $retryAfter,
                 );
             }
         }
@@ -312,9 +445,10 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
         $attempts = $decoded['attempts'] ?? null;
         if (is_array($attempts) && $attempts !== []) {
-            $last = $attempts[array_key_last($attempts)];
-            if (is_array($last) && is_string($last['error_code'] ?? null) && trim($last['error_code']) !== '') {
-                return trim($last['error_code']);
+            foreach (array_reverse($attempts) as $attempt) {
+                if (is_array($attempt) && is_string($attempt['error_code'] ?? null) && trim($attempt['error_code']) !== '') {
+                    return trim($attempt['error_code']);
+                }
             }
         }
 

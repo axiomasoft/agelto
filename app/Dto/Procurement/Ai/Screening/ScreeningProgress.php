@@ -23,6 +23,7 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
      * @param  array<string, mixed>|null  $hybridResultPayload
      * @param  array<string, mixed>|null  $hybridEscalationPayload
      * @param  ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}  $geminiContinuation
+     * @param  array<string, mixed>|null  $secondOpinionSummary
      */
     public function __construct(
         public int $reaskOrdinal = 0,
@@ -44,22 +45,27 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
         public ?array $hybridResultPayload = null,
         public ?array $hybridEscalationPayload = null,
         public ?array $geminiContinuation = null,
+        public bool $secondOpinionAttempted = false,
+        public bool $secondOpinionCall = false,
+        public ?bool $secondOpinionAvailable = null,
+        public ?array $secondOpinionSummary = null,
+        public ?string $escalationBranchReason = null,
     ) {
         if ($reaskOrdinal < 0 || $reaskOrdinal > 1
             || $columnMapperReaskOrdinal < 0 || $columnMapperReaskOrdinal > 1
             || ($hybridExcelCompleted && $hybridExcelEscalated)
-            || ($result !== null && $blocked !== null && $discovery === null && ! $hybridExcelEscalated)
+            || ($result !== null && $blocked !== null && $discovery === null && ! $hybridExcelEscalated && ! $secondOpinionCall)
             || (($physicalCallId === null) !== ($receipt === null))) {
             throw new \InvalidArgumentException('Invalid bounded screening progress.');
         }
-        if ($deterministicNative && ($physicalCallId !== null || $recoveredAsset !== null || $discovery !== null || $consumedRange !== null || $preparedSource !== null || $hybridExcelCompleted || $hybridExcelEscalated)) {
+        if ($deterministicNative && ($physicalCallId !== null || $recoveredAsset !== null || $discovery !== null || $consumedRange !== null || $preparedSource !== null || $hybridExcelCompleted || $hybridExcelEscalated || $secondOpinionCall)) {
             throw new \InvalidArgumentException('Deterministic native screening cannot mix with LLM provider operations.');
         }
         if ($recoveredAsset !== null && ($blocked !== null || $consumedRange !== null || $receipt !== $recoveredAsset->receipt
             || $physicalCallId?->value !== $receipt->call->authorization->physicalCallId)) {
             throw new \InvalidArgumentException('Asset recovery cannot accept screening output.');
         }
-        if ($preparedSource !== null && ($result !== null || $blocked !== null || $physicalCallId !== null || $discovery !== null || $hybridExcelCompleted || $hybridExcelEscalated)) {
+        if ($preparedSource !== null && ($result !== null || $blocked !== null || $physicalCallId !== null || $discovery !== null || $hybridExcelCompleted || $hybridExcelEscalated || $secondOpinionCall)) {
             throw new \InvalidArgumentException('Source materialization precedes every provider operation.');
         }
     }
@@ -91,6 +97,10 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
             hybridResultPayload: $this->hybridResultPayload,
             hybridEscalationPayload: $this->hybridEscalationPayload,
             geminiContinuation: $this->geminiContinuation,
+            secondOpinionAttempted: $this->secondOpinionAttempted,
+            secondOpinionAvailable: $this->secondOpinionAvailable,
+            secondOpinionSummary: $this->secondOpinionSummary,
+            escalationBranchReason: $this->escalationBranchReason,
         );
     }
 }

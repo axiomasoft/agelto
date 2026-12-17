@@ -32,6 +32,11 @@ final class EstimatePolicy extends EnumPermissionPolicy
         return $user->hasPermission(EstimatePermission::View);
     }
 
+    public function viewNotes(User $user, ?Model $record = null): bool
+    {
+        return $user->hasPermission(EstimatePermission::ViewNotes);
+    }
+
     public function create(User $user): bool
     {
         return $user->hasPermission(EstimatePermission::Create);

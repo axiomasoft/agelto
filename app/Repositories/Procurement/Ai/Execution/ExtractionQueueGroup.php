@@ -12,12 +12,17 @@ use App\Services\Procurement\Process\Contracts\WorkQueueGroup;
 
 final class ExtractionQueueGroup implements WorkQueueGroup
 {
+    public const string DEFAULT_QUEUE = 'process-ai-extraction';
+
     public static function queues(): array
     {
-        return array_map(static fn (string $pack): string => 'process-ai-'.$pack, SubtypePromptPack::availablePacks());
+        return [
+            self::DEFAULT_QUEUE,
+            ...array_map(static fn (string $pack): string => 'process-ai-'.$pack, SubtypePromptPack::availablePacks()),
+        ];
     }
 
-    public function forWork(WorkId $id): ?string
+    public function forWork(WorkId $id): string
     {
         $row = LedgerRow::one("SELECT r.screening_result->>'estimate_subtype' AS subtype
             FROM prc_process_work w LEFT JOIN prc_analysis_windows a ON a.id=w.analysis_window_id
@@ -26,6 +31,8 @@ final class ExtractionQueueGroup implements WorkQueueGroup
                 AND r.screening_disposition='extract'", [$id->value->value]);
         $type = EstimateSubtype::tryFrom($row?->nullableString('subtype') ?? '');
 
-        return $type === null || $type === EstimateSubtype::Other ? null : 'process-ai-'.SubtypePromptPack::resolvePackKey($type->value);
+        return $type === null || $type === EstimateSubtype::Other
+            ? self::DEFAULT_QUEUE
+            : 'process-ai-'.SubtypePromptPack::resolvePackKey($type->value);
     }
 }

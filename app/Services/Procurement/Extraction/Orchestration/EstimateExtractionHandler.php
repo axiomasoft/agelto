@@ -47,6 +47,7 @@ use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
@@ -74,6 +75,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         private AnalysisRequestRepository $requests,
         private AssembledRepairRepository $repairs,
         private WindowRepairPlanner $planner,
+        private ?AnalysisAttemptJournal $journal = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -148,6 +150,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
+        $lease = $execution->lease();
+        $purpose = TaskPurpose::fromPurpose($task->purpose);
         try {
             if (($asset = $this->assetRecovery->inspect($window->run, $execution)) !== null) {
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['next_declared_provider_operation']));
@@ -193,6 +197,17 @@ final readonly class EstimateExtractionHandler implements StageHandler
                             ? LlmFailure::InlinePdfMemoryLimit
                             : LlmFailure::ContextLengthExceeded
                     );
+                    $this->recordFailureIfAgentHub(
+                        runId: $window->run->id->value,
+                        workId: $lease->workId->value->value,
+                        attemptId: $lease->attemptId->value,
+                        stage: $lease->stage->value,
+                        purpose: $purpose->value,
+                        failure: $failure,
+                        llmContext: $this->safeEffectiveContext($window->run, $lease->workId, $purpose),
+                        overrideOutcome: 'blocked',
+                        overrideCode: $split->value,
+                    );
 
                     return new StageBlocked($split);
                 }
@@ -200,9 +215,39 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 return new StagePartial($split, new MissingParts(['remaining_window_work']));
             }
 
+            if (! $failure instanceof AgentHubPending && ! $failure instanceof DirectBatchPending) {
+                $this->recordFailureIfAgentHub(
+                    runId: $window->run->id->value,
+                    workId: $lease->workId->value->value,
+                    attemptId: $lease->attemptId->value,
+                    stage: $lease->stage->value,
+                    purpose: $purpose->value,
+                    failure: $failure,
+                    llmContext: $this->safeEffectiveContext($window->run, $lease->workId, $purpose),
+                );
+            }
+
             return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (\InvalidArgumentException) {
             FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
+            $llmContext = $this->safeEffectiveContext($window->run, $lease->workId, $purpose);
+            if ($this->shouldRecordSandbox($window->run->id->value, $llmContext)) {
+                $this->journal()->recordSafely(
+                    analysisRunId: $window->run->id->value,
+                    workId: $lease->workId->value->value,
+                    attemptId: $lease->attemptId->value,
+                    outcome: 'blocked',
+                    stage: $lease->stage->value,
+                    purpose: $purpose->value,
+                    model: $llmContext?->model,
+                    effort: is_string($llmContext?->thinking['effort'] ?? null) ? $llmContext->thinking['effort'] : null,
+                    provider: $llmContext?->provider,
+                    finishedAt: gmdate('c'),
+                    errorCode: BlockedReason::InvalidRecipeConfiguration->value,
+                    errorSummary: 'Window extraction recipe configuration invalid',
+                    event: 'stage_blocked',
+                );
+            }
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
@@ -264,6 +309,33 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 StructuredDisposition::Incomplete => BlockedReason::ModelResponseIncomplete,
                 StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
             };
+        }
+        if ($blocked !== null && $this->shouldRecordSandbox($window->run->id->value, $receipt->call->context)) {
+            $effort = is_string($receipt->call->context->thinking['effort'] ?? null)
+                ? $receipt->call->context->thinking['effort']
+                : null;
+            $remoteProvider = is_string($receipt->call->context->options['remote_provider'] ?? null)
+                ? $receipt->call->context->options['remote_provider']
+                : null;
+            $provider = $remoteProvider !== null && $remoteProvider !== $receipt->call->context->provider
+                ? $receipt->call->context->provider.'/'.$remoteProvider
+                : $receipt->call->context->provider;
+            $this->journal()->recordSafely(
+                analysisRunId: $window->run->id->value,
+                workId: $lease->workId->value->value,
+                attemptId: $lease->attemptId->value,
+                outcome: 'blocked',
+                stage: $lease->stage->value,
+                purpose: $purpose->value,
+                physicalCallId: $receipt->call->authorization->physicalCallId,
+                model: $receipt->call->context->model,
+                effort: $effort,
+                provider: $provider,
+                finishedAt: gmdate('c'),
+                errorCode: $blocked->value,
+                errorSummary: 'Extraction response rejected: disposition='.$result->disposition->value.', errors='.count($result->errors),
+                event: 'validation_blocked',
+            );
         }
         if ($chunk !== null) {
             $checkpoint = $this->accept($checkpoint, $chunk);
@@ -383,5 +455,69 @@ final readonly class EstimateExtractionHandler implements StageHandler
             $isV2 => ExtractionOutputV2::from($decoded),
             default => ExtractionOutput::from($decoded),
         };
+    }
+
+    private function journal(): AnalysisAttemptJournal
+    {
+        return $this->journal ?? app(AnalysisAttemptJournal::class);
+    }
+
+    private function safeEffectiveContext(
+        \App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot $run,
+        \App\Dto\Procurement\Process\Primitives\WorkId $workId,
+        TaskPurpose $purpose,
+    ): ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext {
+        try {
+            return $this->requests->effectiveContext($run, $workId, $purpose);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function shouldRecordSandbox(string $runId, ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext $context): bool
+    {
+        return $this->journal()->hasSandbox($runId) || $context?->provider === 'agenthub';
+    }
+
+    private function recordFailureIfAgentHub(
+        string $runId,
+        string $workId,
+        string $attemptId,
+        string $stage,
+        string $purpose,
+        AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure,
+        ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext $llmContext,
+        ?string $overrideOutcome = null,
+        ?string $overrideCode = null,
+    ): void {
+        if (! $this->shouldRecordSandbox($runId, $llmContext) || $this->journal()->hasRecordedFailure($runId, $attemptId)) {
+            return;
+        }
+        $desc = AnalysisSendPolicy::describeFailure($failure);
+        $effort = $llmContext !== null && is_string($llmContext->thinking['effort'] ?? null)
+            ? $llmContext->thinking['effort']
+            : null;
+        $remoteProvider = $llmContext !== null && is_string($llmContext->options['remote_provider'] ?? null)
+            ? $llmContext->options['remote_provider']
+            : null;
+        $provider = $llmContext === null ? null : ($remoteProvider !== null && $remoteProvider !== $llmContext->provider
+            ? $llmContext->provider.'/'.$remoteProvider
+            : $llmContext->provider);
+
+        $this->journal()->recordSafely(
+            analysisRunId: $runId,
+            workId: $workId,
+            attemptId: $attemptId,
+            outcome: $overrideOutcome ?? $desc['outcome'],
+            stage: $stage,
+            purpose: $purpose,
+            model: $llmContext?->model,
+            effort: $effort,
+            provider: $provider,
+            finishedAt: gmdate('c'),
+            errorCode: $overrideCode ?? $desc['error_code'],
+            errorSummary: $desc['error_summary'],
+            event: 'stage_failure',
+        );
     }
 }

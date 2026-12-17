@@ -6,7 +6,11 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
 use ControLlm\Application\Schema\CanonicalJson;
 
-/** @return array{string,string} */
+/**
+ * @param  list<array<array-key, mixed>>  $rows
+ * @param  list<array<string, mixed>>  $totals
+ * @return array{string,string}
+ */
 function attachedSliceFixture(int $index, array $rows, array $totals = []): array
 {
     $plan = ['slice_index' => $index, 'target_start_page' => $index ? 21 : 1, 'target_end_page' => $index ? 21 : 20,
@@ -26,11 +30,11 @@ test('сшивка сохраняет исходную координату, у�
     [$last, $b] = attachedSliceFixture(1, [['source_location' => 'СТР. 20, строка 03'] + $row], [['node_id' => 'b', 'source_location' => 'Page 20 line 4'] + $total]);
     $merger = new AttachedSliceMerger;
     $result = $merger->merge([$b, $a], [$first, $last], 'source');
-    $estimate = json_decode($result['canonical_json'], true, flags: JSON_THROW_ON_ERROR)['estimates'][0];
+    $estimate = CanonicalJson::decodeAssocObject($result['canonical_json']);
     expect($result)->toBe($merger->merge([$a, $b], [$last, $first], 'source'))
-        ->and($estimate['rows'])->toHaveCount(1)
-        ->and($estimate['rows'][0]['source_location'])->toBe('page:20:line:3')
-        ->and($estimate['totals'])->toHaveCount(1);
+        ->and(data_get($estimate, 'estimates.0.rows'))->toHaveCount(1)
+        ->and(data_get($estimate, 'estimates.0.rows.0.source_location'))->toBe('page:20:line:3')
+        ->and(data_get($estimate, 'estimates.0.totals'))->toHaveCount(1);
 });
 
 test('противоречивая строка PDF не проходит как повтор', function (array $replacement): void {
@@ -60,7 +64,7 @@ test('одинаковая координата итога не допускае
 
 test('прежний формат части без отдельного хеша канонического JSON сохраняет проверку плана', function (): void {
     [$first, $a] = attachedSliceFixture(0, [['row_index' => 1, 'name' => 'A', 'row_type' => 'item', 'source_location' => 'page:1:line:2']]);
-    $old = json_decode($a, true, flags: JSON_THROW_ON_ERROR);
+    $old = CanonicalJson::decodeAssocObject($a);
     unset($old['canonical_hash']);
     $merger = new AttachedSliceMerger;
     expect($merger->merge([CanonicalJson::encode($old)], [$first], 'source')['slice_receipts'])->toHaveCount(1);
@@ -89,7 +93,22 @@ test('сборка по 20 страниц покрывает границу и �
 
     $merger = new AttachedSliceMerger;
     $result = $merger->merge(array_reverse($slices), $plan, 'source');
-    $rows = json_decode($result['canonical_json'], true, flags: JSON_THROW_ON_ERROR)['estimates'][0]['rows'];
+    $locations = data_get(CanonicalJson::decodeAssocObject($result['canonical_json']), 'estimates.0.rows.*.source_location');
     expect($result)->toBe($merger->merge($slices, $plan, 'source'))
-        ->and(array_column($rows, 'source_location'))->toBe(array_map(static fn (int $n): string => "page:{$n}:line:1", range(1, $pages)));
+        ->and($locations)->toBe(array_map(static fn (int $n): string => "page:{$n}:line:1", range(1, $pages)));
 })->with([19, 20, 21, 41]);
+
+test('пустой PDF-фрагмент сохраняет квитанцию, но все пустые фрагменты не образуют смету', function (): void {
+    [$first, $a] = attachedSliceFixture(0, [['row_index' => 1, 'name' => 'A', 'row_type' => 'item', 'source_location' => 'page:1:line:2']]);
+    [$last, $b] = attachedSliceFixture(1, []);
+    $empty = CanonicalJson::decodeAssocObject($b);
+    $empty['canonical_json'] = '{"estimates":[]}';
+    $empty['canonical_hash'] = hash('sha256', $empty['canonical_json']);
+    $payload = CanonicalJson::encode($empty);
+    $merger = new AttachedSliceMerger;
+    $merged = $merger->merge([$a, $payload], [$first, $last], 'source');
+
+    expect(array_column($merged['slice_receipts'], 'slice_index'))->toBe([0, 1])
+        ->and($merged['canonical_json'])->toBe($merger->merge([$a], [$first], 'source')['canonical_json'])
+        ->and(fn () => $merger->merge([$payload], [$last], 'source'))->toThrow(PublicationBlocked::class);
+});

@@ -44,6 +44,7 @@ abstract class EnumPermissionPolicy implements FiltersAccessQueries
         return AccessPredicate::policyResult(match ($permission->name) {
             'ViewAny' => $this->viewAny($user),
             'View' => $this->view($user),
+            'ViewNotes' => $this->viewNotes($user),
             'Create' => $this->create($user),
             'Update' => $this->update($user),
             'Delete' => $this->delete($user),
@@ -73,6 +74,11 @@ abstract class EnumPermissionPolicy implements FiltersAccessQueries
     abstract public function viewAny(User $user): bool;
 
     abstract public function view(User $user, ?Model $record = null): bool;
+
+    public function viewNotes(User $user, ?Model $record = null): bool
+    {
+        return false;
+    }
 
     abstract public function create(User $user): bool;
 

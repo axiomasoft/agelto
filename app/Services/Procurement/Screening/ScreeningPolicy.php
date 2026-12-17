@@ -29,14 +29,42 @@ final readonly class ScreeningPolicy
 
         [$disposition, $reason] = match (true) {
             $policy->ignoredByRule => [ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule],
-            $result->confidence < $policy->confidenceLow => [ScreeningDisposition::Ignore, ScreeningDecisionReason::LowConfidence],
+            $result->confidence < $policy->confidenceLow => [ScreeningDisposition::Review, ScreeningDecisionReason::LowConfidence],
             $result->confidence <= $policy->confidenceHigh => [ScreeningDisposition::Review, ScreeningDecisionReason::BorderlineConfidence],
+            $result->document_type === AiDocumentType::Unknown && $result instanceof ScreeningOutputV2 && $result->is_estimate_candidate => [ScreeningDisposition::Review, ScreeningDecisionReason::BorderlineConfidence],
             $result->document_type === AiDocumentType::Unknown => [ScreeningDisposition::Ignore, ScreeningDecisionReason::UnknownType],
             $hasAnalyzer => [ScreeningDisposition::Extract, ScreeningDecisionReason::AnalyzerAvailable],
             default => [ScreeningDisposition::Retain, ScreeningDecisionReason::KnownTypeNoAnalyzer],
         };
 
         return new ScreeningDecision($disposition, $reason, $disposition === ScreeningDisposition::Extract);
+    }
+
+    /** Определяет, требует ли первичный скрининг независимой второй проверки другой моделью. */
+    public function requiresSecondOpinion(ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result, ScreeningPolicySnapshot $policy): bool
+    {
+        if ($policy->ignoredByRule) {
+            return false;
+        }
+
+        if ($result->confidence <= $policy->confidenceHigh) {
+            return true;
+        }
+
+        if ($result->document_type === AiDocumentType::Unknown && $result instanceof ScreeningOutputV2 && $result->is_estimate_candidate) {
+            return true;
+        }
+
+        if ($result instanceof ScreeningOutputV2) {
+            foreach ($result->detected_signals as $signal) {
+                $normalized = strtolower(trim($signal));
+                if (in_array($normalized, ['uncertain_classification', 'needs_second_opinion', 'ambiguous_document'], true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** Учитывает доступность исполнителя и фиксации результата в Process Core. */

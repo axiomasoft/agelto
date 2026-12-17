@@ -22,6 +22,7 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Locked;
 
 class CandidateRunsRelationManager extends RelationManager
@@ -70,7 +71,12 @@ class CandidateRunsRelationManager extends RelationManager
             TextColumn::make('estimate_count')->label('Найдено смет'),
             TextColumn::make('extracted')->label('Извлечено позиций'),
             TextColumn::make('total')->label('Всего позиций')->placeholder('—'),
-            TextColumn::make('notes')->label('Замечания')->placeholder('—')->wrap(),
+            TextColumn::make('notes')
+                ->label('Замечания')
+                ->badge()
+                ->color('warning')
+                ->state(static fn (AnalysisRun $record): ?string => self::hasNotes($record) ? 'Есть замечания' : null)
+                ->placeholder('—'),
             TextColumn::make('total_tokens')
                 ->label('Токены')
                 ->numeric()
@@ -102,6 +108,17 @@ class CandidateRunsRelationManager extends RelationManager
                     return ReportMoney::format((int) $record->cost_micros, $record->cost_currency);
                 }),
         ])->defaultSort('started_at', 'desc')->recordActions([
+            Action::make('viewNotes')
+                ->label('Посмотреть')
+                ->icon('heroicon-o-eye')
+                ->color('gray')
+                ->visible(fn (AnalysisRun $record): bool => self::hasNotes($record))
+                ->modalHeading('Замечания по разбору')
+                ->modalSubmitAction(false)
+                ->modalCancelActionLabel('Закрыть')
+                ->modalContent(fn (AnalysisRun $record): HtmlString => AdminPresentation::jsonPreBlock(
+                    AdminPresentation::prettyJson($record->getAttribute('notes')),
+                ) ?? new HtmlString('<p class="text-sm text-gray-500">Замечания отсутствуют.</p>')),
             Action::make('compare')->label('Сравнить с основной')
                 ->authorize(fn (): bool => EstimateResource::canView($this->estimate()))
                 ->visible(fn (AnalysisRun $record): bool => ! $record->is_primary
@@ -109,5 +126,10 @@ class CandidateRunsRelationManager extends RelationManager
                 ->url(fn (AnalysisRun $record): string => EstimateResource::getUrl('compare', ['record' => $this->estimate(), 'right_run_id' => $record->id])),
             SelectPrimaryAction::make(fn (): Estimate => $this->estimate(), fn (): int => $this->selectionRevision, fn (): string => $this->selectionToken),
         ]);
+    }
+
+    private static function hasNotes(AnalysisRun $record): bool
+    {
+        return AdminPresentation::prettyJson($record->getAttribute('notes')) !== null;
     }
 }

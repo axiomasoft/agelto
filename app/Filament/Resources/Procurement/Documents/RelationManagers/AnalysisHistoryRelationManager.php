@@ -54,6 +54,18 @@ final class AnalysisHistoryRelationManager extends RelationManager
                 }),
                 TextColumn::make('execution_state')->label('Статус анализа')->badge()
                     ->formatStateUsing(AdminPresentation::formatter(WorkState::class)),
+                TextColumn::make('reasons')->label('Причина / ошибка')->badge()->color('gray')
+                    ->formatStateUsing(static function (?string $state): ?string {
+                        if ($state === null || trim($state) === '') {
+                            return null;
+                        }
+                        $parts = array_filter(array_map('trim', explode(',', $state)), static fn (string $p): bool => $p !== '');
+
+                        return implode(', ', array_map(static fn (string $code): string => AdminPresentation::workReason($code), $parts));
+                    })
+                    ->wrap()
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('screening_disposition')->label('Решение по документу')->badge()
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))->placeholder('—'),
                 TextColumn::make('documentVersion.revision_no')->label('Версия файла')->numeric()->visibleFrom('md'),

@@ -363,6 +363,9 @@ final class ProcessDiagnoseCommand extends Command
             if ($node['next_action'] !== null) {
                 $this->line($indent.'  next_action: '.$node['next_action']);
             }
+            if (is_string($node['diagnostics_rel_path'] ?? null) && $node['diagnostics_rel_path'] !== '') {
+                $this->line($indent.'  diagnostics_rel_path: '.$node['diagnostics_rel_path']);
+            }
 
             foreach ($node['browsehub_tasks'] as $task) {
                 $this->line(sprintf(

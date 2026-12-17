@@ -53,6 +53,9 @@ final readonly class CanonicalEstimateDocument
      */
     public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null, public ?VerificationResult $verification = null) {}
 
+    /**
+     * @param  array<string, mixed>  $reviewMetadata
+     */
     public static function fromStitched(
         StitchedEstimate $estimate,
         ?int $procurementId,
@@ -62,6 +65,7 @@ final readonly class CanonicalEstimateDocument
         ?string $reaskReason = null,
         ?VerificationResult $verificationResult = null,
         ?VerificationContext $verificationContext = null,
+        array $reviewMetadata = [],
     ): self {
         $run = $estimate->plan->run;
         $chunks = [];
@@ -118,6 +122,7 @@ final readonly class CanonicalEstimateDocument
             deterministicNative: true,
             includeCoverageNote: false,
             assembled: AssembledRepairTargets::windows($estimate->plan),
+            reviewMetadata: $reviewMetadata,
         );
 
         $header = [
@@ -169,7 +174,7 @@ final readonly class CanonicalEstimateDocument
 
             $attributes = EstimateAttributes::itemAttributes($row);
             foreach (['attributes', 'quality'] as $key) {
-                if ($attributes[$key] !== null) {
+                if (($attributes[$key] ?? null) !== null) {
                     $attributes[$key] = CanonicalJson::encode($attributes[$key]);
                 }
             }
@@ -209,6 +214,7 @@ final readonly class CanonicalEstimateDocument
      *     row_provenance?: array<int|string, array<int|string, int>>,
      *     total_provenance?: array<int|string, array<int|string, int>>
      * }  $sliceProvenance
+     * @param  array<string, mixed>  $reviewMetadata
      */
     public static function fromAttached(
         AnalysisRunSnapshot $run,
@@ -222,6 +228,7 @@ final readonly class CanonicalEstimateDocument
         ?string $reaskReason = null,
         ?VerificationResult $verificationResult = null,
         ?VerificationContext $verificationContext = null,
+        array $reviewMetadata = [],
     ): self {
         return self::mapEstimateArray(
             run: $run,
@@ -236,6 +243,7 @@ final readonly class CanonicalEstimateDocument
             reaskReason: $reaskReason,
             verificationResult: $verificationResult,
             verificationContext: $verificationContext,
+            reviewMetadata: $reviewMetadata,
         );
     }
 
@@ -289,6 +297,7 @@ final readonly class CanonicalEstimateDocument
      *     row_provenance?: array<int|string, array<int|string, int>>,
      *     total_provenance?: array<int|string, array<int|string, int>>
      * }  $sliceProvenance
+     * @param  array<string, mixed>  $reviewMetadata
      */
     private static function mapEstimateArray(
         AnalysisRunSnapshot $run,
@@ -303,6 +312,7 @@ final readonly class CanonicalEstimateDocument
         ?string $reaskReason = null,
         ?VerificationResult $verificationResult = null,
         ?VerificationContext $verificationContext = null,
+        array $reviewMetadata = [],
     ): self {
         /** @var array<string, string> $resourceSourceLocations */
         $resourceSourceLocations = [];
@@ -332,6 +342,24 @@ final readonly class CanonicalEstimateDocument
             }
         }
         unset($source['row_diagnostics']);
+        /** @var array<string, array<string, mixed>> $extraRowAttributesByLocation */
+        $extraRowAttributesByLocation = [];
+        if (is_array($source['row_attributes'] ?? null)) {
+            foreach ($source['row_attributes'] as $location => $attrs) {
+                if (is_string($location) && $location !== '' && is_array($attrs) && $attrs !== []) {
+                    $cleanAttrs = [];
+                    foreach ($attrs as $k => $v) {
+                        if (is_string($k) && $k !== '') {
+                            $cleanAttrs[$k] = $v;
+                        }
+                    }
+                    if ($cleanAttrs !== []) {
+                        $extraRowAttributesByLocation[$location] = $cleanAttrs;
+                    }
+                }
+            }
+        }
+        unset($source['row_attributes']);
 
         /** @var array<int, array<string, mixed>> $sliceReceipts */
         $sliceReceipts = [];
@@ -417,6 +445,9 @@ final readonly class CanonicalEstimateDocument
                 equipment_transport_cost: $equipment['transport_cost'] ?? null,
                 equipment_zsr_cost: $equipment['zsr_cost'] ?? null,
             ));
+            if (isset($extraRowAttributesByLocation[$row['source_location']])) {
+                $attributesArray = array_merge($attributesArray ?? [], $extraRowAttributesByLocation[$row['source_location']]);
+            }
             $workTypeName = isset($row['work_type_name']) && trim($row['work_type_name']) !== '' ? $row['work_type_name'] : null;
             if ($workTypeName !== null && ! isset($workTypeRows[$workTypeName])) {
                 $workTypeRows[$workTypeName] = ['position' => $index, 'title' => $workTypeName];
@@ -531,6 +562,7 @@ final readonly class CanonicalEstimateDocument
             deterministicNative: $deterministicNative,
             includeCoverageNote: ! $deterministicNative,
             assembled: AssembledRepairTargets::slices($sliceReceipts, $estimate['ordinal']),
+            reviewMetadata: $reviewMetadata,
         );
 
         $header = [
@@ -567,6 +599,7 @@ final readonly class CanonicalEstimateDocument
     /**
      * Evaluates terminal ReaskPolicy outcome for publication (never discarding unresolved estimates).
      *
+     * @param  array<string, mixed>  $reviewMetadata
      * @return array{0: string, 1: string|null}
      */
     private static function resolvePublicationValidation(
@@ -577,6 +610,7 @@ final readonly class CanonicalEstimateDocument
         bool $deterministicNative,
         bool $includeCoverageNote,
         ?AssembledRepairTargets $assembled,
+        array $reviewMetadata = [],
     ): array {
         $hasDiscrepancy = $verificationResult->hasMonetaryDiscrepancy();
         $isNonAdditiveKs3 = ($verificationResult->metadata['non_additive_with_estimates'] ?? false) === true;
@@ -618,6 +652,7 @@ final readonly class CanonicalEstimateDocument
             if ($includeCoverageNote) {
                 $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
             }
+            $notes = array_merge($notes, $reviewMetadata);
 
             return [$status, CanonicalJson::encode($notes)];
         }
@@ -627,16 +662,18 @@ final readonly class CanonicalEstimateDocument
             if ($includeCoverageNote) {
                 $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
             }
+            $notes = array_merge($notes, $reviewMetadata);
 
             return [$verificationResult->status->value, CanonicalJson::encode($notes)];
         }
 
         $status = $deterministicNative ? 'valid' : 'valid_unverified_coverage';
-        if ($verificationResult->diagnostics !== [] || $isNonAdditiveKs3 || $reaskAttempts > 0 || $reaskReason !== null) {
+        if ($verificationResult->diagnostics !== [] || $isNonAdditiveKs3 || $reaskAttempts > 0 || $reaskReason !== null || $reviewMetadata !== []) {
             $notes = $verificationResult->structuredValidationNotes($reaskReason, $reaskAttempts);
             if ($includeCoverageNote) {
                 $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
             }
+            $notes = array_merge($notes, $reviewMetadata);
 
             return [$status, CanonicalJson::encode($notes)];
         }

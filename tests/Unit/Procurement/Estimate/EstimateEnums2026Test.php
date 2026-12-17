@@ -41,6 +41,8 @@ use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\ComplexityTier;
 use Illuminate\Validation\ValidationException;
+use Tests\Support\Procurement\ExtractionFixture;
+use Webmozart\Assert\Assert;
 
 test('обновлённые и новые PHP Enums 2026 содержат все ожидаемые кейсы и подписи', function (): void {
     expect(array_column(CalcMethod::cases(), 'value'))->toBe([
@@ -270,11 +272,12 @@ test('DTO 2026 сериализуются и валидируются с нов�
         ],
     ]);
 
-    expect($row->resources[0])->toBeInstanceOf(RowResource::class)
-        ->and($row->resources[0]->resource_type)->toBe(ResourceType::Equipment)
-        ->and($row->resources[0]->is_deductible)->toBeTrue()
-        ->and($row->resources[0]->transport_cost)->toBe('1200.00')
-        ->and($row->resources[0]->zsr_cost)->toBe('340.50')
+    $resource = $row->resources[0] ?? throw new RuntimeException('Нет ресурса');
+    expect($resource)->toBeInstanceOf(RowResource::class)
+        ->and($resource->resource_type)->toBe(ResourceType::Equipment)
+        ->and($resource->is_deductible)->toBeTrue()
+        ->and($resource->transport_cost)->toBe('1200.00')
+        ->and($resource->zsr_cost)->toBe('340.50')
         ->and($row->attributes?->is_deductible)->toBeTrue()
         ->and($row->attributes?->vor_formula)->toBe('2*3.5')
         ->and($row->attributes?->vor_project_link)->toBe('Лист КЖ-4')
@@ -300,7 +303,7 @@ test('DTO 2026 сериализуются и валидируются с нов�
 
 test('CanonicalEstimateDocument::fromAttached сохраняет equipment без тихой замены и отклоняет неизвестный resource_type', function (): void {
     $v2Schema = new CanonicalSchema(CanonicalJson::decodeObject(
-        file_get_contents(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json')),
+        Assert::string(file_get_contents(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json'))),
     ));
     $recipe = new AnalysisRecipe(
         preparationHash: new ContentHash(str_repeat('a', 64)),
@@ -342,7 +345,7 @@ test('CanonicalEstimateDocument::fromAttached сохраняет equipment бе�
         1,
     );
 
-    expect($doc->resources[0]['resource_type'])->toBe('equipment');
+    expect($doc->resources[0]['resource_type'] ?? null)->toBe('equipment');
 
     expect(fn () => CanonicalEstimateDocument::fromAttached(
         $run,
@@ -366,7 +369,10 @@ test('CanonicalEstimateDocument::fromAttached сохраняет equipment бе�
 
 test('agelto_attached_estimate_result.v2.schema.json проходит авто-аудит FSM (< 14 KiB, глубина <= 10, 0 запрещённых ключей, CanonicalSchemaValidator)', function (): void {
     $raw = file_get_contents(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json'));
-    expect($raw)->toBeString();
+    if ($raw === false) {
+        throw new RuntimeException('Не удалось прочитать схему v2.');
+    }
+    expect(strlen($raw))->toBeLessThan(14_336);
 
     $definition = CanonicalJson::decodeAssocObject($raw);
     $canonical = new CanonicalSchema($definition);
@@ -515,7 +521,7 @@ test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Sc
 
     foreach ([false, true] as $canonicalFlag) {
         $passportSchema = $generator->generate(EstimatePassport::class, canonical: $canonicalFlag);
-        expect($passportSchema['properties']['unit_scale_rub']['enum'])->toBe([1, 1000]);
+        expect(ExtractionFixture::field($passportSchema, 'properties.unit_scale_rub.enum'))->toBe([1, 1000]);
 
         $schemaObj = new CanonicalSchema($passportSchema);
         expect($validator->validate('{"unit_scale_rub":1}', $schemaObj)->valid())->toBeTrue()
@@ -524,8 +530,8 @@ test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Sc
     }
 
     $totalsSchema = $generator->generate(TotalsResponse::class, canonical: true);
-    $nodeDef = $totalsSchema['$defs']['App_Dto_Procurement_Analyzers_Estimate_TotalLine'];
-    expect($nodeDef['properties']['kind']['anyOf'][0]['enum'])->not->toContain('total')
+    $nodeDef = ExtractionFixture::field($totalsSchema, '$defs.App_Dto_Procurement_Analyzers_Estimate_TotalLine');
+    expect(ExtractionFixture::field($nodeDef, 'properties.kind.anyOf.0.enum'))->not->toContain('total')
         ->and(TotalKind::tryFrom('total'))->toBe(TotalKind::Total);
 });
 
@@ -638,9 +644,9 @@ test('CanonicalEstimateDocument::fromAttached сохраняет KS-3 summary_ro
         1,
     );
 
-    expect($doc->header['rows_extracted'])->toBe(1)
+    expect($doc->header['rows_extracted'] ?? null)->toBe(1)
         ->and($doc->items)->toHaveCount(1)
-        ->and(CanonicalJson::decodeAssocObject($doc->items[0]['columns']['attributes']))->toBe([
+        ->and(CanonicalJson::decodeAssocObject(Assert::string($doc->items[0]['columns']['attributes'] ?? null)))->toBe([
             'amount_reporting_period' => '150000.00',
             'amount_since_start' => '500000.00',
             'amount_since_year_start' => '320000.00',

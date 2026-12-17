@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare\Tools;
 
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -88,7 +89,115 @@ final readonly class TextGridRenderer
         private ?BoundedToolProcess $tools = null,
         private ?SpreadsheetSheetFilter $sheetFilter = null,
         private ?PreparePolicy $policy = null,
+        private ?DocKitRunner $docKit = null,
     ) {}
+
+    /**
+     * Single-pass Rust `excel-prepare` attempt when feature-flagged and binary-available.
+     * Returns `'fallback'` cleanly so callers may fall back to PHP `PhpSpreadsheet`/LibreOffice
+     * while `'reject'` enforces fail-closed security/corrupt rejection and `'limit'` signals
+     * bounded capacity or service-only exhaustion.
+     *
+     * @return array{
+     *     status: 'ok',
+     *     rendered: array{
+     *         text: string,
+     *         sheets: int,
+     *         rows: int,
+     *         hidden_structured_sheets: list<string>,
+     *         workbook_manifest: array<string, mixed>
+     *     }
+     * }|array{
+     *     status: 'reject'|'limit',
+     *     message: string,
+     *     all_non_empty_sheets_service: bool
+     * }|array{
+     *     status: 'fallback'
+     * }
+     */
+    public function tryRustExcelPrepare(
+        string $localPath,
+        string $extension,
+        ?float $deadlineAt = null,
+        ?ExecutionContext $execution = null,
+        ?SpreadsheetSheetFilter $sheetFilter = null,
+    ): array {
+        if (! $this->isRustExcelPrepareEnabled()
+            || ! in_array($extension, ['xls', 'xlsx', 'xlsm', 'ods', 'xlsb'], true)
+            || str_contains($localPath, '://')) {
+            return ['status' => 'fallback'];
+        }
+
+        $realPath = realpath($localPath);
+        if ($realPath === false || ! is_file($realPath)) {
+            return ['status' => 'fallback'];
+        }
+
+        $maxMb = TypedConfig::positiveFloat('ai.prepare.xlsx_max_mb', 25.0);
+        $fileSize = @filesize($realPath);
+        if (! is_int($fileSize) || $fileSize > $maxMb * 1024 * 1024) {
+            return ['status' => 'fallback'];
+        }
+
+        $timeout = TypedConfig::positiveInt('ai.prepare.xlsx_convert_timeout_seconds', 120);
+        $remaining = $deadlineAt === null ? $timeout : (int) floor($deadlineAt - microtime(true));
+        if ($remaining < 1) {
+            return ['status' => 'fallback'];
+        }
+
+        $docKit = $this->docKit ?? new DocKitRunner(tools: $this->tools);
+        if (! $docKit->isAvailable()) {
+            return ['status' => 'fallback'];
+        }
+
+        $maxRows = TypedConfig::positiveInt('ai.prepare.xlsx_max_rows', 20_000);
+        $maxCells = TypedConfig::positiveInt('ai.prepare.xlsx_max_cells', 2_000_000);
+        $maxZipEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
+        $maxDecodedBytes = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+        $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
+        $artifactMaxBytes = max(1, $this->resolveArtifactMaxBytes());
+        $filterRules = ($sheetFilter ?? $this->sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
+
+        $result = $docKit->excelPrepare(
+            filePath: $realPath,
+            extension: $extension,
+            filterRules: $filterRules,
+            maxRows: $maxRows,
+            maxCells: $maxCells,
+            maxZipEntries: $maxZipEntries,
+            maxDecodedBytes: $maxDecodedBytes,
+            maxCompressionRatio: $maxRatio,
+            maxTextBytes: $artifactMaxBytes,
+            checkXmlEntities: true,
+            includeRawCells: false,
+            timeoutSeconds: (float) min($timeout, $remaining),
+            execution: $execution,
+        );
+
+        if ($result instanceof DocKitFailure) {
+            return ['status' => 'fallback'];
+        }
+
+        if (($result['ok'] ?? false) === true) {
+            $normalized = self::normalizeDecodedPayload($result, $artifactMaxBytes);
+
+            return $normalized !== null
+                ? ['status' => 'ok', 'rendered' => $normalized]
+                : ['status' => 'fallback'];
+        }
+
+        $kind = is_string($result['kind'] ?? null) ? $result['kind'] : 'corrupt';
+        $message = is_string($result['message'] ?? null) && $result['message'] !== ''
+            ? $result['message']
+            : 'Некорректный формат или структура таблицы.';
+        $allService = ($result['all_non_empty_sheets_service'] ?? false) === true;
+
+        return [
+            'status' => $kind === 'limit' ? 'limit' : 'reject',
+            'message' => $message,
+            'all_non_empty_sheets_service' => $allService,
+        ];
+    }
 
     /**
      * @return array{
@@ -105,8 +214,23 @@ final readonly class TextGridRenderer
         ?float $deadlineAt = null,
         ?ExecutionContext $execution = null,
         ?SpreadsheetSheetFilter $sheetFilter = null,
+        bool $allowRust = true,
     ): array|false {
-        if (! in_array($extension, ['xls', 'xlsx', 'ods'], true) || str_contains($localPath, '://')) {
+        if (str_contains($localPath, '://')) {
+            return false;
+        }
+
+        if ($allowRust) {
+            $rustOutcome = $this->tryRustExcelPrepare($localPath, $extension, $deadlineAt, $execution, $sheetFilter);
+            if ($rustOutcome['status'] === 'ok') {
+                return $rustOutcome['rendered'];
+            }
+            if ($rustOutcome['status'] === 'reject' || $rustOutcome['status'] === 'limit') {
+                return false;
+            }
+        }
+
+        if (! in_array($extension, ['xls', 'xlsx', 'ods'], true)) {
             return false;
         }
 
@@ -188,13 +312,31 @@ final readonly class TextGridRenderer
         }
 
         $decoded = json_decode($rawOutput, true);
-        if (! is_array($decoded)
-            || ! isset($decoded['text'], $decoded['sheets'], $decoded['rows'])
+        if (! is_array($decoded)) {
+            return false;
+        }
+
+        return self::normalizeDecodedPayload($decoded, $artifactMaxBytes) ?? false;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $decoded
+     * @return array{
+     *     text: string,
+     *     sheets: int,
+     *     rows: int,
+     *     hidden_structured_sheets: list<string>,
+     *     workbook_manifest: array<string, mixed>
+     * }|null
+     */
+    private static function normalizeDecodedPayload(array $decoded, int $maxTextBytes): ?array
+    {
+        if (! isset($decoded['text'], $decoded['sheets'], $decoded['rows'])
             || ! is_string($decoded['text'])
             || ! is_int($decoded['sheets'])
             || ! is_int($decoded['rows'])
-            || strlen($decoded['text']) > $artifactMaxBytes) {
-            return false;
+            || strlen($decoded['text']) > $maxTextBytes) {
+            return null;
         }
 
         $hiddenStructured = [];
@@ -222,6 +364,12 @@ final readonly class TextGridRenderer
             'hidden_structured_sheets' => $hiddenStructured,
             'workbook_manifest' => $manifest,
         ];
+    }
+
+    private function isRustExcelPrepareEnabled(): bool
+    {
+        return function_exists('config')
+            && config('ai.prepare.rust_excel_prepare_enabled', false) === true;
     }
 
     /**

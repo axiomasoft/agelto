@@ -20,6 +20,7 @@ use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
+use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
@@ -1420,4 +1421,69 @@ test('остановка на второй странице допуска во�
         ->toBe([null, null, null, 'feed_stopped']);
     expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(1)
         ->and(ExecutionFixtures::work($next)->state)->toBe('admitted');
+});
+
+test('WorkFeeder::admitNext в полосе analysis строго приоритизирует extraction перед screening', function (): void {
+    // BlobStore::put requires no outer RefreshDatabase transaction.
+    DB::commit();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    try {
+        pcSetupExtractionAuthority([
+            'analysis' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 1],
+            'analysis.extraction' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 1],
+            'analysis.screening' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 1],
+        ]);
+        app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ExecutionFixtures::HANDLERS['screening']);
+        app(StageRegistry::class)->register(StageCode::Screening, ExecutionFixtures::HANDLERS['screening']);
+
+        // Создаём 2 работы screening в двух cohorts и 1 работу extraction во втором cohort.
+        $scrRun1 = AiFixtures::window();
+        $scr1 = new WorkId(LedgerFixtures::uuid());
+        app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+            id: $scr1,
+            input: new ScreeningInput($scrRun1->run->documentVersionId, $scrRun1->run->representationHash, $scrRun1->run->recipe->hash),
+            inputRevision: $scrRun1->run->expectedAnalysisGeneration,
+            intentId: null,
+            cohortKey: 'platform:aaa',
+            platformId: null,
+            originRunId: null,
+            priority: 10,
+            eventId: LedgerFixtures::uuid(),
+            projectionMessageId: LedgerFixtures::uuid(),
+        )));
+
+        $extData = pcCreateDocumentExtractionWindows(1, 'platform:bbb');
+        $ext1 = $extData['works'][0];
+
+        $scr2 = new WorkId(LedgerFixtures::uuid());
+        $scrRun2 = AiFixtures::window();
+        app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+            id: $scr2,
+            input: new ScreeningInput($scrRun2->run->documentVersionId, $scrRun2->run->representationHash, $scrRun2->run->recipe->hash),
+            inputRevision: $scrRun2->run->expectedAnalysisGeneration,
+            intentId: null,
+            cohortKey: 'platform:bbb',
+            platformId: null,
+            originRunId: null,
+            priority: 10,
+            eventId: LedgerFixtures::uuid(),
+            projectionMessageId: LedgerFixtures::uuid(),
+        )));
+
+        $feeder = app(WorkFeeder::class);
+        // Даже когда extraction находится в другом cohort и screening пришёл раньше, первый тик берёт extraction.
+        expect($feeder->tick('analysis'))->toBe(1)
+            ->and(ExecutionFixtures::work($ext1)->state)->toBe('admitted')
+            ->and(ExecutionFixtures::work($scr1)->state)->toBe('ready')
+            ->and(ExecutionFixtures::work($scr2)->state)->toBe('ready');
+
+        // После исчерпания extraction следующий тик допускает screening.
+        expect($feeder->tick('analysis'))->toBe(1)
+            ->and(ExecutionFixtures::work($scr1)->state)->toBe('admitted');
+    } finally {
+        ExecutionFixtures::truncateLedger();
+        DocumentStorageFixtures::reset();
+        DB::beginTransaction();
+    }
 });

@@ -63,6 +63,18 @@ final class ScreeningStageCodec implements StagePayloadCodec
         if ($checkpoint->geminiContinuation !== null) {
             $payload['gemini_continuation'] = $checkpoint->geminiContinuation;
         }
+        if ($checkpoint->secondOpinionAttempted) {
+            $payload['second_opinion_attempted'] = true;
+        }
+        if ($checkpoint->secondOpinionAvailable !== null) {
+            $payload['second_opinion_available'] = $checkpoint->secondOpinionAvailable;
+        }
+        if ($checkpoint->secondOpinionSummary !== null) {
+            $payload['second_opinion_summary'] = $checkpoint->secondOpinionSummary;
+        }
+        if ($checkpoint->escalationBranchReason !== null) {
+            $payload['escalation_branch_reason'] = $checkpoint->escalationBranchReason;
+        }
 
         return new VersionedPayload(CanonicalJson::encode($payload), 2);
     }
@@ -78,6 +90,10 @@ final class ScreeningStageCodec implements StagePayloadCodec
             'hybrid_escalation_reason',
             'hybrid_output_hash',
             'gemini_continuation',
+            'second_opinion_attempted',
+            'second_opinion_available',
+            'second_opinion_summary',
+            'escalation_branch_reason',
         ];
         $presentOptional = array_values(array_filter(
             $optionalV2Keys,
@@ -101,6 +117,16 @@ final class ScreeningStageCodec implements StagePayloadCodec
         $continuation = property_exists($r->object, 'gemini_continuation')
             ? $this->decodeGeminiContinuation($r->object->gemini_continuation)
             : null;
+        $secondOpinionAttempted = property_exists($r->object, 'second_opinion_attempted') && $r->object->second_opinion_attempted === true;
+        $secondOpinionAvailable = property_exists($r->object, 'second_opinion_available') && is_bool($r->object->second_opinion_available)
+            ? $r->object->second_opinion_available
+            : null;
+        $secondOpinionSummary = property_exists($r->object, 'second_opinion_summary') && $r->object->second_opinion_summary instanceof \stdClass
+            ? CanonicalJson::decodeAssocObject(CanonicalJson::encode($r->object('second_opinion_summary')->object))
+            : null;
+        $escalationBranchReason = property_exists($r->object, 'escalation_branch_reason') && ! $r->isNull('escalation_branch_reason')
+            ? $r->string('escalation_branch_reason')
+            : null;
 
         return new ScreeningProgress(
             reaskOrdinal: $r->integer('reask_ordinal'),
@@ -114,6 +140,10 @@ final class ScreeningStageCodec implements StagePayloadCodec
             hybridEscalationReason: $hybridReason,
             hybridOutputHash: $hybridOutputHash,
             geminiContinuation: $continuation,
+            secondOpinionAttempted: $secondOpinionAttempted,
+            secondOpinionAvailable: $secondOpinionAvailable,
+            secondOpinionSummary: $secondOpinionSummary,
+            escalationBranchReason: $escalationBranchReason,
         );
     }
 

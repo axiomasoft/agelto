@@ -79,47 +79,42 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         $remainingSeconds = max(1.0, $deadline - ($this->clock->monotonicNs() / 1e9));
         $wallDeadline = microtime(true) + $remainingSeconds;
 
-        if (in_array($extension, ['xlsx', 'ods', 'xlsb'], true)) {
-            try {
-                $this->xlsxResourceGuard->assertSafeXmlEntries($localSource);
-            } catch (ExecutionInterrupted|PolicyUnavailableException|ToolCleanupUnconfirmed|ToolUnavailable|ArtifactUnavailable $exception) {
-                throw $exception;
-            } catch (RuntimeException $exception) {
-                return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::UnreadableFormat, $exception->getMessage()));
+        $rustOutcome = $this->textGridRenderer->tryRustExcelPrepare($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter);
+        if ($rustOutcome['status'] === 'ok') {
+            $rendered = $rustOutcome['rendered'];
+            if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
+                return $this->emptyAfterFilterOutcome($source);
             }
+
+            return $this->publishTextGrid($source, $reservations, $execution, $deadline, $rendered, tool: 'agelto-estimates-kit');
         }
-
-        if (in_array($extension, ['xls', 'xlsx', 'ods'], true) && $this->withinToolLimits($localSource, $extension)) {
-            $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter);
-            if ($rendered !== false) {
-                if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
-                    return new StageSucceeded(new UnprocessableDocumentResult(
-                        head: $source->head,
-                        reason: UnprocessableReason::UnreadableFormat,
-                        detail: 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.',
-                    ));
+        if ($rustOutcome['status'] === 'reject') {
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::UnreadableFormat, $rustOutcome['message']));
+        }
+        if ($rustOutcome['status'] === 'limit') {
+            if ($rustOutcome['all_non_empty_sheets_service']) {
+                return $this->emptyAfterFilterOutcome($source);
+            }
+        } else {
+            if (in_array($extension, ['xlsx', 'ods', 'xlsb'], true)) {
+                try {
+                    $this->xlsxResourceGuard->assertSafeXmlEntries($localSource);
+                } catch (ExecutionInterrupted|PolicyUnavailableException|ToolCleanupUnconfirmed|ToolUnavailable|ArtifactUnavailable $exception) {
+                    throw $exception;
+                } catch (RuntimeException $exception) {
+                    return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::UnreadableFormat, $exception->getMessage()));
                 }
+            }
 
-                return $this->publisher->publishString(
-                    source: $source,
-                    reservations: $reservations,
-                    execution: $execution,
-                    deadline: $deadline,
-                    content: $rendered['text'],
-                    kind: RepresentationKind::TextGrid,
-                    mime: 'text/tab-separated-values',
-                    coverageUnit: CoverageUnit::Row,
-                    coverageTotal: max(1, $rendered['rows']),
-                    meta: [
-                        'tool' => 'phpspreadsheet',
-                        'sheets' => $rendered['sheets'],
-                        'rows' => $rendered['rows'],
-                        'hidden_structured_sheets' => $rendered['hidden_structured_sheets'],
-                        'has_smeta_ru_source_sheets' => $rendered['hidden_structured_sheets'] !== [],
-                        'workbook_manifest' => $rendered['workbook_manifest'],
-                    ],
-                    toolVersion: 'phpspreadsheet',
-                );
+            if (in_array($extension, ['xls', 'xlsx', 'ods'], true) && $this->withinToolLimits($localSource, $extension)) {
+                $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter, allowRust: false);
+                if ($rendered !== false) {
+                    if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
+                        return $this->emptyAfterFilterOutcome($source);
+                    }
+
+                    return $this->publishTextGrid($source, $reservations, $execution, $deadline, $rendered, tool: 'phpspreadsheet');
+                }
             }
         }
 
@@ -132,11 +127,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             execution: $execution,
         );
         if ($fallbackSource === null) {
-            return new StageSucceeded(new UnprocessableDocumentResult(
-                head: $source->head,
-                reason: UnprocessableReason::UnreadableFormat,
-                detail: 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.',
-            ));
+            return $this->emptyAfterFilterOutcome($source);
         }
 
         // Fallback for .xlsb or workbooks exceeding PhpSpreadsheet grid limits: LibreOffice -> PDF -> anchored text.
@@ -188,6 +179,54 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             pageCount: $extracted['page_count'],
             toolVersion: 'libreoffice+pdftotext',
             pages: $extracted['pages'],
+        );
+    }
+
+    private function emptyAfterFilterOutcome(PrepareSource $source): StageSucceeded
+    {
+        return new StageSucceeded(new UnprocessableDocumentResult(
+            head: $source->head,
+            reason: UnprocessableReason::UnreadableFormat,
+            detail: 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.',
+        ));
+    }
+
+    /**
+     * @param  array{
+     *     text: string,
+     *     sheets: int,
+     *     rows: int,
+     *     hidden_structured_sheets: list<string>,
+     *     workbook_manifest: array<string, mixed>
+     * }  $rendered
+     */
+    private function publishTextGrid(
+        PrepareSource $source,
+        PrepareReservations $reservations,
+        ExecutionContext $execution,
+        float $deadline,
+        array $rendered,
+        string $tool,
+    ): StageOutcome {
+        return $this->publisher->publishString(
+            source: $source,
+            reservations: $reservations,
+            execution: $execution,
+            deadline: $deadline,
+            content: $rendered['text'],
+            kind: RepresentationKind::TextGrid,
+            mime: 'text/tab-separated-values',
+            coverageUnit: CoverageUnit::Row,
+            coverageTotal: max(1, $rendered['rows']),
+            meta: [
+                'tool' => $tool,
+                'sheets' => $rendered['sheets'],
+                'rows' => $rendered['rows'],
+                'hidden_structured_sheets' => $rendered['hidden_structured_sheets'],
+                'has_smeta_ru_source_sheets' => $rendered['hidden_structured_sheets'] !== [],
+                'workbook_manifest' => $rendered['workbook_manifest'],
+            ],
+            toolVersion: $tool,
         );
     }
 

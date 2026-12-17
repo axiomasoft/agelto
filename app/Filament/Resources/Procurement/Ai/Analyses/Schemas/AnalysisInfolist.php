@@ -9,11 +9,14 @@ use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Support\AdminPresentation;
+use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
@@ -99,11 +102,58 @@ class AnalysisInfolist
                             ->visible(fn (Analysis $record): bool => $record->superseded_at !== null),
                     ])
                     ->columns(3),
-                TextEntry::make('last_error')
-                    ->label('Последняя ошибка')
-                    ->placeholder('-')
+                Section::make('Ошибка выполнения')
                     ->columnSpanFull()
-                    ->visible(fn (?Analysis $record): bool => $record !== null && filled($record->getAttribute('last_error'))),
+                    ->columns(3)
+                    ->visible(fn (?Analysis $record): bool => $record !== null
+                        && (filled($record->getAttribute('failed_work_id')) || filled($record->getAttribute('last_error'))))
+                    ->schema([
+                        TextEntry::make('failed_work_stage')
+                            ->label('Этап сбоя')
+                            ->badge()
+                            ->formatStateUsing(AdminPresentation::formatter(StageCode::class))
+                            ->placeholder('—'),
+                        TextEntry::make('failed_work_state')
+                            ->label('Состояние задачи')
+                            ->badge()
+                            ->formatStateUsing(AdminPresentation::formatter(WorkState::class))
+                            ->color(AdminPresentation::colorFormatter(WorkState::class))
+                            ->placeholder('—'),
+                        TextEntry::make('failure_reason_detail')
+                            ->label('Причина ошибки')
+                            ->badge()
+                            ->state(static fn (?Analysis $record): ?string => $record === null ? null : LlmPresentation::executionProblemLabel(
+                                workId: is_string($id = $record->getAttribute('failed_work_id')) ? $id : null,
+                                state: is_string($state = $record->getAttribute('failed_work_state')) ? $state : null,
+                                reason: is_string($reason = $record->getAttribute('failed_work_reason')) ? $reason : null,
+                                detail: is_string($detail = $record->getAttribute('llm_error_detail')) ? $detail : null,
+                                lastError: is_string($err = $record->getAttribute('failed_work_last_error')) ? $err : null,
+                            ))
+                            ->color(static fn (?Analysis $record): string => $record === null ? 'gray' : LlmPresentation::executionProblemColor(
+                                state: is_string($state = $record->getAttribute('failed_work_state')) ? $state : null,
+                                reason: is_string($reason = $record->getAttribute('failed_work_reason')) ? $reason : null,
+                            ))
+                            ->placeholder('—'),
+                        TextEntry::make('failed_work_reason')
+                            ->label('Код блокировки')
+                            ->badge()
+                            ->color('gray')
+                            ->placeholder('—'),
+                        TextEntry::make('llm_error_detail')
+                            ->label('Деталь ошибки провайдера / AgentHub')
+                            ->badge()
+                            ->color('warning')
+                            ->placeholder('—'),
+                        TextEntry::make('failed_work_updated_at')
+                            ->label('Время сбоя')
+                            ->dateTime()
+                            ->placeholder('—'),
+                        TextEntry::make('last_error')
+                            ->label('Последняя ошибка')
+                            ->placeholder('-')
+                            ->columnSpanFull()
+                            ->visible(fn (?Analysis $record): bool => $record !== null && filled($record->getAttribute('last_error'))),
+                    ]),
                 AnalysisResultSection::make($canListAnalyses),
                 Section::make('Сметы')
                     ->columnSpanFull()

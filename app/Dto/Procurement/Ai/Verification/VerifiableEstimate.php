@@ -138,6 +138,7 @@ final readonly class VerifiableEstimate
                 ks3SinceStart: $ks3['since_start'] ?? null,
                 ks3SinceYearStart: $ks3['since_year_start'] ?? null,
                 ks3ReportingPeriod: $ks3['reporting_period'] ?? null,
+                modelQuality: $row['quality'] ?? null,
             );
         }
 
@@ -307,6 +308,10 @@ final readonly class VerifiableEstimate
                 ks3SinceStart: $attrs?->amount_since_start,
                 ks3SinceYearStart: $attrs?->amount_since_year_start,
                 ks3ReportingPeriod: $attrs?->amount_reporting_period,
+                modelQuality: $row->quality !== null ? [
+                    'reason' => $row->quality->reason->value,
+                    'fields' => array_values($row->quality->fields),
+                ] : null,
             );
         }
 

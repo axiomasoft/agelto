@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\AnalysisRun;
+use App\Models\Procurement\Document\Document;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /** Current execution and financial facts are derived; this reader cannot advance a run. */
@@ -25,10 +29,288 @@ final readonly class AnalysisRunReadRepository
         return $this->decorate(AnalysisRun::query());
     }
 
-    public function failedWorkSubquery(): \Illuminate\Database\Query\Builder
+    public function failedWorkSubquery(): QueryBuilder
     {
-        return DB::table('prc_process_work as w')->where('w.state', 'failed_item')
+        return DB::table('prc_process_work as w')->whereIn('w.state', ['failed_item', 'blocked'])
             ->whereRaw('('.self::WORK_LINK.')')->selectRaw('1')->limit(1);
+    }
+
+    /**
+     * Attaches the latest blocked/failed execution work and provider/AgentHub error detail
+     * to `AnalysisRun` queries in a single lateral join (used by `DocumentsTable`).
+     *
+     * @param  Builder<AnalysisRun>|Relation<AnalysisRun, covariant Model, covariant mixed>  $query
+     * @return Builder<AnalysisRun>
+     */
+    public function withFailureTelemetry(Builder|Relation $query): Builder
+    {
+        $builder = $query instanceof Relation ? $query->getQuery() : $query;
+
+        $failedSub = DB::table('prc_process_work as w')
+            ->whereRaw('('.self::WORK_LINK.')')
+            ->whereIn('w.state', ['failed_item', 'blocked'])
+            ->leftJoinLateral(
+                DB::table('prc_analysis_llm_requests as m')
+                    ->whereColumn('m.work_id', 'w.id')
+                    ->orderByDesc('m.id')
+                    ->limit(1)
+                    ->select('m.physical_call_id'),
+                'last_req',
+            )
+            ->leftJoin('llm_provider_calls as c', 'c.physical_call_id', '=', 'last_req.physical_call_id')
+            ->leftJoin('llm_async_operations as op', 'op.physical_call_id', '=', 'last_req.physical_call_id')
+            ->leftJoinLateral(
+                DB::table('prc_process_attempts as att_fail')
+                    ->whereColumn('att_fail.work_id', 'w.id')
+                    ->whereNotNull('att_fail.error_code')
+                    ->orderByDesc('att_fail.finished_at')
+                    ->orderByDesc('att_fail.id')
+                    ->limit(1)
+                    ->select('att_fail.error_code'),
+                'att',
+            )
+            ->orderByRaw("CASE w.state WHEN 'blocked' THEN 0 ELSE 1 END")
+            ->orderByDesc('w.updated_at')
+            ->orderByDesc('w.id')
+            ->limit(1)
+            ->selectRaw("
+                w.id::text AS failed_work_id,
+                w.stage AS failed_work_stage,
+                w.state AS failed_work_state,
+                w.reason_code AS failed_work_reason,
+                w.last_error_code AS failed_work_last_error,
+                COALESCE(
+                    NULLIF(c.failure_code, ''),
+                    CASE WHEN op.terminal_receipt_body IS NOT NULL AND op.terminal_receipt_body IS JSON OBJECT THEN
+                        COALESCE(
+                            NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
+                            NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
+                        )
+                    END,
+                    NULLIF(op.last_error_code, ''),
+                    NULLIF(att.error_code, '')
+                ) AS llm_error_detail
+            ");
+
+        $needsReviewSql = "(
+            (
+                prc_analysis_runs.screening_disposition = 'review'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM prc_ai_analyses a_rev
+                    WHERE a_rev.analysis_run_id = prc_analysis_runs.id
+                      AND a_rev.step = 'screening'
+                      AND a_rev.superseded_at IS NULL
+                      AND a_rev.review_status <> 'unreviewed'
+                )
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM prc_ai_analyses a
+                WHERE a.analysis_run_id = prc_analysis_runs.id
+                  AND a.superseded_at IS NULL
+                  AND a.review_status = 'unreviewed'
+                  AND (a.result->>'needs_review')::boolean IS TRUE
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM prc_estimates e
+                WHERE e.analysis_run_id = prc_analysis_runs.id
+                  AND e.verified_at IS NULL
+                  AND (
+                      e.validation_status IN ('suspicious', 'invalid', 'arithmetic_discrepancy_flagged')
+                      OR (
+                          e.validation_notes IS NOT NULL
+                          AND jsonb_typeof(e.validation_notes) = 'object'
+                          AND (e.validation_notes->>'needs_review')::boolean IS TRUE
+                      )
+                  )
+            )
+        ) AS needs_operator_review";
+
+        if ($builder->getQuery()->columns === null) {
+            $builder->select('prc_analysis_runs.*');
+        }
+
+        return $builder
+            ->leftJoinLateral($failedSub, 'failed_exec')
+            ->addSelect([
+                'failed_exec.failed_work_id',
+                'failed_exec.failed_work_stage',
+                'failed_exec.failed_work_state',
+                'failed_exec.failed_work_reason',
+                'failed_exec.failed_work_last_error',
+                'failed_exec.llm_error_detail',
+                DB::raw('(failed_exec.failed_work_id IS NOT NULL) AS has_failed_work'),
+                DB::raw($needsReviewSql),
+            ])
+            ->withCasts([
+                'has_failed_work' => 'boolean',
+                'needs_operator_review' => 'boolean',
+            ]);
+    }
+
+    /**
+     * Фильтрует `prc_documents`, у текущей версии которых есть сомнительный скрининг,
+     * флаг `needs_review` в результате анализа/сметы или замечания валидатора без подтверждения оператором.
+     *
+     * @param  Builder<Document>  $query
+     * @return Builder<Document>
+     */
+    public function filterDocumentsNeedsReview(Builder $query): Builder
+    {
+        return $query->whereExists(static function (QueryBuilder $sub): void {
+            $sub->selectRaw('1')
+                ->from('prc_document_versions as dv')
+                ->join('prc_analysis_runs as r', 'r.id', '=', 'dv.current_analysis_run_id')
+                ->whereColumn('dv.id', 'prc_documents.current_version_id')
+                ->whereRaw("(
+                    (
+                        r.screening_disposition = 'review'
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM prc_ai_analyses a_rev
+                            WHERE a_rev.analysis_run_id = r.id
+                              AND a_rev.step = 'screening'
+                              AND a_rev.superseded_at IS NULL
+                              AND a_rev.review_status <> 'unreviewed'
+                        )
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM prc_ai_analyses a
+                        WHERE a.analysis_run_id = r.id
+                          AND a.superseded_at IS NULL
+                          AND a.review_status = 'unreviewed'
+                          AND (a.result->>'needs_review')::boolean IS TRUE
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM prc_estimates e
+                        WHERE e.analysis_run_id = r.id
+                          AND e.verified_at IS NULL
+                          AND (
+                              e.validation_status IN ('suspicious', 'invalid', 'arithmetic_discrepancy_flagged')
+                              OR (
+                                  e.validation_notes IS NOT NULL
+                                  AND jsonb_typeof(e.validation_notes) = 'object'
+                                  AND (e.validation_notes->>'needs_review')::boolean IS TRUE
+                              )
+                          )
+                    )
+                )");
+        });
+    }
+
+    /**
+     * Filters `prc_documents` to unprocessable/failed/blocked documents (including runs
+     * that blocked on screening or AttachedDocumentDialogue before creating `prc_ai_analyses`).
+     *
+     * @param  Builder<Document>  $query
+     * @return Builder<Document>
+     */
+    public function filterDocumentsProblematic(Builder $query): Builder
+    {
+        return $query->where(function (Builder $outer): void {
+            $outer->where('prc_documents.status', 'unprocessable')
+                ->orWhere(static function (Builder $errQuery): void {
+                    $errQuery->whereNotNull('prc_documents.last_error')
+                        ->where('prc_documents.last_error', '<>', '');
+                })
+                ->orWhereExists(static function (QueryBuilder $sub): void {
+                    $sub->selectRaw('1')
+                        ->from('prc_document_versions as dv')
+                        ->join('prc_analysis_runs as r', 'r.id', '=', 'dv.current_analysis_run_id')
+                        ->join('prc_process_work as w', static function ($join): void {
+                            $join->on(DB::raw('1'), '=', DB::raw('1'))
+                                ->whereRaw(str_replace('prc_analysis_runs.', 'r.', '('.self::WORK_LINK.')'));
+                        })
+                        ->whereColumn('dv.id', 'prc_documents.current_version_id')
+                        ->whereIn('w.state', ['blocked', 'failed_item']);
+                });
+        });
+    }
+
+    /**
+     * Filters `prc_documents` whose current analysis run blocked/failed with a specific reason or hub error.
+     *
+     * @param  Builder<Document>  $query
+     * @return Builder<Document>
+     */
+    public function filterDocumentsBlockedReason(Builder $query, string $reason): Builder
+    {
+        $normalized = trim($reason);
+        if ($normalized === '') {
+            return $query;
+        }
+
+        return $query->whereExists(function (QueryBuilder $sub) use ($normalized): void {
+            $sub->selectRaw('1')
+                ->from('prc_document_versions as dv')
+                ->join('prc_analysis_runs as r', 'r.id', '=', 'dv.current_analysis_run_id')
+                ->join('prc_process_work as w', static function ($join): void {
+                    $join->on(DB::raw('1'), '=', DB::raw('1'))
+                        ->whereRaw(str_replace('prc_analysis_runs.', 'r.', '('.self::WORK_LINK.')'));
+                })
+                ->whereColumn('dv.id', 'prc_documents.current_version_id')
+                ->whereIn('w.state', ['blocked', 'failed_item']);
+
+            self::applyWorkReasonFilter($sub, $normalized);
+        });
+    }
+
+    /**
+     * Shared blocked/hub reason predicate for a `prc_process_work` alias inside table filters.
+     *
+     * @param  Builder<covariant Model>|QueryBuilder  $query
+     */
+    public static function applyWorkReasonFilter(Builder|QueryBuilder $query, string $reason, string $alias = 'w'): void
+    {
+        $normalized = trim($reason);
+        if ($normalized === '') {
+            return;
+        }
+
+        if ($normalized === 'failed_item') {
+            $query->where("{$alias}.state", 'failed_item');
+
+            return;
+        }
+
+        if ($normalized === 'ingest_invalid_input') {
+            $query->where(static function (Builder|QueryBuilder $nested) use ($alias): void {
+                $nested->where("{$alias}.last_error_code", 'ingest_invalid_input')
+                    ->orWhereExists(static function (QueryBuilder $attemptQuery) use ($alias): void {
+                        $attemptQuery->selectRaw('1')
+                            ->from('prc_process_attempts as pa')
+                            ->whereColumn('pa.work_id', "{$alias}.id")
+                            ->where('pa.error_code', 'ingest_invalid_input');
+                    })
+                    ->orWhereExists(static function (QueryBuilder $callQuery) use ($alias): void {
+                        $callQuery->selectRaw('1')
+                            ->from('prc_analysis_llm_requests as m')
+                            ->join('llm_provider_calls as c', 'c.physical_call_id', '=', 'm.physical_call_id')
+                            ->leftJoin('llm_async_operations as op', 'op.physical_call_id', '=', 'm.physical_call_id')
+                            ->whereColumn('m.work_id', "{$alias}.id")
+                            ->whereRaw("
+                                c.failure_code = 'ingest_invalid_input'
+                                OR op.last_error_code = 'ingest_invalid_input'
+                                OR (
+                                    op.terminal_receipt_body IS NOT NULL
+                                    AND op.terminal_receipt_body IS JSON OBJECT
+                                    AND COALESCE(
+                                        NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
+                                        NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
+                                    ) = 'ingest_invalid_input'
+                                )
+                            ");
+                    });
+            });
+
+            return;
+        }
+
+        $query->where("{$alias}.reason_code", $normalized);
     }
 
     /**
@@ -127,7 +409,7 @@ final readonly class AnalysisRunReadRepository
     {
         return $this->query()
             ->where($includeBlocked ? 'execution.active_count' : 'execution.in_flight_count', '>', 0)
-            ->whereExists(static fn (\Illuminate\Database\Query\Builder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
+            ->whereExists(static fn (QueryBuilder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
                 ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')->whereColumn('v.id', 'prc_analysis_runs.document_version_id')
                 ->whereColumn('d.head_generation', 'prc_analysis_runs.expected_document_head_generation')
                 ->whereRaw("(prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id)"));
@@ -157,7 +439,7 @@ final readonly class AnalysisRunReadRepository
     public function stuckScreeningRuns(int $minutes): int
     {
         return $this->query()
-            ->whereExists(fn (\Illuminate\Database\Query\Builder $q) => $q->selectRaw('1')->from('prc_process_work as w')
+            ->whereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('prc_process_work as w')
                 ->whereColumn('w.document_version_id', 'prc_analysis_runs.document_version_id')
                 ->whereColumn('w.input_revision', 'prc_analysis_runs.expected_analysis_generation')
                 ->where('w.stage', 'screening')->whereIn('w.state', ['ready', 'admitted', 'running', 'deferred'])

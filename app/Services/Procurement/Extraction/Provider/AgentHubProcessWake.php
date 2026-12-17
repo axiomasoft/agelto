@@ -80,7 +80,7 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
         }
 
         if ($state === WorkState::Blocked->value && $work->nullableString('reason_code') === 'provider_result_unknown') {
-            return $this->work->scheduleProviderRecovery($workId);
+            return $this->work->wakeAsyncProviderRecovery($workId, $physicalCallId);
         }
 
         return false;

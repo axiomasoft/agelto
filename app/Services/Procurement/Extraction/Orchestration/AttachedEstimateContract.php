@@ -216,26 +216,40 @@ final class AttachedEstimateContract
         }
         $decoded = CanonicalJson::decodeAssocObject($normalizedRaw);
 
-        return $this->validateDecodedPayload($decoded, $arithmetic, validateWholeEstimateTotals: $validateWholeEstimateTotals);
+        return $this->validateDecodedPayload(
+            $decoded,
+            $arithmetic,
+            validateWholeEstimateTotals: $validateWholeEstimateTotals,
+            requireNonEmptyRows: true,
+        );
     }
 
     /**
      * Validates schema, storable strings, ranges, decimal precisions (including 421/пр 7 digits),
      * and totals tree WITHOUT rejecting on arithmetic discrepancies (used when ReaskPolicy handles repairs).
      *
-     * @return AttachedResult
+     * @return ($allowEmpty is true ? array{estimates: list<AttachedEstimate>} : AttachedResult)
      *
      * @throws \InvalidArgumentException
      */
-    public function validateStructure(string $raw, CanonicalSchema $schema, bool $allowEmpty = false): array
-    {
+    public function validateStructure(
+        string $raw,
+        CanonicalSchema $schema,
+        bool $allowEmpty = false,
+        bool $requireNonEmptyRows = false,
+    ): array {
         $normalizedRaw = WireToCanonicalHydrator::hydrateRawJsonIfCompact($raw);
         if (! ($this->validator ?? self::sharedValidator())->validate($normalizedRaw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
         $decoded = CanonicalJson::decodeAssocObject($normalizedRaw);
 
-        return $this->validateDecodedPayload($decoded, validateArithmetic: false, allowEmpty: $allowEmpty);
+        return $this->validateDecodedPayload(
+            $decoded,
+            validateArithmetic: false,
+            allowEmpty: $allowEmpty,
+            requireNonEmptyRows: $requireNonEmptyRows,
+        );
     }
 
     /**
@@ -257,13 +271,13 @@ final class AttachedEstimateContract
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
 
-        return $this->validateDecodedPayload($payload, $arithmetic, $anomalousRowLocations);
+        return $this->validateDecodedPayload($payload, $arithmetic, $anomalousRowLocations, requireNonEmptyRows: true);
     }
 
     /**
      * @param  array<string, mixed>  $decoded
      * @param  list<string>  $anomalousRowLocations
-     * @return AttachedResult
+     * @return ($allowEmpty is true ? array{estimates: list<AttachedEstimate>} : AttachedResult)
      */
     private function validateDecodedPayload(
         array $decoded,
@@ -272,9 +286,17 @@ final class AttachedEstimateContract
         bool $validateWholeEstimateTotals = true,
         bool $validateArithmetic = true,
         bool $allowEmpty = false,
+        bool $requireNonEmptyRows = false,
     ): array {
         $this->assertStorableStrings($decoded);
-        if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
+        if (! isset($decoded['estimates']) || ! is_array($decoded['estimates'])) {
+            throw new \InvalidArgumentException('Список смет не может быть пустым.');
+        }
+        if ($decoded['estimates'] === []) {
+            if ($allowEmpty) {
+                return ['estimates' => []];
+            }
+
             throw new \InvalidArgumentException('Список смет не может быть пустым.');
         }
         /** @var AttachedResult $data Validated against the pinned attached estimate schema above. */
@@ -365,14 +387,17 @@ final class AttachedEstimateContract
                         throw new \InvalidArgumentException('Пустое имя ресурса.');
                     }
                     $this->decimal($resource['quantity'] ?? null, 7);
-                    $this->decimal($resource['price_base'] ?? null, 2);
-                    $this->decimal($resource['price_curr'] ?? null, 2);
+                    $this->decimal($resource['price_base'] ?? null, 6);
+                    $this->decimal($resource['price_curr'] ?? null, 6);
                     $this->decimal($resource['index_value'] ?? null, 7);
                     $this->decimal($resource['transport_cost'] ?? null, 4);
                     $this->decimal($resource['zsr_cost'] ?? null, 4);
                 }
             }
             $this->validateTotals($estimate['totals']);
+            if ($requireNonEmptyRows && ! $allowEmpty && $estimate['rows'] === []) {
+                throw new \InvalidArgumentException('Смета должна содержать хотя бы одну строку.');
+            }
             $totalAmount = $estimate['total_amount'] ?? null;
             if ($estimate['rows'] !== [] || $estimate['totals'] !== [] || (is_string($totalAmount) && trim($totalAmount) !== '')) {
                 $hasNonEmptyEstimate = true;

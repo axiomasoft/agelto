@@ -20,10 +20,13 @@ final class SyncAgentHubAction
     {
         return Action::make('syncAgentHub')
             ->label('Синхронизировать с AgentHub')
+            ->modalSubmitActionLabel('Синхронизировать')
+            ->modalCancelActionLabel('Отмена')
             ->authorize(static fn (): bool => self::canSync())
             ->schema([
                 Select::make('connection')
                     ->label('Соединение')
+                    ->placeholder('Выберите значение')
                     ->default('default')
                     ->required()
                     ->options(static fn (): array => self::connections())

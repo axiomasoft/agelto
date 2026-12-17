@@ -22,12 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * существующего пользователя, поэтому RBAC и audit actor не обходятся. Код 0 — команда settled
  * (applied/unchanged/duplicate), 1 — отказ без записей, 2 — неверные аргументы/нет прав.
  */
-#[Description('Typed operator command Process-ядра: pause, resume, cancel-work, cancel-run, retry-fault, retry-quarantine, retry-failed-item, release-reviewed-listing, ack-incident')]
+#[Description('Typed operator command Process-ядра: pause, resume, cancel-work, cancel-run, retry-fault, retry-quarantine, retry-failed-item, release-reviewed-listing, ack-incident, release-handler-hold')]
 #[AsCommand(name: 'process:control')]
-#[Signature('process:control {action : pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident} {target : scope key, work id, run id или incident id} {--user= : id или email оператора} {--reason= : причина для audit} {--expected= : ожидаемая control_version либо transition_seq} {--command-id= : UUID команды для dedup retry-fault/retry-failed-item}')]
+#[Signature('process:control {action : pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident|release-handler-hold} {target : scope key, work id, run id, incident id или handler hold (id|stage:handler_version)} {--user= : id или email оператора} {--reason= : причина для audit} {--expected= : ожидаемая control_version либо transition_seq} {--command-id= : UUID команды для dedup retry-fault/retry-failed-item}')]
 final class ProcessControlCommand extends Command
 {
-    private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-quarantine', 'retry-failed-item', 'release-reviewed-listing', 'ack-incident'];
+    private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-quarantine', 'retry-failed-item', 'release-reviewed-listing', 'ack-incident', 'release-handler-hold'];
 
     public function __construct(private readonly AdministratorRepository $admins)
     {
@@ -74,6 +74,7 @@ final class ProcessControlCommand extends Command
                 'retry-fault', 'retry-quarantine' => $commands->retryHandlerFaultedWork($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason, quarantine: $action === 'retry-quarantine'),
                 'retry-failed-item' => $commands->retryFailedItem($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason),
                 'ack-incident' => $commands->acknowledgeIncident($actor, new ProcessUuid($target), $version, $reason),
+                'release-handler-hold' => $commands->releaseHandlerHold($actor, $target, $version, $reason),
             };
         } catch (AuthorizationException $exception) {
             $this->error($exception->getMessage());

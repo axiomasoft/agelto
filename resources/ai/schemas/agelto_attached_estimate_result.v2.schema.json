@@ -7,6 +7,7 @@
   "properties": {
     "estimates": {
       "type": "array",
+      "description": "Минимум одна смета. [] только для пустого PDF-фрагмента.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -16,15 +17,15 @@
           "total_amount", "passport", "rows", "totals"
         ],
         "properties": {
-          "ordinal": { "type": "integer", "description": "1-based порядковый номер сметы в документе." },
+          "ordinal": { "type": "integer", "description": "Номер сметы с 1." },
           "estimate_number": { "type": ["string", "null"] },
-          "currency": { "type": "string", "description": "3-буквенный код ISO 4217, напр. RUB." },
+          "currency": { "type": "string", "description": "ISO 4217 (RUB)." },
           "source_sheet_name": { "type": ["string", "null"] },
           "source_row_start": { "type": ["integer", "null"] },
           "source_row_end": { "type": ["integer", "null"] },
-          "source_page_start": { "type": ["integer", "null"], "description": "1-based начальная страница." },
-          "source_page_end": { "type": ["integer", "null"], "description": "1-based конечная страница." },
-          "total_amount": { "type": ["string", "null"], "description": "Итоговая сумма сметы десятичной строкой с точкой (null для ВОР)." },
+          "source_page_start": { "type": ["integer", "null"], "description": "Начало с 1." },
+          "source_page_end": { "type": ["integer", "null"], "description": "Конец с 1." },
+          "total_amount": { "type": ["string", "null"], "description": "Итог строкой с точкой, null для ВОР." },
           "passport": {
             "type": "object",
             "additionalProperties": false,
@@ -72,13 +73,13 @@
                   { "type": "null" }
                 ]
               },
-              "vat_rate": { "type": ["string", "null"], "description": "Фактическая ставка НДС в процентах как напечатано: '22', '20', '10', '7', '5', '0' или null." },
-              "input_vat_compensation_amount": { "type": ["string", "null"], "description": "Сумма компенсации входного НДС при УСН (если есть в концовке)." },
+              "vat_rate": { "type": ["string", "null"], "description": "НДС в % по документу (22, 20, 10, 7, 5, 0)." },
+              "input_vat_compensation_amount": { "type": ["string", "null"], "description": "Компенсация входного НДС при УСН из итогов." },
               "base_year": { "type": ["integer", "null"] },
               "price_level": { "type": ["string", "null"] },
               "regulatory_base": { "type": ["string", "null"] },
               "regulatory_amendments": { "type": ["string", "null"] },
-              "frsn_date": { "type": ["string", "null"], "description": "Дата редакции ФРСН из шапки (ISO YYYY-MM-DD, если определима)." },
+              "frsn_date": { "type": ["string", "null"], "description": "Редакция ФРСН из шапки (YYYY-MM-DD)." },
               "index_letter": { "type": ["string", "null"] },
               "estimate_guid": { "type": ["string", "null"] },
               "object_name": { "type": ["string", "null"] },
@@ -98,6 +99,7 @@
           },
           "rows": {
             "type": "array",
+            "description": "В полной смете минимум одна строка. [] допустим для фрагмента или каркаса.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -145,8 +147,8 @@
                       "additionalProperties": false,
                       "required": ["transport_cost", "zsr_cost"],
                       "properties": {
-                        "transport_cost": { "type": ["string", "null"], "description": "Стоимость доставки/перевозки оборудования." },
-                        "zsr_cost": { "type": ["string", "null"], "description": "Заготовительно-складские расходы (ЗСР) оборудования." }
+                        "transport_cost": { "type": ["string", "null"], "description": "Доставка оборудования." },
+                        "zsr_cost": { "type": ["string", "null"], "description": "ЗСР оборудования." }
                       }
                     },
                     { "type": "null" }

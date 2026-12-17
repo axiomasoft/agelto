@@ -20,6 +20,7 @@ use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
+use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use Illuminate\Support\Facades\DB;
 
 /** No transaction of its own. WorkFinalizer owns result, pointer, journal, outbox and slot release. */
@@ -27,7 +28,8 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
 {
     public function __construct(private EstimatePublisher $publisher, private AnalysisRepository $analyses,
         private EstimateWriter $writer, private AnalysisPromotionRepository $promotions,
-        private ?ProcurementSiblingDeduplicator $deduplicator = null) {}
+        private ?ProcurementSiblingDeduplicator $deduplicator = null,
+        private ?AnalysisDiagnosticsSandbox $diagnosticsSandbox = null) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -90,6 +92,7 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
             [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration]) !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
+        ($this->diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox)->scheduleCleanupAfterCommit($input->analysisRunId->value);
 
         return true;
     }

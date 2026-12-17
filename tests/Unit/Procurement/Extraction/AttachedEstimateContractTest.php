@@ -27,6 +27,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\Procurement\ExtractionFixture;
+use Webmozart\Assert\Assert;
 
 uses(RefreshDatabase::class);
 
@@ -40,11 +42,11 @@ afterEach(function (): void {
 });
 
 /**
- * @param  array<string, mixed>  $estimateOverrides
+ * @param  array{rows?: list<array<string, mixed>>, totals?: list<array<string, mixed>>, passport?: array<string, mixed>, ...<string, mixed>}  $estimateOverrides
  * @param  array<string, mixed>  $passportOverrides
  * @param  array<string, mixed>  $rowOverrides
  * @param  array<string, mixed>  $totalOverrides
- * @return array<string, mixed>
+ * @return array{estimates: array{array{rows: list<array<string, mixed>>, passport: array<string, mixed>, totals: list<array<string, mixed>>, ...}}}
  */
 function validV2AttachedPayload(
     array $estimateOverrides = [],
@@ -186,19 +188,19 @@ test('AttachedEstimateContract::snapshot закрепляет v2-схему и �
     $schema = new CanonicalSchema(CanonicalJson::decodeObject($snapshot['attached_schema']));
     $schemaArr = CanonicalJson::decodeAssocObject($snapshot['attached_schema']);
 
-    expect($schemaArr['title'])->toBe('Agelto Attached Estimate Extraction Output v2')
-        ->and($schemaArr['properties']['estimates']['items']['required'])->toContain('passport')
-        ->and($schemaArr['properties']['estimates']['items']['properties']['rows']['items']['required'])->toContain('is_deductible', 'vor_formula', 'equipment_costs');
+    expect(ExtractionFixture::field($schemaArr, 'title'))->toBe('Agelto Attached Estimate Extraction Output v2')
+        ->and(ExtractionFixture::field($schemaArr, 'properties.estimates.items.required'))->toContain('passport')
+        ->and(ExtractionFixture::field($schemaArr, 'properties.estimates.items.properties.rows.items.required'))->toContain('is_deductible', 'vor_formula', 'equipment_costs');
 
     $payload = validV2AttachedPayload();
     $validated = (new AttachedEstimateContract)->validate(CanonicalJson::encode($payload), $schema);
 
     expect($validated['estimates'])->toHaveCount(1)
-        ->and($validated['estimates'][0]['passport']['unit_scale_rub'])->toBe(1000)
-        ->and($validated['estimates'][0]['passport']['reference'])->toBe('Проект 123-ОВ')
-        ->and($validated['estimates'][0]['passport']['target'])->toBe('engineering')
-        ->and($validated['estimates'][0]['rows'][0]['is_deductible'])->toBeTrue()
-        ->and($validated['estimates'][0]['totals'][0]['kind'])->toBe('input_vat_compensation');
+        ->and(ExtractionFixture::field($validated, 'estimates.0.passport.unit_scale_rub'))->toBe(1000)
+        ->and(ExtractionFixture::field($validated, 'estimates.0.passport.reference'))->toBe('Проект 123-ОВ')
+        ->and(ExtractionFixture::field($validated, 'estimates.0.passport.target'))->toBe('engineering')
+        ->and(ExtractionFixture::field($validated, 'estimates.0.rows.0.is_deductible'))->toBeTrue()
+        ->and(ExtractionFixture::field($validated, 'estimates.0.totals.0.kind'))->toBe('input_vat_compensation');
 
     foreach (['USD', 'EUR', 'CNY', 'BYN', 'KZT'] as $isoCurrency) {
         $other = validV2AttachedPayload(['currency' => $isoCurrency]);
@@ -218,164 +220,164 @@ test('AttachedEstimateContract::validate отклоняет все некорр�
 })->with([
     'пустой список estimates' => [
         static function (array &$p): void {
-            $p['estimates'] = [];
+            data_set($p, 'estimates', []);
         },
         'Список смет не может быть пустым.',
     ],
     'нулевой ordinal' => [
         static function (array &$p): void {
-            $p['estimates'][0]['ordinal'] = 0;
+            data_set($p, 'estimates.0.ordinal', 0);
         },
         'Некорректный порядковый номер сметы.',
     ],
     'отрицательный ordinal' => [
         static function (array &$p): void {
-            $p['estimates'][0]['ordinal'] = -2;
+            data_set($p, 'estimates.0.ordinal', -2);
         },
         'Некорректный порядковый номер сметы.',
     ],
     'дубликат ordinal' => [
         static function (array &$p): void {
-            $p['estimates'][] = $p['estimates'][0];
+            data_set($p, 'estimates.1', ExtractionFixture::field($p, 'estimates.0'));
         },
         'Некорректный порядковый номер сметы.',
     ],
     'валюта не в формате ISO-4217 (строчные)' => [
         static function (array &$p): void {
-            $p['estimates'][0]['currency'] = 'rub';
+            data_set($p, 'estimates.0.currency', 'rub');
         },
         'Некорректный код валюты ISO 4217.',
     ],
     'валюта не из 3 букв' => [
         static function (array &$p): void {
-            $p['estimates'][0]['currency'] = 'RUBB';
+            data_set($p, 'estimates.0.currency', 'RUBB');
         },
         'Некорректный код валюты ISO 4217.',
     ],
     'валюта ZZZ не входит в ISO 4217' => [
         static function (array &$p): void {
-            $p['estimates'][0]['currency'] = 'ZZZ';
+            data_set($p, 'estimates.0.currency', 'ZZZ');
         },
         'Некорректный код валюты ISO 4217.',
     ],
     'неверный формат frsn_date' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['frsn_date'] = '15.01.2026';
+            data_set($p, 'estimates.0.passport.frsn_date', '15.01.2026');
         },
         'Дата паспорта должна быть в формате YYYY-MM-DD.',
     ],
     'несуществующая календарная frsn_date' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['frsn_date'] = '2026-02-30';
+            data_set($p, 'estimates.0.passport.frsn_date', '2026-02-30');
         },
         'Некорректная календарная дата в паспорте.',
     ],
     'неверный формат document_date' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['document_date'] = '2026/02/01';
+            data_set($p, 'estimates.0.passport.document_date', '2026/02/01');
         },
         'Дата паспорта должна быть в формате YYYY-MM-DD.',
     ],
     'неверный формат contract_date' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['contract_date'] = 'not-a-date';
+            data_set($p, 'estimates.0.passport.contract_date', 'not-a-date');
         },
         'Дата паспорта должна быть в формате YYYY-MM-DD.',
     ],
     'unit_scale_rub вне {1, 1000}' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['unit_scale_rub'] = 500;
+            data_set($p, 'estimates.0.passport.unit_scale_rub', 500);
         },
         'Структура ответа не соответствует схеме сметы.',
     ],
     'некорректный vat_rate' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['vat_rate'] = '150';
+            data_set($p, 'estimates.0.passport.vat_rate', '150');
         },
         'Ставка НДС должна быть в диапазоне 0..100.',
     ],
     'некорректный base_year' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['base_year'] = 1800;
+            data_set($p, 'estimates.0.passport.base_year', 1800);
         },
         'Некорректный базовый год цен.',
     ],
     'отрицательный rows_expected' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['rows_expected'] = -1;
+            data_set($p, 'estimates.0.passport.rows_expected', -1);
         },
         'Некорректное ожидаемое количество строк.',
     ],
     'неположительный row_index' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['row_index'] = 0;
+            data_set($p, 'estimates.0.rows.0.row_index', 0);
         },
         'Некорректная строка сметы.',
     ],
     'неположительный source_page_start' => [
         static function (array &$p): void {
-            $p['estimates'][0]['source_page_start'] = 0;
+            data_set($p, 'estimates.0.source_page_start', 0);
         },
         'Некорректный диапазон страниц.',
     ],
     'source_row_end < source_row_start' => [
         static function (array &$p): void {
-            $p['estimates'][0]['source_row_start'] = 10;
-            $p['estimates'][0]['source_row_end'] = 5;
+            data_set($p, 'estimates.0.source_row_start', 10);
+            data_set($p, 'estimates.0.source_row_end', 5);
         },
         'Некорректный диапазон строк.',
     ],
     'неположительный chapter_number' => [
         static function (array &$p): void {
-            $p['estimates'][0]['totals'][0]['chapter_number'] = 0;
+            data_set($p, 'estimates.0.totals.0.chapter_number', 0);
         },
         'Некорректный номер главы в итогах.',
     ],
     'некорректный rate в totals' => [
         static function (array &$p): void {
-            $p['estimates'][0]['totals'][0]['rate'] = 'abc';
+            data_set($p, 'estimates.0.totals.0.rate', 'abc');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'пустой quality.fields' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['quality']['fields'] = [];
+            data_set($p, 'estimates.0.rows.0.quality.fields', []);
         },
         'Список нечитаемых полей не может быть пустым.',
     ],
     'двойной минус --1 в transport_cost ресурса' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['resources'][0]['transport_cost'] = '--1';
+            data_set($p, 'estimates.0.rows.0.resources.0.transport_cost', '--1');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'двойной минус --1 в zsr_cost ресурса' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['resources'][0]['zsr_cost'] = '--1';
+            data_set($p, 'estimates.0.rows.0.resources.0.zsr_cost', '--1');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'превышение numeric(18,4) в transport_cost ресурса' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['resources'][0]['transport_cost'] = '100000000000000.0000';
+            data_set($p, 'estimates.0.rows.0.resources.0.transport_cost', '100000000000000.0000');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'превышение numeric(18,4) в zsr_cost ресурса' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['resources'][0]['zsr_cost'] = '100000000000000.0000';
+            data_set($p, 'estimates.0.rows.0.resources.0.zsr_cost', '100000000000000.0000');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'двойной минус --1 в total_price_curr' => [
         static function (array &$p): void {
-            $p['estimates'][0]['rows'][0]['total_price_curr'] = '--1';
+            data_set($p, 'estimates.0.rows.0.total_price_curr', '--1');
         },
         'Число сметы выходит за пределы допустимой точности.',
     ],
     'неизвестный passport.target' => [
         static function (array &$p): void {
-            $p['estimates'][0]['passport']['target'] = 'unknown_target';
+            data_set($p, 'estimates.0.passport.target', 'unknown_target');
         },
         'Структура ответа не соответствует схеме сметы.',
     ],
@@ -470,7 +472,7 @@ test('AttachedEstimateContract::snapshot использует PromptComposer с 
         $fileId,
     );
     $payload = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
-    expect($payload['messages'])->toBe([
+    expect(ExtractionFixture::field($payload, 'messages'))->toBe([
         ['content' => $updated['attached_system'], 'role' => 'system'],
         ['content' => 'Версионированная user-инструкция v2.', 'role' => 'user'],
     ]);
@@ -544,7 +546,7 @@ test('AttachedEstimateContract сохраняет диапазон 16 целых
         ],
     );
     $validated13 = $contract->validate(CanonicalJson::encode($payload13), $schema);
-    expect($validated13['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000.00');
+    expect(ExtractionFixture::field($validated13, 'estimates.0.rows.0.unit_price_curr'))->toBe('1000000000000.00');
 
     $payload16 = validV2AttachedPayload(
         estimateOverrides: [
@@ -576,7 +578,7 @@ test('AttachedEstimateContract сохраняет диапазон 16 целых
         ],
     );
     $validated16 = $contract->validate(CanonicalJson::encode($payload16), $schema);
-    expect($validated16['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000000.123456');
+    expect(ExtractionFixture::field($validated16, 'estimates.0.rows.0.unit_price_curr'))->toBe('1000000000000000.123456');
 
     $payload17 = validV2AttachedPayload(
         rowOverrides: ['unit_price_curr' => '10000000000000000.00'],
@@ -640,7 +642,7 @@ test('AttachedEstimateContract различает subtotal_no_vat (Итого п
     ];
 
     $validated = $contract->validate(CanonicalJson::encode($payload), $schema);
-    expect($validated['estimates'][0]['total_amount'])->toBe('24.40');
+    expect(ExtractionFixture::field($validated, 'estimates.0.total_amount'))->toBe('24.40');
 });
 
 test('AttachedEstimateContract::validateLocalPayload валидирует 1000-строчную смету с длинными именами (>1 MiB даже на 100 строк), а удалённый CanonicalSchemaValidator держит лимит 1 MiB', function (): void {
@@ -668,7 +670,7 @@ test('AttachedEstimateContract::validateLocalPayload валидирует 1000-�
         ],
     );
 
-    $templateRow = $payload['estimates'][0]['rows'][0];
+    $templateRow = $payload['estimates'][0]['rows'][0] ?? throw new RuntimeException('Нет строки');
     $templateRow['resources'] = [];
     $templateRow['modifiers'] = [];
     $templateRow['index_value'] = null;
@@ -702,7 +704,7 @@ test('AttachedEstimateContract::validateLocalPayload валидирует 1000-�
 
     $validated = $contract->validateLocalPayload($payload, $schema);
     expect($validated['estimates'][0]['rows'])->toHaveCount(1000)
-        ->and($validated['estimates'][0]['total_amount'])->toBe('100000.00');
+        ->and(ExtractionFixture::field($validated, 'estimates.0.total_amount'))->toBe('100000.00');
 });
 
 test('AttachedEstimateContract принимает 7 знаков после запятой для quantity/index_value/modifiers и делегирует ВОР + Уровни 2–4', function (): void {
@@ -715,6 +717,7 @@ test('AttachedEstimateContract принимает 7 знаков после за
         passportOverrides: ['input_vat_compensation_amount' => '247.16'],
         rowOverrides: [
             'quantity' => '1.0000001',
+            'quality' => null,
             'is_deductible' => false,
             'index_value' => '1.1234567',
             'modifiers' => [['code' => 'К=1.1234567', 'value' => '1.1234567', 'kind' => 'winter']],
@@ -744,7 +747,7 @@ test('AttachedEstimateContract принимает 7 знаков после за
     );
     $vorBroken['estimates'][0]['totals'] = [];
     $vorBroken['estimates'][0]['total_amount'] = null;
-    $vorRes = $contract->verifyEstimate($vorBroken['estimates'][0]);
+    $vorRes = $contract->verifyEstimate(ExtractionFixture::estimate($vorBroken['estimates'][0]));
     expect($vorRes->hasCode('vor_formula_mismatch'))->toBeTrue();
 
     // KS-3 прокидывает non_additive_with_estimates в structuredValidationNotes():
@@ -755,7 +758,7 @@ test('AttachedEstimateContract принимает 7 знаков после за
         passportOverrides: ['estimate_type' => 'ks3', 'tax_regime' => 'vat_exempt_no_compensation', 'vat_rate' => null, 'input_vat_compensation_amount' => null, 'rows_expected' => 1],
         rowOverrides: ['quantity' => null, 'is_deductible' => false, 'unit_price_curr' => null, 'total_price_curr' => '1000.00', 'vor_formula' => null, 'equipment_costs' => ['transport_cost' => '0', 'zsr_cost' => '0'], 'modifiers' => [], 'resources' => [], 'ks3_amounts' => ['since_start' => '2500.00', 'since_year_start' => '1500.00', 'reporting_period' => '1000.00']],
     );
-    $ks3Res = $contract->verifyEstimate($ks3Payload['estimates'][0]);
+    $ks3Res = $contract->verifyEstimate(ExtractionFixture::estimate($ks3Payload['estimates'][0]));
     expect($ks3Res->structuredValidationNotes()['non_additive_with_estimates'] ?? null)->toBeTrue();
 });
 
@@ -794,7 +797,7 @@ test('AttachedEstimateContract допускает разбивку resources в 
         ],
     ];
 
-    $baseRow = validV2AttachedPayload()['estimates'][0]['rows'][0];
+    $baseRow = validV2AttachedPayload()['estimates'][0]['rows'][0] ?? throw new RuntimeException('Нет строки');
     $payload = validV2AttachedPayload(
         estimateOverrides: [
             'total_amount' => '28826.29',
@@ -893,8 +896,8 @@ test('AttachedEstimateContract допускает разбивку resources в 
 
     $validated = $contract->validateStructure(CanonicalJson::encode($payload), $schema);
     expect($validated['estimates'][0]['rows'])->toHaveCount(3)
-        ->and($validated['estimates'][0]['rows'][1]['resources'])->toHaveCount(2)
-        ->and($validated['estimates'][0]['rows'][2]['resources'])->toHaveCount(2);
+        ->and(ExtractionFixture::field($validated, 'estimates.0.rows.1.resources'))->toHaveCount(2)
+        ->and(ExtractionFixture::field($validated, 'estimates.0.rows.2.resources'))->toHaveCount(2);
 
     // Заголовки разделов и подразделов по-прежнему не могут нести ресурсы.
     foreach (['section_header', 'subsection_header'] as $headerType) {
@@ -925,7 +928,7 @@ test('AttachedEstimateContract::validateStructure отклоняет пусто�
     // При allowEmpty: true (хвостовой/титульный слайс multi-slice PDF без сметных строк) структура принимается до mergeSlices().
     $emptyAllowed = $contract->validateStructure(CanonicalJson::encode($empty), $schema, allowEmpty: true);
     expect($emptyAllowed['estimates'])->toHaveCount(1)
-        ->and($emptyAllowed['estimates'][0]['rows'])->toBe([]);
+        ->and(ExtractionFixture::field($emptyAllowed, 'estimates.0.rows'))->toBe([]);
 
     // Наличие хотя бы 1 итога или непустого total_amount считается непустым результатом.
     $withTotalOnly = validV2AttachedPayload(
@@ -944,7 +947,10 @@ test('AttachedEstimateContract::validateStructure отклоняет пусто�
             'total_amount' => null,
         ],
     );
-    expect($contract->validateStructure(CanonicalJson::encode($withTotalOnly), $schema)['estimates'])->toHaveCount(1);
+    $totalsJson = CanonicalJson::encode($withTotalOnly);
+    expect($contract->validateStructure($totalsJson, $schema)['estimates'])->toHaveCount(1)
+        ->and(fn () => $contract->validateStructure($totalsJson, $schema, requireNonEmptyRows: true))
+        ->toThrow(InvalidArgumentException::class, 'Смета должна содержать хотя бы одну строку.');
 
     $withAmountOnly = validV2AttachedPayload(
         estimateOverrides: [
@@ -991,7 +997,7 @@ test('AttachedDocumentExtractionHandler::compactStructuredXmlReference сжим�
             ],
         ]],
         'unmapped' => ['NoiseTag' => 400],
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 
     $gsfxDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gsfx);
     expect($gsfxDigest)->toContain('# STRUCTURED_XML_DIGEST format=gsfx')
@@ -1040,7 +1046,7 @@ test('AttachedDocumentExtractionHandler::compactStructuredXmlReference сжим�
                 'price_per_unit_cur' => '0',
             ]],
         ]],
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 
     $ggeDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gge);
     expect($ggeDigest)->toContain('# STRUCTURED_XML_DIGEST format=gge_rim schema_version=1_01')
@@ -1050,7 +1056,7 @@ test('AttachedDocumentExtractionHandler::compactStructuredXmlReference сжим�
         ->and($ggeDigest)->toContain('Строительный мусор')
         ->and(strlen($ggeDigest))->toBeLessThan(strlen($gge));
 
-    $genericJson = json_encode(['a' => '1', 'empty' => null, 'arr' => [], 'unmapped' => ['x' => 1]], JSON_PRETTY_PRINT);
+    $genericJson = json_encode(['a' => '1', 'empty' => null, 'arr' => [], 'unmapped' => ['x' => 1]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
     expect(AttachedDocumentExtractionHandler::compactStructuredXmlReference($genericJson))->toBe('{"a":"1"}')
         ->and(AttachedDocumentExtractionHandler::compactStructuredXmlReference("  обычный текст  \n"))->toBe('обычный текст');
 });
@@ -1082,11 +1088,11 @@ test('WireToCanonicalHydrator нормализует составной БИМ i
     );
 
     $validated = $contract->validateStructure(CanonicalJson::encode($payload), $schema);
-    $row = $validated['estimates'][0]['rows'][0];
-    expect($row['index_value'])->toBeNull()
-        ->and($row['index_code'])->toBe('ОТ-46; ЭМ-46; М-46 (32.15; 14.87; 7.94)')
-        ->and($row['resources'][0]['index_value'])->toBeNull()
-        ->and($row['resources'][0]['index_code'])->toBe('7.94; 8.12');
+    $row = $validated['estimates'][0]['rows'][0] ?? throw new RuntimeException('Нет строки');
+    expect(ExtractionFixture::field($row, 'index_value'))->toBeNull()
+        ->and(ExtractionFixture::field($row, 'index_code'))->toBe('ОТ-46; ЭМ-46; М-46 (32.15; 14.87; 7.94)')
+        ->and(ExtractionFixture::field($row, 'resources.0.index_value'))->toBeNull()
+        ->and(ExtractionFixture::field($row, 'resources.0.index_code'))->toBe('7.94; 8.12');
 
     // 2. Одиночный числовой индекс с запятой нормализуется в десятичное число с точкой:
     $commaPayload = validV2AttachedPayload(
@@ -1096,8 +1102,8 @@ test('WireToCanonicalHydrator нормализует составной БИМ i
         ],
     );
     $validatedComma = $contract->validateStructure(CanonicalJson::encode($commaPayload), $schema);
-    expect($validatedComma['estimates'][0]['rows'][0]['index_value'])->toBe('12.345')
-        ->and($validatedComma['estimates'][0]['rows'][0]['index_code'])->toBe('И-01');
+    expect(ExtractionFixture::field($validatedComma, 'estimates.0.rows.0.index_value'))->toBe('12.345')
+        ->and(ExtractionFixture::field($validatedComma, 'estimates.0.rows.0.index_code'))->toBe('И-01');
 
     // 3. Compact v3 wire format также нормализует составной index_value:
     $compact = json_encode([
@@ -1120,8 +1126,8 @@ test('WireToCanonicalHydrator нормализует составной БИМ i
         ]],
     ], JSON_THROW_ON_ERROR);
     $validatedCompact = $contract->validateStructure($compact, $schema);
-    expect($validatedCompact['estimates'][0]['rows'][0]['index_value'])->toBeNull()
-        ->and($validatedCompact['estimates'][0]['rows'][0]['index_code'])->toBe('ОТ-01; ЭМ-01; М-01 (28.44; 16.02; 6.71)');
+    expect(ExtractionFixture::field($validatedCompact, 'estimates.0.rows.0.index_value'))->toBeNull()
+        ->and(ExtractionFixture::field($validatedCompact, 'estimates.0.rows.0.index_code'))->toBe('ОТ-01; ЭМ-01; М-01 (28.44; 16.02; 6.71)');
 });
 
 test('multi-slice валидация структуры принимает слайс с коэффициентом (qty * price != total) без InvalidArgumentException и проверяет целостность дерева итогов', function (): void {
@@ -1161,13 +1167,16 @@ test('multi-slice валидация структуры принимает сл�
 
     // validateStructure (используемый для multi-slice слайсов) принимает структуру, не падая на расхождении qty*price != total.
     $structured = $contract->validateStructure(CanonicalJson::encode($slicePayload), $schema);
-    expect($structured['estimates'][0]['rows'][0]['total_price_curr'])->toBe('230.00');
+    expect(ExtractionFixture::field($structured, 'estimates.0.rows.0.total_price_curr'))->toBe('230.00');
 
     // validateEstimateTotals(..., validateArithmetic: false) при склейке слайсов пропускает арифметические расхождения
     // (полная верификация выполняется при публикации), но по-прежнему отклоняет цикл/битого родителя в дереве итогов.
     $contract->validateEstimateTotals($structured['estimates'][0], validateArithmetic: false);
 
     $brokenTree = $structured['estimates'][0];
+    if (! isset($brokenTree['totals'][0])) {
+        throw new RuntimeException('Нет итогов');
+    }
     $brokenTree['totals'][0]['parent_id'] = 'missing_parent';
     expect(fn () => $contract->validateEstimateTotals($brokenTree, validateArithmetic: false))
         ->toThrow(InvalidArgumentException::class, 'Дерево итогов содержит цикл или неизвестного родителя.');
@@ -1199,7 +1208,7 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
     DB::table('prc_document_blobs')->insert([
         'id' => $docBlobId,
         'storage_domain_id' => $domainId,
-        'content_hash' => DB::raw("decode('{$docHash}', 'hex')"),
+        'content_hash' => '\\x'.$docHash,
         'disk' => 'local',
         'object_key' => 'documents/truncated',
         'size_bytes' => 1024,
@@ -1219,7 +1228,7 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
         'revision_no' => 1,
         'blob_id' => $docBlobId,
         'first_seen_at' => now(),
-        'content_hash' => DB::raw("decode('{$docHash}', 'hex')"),
+        'content_hash' => '\\x'.$docHash,
         'size_bytes' => 1024,
         'filename' => 'Выполнение ремонтных работ без расширения',
         'extension' => '',
@@ -1238,7 +1247,7 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
         DB::table('prc_document_blobs')->insert([
             'id' => $repBlobId,
             'storage_domain_id' => $domainId,
-            'content_hash' => DB::raw("decode('{$contentHash}', 'hex')"),
+            'content_hash' => '\\x'.$contentHash,
             'disk' => 'local',
             'object_key' => $path,
             'size_bytes' => strlen($content),
@@ -1248,8 +1257,8 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
             'document_version_id' => $verId,
             'kind' => $kind,
             'blob_id' => $repBlobId,
-            'preparation_recipe_hash' => DB::raw("decode('{$prepHash}', 'hex')"),
-            'content_hash' => DB::raw("decode('{$contentHash}', 'hex')"),
+            'preparation_recipe_hash' => '\\x'.$prepHash,
+            'content_hash' => '\\x'.$contentHash,
             'range_key' => 'full',
             'tool_version' => 'prepare/1',
             'coverage_manifest' => json_encode(['source_units' => 1, 'covered' => [[0, 1]], 'missing' => []], JSON_THROW_ON_ERROR),
@@ -1272,14 +1281,15 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
         ->toContain('TEXT_GRID_FORMAT: escaped_v1');
 
     $gridId = DB::table('prc_document_representations')->where('document_version_id', $verId)->where('kind', 'text_grid')->value('id');
-    $hash = hash('sha256', Storage::disk('local')->get('reps/grid.txt'));
+    $grid = Assert::string(Storage::disk('local')->get('reps/grid.txt'));
+    $hash = hash('sha256', $grid);
 
     // 3. Появился text -> наивысший приоритет.
     $insertRep('text', 'reps/ocr.txt', 'OCR plain text');
     expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('OCR plain text');
-    $read = static fn () => AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId, representationId: $gridId, expectedHash: $hash);
+    $read = static fn () => AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId, representationId: Assert::integer($gridId), expectedHash: $hash);
     expect($read())->toContain('TEXT_GRID_FORMAT: escaped_v1');
-    Storage::disk('local')->put('reps/grid.txt', str_repeat('x', strlen(Storage::disk('local')->get('reps/grid.txt'))));
+    Storage::disk('local')->put('reps/grid.txt', str_repeat('x', strlen($grid)));
     expect($read())->toBeNull();
 });
 
@@ -1309,4 +1319,33 @@ test('AttachedDocumentExtractionHandler::sliceOcrTextByPageRange вырезае�
     $plain = "Обычный текст без маркеров страниц\nСтрока 2";
     expect(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($plain, 1, 2))->toBe($plain)
         ->and(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($anchored, 10, 20))->toBe($anchored);
+});
+
+test('P0.5: AttachedEstimateContract соблюдает режимы full / repair / slice и совпадает с cross-language golden фикстурами validate.rs', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = AttachedEstimateContract::schema();
+
+    $rawGolden = file_get_contents(base_path('tests/Fixtures/Procurement/Extraction/contract-parity-golden.json'));
+    expect($rawGolden)->toBeString();
+    /** @var array{cases: list<array{id: string, mode: string, expected_valid: bool, payload: array<string, mixed>}>} $golden */
+    $golden = json_decode((string) $rawGolden, true, flags: JSON_THROW_ON_ERROR);
+
+    foreach ($golden['cases'] as $case) {
+        $json = CanonicalJson::encode($case['payload']);
+        $actualValid = true;
+        try {
+            match ($case['mode']) {
+                'full' => $contract->validate($json, $schema),
+                'repair' => $contract->validateStructure($json, $schema, allowEmpty: false),
+                'slice' => $contract->validateStructure($json, $schema, allowEmpty: true),
+                default => throw new InvalidArgumentException('Unknown mode '.$case['mode']),
+            };
+        } catch (InvalidArgumentException) {
+            $actualValid = false;
+        }
+
+        expect($actualValid)->toBe($case['expected_valid'], "Golden parity mismatch for case '{$case['id']}' ({$case['mode']})");
+    }
+
+    expect($contract->validateStructure('{"estimates":[]}', $schema, allowEmpty: true))->toBe(['estimates' => []]);
 });

@@ -18,5 +18,6 @@ final readonly class AnalysisRequestLink
         public string $physicalCallId,
         public ContentHash $expectedWorkInputHash,
         public ContentHash $recipeHash,
+        public ?ProcessUuid $attemptId = null,
     ) {}
 }

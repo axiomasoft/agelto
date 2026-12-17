@@ -19,8 +19,22 @@ final class AdminDateFilter
         return Filter::make($field)
             ->label($label)
             ->schema([
-                DatePicker::make('from')->native(false)->displayFormat('d.m.Y')->label($label.' с'),
-                DatePicker::make('until')->native(false)->displayFormat('d.m.Y')->label($label.' по'),
+                DatePicker::make('from')
+                    ->native(false)
+                    ->locale('ru')
+                    ->format('Y-m-d')
+                    ->displayFormat('d.m.Y')
+                    ->placeholder('дд.мм.гггг')
+                    ->closeOnDateSelection()
+                    ->label($label.' с'),
+                DatePicker::make('until')
+                    ->native(false)
+                    ->locale('ru')
+                    ->format('Y-m-d')
+                    ->displayFormat('d.m.Y')
+                    ->placeholder('дд.мм.гггг')
+                    ->closeOnDateSelection()
+                    ->label($label.' по'),
             ])
             ->query(function (Builder $query, array $data) use ($column): Builder {
                 $from = self::date($data['from'] ?? null);
@@ -45,11 +59,13 @@ final class AdminDateFilter
 
     private static function date(mixed $value): ?string
     {
-        if (! is_string($value) || preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $parts) !== 1) {
+        if (! is_string($value) || preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/D', trim($value), $parts) !== 1) {
             return null;
         }
 
-        return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]) ? $value : null;
+        return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
+            ? sprintf('%s-%s-%s', $parts[1], $parts[2], $parts[3])
+            : null;
     }
 
     private static function label(string $date): string

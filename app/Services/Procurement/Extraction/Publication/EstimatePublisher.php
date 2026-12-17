@@ -39,6 +39,7 @@ use Illuminate\Support\Facades\DB;
  * DB-only validation: safe both before finalization and under its existing subject locks.
  *
  * @phpstan-import-type AttachedResult from AttachedEstimateContract
+ * @phpstan-import-type NativeSource from NativeEstimateTrack
  */
 final readonly class EstimatePublisher
 {
@@ -185,6 +186,18 @@ final readonly class EstimatePublisher
         [$persistedAttempts, $persistedReason] = $this->stitchedRepairMetadata($run);
         $reaskAttempts = is_array($summary) && is_int($summary['reask_attempts'] ?? null) ? $summary['reask_attempts'] : $persistedAttempts;
         $reaskReason = is_array($summary) && is_string($summary['reask_reason'] ?? null) ? $summary['reask_reason'] : $persistedReason;
+        $reviewMetadata = [];
+        if (is_array($summary)) {
+            if (($summary['needs_review'] ?? null) === true) {
+                $reviewMetadata['needs_review'] = true;
+            }
+            if (is_string($summary['branch_reason'] ?? null) && trim($summary['branch_reason']) !== '') {
+                $reviewMetadata['branch_reason'] = trim($summary['branch_reason']);
+            }
+            if (is_array($summary['second_opinion'] ?? null)) {
+                $reviewMetadata['second_opinion'] = $summary['second_opinion'];
+            }
+        }
         $source = ['source_blob_sha256' => $document->string('source_hash'),
             'remote_job_id' => $document->string('remote_job_id'), 'output_hash' => $document->string('output_hash')];
         $sliceProvenance = $this->sliceProvenanceFromSummary($document->nullableString('validation_summary'));
@@ -214,6 +227,7 @@ final readonly class EstimatePublisher
                 reaskAttempts: $reaskAttempts,
                 reaskReason: $reaskReason,
                 verificationContext: $verificationContext,
+                reviewMetadata: $reviewMetadata,
             );
         }
     }
@@ -280,7 +294,7 @@ final readonly class EstimatePublisher
      * @return array{
      *     digest: string,
      *     attached: AttachedResult,
-     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string},
+     *     source: NativeSource,
      *     docs: non-empty-list<CanonicalEstimateDocument>
      * }
      */
@@ -319,7 +333,7 @@ final readonly class EstimatePublisher
      * @return array{
      *     digest: string,
      *     attached: AttachedResult,
-     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string},
+     *     source: NativeSource,
      *     docs: non-empty-list<CanonicalEstimateDocument>
      * }|null
      */
@@ -350,7 +364,7 @@ final readonly class EstimatePublisher
 
         /** @var AttachedResult $attached */
         $attached = $decoded['attached'];
-        /** @var array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string} $source */
+        /** @var NativeSource $source */
         $source = $decoded['source'];
         $digest = $decoded['digest'];
 

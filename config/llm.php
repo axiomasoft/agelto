@@ -27,6 +27,11 @@ return [
         'prefix' => env('LLM_RECEIPTS_PREFIX', 'llm-receipts/v2'),
     ],
 
+    'analysis_runtime' => [
+        'dir' => env('ANALYSIS_RUNTIME_DIR', 'analysis-runtime'),
+        'retention_days' => max(1, (int) env('ANALYSIS_RUNTIME_RETENTION_DAYS', 30)),
+    ],
+
     // Explicit operator-provisioned identities/pricing. Empty configuration creates no paid work.
     'analysis_profile' => env('LLM_ANALYSIS_PROFILE'),
     'profiles_json' => env('LLM_ANALYSIS_PROFILES_JSON', '{}'),
@@ -45,7 +50,7 @@ return [
                 'budget_account' => env('AGENTHUB_BUDGET_ACCOUNT', 'agenthub-default'),
                 'request_timeout_seconds' => (int) env('AGENTHUB_REQUEST_TIMEOUT', 60),
                 'poll_interval_seconds' => (int) env('AGENTHUB_POLL_INTERVAL', 5),
-                'max_wait_seconds' => (int) env('AGENTHUB_MAX_WAIT_SECONDS', 540),
+                'max_wait_seconds' => (int) env('AGENTHUB_MAX_WAIT_SECONDS', 1260),
                 'max_upload_bytes' => (int) env('AGENTHUB_MAX_UPLOAD_BYTES', 52_428_800),
             ],
         ],

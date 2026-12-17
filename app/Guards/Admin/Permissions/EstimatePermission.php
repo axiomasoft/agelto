@@ -14,6 +14,7 @@ enum EstimatePermission: string
 {
     case ViewAny = 'estimate.view_any';
     case View = 'estimate.view';
+    case ViewNotes = 'estimate.view_notes';
     case Create = 'estimate.create';
     case Update = 'estimate.update';
     case Delete = 'estimate.delete';

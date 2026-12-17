@@ -180,12 +180,40 @@ final class WorkFeeder
         $count = count($cohorts);
         $cap = (int) ceil($parent->maxOutstanding / 2);
         $active = $count >= 2 ? $this->admissions->activeByCohort($parent->id->value) : [];
-        foreach (FairnessCursor::after($cohorts, $cursor->lastCohort) as $cohort) {
+        $orderedCohorts = FairnessCursor::after($cohorts, $cursor->lastCohort);
+        $priorityStageValues = $this->policy->priorityStageValuesOfParentLane($parent->key);
+        if ($priorityStageValues !== []) {
+            $prioritized = [];
+            $deferred = [];
+            foreach ($orderedCohorts as $cohort) {
+                $cohortValues = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort] ?? []);
+                if (array_intersect($priorityStageValues, $cohortValues) !== []) {
+                    $prioritized[] = $cohort;
+                } else {
+                    $deferred[] = $cohort;
+                }
+            }
+            $orderedCohorts = [...$prioritized, ...$deferred];
+        }
+        foreach ($orderedCohorts as $cohort) {
             if ($count >= 2 && ($active[$cohort] ?? 0) >= $cap) {
                 continue;
             }
             $values = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort] ?? throw new \LogicException('Missing eligible stages: '.$cohort));
-            foreach (FairnessCursor::after($values, $cursor->lastStage($cohort)?->value) as $value) {
+            $orderedStages = FairnessCursor::after($values, $cursor->lastStage($cohort)?->value);
+            if ($priorityStageValues !== []) {
+                $orderedStages = [
+                    ...array_values(array_filter(
+                        $priorityStageValues,
+                        static fn (string $value): bool => in_array($value, $orderedStages, true),
+                    )),
+                    ...array_values(array_filter(
+                        $orderedStages,
+                        static fn (string $value): bool => ! in_array($value, $priorityStageValues, true),
+                    )),
+                ];
+            }
+            foreach ($orderedStages as $value) {
                 $status = $this->admitStage(StageCode::from($value), $cohort, $cursor, $count, $heartbeat);
                 if (in_array($status, [AdmissionStatus::Admitted, AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
                     return $status;

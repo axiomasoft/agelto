@@ -66,6 +66,7 @@ final class ViewDocument extends ViewRecord
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                 ->modalDescription('Agelto скачает и подготовит файл, если это потребуется, затем запустит анализ выбранной моделью.')
                 ->modalSubmitActionLabel('Поставить в очередь')
+                ->modalCancelActionLabel('Отмена')
                 ->visible(fn (): bool => $document->removed_at === null)
                 ->schema([
                     Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),

@@ -1,0 +1,703 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "full_valid_single_canonical_v2",
+      "mode": "full",
+      "expected_valid": true,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": "ЛСР-01",
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 10,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "1234.56",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": "construction",
+              "form_variant": "rim_421_12col",
+              "calc_method": "resource_index",
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": "I кв. 2026 г.",
+              "regulatory_base": "ФСНБ-2022",
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 1
+            },
+            "rows": [
+              {
+                "row_index": 1,
+                "row_type": "item",
+                "source_position_number": "1",
+                "code": "ГЭСН01-01-001-01",
+                "name": "Монтаж оборудования",
+                "unit": "шт",
+                "quantity": "100.000",
+                "is_deductible": false,
+                "unit_price_base": null,
+                "unit_price_curr": "12.3456",
+                "index_code": null,
+                "index_value": null,
+                "total_price_base": null,
+                "total_price_curr": "1234.56",
+                "work_type_name": null,
+                "vor_formula": null,
+                "vor_project_link": null,
+                "equipment_costs": null,
+                "modifiers": [],
+                "ks3_amounts": null,
+                "quality": null,
+                "source_location": "ЛСР!A5",
+                "resources": [
+                  {
+                    "resource_type": "material",
+                    "code": "ФССЦ-01",
+                    "name": "Расходник",
+                    "unit": "шт",
+                    "quantity": "100.000",
+                    "is_deductible": false,
+                    "price_base": null,
+                    "price_curr": "12.3456",
+                    "index_code": null,
+                    "index_value": null,
+                    "transport_cost": null,
+                    "zsr_cost": null
+                  }
+                ]
+              }
+            ],
+            "totals": [
+              {
+                "node_id": "t1",
+                "parent_id": null,
+                "label": "Всего",
+                "kind": "grand_total",
+                "rate": null,
+                "value": "1234.56",
+                "chapter_number": null,
+                "source_location": "ЛСР!F10"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_valid_compact_v3",
+      "mode": "full",
+      "expected_valid": true,
+      "payload": {
+        "e": [
+          {
+            "o": 1,
+            "cur": "RUB",
+            "sh": "ЛСР",
+            "ta": "200.00",
+            "pp": {
+              "et": "local_estimate",
+              "tr": "vat_exempt_no_compensation",
+              "us": 1,
+              "re": 1
+            },
+            "r": [
+              {
+                "i": 1,
+                "t": "P",
+                "p": "1",
+                "n": "Монтаж",
+                "u": "шт",
+                "q": "2",
+                "cu": "100.00",
+                "ct": "200.00",
+                "ln": 5
+              }
+            ],
+            "tt": [
+              {
+                "id": "t1",
+                "l": "Всего",
+                "k": "gt",
+                "v": "200.00",
+                "ln": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_rejects_empty_estimates",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": []
+      }
+    },
+    {
+      "id": "full_rejects_empty_rows_even_with_totals",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": "ЛСР-01",
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 10,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "100.00",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 0
+            },
+            "rows": [],
+            "totals": [
+              {
+                "node_id": "t1",
+                "parent_id": null,
+                "label": "Всего",
+                "kind": "grand_total",
+                "rate": null,
+                "value": "100.00",
+                "chapter_number": null,
+                "source_location": "ЛСР!F10"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "repair_accepts_totals_without_rows",
+      "mode": "repair",
+      "expected_valid": true,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": "ЛСР-01",
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 10,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "100.00",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 0
+            },
+            "rows": [],
+            "totals": [
+              {
+                "node_id": "t1",
+                "parent_id": null,
+                "label": "Всего",
+                "kind": "grand_total",
+                "rate": null,
+                "value": "100.00",
+                "chapter_number": null,
+                "source_location": "ЛСР!F10"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "repair_rejects_empty_estimates",
+      "mode": "repair",
+      "expected_valid": false,
+      "payload": {
+        "estimates": []
+      }
+    },
+    {
+      "id": "slice_accepts_empty_estimates",
+      "mode": "slice",
+      "expected_valid": true,
+      "payload": {
+        "estimates": []
+      }
+    },
+    {
+      "id": "slice_accepts_empty_estimate_skeleton",
+      "mode": "slice",
+      "expected_valid": true,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": null,
+            "currency": "RUB",
+            "source_sheet_name": null,
+            "source_row_start": null,
+            "source_row_end": null,
+            "source_page_start": 20,
+            "source_page_end": 21,
+            "total_amount": null,
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": null,
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": null
+            },
+            "rows": [],
+            "totals": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_rejects_zero_row_index",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": null,
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 5,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "10.00",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 1
+            },
+            "rows": [
+              {
+                "row_index": 0,
+                "row_type": "item",
+                "source_position_number": "1",
+                "code": null,
+                "name": "Монтаж",
+                "unit": "шт",
+                "quantity": "1",
+                "is_deductible": false,
+                "unit_price_base": null,
+                "unit_price_curr": "10.00",
+                "index_code": null,
+                "index_value": null,
+                "total_price_base": null,
+                "total_price_curr": "10.00",
+                "work_type_name": null,
+                "vor_formula": null,
+                "vor_project_link": null,
+                "equipment_costs": null,
+                "modifiers": [],
+                "ks3_amounts": null,
+                "quality": null,
+                "source_location": "ЛСР!A2",
+                "resources": []
+              }
+            ],
+            "totals": [
+              {
+                "node_id": "t1",
+                "parent_id": null,
+                "label": "Всего",
+                "kind": "grand_total",
+                "rate": null,
+                "value": "10.00",
+                "chapter_number": null,
+                "source_location": "ЛСР!F5"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_rejects_header_row_with_resources",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": null,
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 5,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": null,
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": null,
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 0
+            },
+            "rows": [
+              {
+                "row_index": 1,
+                "row_type": "section_header",
+                "source_position_number": null,
+                "code": null,
+                "name": "Раздел 1",
+                "unit": null,
+                "quantity": null,
+                "is_deductible": false,
+                "unit_price_base": null,
+                "unit_price_curr": null,
+                "index_code": null,
+                "index_value": null,
+                "total_price_base": null,
+                "total_price_curr": null,
+                "work_type_name": null,
+                "vor_formula": null,
+                "vor_project_link": null,
+                "equipment_costs": null,
+                "modifiers": [],
+                "ks3_amounts": null,
+                "quality": null,
+                "source_location": "ЛСР!A2",
+                "resources": [
+                  {
+                    "resource_type": "material",
+                    "code": null,
+                    "name": "Лишний ресурс",
+                    "unit": null,
+                    "quantity": null,
+                    "is_deductible": false,
+                    "price_base": null,
+                    "price_curr": "1.00",
+                    "index_code": null,
+                    "index_value": null,
+                    "transport_cost": null,
+                    "zsr_cost": null
+                  }
+                ]
+              }
+            ],
+            "totals": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_rejects_17_integer_digits_in_unit_price",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": null,
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 5,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "100.00",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 1
+            },
+            "rows": [
+              {
+                "row_index": 1,
+                "row_type": "item",
+                "source_position_number": "1",
+                "code": null,
+                "name": "Монтаж",
+                "unit": "шт",
+                "quantity": "1",
+                "is_deductible": false,
+                "unit_price_base": null,
+                "unit_price_curr": "10000000000000000.00",
+                "index_code": null,
+                "index_value": null,
+                "total_price_base": null,
+                "total_price_curr": "100.00",
+                "work_type_name": null,
+                "vor_formula": null,
+                "vor_project_link": null,
+                "equipment_costs": null,
+                "modifiers": [],
+                "ks3_amounts": null,
+                "quality": null,
+                "source_location": "ЛСР!A2",
+                "resources": []
+              }
+            ],
+            "totals": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "full_rejects_broken_totals_parent",
+      "mode": "full",
+      "expected_valid": false,
+      "payload": {
+        "estimates": [
+          {
+            "ordinal": 1,
+            "estimate_number": null,
+            "currency": "RUB",
+            "source_sheet_name": "ЛСР",
+            "source_row_start": 1,
+            "source_row_end": 5,
+            "source_page_start": null,
+            "source_page_end": null,
+            "total_amount": "10.00",
+            "passport": {
+              "estimate_type": "local_estimate",
+              "reference": null,
+              "target": null,
+              "form_variant": null,
+              "calc_method": null,
+              "tax_regime": "vat_exempt_no_compensation",
+              "vat_rate": null,
+              "input_vat_compensation_amount": null,
+              "base_year": null,
+              "price_level": null,
+              "regulatory_base": null,
+              "regulatory_amendments": null,
+              "frsn_date": null,
+              "index_letter": null,
+              "estimate_guid": null,
+              "object_name": null,
+              "address": null,
+              "software": null,
+              "document_number": null,
+              "document_date": null,
+              "period_start": null,
+              "period_end": null,
+              "contract_number": null,
+              "contract_date": null,
+              "labor_hours_workers": null,
+              "labor_hours_machinists": null,
+              "unit_scale_rub": 1,
+              "rows_expected": 1
+            },
+            "rows": [
+              {
+                "row_index": 1,
+                "row_type": "item",
+                "source_position_number": "1",
+                "code": null,
+                "name": "Монтаж",
+                "unit": "шт",
+                "quantity": "1",
+                "is_deductible": false,
+                "unit_price_base": null,
+                "unit_price_curr": "10.00",
+                "index_code": null,
+                "index_value": null,
+                "total_price_base": null,
+                "total_price_curr": "10.00",
+                "work_type_name": null,
+                "vor_formula": null,
+                "vor_project_link": null,
+                "equipment_costs": null,
+                "modifiers": [],
+                "ks3_amounts": null,
+                "quality": null,
+                "source_location": "ЛСР!A2",
+                "resources": []
+              }
+            ],
+            "totals": [
+              {
+                "node_id": "t1",
+                "parent_id": "missing_parent",
+                "label": "Всего",
+                "kind": "grand_total",
+                "rate": null,
+                "value": "10.00",
+                "chapter_number": null,
+                "source_location": "ЛСР!F5"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

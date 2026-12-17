@@ -25,7 +25,7 @@ function processSurfaceFiles(): array
 
 test('Filament и Pulse не пишут в Process ledger напрямую и не берут writer-репозитории', function (): void {
     $writers = 'Repositories\\\\Procurement\\\\Process\\\\(?:[A-Za-z]+\\\\)?(Control|Incident|WorkMutation|WorkStore|WorkFinalization|Transition|Outbox|Admission|Recovery)Repository'
-        .'|Actions\\\\Procurement\\\\Process\\\\(CancelWork|CancelRun|ReleaseReviewedListing|RetryFailedItem|RetryHandlerFaultedWork|RetryWork|SetScopeMode|AcknowledgeIncident)\\b';
+        .'|Actions\\\\Procurement\\\\Process\\\\(CancelWork|CancelRun|ReleaseHandlerHold|ReleaseReviewedListing|RetryFailedItem|RetryHandlerFaultedWork|RetryWork|SetScopeMode|AcknowledgeIncident)\\b';
     $violations = [];
     foreach (processSurfaceFiles() as $path) {
         $code = (string) file_get_contents($path);

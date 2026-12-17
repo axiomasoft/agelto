@@ -122,11 +122,14 @@ final readonly class AttachedSliceMerger
             ];
 
             $doc = CanonicalJson::decodeAssocObject($slice['canonical_json']);
-            if (! is_array($doc['estimates'] ?? null) || $doc['estimates'] === [] || ! array_is_list($doc['estimates'])) {
+            if (! is_array($doc['estimates'] ?? null) || ! array_is_list($doc['estimates'])) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
-            /** @var non-empty-list<AttachedEstimate> $estimates */
+            /** @var list<AttachedEstimate> $estimates */
             $estimates = $doc['estimates'];
+            if ($estimates === []) {
+                continue;
+            }
             if ($sliceEstimateOrdinal !== null && count($estimates) !== 1) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }

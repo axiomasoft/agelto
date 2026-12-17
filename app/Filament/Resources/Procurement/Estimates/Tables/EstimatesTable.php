@@ -28,6 +28,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
@@ -141,14 +142,33 @@ class EstimatesTable
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')
-                    ->label('Добавлена')
+                    ->label('Дата добавления')
                     ->dateTime()
                     ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: true),
+                    ->toggleable(),
             ])
             ->filtersFormColumns(2)
             ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
+                Filter::make('needs_review')
+                    ->label('Требует проверки / Нет уверенности')
+                    ->schema([
+                        Toggle::make('isActive')
+                            ->label('Требует проверки / Нет уверенности')
+                            ->default(false)
+                            ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Показывает неподтверждённые сметы с замечаниями валидатора, расхождением арифметики, флагом needs_review или помеченными позициями.'),
+                    ])
+                    ->query(static fn (Builder $query): Builder => $query
+                        ->whereNull('prc_estimates.verified_at')
+                        ->where(static function (Builder $nested): void {
+                            $nested->whereIn('prc_estimates.validation_status', [
+                                EstimateValidationStatus::Suspicious->value,
+                                EstimateValidationStatus::Invalid->value,
+                                EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+                            ])
+                                ->orWhereRaw("(prc_estimates.validation_notes IS NOT NULL AND jsonb_typeof(prc_estimates.validation_notes) = 'object' AND (prc_estimates.validation_notes->>'needs_review')::boolean IS TRUE)")
+                                ->orWhereRelation('items', 'quality', '!=', null);
+                        })),
                 SelectFilter::make('validation_status')->label('Проверка сметы')->multiple()
                     ->options(AdminPresentation::options(EstimateValidationStatus::class)),
                 self::sourceDocumentFormatFilter(),
@@ -179,13 +199,16 @@ class EstimatesTable
                 BulkActionGroup::make([
                     BulkAction::make('bulkReanalyze')
                         ->label('Перепарсить другим тиром/моделью')
+                        ->modalSubmitActionLabel('Запустить')
+                        ->modalCancelActionLabel('Отмена')
                         ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                         ->deselectRecordsAfterCompletion()
                         ->schema([
                             Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
                             ...AnalysisTargetFields::modelEffortModeFields(required: true, includeTierSelector: true),
                             Toggle::make('force_fresh')
-                                ->label('Принудительная переэкстракция (force re-extraction)')
+                                ->label('Принудительная переэкстракция (без повторного использования)')
+                                ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Игнорирует сохранённые промежуточные результаты (reuse) и запускает извлечение сметы заново.')
                                 ->default(true),
                         ])
                         ->action(function (Collection $records, array $data): void {
@@ -220,6 +243,8 @@ class EstimatesTable
                     BulkAction::make('bulkMarkReviewed')
                         ->label('Подтвердить после ручной проверки')
                         ->color('success')
+                        ->modalSubmitActionLabel('Подтвердить')
+                        ->modalCancelActionLabel('Отмена')
                         ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Update, panelId: 'admin') ?? false)
                         ->requiresConfirmation()
                         ->deselectRecordsAfterCompletion()

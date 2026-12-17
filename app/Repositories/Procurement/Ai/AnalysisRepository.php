@@ -40,6 +40,14 @@ final class AnalysisRepository
 
     private const int WINDOW_BATCH_SIZE = 128;
 
+    /** @var list<string> */
+    private const array NON_RERUNNABLE_BLOCKED_REASONS = [
+        BlockedReason::Paused->value,
+        BlockedReason::HandlerHold->value,
+        BlockedReason::HandlerNotActivated->value,
+        BlockedReason::HandlerFaultLimit->value,
+    ];
+
     public function __construct(
         private readonly DocumentAnalysisRequestRepository $requests,
         private readonly ?DocumentPriorityScorer $priorityScorer = null,
@@ -267,6 +275,105 @@ final class AnalysisRepository
             platformId: $platformId,
             cohortKey: $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
         );
+    }
+
+    public function effectiveRunIdForVersion(int $documentVersionId, ?string $fallbackRunId, bool $isActiveProjection = true): ProcessUuid
+    {
+        if ($isActiveProjection) {
+            $currentRun = LedgerRow::one(
+                'SELECT current_analysis_run_id FROM prc_document_versions WHERE id=?',
+                [$documentVersionId],
+            )?->nullableString('current_analysis_run_id');
+            if ($currentRun !== null) {
+                return new ProcessUuid($currentRun);
+            }
+        }
+
+        return new ProcessUuid($fallbackRunId
+            ?? throw new \InvalidArgumentException('Для повторного анализа нужен текущий результат.'));
+    }
+
+    /**
+     * Inspects unfinished work and provider state preventing manual reanalysis of `$runId`,
+     * distinguishing safely cancelable `blocked` work from active in-flight work or unsettled
+     * provider calls (`unknown` / `sending`).
+     *
+     * @return array{
+     *     has_unresolved_provider: bool,
+     *     has_in_flight: bool,
+     *     cancelable_blocked_works: list<array{id: string, transition_seq: int}>,
+     *     uncancelable_blocked_reasons: list<string>,
+     * }
+     */
+    public function analyzeRerunBlockers(ProcessUuid $runId): array
+    {
+        $run = $this->getRun($runId);
+        $hasUnresolvedProvider = $this->hasUnresolvedProviderHistory($runId);
+
+        $screening = LedgerRow::one(
+            "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+                AND w.input_revision=?",
+            [$run->documentVersionId, $run->expectedAnalysisGeneration],
+        );
+        $screeningWorkId = $screening !== null ? $screening->string('id') : null;
+        if ($screeningWorkId === null) {
+            $runRow = LedgerRow::one('SELECT reused_from_run_id, input_mode FROM prc_analysis_runs WHERE id=?', [$runId->value]);
+            $isReuseOrAttached = $runRow !== null && (
+                $runRow->nullableString('reused_from_run_id') !== null
+                || $runRow->nullableString('input_mode') === AnalysisInputMode::AttachedDocumentDialogue->value
+            );
+            if ($isReuseOrAttached) {
+                $screeningWorkId = LedgerRow::one(
+                    "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+                     ORDER BY w.created_at DESC, w.id DESC LIMIT 1",
+                    [$run->documentVersionId],
+                )?->string('id');
+            }
+        }
+
+        $unfinished = $screeningWorkId === null
+            ? LedgerRow::all(
+                "SELECT w.id, w.state, w.reason_code, w.transition_seq FROM prc_process_work w
+                 WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                   AND (w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?))",
+                [$runId->value, $runId->value],
+            )
+            : LedgerRow::all(
+                "SELECT w.id, w.state, w.reason_code, w.transition_seq FROM prc_process_work w
+                 WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                   AND (w.id=? OR w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?))",
+                [$screeningWorkId, $runId->value, $runId->value],
+            );
+
+        $hasInFlight = false;
+        $cancelableBlockedWorks = [];
+        $uncancelableBlockedReasons = [];
+        foreach ($unfinished as $work) {
+            if ($work->string('state') !== 'blocked') {
+                $hasInFlight = true;
+
+                continue;
+            }
+
+            $reason = $work->nullableString('reason_code');
+            if ($reason !== null && in_array($reason, self::NON_RERUNNABLE_BLOCKED_REASONS, true)) {
+                $uncancelableBlockedReasons[] = $reason;
+
+                continue;
+            }
+
+            $cancelableBlockedWorks[] = [
+                'id' => $work->string('id'),
+                'transition_seq' => $work->int('transition_seq'),
+            ];
+        }
+
+        return [
+            'has_unresolved_provider' => $hasUnresolvedProvider,
+            'has_in_flight' => $hasInFlight,
+            'cancelable_blocked_works' => $cancelableBlockedWorks,
+            'uncancelable_blocked_reasons' => array_values(array_unique($uncancelableBlockedReasons)),
+        ];
     }
 
     private function hasUnresolvedProviderHistory(ProcessUuid $runId): bool

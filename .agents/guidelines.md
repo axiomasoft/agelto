@@ -4,8 +4,9 @@
 
 - Отвечай на русском, кратко. Опирайся только на проверенные факты из кода и стенда.
 - Не сбрасывай dev/shared БД (`migrate:fresh`), не вызывай платные LLM API и не ослабляй проверки/тесты без подтверждения.
+- **Запрет прямых SQL `UPDATE`/`DELETE` операционных таблиц:** никогда не правь напрямую через SQL `pxm_budgets`, `llm_providers`, `llm_execution_targets`, `prc_process_handler_holds`, `prc_control_scopes` — используй только валидируемые CLI-команды с аудитом и корреляционными ограничениями (`ops:budget`, `llm:agenthub:sync-url`, `llm:agenthub:sync`, `process:control`).
 - Не коммить секреты: `resources/proxies/list.json`, `~/.config/agelto/*.pem`, `public/browsehub-extension/*.crx`.
-- Тесты и качество ([стенд Process Core](../docs/dev/runbooks/process-test-rig.md)): `make core-quality`, `make core-test-file TEST_FILE=...`, `make core-manifest-sync` (обязателен после правки промптов в `resources/**/ai/prompts/` и SHA-256 в `tests/Fixtures/ProcessCore/runtime-inputs.json`).
+- Тесты и качество ([стенд Process Core](../docs/dev/runbooks/process-test-rig.md)): `make core-quality`, `make core-test-file TEST_FILE=...`, `make core-manifest-sync` (после правки промптов в `resources/**/ai/prompts/` обнови SHA-256 в `tests/Fixtures/ProcessCore/runtime-inputs.json` и, для шагов приёмки, в `tests/Fixtures/ProcessCore/Llm/acceptance-v1.json`).
 
 ## 2. Архитектура и команды
 
@@ -13,12 +14,14 @@
 - **Process Core и транспорт**: 8 стадий, 4 демона (`relay`, `reconcile`, `feed`, `project`); без HTTP/S3 внутри транзакций БД, дедлайны через `clock_timestamp()`. Для ЕИС транспорт настроен через BrowseHub v1 (`bh_tasks`, `bh_profile_bindings`, `/api/browsehub/v1`, `namespace=eis`, RAM Session-Broker). Сеть — `OutboundExecutor` + Proxyma (`SourceTlsTrust`, `verify => false` запрещён).
 - **Актуальные команды Artisan** (в dev: `docker exec agelto_dev-app-1 php artisan ...`):
   - `platform:sync-catalog` — синхронизация каталога площадок, целей и бюджетов;
-  - `process:control` — паузы/отмена/повтор/карантин (`pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident`);
-  - `llm:agenthub:sync`, `llm:agenthub:register-webhook` — синхронизация целей и квот AgentHub;
+  - `ops:budget audit|set|presets` — аудит и валидируемое изменение `pxm_budgets` с корреляционными ограничениями («бегунками») и пресетами баланса;
+  - `process:control` — паузы/отмена/повтор/карантин/снятие hold (`pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|ack-incident`), а для снятия hold: `php artisan process:control release-handler-hold <stage>:<handler_version> --user=1 --expected=<v> --reason="..."` (`pool_busy` больше не вешает `handler_hold`);
+  - `llm:agenthub:sync`, `llm:agenthub:sync-url`, `llm:agenthub:register-webhook` — синхронизация целей, `base_url` и квот AgentHub;
   - `llm:reservations:reconcile` — освобождение зависших `unknown`-резервов.
-- **AgentHub и учёт LLM**:
-  - Нативный хостовый режим: `execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`.
-  - Для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используется Rust-тулкит `tools/estimates-kit` (`agelto-estimates-kit`, fallback `tools/doc-kit`) и `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` (вложение `role: reference`).
+- **AgentHub, тулкит и приоритет `extraction > screening`**:
+  - Нативный хостовый режим: `execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`, webhook обратных событий на `http://127.0.0.1:8080/api/agenthub/v1/webhook` (`AGENTHUB_WEBHOOK_CALLBACK_BASE_URL=http://127.0.0.1:8080`).
+  - Для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используется собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (`AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` → `agelto_reference.txt`, валидатор `agelto_estimate_v3`); простые Excel (`low` сложность и Smeta.ru) разбираются через `Track 2a` (`HybridExcelTrack` + BCMath).
+  - Сквозной приоритет `extraction > screening`: `WorkFeeder` (`ProcessPolicy::PRIORITY_STAGES_BY_PARENT`), Horizon `supervisor-process-ai` (`balance => 'off'`, очереди `ExtractionQueueGroup::queues()` перед `process-ai`), AgentHub (`priority = 100` для extraction, `50` для `column_mapper`, `0` для screening).
   - Для `subscription_quota` не считай и не выводи USD — только `— (подписка)`, вызовы и токены; для `metered_api` источник правды — биллинг API провайдера.
 
 ## 3. BrowseHub-worker и профили браузера (ОБЯЗАТЕЛЬНО)
@@ -38,7 +41,7 @@
 ## 4. Тихий мониторинг парсинга ЕИС
 
 - Опирайся на [ранбук запуска](../docs/dev/runbooks/archive-run.md); платный ИИ держи на паузе (`documents` или `documents:stage:screening` + `documents:stage:extraction`), если не запрошен разбор смет.
-- Прогресс проверяй таймером `schedule` раз в 2–5 минут (без `sleep`-циклов) 1–2 командами: `php artisan process:status --platform=eis` и `browsehub-worker profiles`. Пиши пользователю только при смене этапа, завершении или сбое.
+- Прогресс парсинга проверяй таймером `schedule` раз в 2–5 минут (без `sleep`-циклов) командами `php artisan process:status --platform=eis` и `browsehub-worker profiles`; при активном разборе смет на каждом тике обязателен `bash scripts/ops/archive-observer-check.sh` (`exit 2` = ALARM, см. [.agents/skills/archive-observer/SKILL.md](skills/archive-observer/SKILL.md)). Пиши пользователю только при срабатывании ALARM, смене этапа, завершении или сбое.
 
 ## 5. Ключевые ссылки
 

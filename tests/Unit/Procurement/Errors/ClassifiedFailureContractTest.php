@@ -103,14 +103,16 @@ test('LlmFailure::fromOperationDeniedCode классифицирует все к
     $classifiedCodes = [
         'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired',
         'no_route', 'llm_all_routes_exhausted', 'rate_limit', 'provider_failover_retry',
-        'account_cooldown', 'target_cooldown', 'capacity_wait', 'provider_send_not_sent',
-        'provider_unavailable', 'provider_file_processing', 'provider_upload_unavailable',
+        'account_cooldown', 'target_cooldown', 'capacity_wait', 'pool_busy', 'concurrent_job_limit',
+        'provider_send_not_sent', 'provider_unavailable', 'route_unavailable', 'no_eligible_route', 'node_unavailable',
+        'provider_file_processing', 'provider_upload_unavailable',
         'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded',
         'context_length_exceeded', 'provider_result_unknown', 'invalid_receipt_capture',
         'ai_response_invalid', 'agenthub_upload_input_rejected', 'inline_pdf_memory_limit',
         'agenthub_upload_access_denied', 'agenthub_upload_attempts_exhausted', 'provider_error_review',
         'max_failover_hops_reached', 'policy_review', 'physical_attempt_budget_exhausted',
-        'account_unknown_hold', 'account_exposure_hold', 'max_cost_per_document_exceeded',
+        'account_unknown_hold', 'account_exposure_hold', 'account_disabled', 'account_unavailable_remote',
+        'account_unavailable', 'target_disabled', 'target_unavailable_remote', 'max_cost_per_document_exceeded',
         'repair_budget_exceeded',
     ];
 

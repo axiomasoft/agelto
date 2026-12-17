@@ -6,6 +6,7 @@ namespace App\Console\Commands\Process;
 
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
+use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Diagnostics\RawArtifactRetention;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Files\PipelineTemporaryFile;
@@ -24,7 +25,7 @@ final class ProcessRetentionCommand extends Command
 
     private const float MAX_WALL_SECONDS = 20.0;
 
-    public function handle(RawArtifactRetention $raw, OutboxRepository $outbox): int
+    public function handle(RawArtifactRetention $raw, OutboxRepository $outbox, ?AnalysisDiagnosticsSandbox $diagnosticsSandbox = null): int
     {
         $seconds = config('documents.temporary_stale_seconds');
         if (! is_int($seconds) || $seconds < 1) {
@@ -58,10 +59,23 @@ final class ProcessRetentionCommand extends Command
 
         $temporary = PipelineTemporaryFile::purgeOlderThan($seconds);
         $staged = $this->purgeStaleStagedOutbound($limit * $batches);
+        $runtimePruned = $this->purgeExpiredAnalysisRuntime($diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox, $limit * $batches);
         $this->info("Retired raw objects: {$removed}; temporary objects: {$temporary}; staged outbound: {$staged}.");
         $this->info("Published outbox messages removed: {$published}.");
+        $this->info("Expired analysis runtime directories removed: {$runtimePruned}.");
 
         return self::SUCCESS;
+    }
+
+    private function purgeExpiredAnalysisRuntime(AnalysisDiagnosticsSandbox $sandbox, int $maxDeletes): int
+    {
+        try {
+            return $sandbox->purgeExpired(maxDeletes: $maxDeletes);
+        } catch (\Throwable $failure) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+
+            return 0;
+        }
     }
 
     private function purgeStaleStagedOutbound(int $maxDeletes): int

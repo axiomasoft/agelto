@@ -47,6 +47,87 @@ final readonly class AnalysisSendPolicy
         };
     }
 
+    /**
+     * @return array{outcome: string, error_code: string, error_summary: ?string}
+     */
+    public static function describeFailure(AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure): array
+    {
+        if ($failure instanceof AnalysisSendDenied) {
+            $denial = $failure->claim->denial;
+            $code = match ($denial) {
+                ProviderSendDenial::Network => DeferralReason::NoRoute->value,
+                ProviderSendDenial::Financial => DeferralReason::ProviderBudget->value,
+                ProviderSendDenial::RateLimit => DeferralReason::RateLimit->value,
+                ProviderSendDenial::CapacityWait => DeferralReason::CapacityWait->value,
+                ProviderSendDenial::TargetCooldown => DeferralReason::TargetCooldown->value,
+                ProviderSendDenial::Dependency => DeferralReason::ProviderUnavailable->value,
+                ProviderSendDenial::SliceExhausted => 'slice_exhausted',
+                ProviderSendDenial::Paused => BlockedReason::Paused->value,
+                ProviderSendDenial::HandlerHold => BlockedReason::HandlerHold->value,
+                ProviderSendDenial::PolicyReview, ProviderSendDenial::AlreadyClaimed => BlockedReason::PolicyReview->value,
+                ProviderSendDenial::Revoked => 'lease_lost',
+                null => BlockedReason::InvalidRecipeConfiguration->value,
+                default => $denial->value,
+            };
+            $outcome = match ($denial) {
+                ProviderSendDenial::Network, ProviderSendDenial::Financial, ProviderSendDenial::RateLimit,
+                ProviderSendDenial::CapacityWait, ProviderSendDenial::TargetCooldown, ProviderSendDenial::Dependency => 'deferred',
+                ProviderSendDenial::SliceExhausted => 'partial',
+                default => 'blocked',
+            };
+
+            return [
+                'outcome' => $outcome,
+                'error_code' => $code,
+                'error_summary' => 'Send gate rejected call ('.($denial->value ?? 'unknown').')',
+            ];
+        }
+
+        if ($failure instanceof OutboundUnavailable) {
+            if ($failure->outcome instanceof TransportDeferred) {
+                return [
+                    'outcome' => 'deferred',
+                    'error_code' => $failure->outcome->reason->value,
+                    'error_summary' => 'Outbound transport deferred: '.$failure->outcome->reason->value,
+                ];
+            }
+
+            $blockedCode = match ($failure->outcome->reason) {
+                NetworkBlockedReason::AdapterHeld, NetworkBlockedReason::ConfigurationHold => BlockedReason::HandlerHold->value,
+                default => $failure->outcome->reason->value,
+            };
+
+            return [
+                'outcome' => 'blocked',
+                'error_code' => $blockedCode,
+                'error_summary' => 'Outbound transport blocked: '.$failure->outcome->reason->value,
+            ];
+        }
+
+        $msg = trim($failure->getMessage());
+        $code = $msg !== '' ? $msg : 'operation_denied';
+        $deferredCodes = [
+            'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired',
+            'no_route', 'llm_all_routes_exhausted', 'rate_limit', 'account_cooldown', 'target_cooldown',
+            'capacity_wait', 'pool_busy', 'concurrent_job_limit', 'direct_batch_account_limit_reached',
+            'provider_send_not_sent', 'provider_unavailable', 'route_unavailable', 'no_eligible_route', 'node_unavailable',
+            'provider_file_processing', 'provider_upload_unavailable',
+        ];
+        $outcome = match (true) {
+            $code === 'provider_failover_retry' => 'failover_retry',
+            in_array($code, $deferredCodes, true) => 'deferred',
+            $code === 'slice_exhausted' => 'partial',
+            in_array($code, ['provider_result_unknown', 'invalid_receipt_capture'], true) => 'unknown',
+            default => 'blocked',
+        };
+
+        return [
+            'outcome' => $outcome,
+            'error_code' => $code,
+            'error_summary' => 'Operation denied: '.$code,
+        ];
+    }
+
     public function outcome(AnalysisSendDenied $denied, StageCheckpoint $progress): StageOutcome
     {
         if ($denied->claim->denial !== null && ($classified = LlmFailure::fromProviderSendDenial($denied->claim->denial)) !== null) {
@@ -107,8 +188,8 @@ final readonly class AnalysisSendPolicy
             'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
             'rate_limit' => DeferralReason::RateLimit,
             'provider_failover_retry', 'account_cooldown', 'target_cooldown' => DeferralReason::TargetCooldown,
-            'capacity_wait', 'direct_batch_account_limit_reached' => DeferralReason::CapacityWait,
-            'provider_send_not_sent', 'provider_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
+            'capacity_wait', 'pool_busy', 'concurrent_job_limit', 'direct_batch_account_limit_reached' => DeferralReason::CapacityWait,
+            'provider_send_not_sent', 'provider_unavailable', 'route_unavailable', 'no_eligible_route', 'node_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
             'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
             default => null,
         };
@@ -122,15 +203,18 @@ final readonly class AnalysisSendPolicy
         }
 
         $blocked = match ($denied->getMessage()) {
-            'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => BlockedReason::Paused,
+            'paused' => BlockedReason::Paused,
             'handler_hold' => BlockedReason::HandlerHold,
             'context_length_exceeded' => BlockedReason::ModelResponseIncomplete,
             'provider_result_unknown', 'invalid_receipt_capture' => BlockedReason::ProviderResultUnknown,
             'ai_response_invalid' => BlockedReason::AiResponseInvalid,
-            'agenthub_upload_input_rejected', 'inline_pdf_memory_limit' => BlockedReason::DocumentQuality,
-            'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,
+            'agenthub_upload_input_rejected', 'inline_pdf_memory_limit', BlockedReason::DocumentQuality->value => BlockedReason::DocumentQuality,
+            'agenthub_upload_access_denied', BlockedReason::InvalidRecipeConfiguration->value => BlockedReason::InvalidRecipeConfiguration,
             'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
             'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold',
+            'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded',
+            'account_disabled', 'account_unavailable_remote', 'account_unavailable',
+            'target_disabled', 'target_unavailable_remote',
             'max_cost_per_document_exceeded', 'repair_budget_exceeded' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
         };

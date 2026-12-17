@@ -144,17 +144,31 @@ final readonly class AnalysisCallCoordinator
                     $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
                     $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
                     $expectedOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
-                    $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0;
-                    $expectedTaskPurpose = $isAttachedRepair ? TaskPurpose::Repair->value : null;
-                    $expectedTargetIdentity = $isAttachedRepair && is_array($progress->pendingRepairPayload)
-                        ? SectionRepairTarget::payloadTargetIdentity($progress->pendingRepairPayload)
-                        : null;
+                    $isAttachedSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+                    $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0 && ! $isAttachedSecondOpinion;
+                    $expectedTaskPurposes = match (true) {
+                        $isAttachedSecondOpinion => ['extraction:second_opinion'],
+                        $isAttachedRepair => [TaskPurpose::Repair->value],
+                        default => [TaskPurpose::AttachedFull->value, null],
+                    };
+                    $repairPayload = [];
+                    if ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
+                        foreach ($progress->pendingRepairPayload as $k => $v) {
+                            $repairPayload[(string) $k] = $v;
+                        }
+                    }
+                    $expectedTargetIdentity = match (true) {
+                        $isAttachedSecondOpinion => 'second_opinion',
+                        $isAttachedRepair && $repairPayload !== [] => SectionRepairTarget::payloadTargetIdentity($repairPayload),
+                        default => null,
+                    };
                     if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                         || $plan->identity->inputHash !== $lease->inputHash->hex
                         || $expectedOrdinal < 0 || $expectedOrdinal > 1
                         || ($isAttachedRepair && $expectedTargetIdentity === null)
+                        || ($isAttachedSecondOpinion && $expectedOrdinal !== 1)
                         || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
-                        || $plan->identity->taskPurpose !== $expectedTaskPurpose
+                        || ! in_array($plan->identity->taskPurpose, $expectedTaskPurposes, true)
                         || $plan->identity->targetIdentity !== $expectedTargetIdentity) {
                         throw new \InvalidArgumentException('Document extraction binding drift.');
                     }
@@ -167,6 +181,7 @@ final readonly class AnalysisCallCoordinator
                 throw new OperationDenied('analysis_source_plan_invalid', previous: $invalid);
             }
             $generationPurpose = $plan->generation !== null ? TaskPurpose::fromPurpose($plan->generation->purpose) : null;
+            $isScreeningSecondOpinion = $snapshot->input instanceof ScreeningInput && $plan->identity->taskPurpose === 'screening:second_opinion';
             if ($snapshot->input instanceof ScreeningInput) {
                 $screeningRun = $this->analyses->forScreening($snapshot->input);
                 $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
@@ -177,24 +192,28 @@ final readonly class AnalysisCallCoordinator
                 $expectedHash = match (true) {
                     $columnMapper => $run->columnMapperInputHash()->hex,
                     $discovery && $range !== null => $run->discoveryInputHash($range)->hex,
+                    $isScreeningSecondOpinion => $run->screeningSecondOpinionInputHash()->hex,
                     default => $run->screeningInputHash()->hex,
                 };
                 $expectedOrdinal = match (true) {
                     $columnMapper => $progress->columnMapperReaskOrdinal ?? 0,
                     $discovery => $progress?->discovery?->reasks[$expectedHash] ?? 0,
+                    $isScreeningSecondOpinion => 0,
                     default => $progress->reaskOrdinal ?? 0,
                 };
                 $invalidColumnMapper = $columnMapper && ($progress?->result === null
                     || $progress->hybridExcelCompleted
                     || $progress->hybridExcelEscalated
                     || (new ScreeningPolicy)->decide($progress->result, $run->recipe->screening)->disposition !== ScreeningDisposition::Extract);
+                $invalidSecondOpinion = $isScreeningSecondOpinion && ($progress?->result === null || $progress->secondOpinionAttempted);
                 if ($screeningRun != $run
                     || $invalidColumnMapper
+                    || $invalidSecondOpinion
                     || ($discovery && ($run->source === null || $progress?->result === null
                         || $progress->discovery?->pending === [] || (new ScreeningPolicy)->decide($progress->result, $run->recipe->screening)->disposition !== ScreeningDisposition::Extract))
                     || ($plan->identity->purpose === OperationPurpose::Generate && ($plan->identity->inputHash !== $expectedHash
                         || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
-                        || (! $discovery && ! $columnMapper && $progress?->result !== null) || $progress?->blocked !== null))) {
+                        || (! $discovery && ! $columnMapper && ! $isScreeningSecondOpinion && $progress?->result !== null) || $progress?->blocked !== null))) {
                     throw new OperationDenied('analysis_screening_drift');
                 }
             }
@@ -229,13 +248,22 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_subrange_drift');
                 }
             }
-            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $generationPurpose);
+            $contextScope = match (true) {
+                $plan->identity->taskPurpose === 'screening:second_opinion' => 'screening_second_opinion',
+                $plan->identity->taskPurpose === 'extraction:second_opinion' => 'extraction_second_opinion',
+                $plan->identity->taskPurpose === TaskPurpose::Repair->value
+                    && $snapshot->input instanceof DocumentExtractionInput
+                    && $this->works->lockedCheckpoint($prefix->work)?->stageProgress instanceof AttachedDocumentUpload
+                    && $this->works->lockedCheckpoint($prefix->work)->stageProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+                default => $generationPurpose,
+            };
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $contextScope);
             if ($run->recipe->hash->hex !== $plan->identity->recipeHash || $expectedLlm != $plan->context
                 || ($plan->generation !== null && ! $run->recipe->tasks->matches($plan->generation))) {
                 throw new OperationDenied('analysis_recipe_drift');
             }
             if ($plan->identity->replayIntentId !== $runId->value
-                && $plan->identity->replayIntentId !== $this->mapping->effectiveReplayIntentId($runId, $lease->workId)
+                && $plan->identity->replayIntentId !== $this->mapping->effectiveReplayIntentId($runId, $lease->workId, $contextScope)
                 && ! $this->mapping->isAuthorizedFilePollReplayIntent($runId, $lease->workId, $plan->identity)
                 && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
@@ -267,6 +295,14 @@ final readonly class AnalysisCallCoordinator
                 );
                 if (! $reservation['allowed']) {
                     throw new OperationDenied($reservation['reason']);
+                }
+            } elseif ($plan->identity->taskPurpose === 'screening:second_opinion' || $plan->identity->taskPurpose === 'extraction:second_opinion') {
+                $opinionStage = $plan->identity->taskPurpose === 'screening:second_opinion' ? 'screening' : 'extraction';
+                if ($opinionStage === 'extraction' && ! AgentHubAsyncGeneration::isSubscriptionCliContext($plan->context)) {
+                    throw new OperationDenied('second_opinion_subscription_required');
+                }
+                if (! $this->mapping->authorizeSecondOpinion($runId, $opinionStage, $lease->workId->value->value)) {
+                    throw new OperationDenied('second_opinion_exhausted');
                 }
             }
             $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, 'doc_ver:'.$run->documentVersionId);

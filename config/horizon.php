@@ -317,8 +317,8 @@ return [
 
         'supervisor-process-ai' => [
             'connection' => 'process_ai',
-            'queue' => ['process-ai', ...$extractionQueues],
-            'balance' => 'auto',
+            'queue' => [...$extractionQueues, 'process-ai'],
+            'balance' => $extractionQueues !== [] ? 'off' : 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 24),
             'maxTime' => 3600,

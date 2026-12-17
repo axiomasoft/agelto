@@ -1,3 +1,4 @@
+mod excel_prepare;
 mod inspect;
 mod validate;
 
@@ -57,6 +58,35 @@ enum Commands {
         max_rows: usize,
         #[arg(long)]
         pages: Option<String>,
+    },
+    /// Single-pass security preflight and normalized text_grid + manifest extraction for Excel/ODS/XLSB
+    ExcelPrepare {
+        file: PathBuf,
+        /// Override file format extension (xlsx, xlsm, ods, xlsb, xls)
+        #[arg(long)]
+        extension: Option<String>,
+        /// Optional SpreadsheetSheetFilter JSON rules path
+        #[arg(long)]
+        filter_config: Option<PathBuf>,
+        #[arg(long, default_value_t = 20_000)]
+        max_rows: usize,
+        #[arg(long, default_value_t = 2_000_000)]
+        max_cells: usize,
+        #[arg(long, default_value_t = 10_000)]
+        max_zip_entries: usize,
+        #[arg(long, default_value_t = 134_217_728)]
+        max_decoded_bytes: usize,
+        #[arg(long, default_value_t = 100)]
+        max_compression_ratio: usize,
+        #[arg(long, default_value_t = 16_777_216)]
+        max_text_bytes: usize,
+        /// Optional output JSON file path (writes to stdout if omitted)
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        check_xml_entities: bool,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        include_raw_cells: bool,
     },
     /// Validate canonical v2/v3 or Compact Wire JSON estimate output
     ValidateEstimate {
@@ -140,6 +170,57 @@ fn run(command: Commands) -> Result<()> {
             let out = inspect::build_reference_bundle(&file, max_bytes, range, max_rows)?;
             print!("{out}");
         }
+        Commands::ExcelPrepare {
+            file,
+            extension,
+            filter_config,
+            max_rows,
+            max_cells,
+            max_zip_entries,
+            max_decoded_bytes,
+            max_compression_ratio,
+            max_text_bytes,
+            output,
+            check_xml_entities,
+            include_raw_cells,
+        } => {
+            let filter_rules = match filter_config.as_deref() {
+                Some(path) => excel_prepare::load_filter_rules(path)?,
+                None => excel_prepare::SheetFilterRules::default(),
+            };
+            let cfg = excel_prepare::ExcelPrepareConfig {
+                extension,
+                filter_rules,
+                max_rows,
+                max_cells,
+                max_zip_entries,
+                max_decoded_bytes,
+                max_compression_ratio,
+                max_text_bytes,
+                check_xml_entities,
+                include_raw_cells,
+            };
+            let outcome = excel_prepare::prepare_workbook(&file, &cfg);
+            let exit_code = outcome.exit_code();
+            let json = match &outcome {
+                excel_prepare::PrepareOutcome::Ok(ok) => serde_json::to_string(ok)?,
+                excel_prepare::PrepareOutcome::Rejected(err) => serde_json::to_string(err)?,
+            };
+            match output.as_deref() {
+                Some(out_path) => {
+                    std::fs::write(out_path, json.as_bytes()).with_context(|| {
+                        format!(
+                            "failed to write excel-prepare output {}",
+                            out_path.display()
+                        )
+                    })?;
+                }
+                None => println!("{json}"),
+            }
+            if exit_code != 0 {
+                std::process::exit(exit_code);
+            }
+        }
         Commands::ValidateEstimate {
             file,
             diagnostic_json,
@@ -147,17 +228,17 @@ fn run(command: Commands) -> Result<()> {
             config,
             schema: _schema,
         } => {
+            let (strict, options) = match config.as_deref() {
+                Some(path) => read_validator_config(path, MAX_CONFIG_BYTES)?,
+                None => (false, validate::ValidationOptions::full()),
+            };
             let report = match file.as_deref() {
-                Some(path) => validate::validate_file(path)?,
-                None if diagnostic_json => validate::validate_stdin()?,
+                Some(path) => validate::validate_file(path, options)?,
+                None if diagnostic_json => validate::validate_stdin(options)?,
                 None => anyhow::bail!("missing estimate JSON file path"),
             };
 
             if diagnostic_json {
-                let strict = match config.as_deref() {
-                    Some(path) => read_strict_config(path, MAX_CONFIG_BYTES)?,
-                    None => false,
-                };
                 let diags = validate::to_diagnostics(&report, strict);
                 let has_diags = !diags.is_empty();
                 println!(
@@ -180,17 +261,24 @@ fn run(command: Commands) -> Result<()> {
     Ok(())
 }
 
-fn read_strict_config(path: &Path, max_bytes: u64) -> Result<bool> {
+fn read_validator_config(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(bool, validate::ValidationOptions)> {
     let file = std::fs::File::open(path)
         .with_context(|| format!("failed to read validator config {}", path.display()))?;
     let raw = validate::read_bounded_utf8(file, max_bytes)
         .with_context(|| format!("failed to read validator config {}", path.display()))?;
     let value: serde_json::Value = serde_json::from_str(&raw)
         .with_context(|| format!("invalid validator config JSON {}", path.display()))?;
-    Ok(value
-        .get("mode")
-        .and_then(|m| m.as_str())
-        .is_some_and(|m| m == "strict"))
+    let options = match value.get("validation_mode") {
+        None => validate::ValidationOptions::full(),
+        Some(mode) if mode == "full" => validate::ValidationOptions::full(),
+        Some(mode) if mode == "slice" => validate::ValidationOptions::slice(),
+        Some(mode) if mode == "repair" => validate::ValidationOptions::repair(),
+        Some(_) => anyhow::bail!("validation_mode must be full, slice or repair"),
+    };
+    Ok((value.get("mode").is_some_and(|m| m == "strict"), options))
 }
 
 #[cfg(test)]
@@ -247,17 +335,40 @@ mod tests {
     }
 
     #[test]
-    fn read_strict_config_handles_utf8_bom_and_enforces_size_limit() {
+    fn read_validator_config_handles_utf8_bom_and_enforces_size_limit() {
         let strict_bom =
             TempFileGuard::new("strict-bom.json", b"\xEF\xBB\xBF{\"mode\":\"strict\"}");
-        assert!(read_strict_config(&strict_bom.0, MAX_CONFIG_BYTES).unwrap());
+        assert_eq!(
+            read_validator_config(&strict_bom.0, MAX_CONFIG_BYTES).unwrap(),
+            (true, validate::ValidationOptions::full())
+        );
 
         let lenient = TempFileGuard::new("lenient.json", b"{\"mode\":\"default\"}");
-        assert!(!read_strict_config(&lenient.0, MAX_CONFIG_BYTES).unwrap());
+        assert_eq!(
+            read_validator_config(&lenient.0, MAX_CONFIG_BYTES).unwrap(),
+            (false, validate::ValidationOptions::full())
+        );
 
         let oversized = TempFileGuard::new("oversized.json", b"{\"mode\":\"strict\"}");
-        let err = read_strict_config(&oversized.0, 8).unwrap_err();
+        let err = read_validator_config(&oversized.0, 8).unwrap_err();
         assert!(format!("{err:#}").contains("exceeds maximum size"));
+    }
+
+    #[test]
+    fn external_validator_respects_document_scope_independently_of_strictness() {
+        let input = TempFileGuard::new("empty.json", br#"{"estimates":[]}"#);
+        for (mode, accepted) in [("slice", true), ("full", false), ("repair", false)] {
+            let raw = serde_json::json!({"mode": "strict", "validation_mode": mode});
+            let config = TempFileGuard::new("scope.json", raw.to_string().as_bytes());
+            let (strict, options) = read_validator_config(&config.0, MAX_CONFIG_BYTES).unwrap();
+            assert!(strict);
+            assert_eq!(
+                validate::validate_file(&input.0, options).unwrap().ok,
+                accepted
+            );
+        }
+        let invalid = TempFileGuard::new("invalid.json", br#"{"validation_mode":"unknown"}"#);
+        assert!(read_validator_config(&invalid.0, MAX_CONFIG_BYTES).is_err());
     }
 
     #[test]

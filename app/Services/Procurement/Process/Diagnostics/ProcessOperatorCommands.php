@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Diagnostics;
 use App\Actions\Procurement\Process\AcknowledgeIncident;
 use App\Actions\Procurement\Process\CancelRun;
 use App\Actions\Procurement\Process\CancelWork;
+use App\Actions\Procurement\Process\ReleaseHandlerHold;
 use App\Actions\Procurement\Process\ReleaseReviewedListing;
 use App\Actions\Procurement\Process\RetryFailedItem;
 use App\Actions\Procurement\Process\RetryHandlerFaultedWork;
@@ -37,6 +38,7 @@ final readonly class ProcessOperatorCommands
         private RetryHandlerFaultedWork $retryFaulted,
         private RetryFailedItem $retryFailedItem,
         private AcknowledgeIncident $acknowledgeIncident,
+        private ReleaseHandlerHold $releaseHandlerHold,
     ) {}
 
     public function pauseScope(User $actor, string $scopeKey, int $expectedVersion, string $reason): OperatorCommandResult
@@ -90,6 +92,13 @@ final readonly class ProcessOperatorCommands
         $this->authorize($actor, ProcessControlPermission::AcknowledgeIncident, $reason);
 
         return new OperatorCommandResult($this->acknowledgeIncident->execute($incidentId, $expectedTransitionSeq, $reason, $actor->id));
+    }
+
+    public function releaseHandlerHold(User $actor, string $target, int $expectedVersion, string $reason): OperatorCommandResult
+    {
+        $this->authorize($actor, ProcessControlPermission::RetryHandlerFault, $reason);
+
+        return $this->releaseHandlerHold->execute($target, $expectedVersion, $reason, $actor->id);
     }
 
     private function setScope(User $actor, ProcessControlPermission $permission, ControlMode $mode, string $scopeKey, int $expectedVersion, string $reason): OperatorCommandResult

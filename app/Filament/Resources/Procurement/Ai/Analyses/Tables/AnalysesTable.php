@@ -18,25 +18,37 @@ use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Ai\AnalysisReadRepository;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use AzGuard\Filament\Authorization\FilamentGate;
+use ControLlm\Errors\OperationDenied;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
+use InvalidArgumentException;
 
 class AnalysesTable
 {
     public static function configure(Table $table): Table
     {
-        // Проверяем право просмотра один раз на рендер таблицы, без N+1 canView($record) в цикле строк.
+        // Проверяем право просмотра и редактирования один раз на рендер таблицы, без N+1 в цикле строк.
         $canViewAnalysis = null;
         $canOpenAnalysis = static function () use (&$canViewAnalysis): bool {
             return $canViewAnalysis ??= AnalysisResource::canViewAny()
                 && AnalysisResource::getAuthorizationResponse('view')->allowed();
+        };
+        $canUpdateAnalysis = null;
+        $canRerunAnalysis = static function () use (&$canUpdateAnalysis): bool {
+            return $canUpdateAnalysis ??= AnalysisResource::canViewAny()
+                && AnalysisResource::getAuthorizationResponse('update')->allowed();
         };
         $viewUrl = static fn (Analysis $record): ?string => $canOpenAnalysis()
             ? AnalysisResource::getUrl(name: 'view', parameters: ['record' => $record])
@@ -60,6 +72,40 @@ class AnalysesTable
                 TextColumn::make('status')->label('Статус анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStatus::class))
                     ->color(AdminPresentation::colorFormatter(AnalysisStatus::class))
                     ->badge(),
+                TextColumn::make('failure_reason')
+                    ->label('Причина ошибки')
+                    ->badge()
+                    ->state(static fn (Analysis $record): ?string => LlmPresentation::executionProblemLabel(
+                        workId: self::nullableStringAttr($record, 'failed_work_id'),
+                        state: self::nullableStringAttr($record, 'failed_work_state'),
+                        reason: self::nullableStringAttr($record, 'failed_work_reason'),
+                        detail: self::nullableStringAttr($record, 'llm_error_detail'),
+                        lastError: self::nullableStringAttr($record, 'failed_work_last_error'),
+                    ))
+                    ->color(static fn (Analysis $record): string => LlmPresentation::executionProblemColor(
+                        state: self::nullableStringAttr($record, 'failed_work_state'),
+                        reason: self::nullableStringAttr($record, 'failed_work_reason'),
+                    ))
+                    ->tooltip(static fn (Analysis $record): ?string => LlmPresentation::executionProblemTooltip(
+                        stage: self::nullableStringAttr($record, 'failed_work_stage'),
+                        state: self::nullableStringAttr($record, 'failed_work_state'),
+                        reason: self::nullableStringAttr($record, 'failed_work_reason'),
+                        detail: self::nullableStringAttr($record, 'llm_error_detail'),
+                        lastError: self::nullableStringAttr($record, 'failed_work_last_error'),
+                    ))
+                    ->wrap()
+                    ->placeholder('—'),
+                TextColumn::make('needs_operator_review')
+                    ->label('Уверенность / сверка')
+                    ->badge()
+                    ->state(static fn (Analysis $record): ?string => self::reviewBadgeState($record))
+                    ->color(static fn (?string $state): string => match ($state) {
+                        'Требует проверки' => 'warning',
+                        'Сверка пройдена' => 'success',
+                        default => 'gray',
+                    })
+                    ->tooltip(static fn (Analysis $record): ?string => AdminPresentation::branchReason(self::branchReasonValue($record)))
+                    ->placeholder('—'),
                 TextColumn::make('document_type')
                     ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
                     ->color(AdminPresentation::colorFormatter(AiDocumentType::class))
@@ -124,6 +170,36 @@ class AnalysesTable
             ])
             ->defaultSort('id', 'desc')
             ->filters([
+                Filter::make('needs_review')
+                    ->label('Требует проверки / Нет уверенности')
+                    ->schema([
+                        Toggle::make('isActive')
+                            ->label('Требует проверки / Нет уверенности')
+                            ->default(false)
+                            ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Показывает неподтверждённые результаты анализа со статусом review, флагом needs_review или замечаниями сметы.'),
+                    ])
+                    ->query(static function (Builder $query): Builder {
+                        /** @var Builder<Analysis> $query */
+                        return app(AnalysisReadRepository::class)->filterNeedsReview($query);
+                    }),
+                Filter::make('problematic')
+                    ->label('Проблемные / Нераспарсенные')
+                    ->toggle()
+                    ->query(static function (Builder $query): Builder {
+                        /** @var Builder<Analysis> $query */
+                        return app(AnalysisReadRepository::class)->filterProblematic($query);
+                    }),
+                SelectFilter::make('blocked_reason')
+                    ->label('Причина ошибки')
+                    ->options(LlmPresentation::blockedReasonOptions())
+                    ->query(static function (Builder $query, array $data): Builder {
+                        /** @var Builder<Analysis> $query */
+                        $reason = self::filterValue($data);
+
+                        return $reason === ''
+                            ? $query
+                            : app(AnalysisReadRepository::class)->filterBlockedReason($query, $reason);
+                    }),
                 AdminDateFilter::make('created_at', 'Дата анализа'),
                 SelectFilter::make('document')->label('Документ закупки')->searchable()
                     ->visible(fn (): bool => DocumentResource::canViewAny())
@@ -190,6 +266,43 @@ class AnalysesTable
                     }),
             ])
             ->recordActions([
+                Action::make('rerun')
+                    ->label('Перезапустить разбор')
+                    ->icon(Heroicon::OutlinedArrowPath)
+                    ->color('warning')
+                    ->authorize($canRerunAnalysis)
+                    ->visible(static fn (Analysis $record): bool => $record->superseded_at === null
+                        && self::nullableStringAttr($record, 'failed_work_id') !== null
+                        && ! (bool) $record->getAttribute('has_unresolved_provider'))
+                    ->requiresConfirmation()
+                    ->modalSubmitActionLabel('Перезапустить')
+                    ->modalCancelActionLabel('Отмена')
+                    ->modalDescription('Заблокированная задача текущего прогона будет отменена, а документ повторно поставлен в очередь на разбор по актуальным маршрутам ИИ.')
+                    ->action(function (Analysis $record): void {
+                        abort_unless(AnalysisResource::canEdit($record), 403);
+                        $actor = Auth::id();
+                        abort_unless(is_int($actor), 403);
+                        try {
+                            app(ManualDocumentAnalysis::class)->requestRoutedRerun($record, $actor);
+                        } catch (OperationDenied) {
+                            Notification::make()
+                                ->title('Повторный разбор недоступен: все маршруты ИИ сейчас исчерпаны или недоступны.')
+                                ->warning()
+                                ->send();
+
+                            return;
+                        } catch (InvalidArgumentException $error) {
+                            Notification::make()
+                                ->title('Повторный разбор недоступен')
+                                ->body($error->getMessage())
+                                ->warning()
+                                ->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('Повторный разбор поставлен в очередь')->success()->send();
+                    }),
                 Action::make('view')
                     ->label('Просмотр')
                     ->icon(Heroicon::Eye)
@@ -232,5 +345,39 @@ class AnalysesTable
         $value = $data['value'] ?? '';
 
         return is_string($value) ? $value : '';
+    }
+
+    private static function nullableStringAttr(Analysis $record, string $key): ?string
+    {
+        $value = $record->getAttribute($key);
+
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    private static function reviewBadgeState(Analysis $record): ?string
+    {
+        $result = $record->result?->all();
+        if (! is_array($result)) {
+            return null;
+        }
+
+        $disposition = is_array($result['decision'] ?? null) ? ($result['decision']['disposition'] ?? null) : null;
+        if (($result['needs_review'] ?? false) === true
+            || ($record->step === AnalysisStep::Screening && $disposition === ScreeningDisposition::Review->value)) {
+            return 'Требует проверки';
+        }
+
+        if (is_array($result['second_opinion'] ?? null)) {
+            return 'Сверка пройдена';
+        }
+
+        return null;
+    }
+
+    private static function branchReasonValue(Analysis $record): ?string
+    {
+        $reason = $record->result?->all()['branch_reason'] ?? null;
+
+        return is_string($reason) && trim($reason) !== '' ? trim($reason) : null;
     }
 }

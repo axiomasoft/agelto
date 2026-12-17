@@ -233,6 +233,8 @@ final class EstimatePipelineControlPage extends Page
         return [
             Action::make('syncAgentHub')
                 ->label('Синхронизировать AgentHub')
+                ->modalSubmitActionLabel('Синхронизировать')
+                ->modalCancelActionLabel('Отмена')
                 ->icon(Heroicon::OutlinedArrowPath)
                 ->color('gray')
                 ->authorize(fn (): bool => self::canAccess() && (auth()->user()?->hasPermission(ProviderPermission::Update, panelId: 'admin') ?? false))
@@ -254,6 +256,8 @@ final class EstimatePipelineControlPage extends Page
                 }),
             Action::make('recordTopUp')
                 ->label('Зафиксировать пополнение')
+                ->modalSubmitActionLabel('Сохранить')
+                ->modalCancelActionLabel('Отмена')
                 ->icon(Heroicon::OutlinedBanknotes)
                 ->color('info')
                 ->authorize(fn (): bool => self::canAccess() && (auth()->user()?->hasPermission(ProviderPermission::Update, panelId: 'admin') ?? false))
@@ -291,6 +295,8 @@ final class EstimatePipelineControlPage extends Page
                 }),
             Action::make('retryAllFailures')
                 ->label('Повторить сбойные и расхождения')
+                ->modalSubmitActionLabel('Запустить повтор')
+                ->modalCancelActionLabel('Отмена')
                 ->icon(Heroicon::OutlinedArrowPathRoundedSquare)
                 ->color('warning')
                 ->requiresConfirmation()

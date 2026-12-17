@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Process\Execution\StoreWorkData;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Process\Inputs\ScreeningInput;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
@@ -9,6 +16,10 @@ use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ListAnalyses;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
@@ -19,11 +30,28 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Ai\DatasetExample;
+use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Models\Procurement\Process\WorkItem;
 use App\Models\User;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Symfony\Component\DomCrawler\Crawler;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
+use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
+use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
@@ -334,4 +362,166 @@ test('карточка анализа показывает кнопку скач
         ->assertDontSee('Версия формата результата')
         ->assertDontSee('Комментарий оператора')
         ->assertDontSee('Последняя ошибка');
+});
+
+function createAnalysisWithBlockedWork(string $blockedReason, ?string $lastErrorCode = null, ?string $attemptErrorCode = null): array
+{
+    static $authorityReady = false;
+    if (! $authorityReady) {
+        ScreeningRuntimeFixtures::bind();
+        $sync = app(ProcessAuthoritySync::class);
+        $sync->ensureBaseline();
+        $sync->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+        $sync->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+        $sync->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
+        $authorityReady = true;
+    }
+
+    $recipe = AiFixtures::recipe();
+    $representation = DocumentRepresentation::factory()->create([
+        'preparation_recipe_hash' => $recipe->preparationHash->hex,
+        'kind' => RepresentationKind::Text,
+        'mime' => 'text/plain',
+        'coverage_manifest' => '{"unit":"page","source_units":1,"covered":[[0,1]],"missing":[],"complete":true}',
+    ]);
+    $version = $representation->version;
+    $document = $version->document;
+    Storage::disk($version->disk)->put($version->storage_path, 'fixture-content');
+
+    $run = new AnalysisRunSnapshot(
+        id: LedgerFixtures::uuid(),
+        documentVersionId: $version->id,
+        representationId: $representation->id,
+        representationHash: new ContentHash($representation->content_hash),
+        recipe: $recipe,
+        generation: 1,
+        expectedDocumentHeadGeneration: $document->head_generation,
+        expectedAnalysisGeneration: $version->analysis_generation + 1,
+        requestedReason: 'fixture',
+    );
+    app(AnalysisRepository::class)->startPreparedRunLocked(documentId: $document->id, run: $run);
+
+    $screeningWork = new WorkId(LedgerFixtures::uuid());
+    $blockedWork = new WorkId(LedgerFixtures::uuid());
+    app(ProcessTransaction::class)->run(function () use ($run, $screeningWork, $blockedWork): void {
+        $works = app(WorkStoreRepository::class);
+        $works->storeWork(new StoreWorkData(
+            id: $screeningWork,
+            input: new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash),
+            inputRevision: $run->expectedAnalysisGeneration,
+            intentId: null,
+            cohortKey: 'manual',
+            platformId: null,
+            originRunId: null,
+            priority: 100,
+            eventId: LedgerFixtures::uuid(),
+            projectionMessageId: LedgerFixtures::uuid(),
+        ));
+        $works->storeWork(new StoreWorkData(
+            id: $blockedWork,
+            input: new DocumentExtractionInput($run->id, $run->recipe->hash),
+            inputRevision: $run->expectedAnalysisGeneration,
+            intentId: null,
+            cohortKey: 'manual',
+            platformId: null,
+            originRunId: null,
+            priority: 100,
+            eventId: LedgerFixtures::uuid(),
+            projectionMessageId: LedgerFixtures::uuid(),
+        ));
+    });
+
+    WorkItem::query()->whereKey($screeningWork->value->value)->update([
+        'state' => WorkState::Succeeded->value,
+    ]);
+    WorkItem::query()->whereKey($blockedWork->value->value)->update([
+        'analysis_run_id' => $run->id->value,
+        'state' => WorkState::Blocked->value,
+        'reason_code' => $blockedReason,
+        'last_error_code' => $lastErrorCode ?? $blockedReason,
+    ]);
+
+    if ($attemptErrorCode !== null) {
+        DB::table('prc_process_attempts')->insert([
+            'id' => (string) Str::uuid(),
+            'work_id' => $blockedWork->value->value,
+            'generation' => 1,
+            'owner_token_fingerprint' => DB::raw("decode('".hash('sha256', 'fixture-owner')."', 'hex')"),
+            'handler_version' => ExtractionRuntimeFixtures::VERSION,
+            'started_at' => now(),
+            'finished_at' => now(),
+            'terminal_kind' => 'blocked',
+            'error_code' => $attemptErrorCode,
+            'worker_host' => 'fixture-host',
+            'worker_pid' => 1234,
+        ]);
+    }
+
+    $profile = AnalysisProviderConnection::requestProfile();
+    app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection(
+        context: $run->recipe->llm,
+        origin: 'https://fixture.test',
+        pricing: FinancialFixtures::pricing(),
+        periodId: LedgerFixtures::uuid()->value,
+        profile: $profile,
+        apiKey: 'fixture-only',
+    ), preferred: true);
+
+    $analysis = Analysis::factory()->create([
+        'document_version_id' => $run->documentVersionId,
+        'analysis_run_id' => $run->id->value,
+        'step' => AnalysisStep::Screening,
+        'status' => AnalysisStatus::Succeeded,
+        'document_type' => AiDocumentType::Estimate->value,
+        'result' => screeningEnvelope(),
+    ]);
+
+    return [$analysis, $blockedWork->value->value, $run];
+}
+
+test('список анализов показывает заблокированные разборы с причиной, фильтром проблемных и ручным перезапуском', function (): void {
+    $operator = analysisResourceOperator();
+    actingAs($operator);
+
+    $healthy = screeningAnalysis();
+    [$policyBlocked, $policyWorkId] = createAnalysisWithBlockedWork(BlockedReason::PolicyReview->value, attemptErrorCode: 'timeout');
+    [$ingestBlocked] = createAnalysisWithBlockedWork(BlockedReason::DocumentQuality->value, lastErrorCode: 'ingest_invalid_input', attemptErrorCode: 'ingest_invalid_input');
+    [$invalidResp] = createAnalysisWithBlockedWork(BlockedReason::AiResponseInvalid->value);
+
+    // Фильтр «Проблемные / Нераспарсенные» отображает только проблемные записи.
+    Livewire::test(ListAnalyses::class)
+        ->filterTable('problematic', ['isActive' => true])
+        ->assertCanSeeTableRecords([$policyBlocked, $ingestBlocked, $invalidResp])
+        ->assertCanNotSeeTableRecords([$healthy])
+        ->filterTable('blocked_reason', 'ingest_invalid_input')
+        ->assertCanSeeTableRecords([$ingestBlocked])
+        ->assertCanNotSeeTableRecords([$policyBlocked, $invalidResp, $healthy])
+        ->removeTableFilter('blocked_reason')
+        ->filterTable('blocked_reason', BlockedReason::PolicyReview->value)
+        ->assertCanSeeTableRecords([$policyBlocked])
+        ->assertCanNotSeeTableRecords([$ingestBlocked, $invalidResp, $healthy]);
+
+    // Карточка проблемного анализа показывает секцию «Ошибка выполнения» и код ошибки.
+    Livewire::test(ViewAnalysis::class, ['record' => $ingestBlocked->id])
+        ->assertSuccessful()
+        ->assertSee('Ошибка выполнения')
+        ->assertSee('ingest_invalid_input');
+
+    // Ручной перезапуск на строке таблицы доступен оператору, отменяет blocked-работу и ставит повтор в очередь.
+    $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+    Livewire::test(ListAnalyses::class)
+        ->assertTableActionVisible('rerun', $policyBlocked)
+        ->assertTableActionHidden('rerun', $healthy)
+        ->callTableAction('rerun', $policyBlocked)
+        ->assertNotified('Повторный разбор поставлен в очередь');
+
+    expect(DB::table('prc_process_work')->where('id', $policyWorkId)->soleValue('state'))->toBe(WorkState::Cancelled->value)
+        ->and(app(ManualDocumentAnalysis::class)->reconcile())->toBe(1);
+
+    // Аналитик без права update не видит действие rerun.
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    actingAs($analyst);
+    Livewire::test(ListAnalyses::class)
+        ->assertTableActionHidden('rerun', $ingestBlocked);
 });

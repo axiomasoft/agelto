@@ -64,19 +64,26 @@ final readonly class AnalysisDocumentResultRepository
                     'reask_attempts' => $result->reaskAttempts,
                     'reask_reason' => $result->reaskReason,
                     'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
+                    'needs_review' => $result->needsReview,
+                    'branch_reason' => $result->branchReason,
+                    'second_opinion' => $result->secondOpinion,
                 ], static fn (mixed $v): bool => $v !== null),
             );
             if ($inserted !== 1) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
-            $this->requests->consumeLocked($link->workId, $physical);
+            if (($active = $this->requests->active($link->workId)) !== null) {
+                $this->requests->consumeLocked($link->workId, $active->physicalCallId);
+            }
 
             return new PublicationInput($run->id, $input->recipeHash, $run->generation);
         }
 
         if ($input->repairKey !== null) {
             $this->storeRepairedSlice($run, $input, $result);
-            $this->requests->consumeLocked($link->workId, $physical);
+            if (($active = $this->requests->active($link->workId)) !== null) {
+                $this->requests->consumeLocked($link->workId, $active->physicalCallId);
+            }
 
             return new PublicationInput($run->id, $input->recipeHash, $run->generation, $input->repairKey);
         }

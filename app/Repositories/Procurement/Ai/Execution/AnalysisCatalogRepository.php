@@ -6,11 +6,15 @@ namespace App\Repositories\Procurement\Ai\Execution;
 
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final readonly class AnalysisCatalogRepository
 {
@@ -65,6 +69,62 @@ final readonly class AnalysisCatalogRepository
         );
     }
 
+    /**
+     * Resolves catalog account without filtering out inactive providers so pre-send checks
+     * can separate missing fixtures from disabled/unavailable catalog accounts.
+     */
+    public function catalogAccount(PinnedLlmContext $context): ?LlmAccount
+    {
+        if ($context->catalogAccountId !== null) {
+            if (! Str::isUuid($context->catalogAccountId)) {
+                return null;
+            }
+
+            /** @var LlmAccount|null $pinned */
+            $pinned = LlmAccount::query()
+                ->with('provider')
+                ->whereKey($context->catalogAccountId)
+                ->whereHas('provider', static function ($query) use ($context): void {
+                    $query->where('driver', $context->provider);
+                })
+                ->first();
+            if ($pinned === null || $pinned->budget_account_id !== $context->account) {
+                return null;
+            }
+
+            return $pinned;
+        }
+
+        return LlmAccount::query()
+            ->with('provider')
+            ->where('budget_account_id', $context->account)
+            ->whereHas('provider', static function ($query) use ($context): void {
+                $query->where('driver', $context->provider);
+            })
+            ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->first();
+    }
+
+    public function isBillingGroupHeld(LlmAccount $account): bool
+    {
+        if ($account->billing_group_id === null || $account->billing_group_id === '') {
+            return false;
+        }
+        if (! (new SafeLlmSettings)->budget()['gemini_prepay_auto_pause_on_402']) {
+            return false;
+        }
+
+        $query = LlmAccount::query()
+            ->where('billing_group_id', $account->billing_group_id)
+            ->where('status', 'balance_exhausted');
+        $query->getQuery()
+            ->whereIn('status_reason', [GeminiAssetReceiptPolicy::PREPAY_402_CODE, 'balance_exhausted_guard'])
+            ->whereRaw("COALESCE(billing_sync_config->'holds'->'balance_hold'->>'scope', '') <> 'single_account'");
+
+        return $query->getQuery()->exists();
+    }
+
     public function model(PinnedLlmContext $context): ?LlmModel
     {
         return LlmModel::query()->where('model_key', $context->model)->first();
@@ -89,13 +149,18 @@ final readonly class AnalysisCatalogRepository
             ->first();
     }
 
-    public function hasColumnMapperPolicy(string $docType): bool
+    public function hasColumnMapperPolicy(string $docType, ?ComplexityTier $tier = null): bool
     {
-        return DB::table('llm_routing_policies')
+        $query = DB::table('llm_routing_policies')
             ->where('purpose', TaskPurpose::ColumnMapper->value)
-            ->whereIn('scope_key', [$docType, 'any'])
-            ->where('is_active', true)
-            ->exists();
+            ->whereIn('scope_key', array_values(array_unique([$docType, 'any'])))
+            ->where('is_active', true);
+
+        if ($tier !== null) {
+            $query->whereIn('complexity_tier', array_values(array_unique([$tier->value, 'any'])));
+        }
+
+        return $query->exists();
     }
 
     public function hasActiveScreeningPolicy(): bool

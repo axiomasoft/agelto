@@ -191,6 +191,8 @@ class ViewParsingRuleSet extends ViewRecord
         return Action::make('update_mode')
             ->label('Изменить режим / Вкл-Выкл')
             ->color('warning')
+            ->modalSubmitActionLabel('Сохранить')
+            ->modalCancelActionLabel('Отмена')
             ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Update) ?? false)
             ->visible(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Update) ?? false)
             ->form([

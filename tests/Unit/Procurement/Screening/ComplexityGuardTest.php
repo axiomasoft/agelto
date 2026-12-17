@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
@@ -11,6 +12,7 @@ use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Settings\EstimateParsingSettings;
@@ -324,4 +326,89 @@ test('PrepareRoutingMetrics детерминированно выводит mixe
     expect($metrics->mixedTaxOrMethodSignals)->toBeTrue()
         ->and($guard->complexityTier)->toBe(ComplexityTier::Medium)
         ->and($guard->triggeredSignals)->toContain('pricing_two_level_or_mixed');
+});
+
+test('ComplexityGuard направляет типовые Excel-сметы уровня Medium в Track 2a, а нетиповые формы — в Track 2b', function (): void {
+    $guard = new ComplexityGuard(makeGuardSettings());
+    $excelMetrics = new PrepareRoutingMetrics(
+        representationKind: 'text_grid',
+        extension: 'xlsx',
+        pageCount: 1,
+        excelTotalRows: 320,
+        excelVisibleSheets: 2,
+        excelMaxCols: 12,
+        estimatedInputTokens: 6400,
+    );
+
+    foreach ([
+        EstimateSubtype::LsrBim,
+        EstimateSubtype::LsrRim,
+        EstimateSubtype::LsrResource,
+        EstimateSubtype::Ks2,
+        EstimateSubtype::Ks3,
+        EstimateSubtype::Vor,
+        EstimateSubtype::OsSsrss,
+    ] as $typicalSubtype) {
+        $mediumTypical = new ScreeningResult(
+            document_type: AiDocumentType::Estimate,
+            confidence: 0.92,
+            summary: 'Типовая Excel-смета',
+            estimate_cardinality: EstimateCardinality::Single,
+            tags: [],
+            complexity_tier: ScreeningComplexityTier::Medium,
+            complexity_signals: new ScreeningComplexitySignals(
+                has_two_level_pricing: true,
+                has_multi_row_headers: true,
+                has_multiple_estimates: false,
+                ocr_degraded: false,
+                requires_raw_pdf_vision: false,
+                estimated_positions_bucket: EstimatedPositionsBucket::Medium,
+            ),
+            estimate_subtype: $typicalSubtype,
+        );
+        $res = $guard->evaluate($mediumTypical, $excelMetrics);
+        expect($res->complexityTier)->toBe(ComplexityTier::Medium)
+            ->and($res->analysisTrack)->toBe(ComplexityGuard::TRACK_2A_HYBRID_EXCEL)
+            ->and($res->triggeredSignals)->toContain('hybrid_excel_eligible');
+    }
+
+    $mediumTargetReq = $guard->buildExtractionTargetRequest(
+        makeGuardScreening(tier: ScreeningComplexityTier::Medium, twoLevel: true),
+        $guard->evaluate(makeGuardScreening(tier: ScreeningComplexityTier::Medium, twoLevel: true), $excelMetrics),
+        $excelMetrics,
+        101,
+    );
+    expect($mediumTargetReq->purpose)->toBe(TaskPurpose::ColumnMapper)
+        ->and($mediumTargetReq->tier)->toBe(ComplexityTier::Medium);
+
+    foreach ([EstimateSubtype::Commercial, EstimateSubtype::MarketAnalysis, EstimateSubtype::Other] as $nonTypicalSubtype) {
+        $nonTypical = new ScreeningResult(
+            document_type: AiDocumentType::Estimate,
+            confidence: 0.90,
+            summary: 'Нетиповая форма',
+            estimate_cardinality: EstimateCardinality::Single,
+            tags: [],
+            complexity_tier: ScreeningComplexityTier::Medium,
+            complexity_signals: new ScreeningComplexitySignals(false, false, false, false, false, EstimatedPositionsBucket::Small),
+            estimate_subtype: $nonTypicalSubtype,
+        );
+        expect($guard->evaluate($nonTypical, $excelMetrics)->analysisTrack)
+            ->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM);
+    }
+
+    $v2CommercialForm = new ScreeningOutputV2(
+        document_type: AiDocumentType::Estimate,
+        confidence: 0.92,
+        summary: 'Коммерческая таблица в свободной форме',
+        estimate_cardinality: EstimateCardinality::Single,
+        tags: [],
+        complexity_tier: ScreeningComplexityTier::Medium,
+        complexity_signals: new ScreeningComplexitySignals(false, false, false, false, false, EstimatedPositionsBucket::Small),
+        is_estimate_candidate: true,
+        detected_signals: [],
+        estimate_subtype: EstimateSubtype::LsrBim,
+        estimate_form_variant: EstimateFormVariant::CommercialFreeform,
+    );
+    expect($guard->evaluate($v2CommercialForm, $excelMetrics)->analysisTrack)
+        ->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM);
 });

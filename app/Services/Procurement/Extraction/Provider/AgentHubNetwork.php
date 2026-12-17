@@ -24,6 +24,7 @@ use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Network\ResponseKind;
@@ -354,14 +355,14 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
     }
 
     /** @return \Closure(string, string, mixed=, ?string=, ?string=, ?int=): Response */
-    public function forExecution(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): \Closure
+    public function forExecution(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run, TaskPurpose|string|null $scope = null): \Closure
     {
-        $gate = $this->gate($connection, $execution, $run);
+        $gate = $this->gate($connection, $execution, $run, $scope);
 
         return fn (string $method, string $path, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): Response => $this->request($connection, $gate, $method, $path, $body, $type, $bodySha256, $bodyLength);
     }
 
-    public function gate(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): AnalysisProviderSendGate
+    public function gate(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run, TaskPurpose|string|null $scope = null): AnalysisProviderSendGate
     {
         $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
@@ -370,6 +371,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             'context' => $execution, 'runId' => $run->id, 'target' => new ProcessUuid($target->string('id')),
             'profile' => self::profile($connection), 'urlPolicy' => new UrlPolicy([(new SafeUrl($connection->origin))->origin]),
             'apiKey' => $connection->credential(),
+            'contextScope' => $scope,
         ]);
     }
 

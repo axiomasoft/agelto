@@ -14,9 +14,12 @@ use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\AnalysisTargetFields;
+use App\Filament\Support\LlmPresentation;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Document\DocumentTableRepository;
@@ -29,20 +32,25 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 final class DocumentsTable
 {
-    public static function configure(Table $table): Table
-    {
+    public static function configure(
+        Table $table,
+        bool $includeProcurementColumn = true,
+        bool $includeToolbarActions = true,
+    ): Table {
         $canViewProcurement = null;
         $canOpenProcurement = static function () use (&$canViewProcurement): bool {
             return $canViewProcurement ??= ProcurementResource::canViewAny()
@@ -59,8 +67,10 @@ final class DocumentsTable
             ->modifyQueryUsing(fn (Builder $query) => $query->with([
                 'currentVersion' => fn ($versions) => $versions->withExists(['analyses as legacy_result' => fn (Builder $analyses) => $analyses
                     ->whereNull('analysis_run_id')->whereNull('superseded_at')->where('step', 'extraction')->where('status', 'succeeded')]),
-                'currentVersion.currentAnalysisRun' => fn ($runs) => $runs->select('prc_analysis_runs.*')
-                    ->addSelect(['has_failed_work' => app(AnalysisRunReadRepository::class)->failedWorkSubquery()]),
+                'currentVersion.currentAnalysisRun' => static function ($runs): void {
+                    /** @var BelongsTo<AnalysisRun, DocumentVersion> $runs */
+                    app(AnalysisRunReadRepository::class)->withFailureTelemetry($runs);
+                },
             ]))
             ->columns([
                 TextColumn::make('title')->label('Название документа')->searchable()->wrap()->lineClamp(2)
@@ -71,13 +81,15 @@ final class DocumentsTable
                     ->placeholder('—')
                     ->sortable(),
                 DocumentResource::downloadColumn(),
-                TextColumn::make('procurement.title')->label('Закупка')->searchable()->wrap()->lineClamp(2)
-                    ->url(static fn (Document $record): ?string => $record->procurement !== null
-                        && $record->procurement->registry?->platform?->is_public === true
-                        && $canOpenProcurement()
-                        ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
-                        : null)
-                    ->tooltip(fn (?string $state): ?string => $state),
+                ...($includeProcurementColumn ? [
+                    TextColumn::make('procurement.title')->label('Закупка')->searchable()->wrap()->lineClamp(2)
+                        ->url(static fn (Document $record): ?string => $record->procurement !== null
+                            && $record->procurement->registry?->platform?->is_public === true
+                            && $canOpenProcurement()
+                            ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
+                            : null)
+                        ->tooltip(fn (?string $state): ?string => $state),
+                ] : []),
                 TextColumn::make('processing_result')->label('Обработка')->badge()
                     ->state(static function (Document $record): string {
                         $version = $record->currentVersion;
@@ -85,7 +97,9 @@ final class DocumentsTable
 
                         return match (true) {
                             $record->status === DocumentStatus::Unprocessable => 'Ошибка обработки',
-                            $run?->publication_status === 'published', in_array($run?->screening_disposition, ['ignore', 'retain', 'review'], true) => 'Обработан',
+                            (bool) $run?->getAttribute('needs_operator_review'),
+                            $run?->screening_disposition === 'review' => 'Требует проверки',
+                            $run?->publication_status === 'published', in_array($run?->screening_disposition, ['ignore', 'retain'], true) => 'Обработан',
                             (bool) $run?->getAttribute('has_failed_work') => 'Ошибка обработки',
                             $version?->published_analysis_run_id !== null,
                             (bool) $version?->getAttribute('legacy_result'), in_array($record->status, [DocumentStatus::Expanded, DocumentStatus::DeduplicatedSibling], true) => 'Обработан',
@@ -93,8 +107,56 @@ final class DocumentsTable
                             default => 'Не обработан',
                         };
                     })->color(fn (string $state): string => match ($state) {
-                        'Обработан' => 'success', 'Ошибка обработки' => 'danger', default => 'gray',
+                        'Обработан' => 'success', 'Требует проверки' => 'warning', 'Ошибка обработки' => 'danger', default => 'gray',
                     }),
+                TextColumn::make('failure_reason')->label('Причина ошибки')->badge()
+                    ->state(static function (Document $record): ?string {
+                        $run = $record->currentVersion?->currentAnalysisRun;
+                        $workId = $run?->getAttribute('failed_work_id');
+                        $state = $run?->getAttribute('failed_work_state');
+                        $reason = $run?->getAttribute('failed_work_reason');
+                        $detail = $run?->getAttribute('llm_error_detail');
+                        $lastError = $run?->getAttribute('failed_work_last_error');
+
+                        $label = LlmPresentation::executionProblemLabel(
+                            workId: is_string($workId) ? $workId : null,
+                            state: is_string($state) ? $state : null,
+                            reason: is_string($reason) ? $reason : null,
+                            detail: is_string($detail) ? $detail : null,
+                            lastError: is_string($lastError) ? $lastError : null,
+                        );
+
+                        return $label ?? (filled($record->last_error) ? $record->last_error : null);
+                    })
+                    ->color(static function (Document $record): string {
+                        $run = $record->currentVersion?->currentAnalysisRun;
+                        $state = $run?->getAttribute('failed_work_state');
+                        $reason = $run?->getAttribute('failed_work_reason');
+
+                        return LlmPresentation::executionProblemColor(
+                            state: is_string($state) ? $state : null,
+                            reason: is_string($reason) ? $reason : null,
+                        );
+                    })
+                    ->tooltip(static function (Document $record): ?string {
+                        $run = $record->currentVersion?->currentAnalysisRun;
+                        $stage = $run?->getAttribute('failed_work_stage');
+                        $state = $run?->getAttribute('failed_work_state');
+                        $reason = $run?->getAttribute('failed_work_reason');
+                        $detail = $run?->getAttribute('llm_error_detail');
+                        $lastError = $run?->getAttribute('failed_work_last_error');
+
+                        return LlmPresentation::executionProblemTooltip(
+                            stage: is_string($stage) ? $stage : null,
+                            state: is_string($state) ? $state : null,
+                            reason: is_string($reason) ? $reason : null,
+                            detail: is_string($detail) ? $detail : null,
+                            lastError: is_string($lastError) ? $lastError : (filled($record->last_error) ? $record->last_error : null),
+                        );
+                    })
+                    ->wrap()
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('status')->label('Этап подготовки файла')->toggleable(isToggledHiddenByDefault: true)->badge()
                     ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
                     ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
@@ -113,6 +175,29 @@ final class DocumentsTable
             ->filtersFormColumns(2)
             ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
+                Filter::make('needs_review')
+                    ->label('Требует проверки / Нет уверенности')
+                    ->schema([
+                        Toggle::make('isActive')
+                            ->label('Требует проверки / Нет уверенности')
+                            ->default(false)
+                            ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Показывает документы, у текущей версии которых скрининг требует проверки, установлен флаг needs_review или смета имеет замечания валидатора без подтверждения оператором.'),
+                    ])
+                    ->query(static fn (Builder $query): Builder => app(AnalysisRunReadRepository::class)->filterDocumentsNeedsReview($query)),
+                Filter::make('problematic')
+                    ->label('Проблемные / Нераспарсенные')
+                    ->toggle()
+                    ->query(static fn (Builder $query): Builder => app(AnalysisRunReadRepository::class)->filterDocumentsProblematic($query)),
+                SelectFilter::make('blocked_reason')
+                    ->label('Причина ошибки')
+                    ->options(LlmPresentation::blockedReasonOptions())
+                    ->query(static function (Builder $query, array $data): Builder {
+                        $reason = is_string($data['value'] ?? null) ? $data['value'] : '';
+
+                        return $reason === ''
+                            ? $query
+                            : app(AnalysisRunReadRepository::class)->filterDocumentsBlockedReason($query, $reason);
+                    }),
                 AdminDateFilter::make('prc_documents.created_at', 'Дата добавления', 'created_at')->columnSpanFull()->columns(2),
                 SelectFilter::make('status')->label('Этап подготовки файла')->multiple()->options(AdminPresentation::options(DocumentStatus::class)),
                 self::fileFormatFilter(),
@@ -137,17 +222,20 @@ final class DocumentsTable
             ->recordUrl(static fn (Document $record): ?string => $canOpenDocument()
                 ? DocumentResource::getUrl('view', ['record' => $record])
                 : null)
-            ->toolbarActions([
+            ->toolbarActions($includeToolbarActions ? [
                 BulkActionGroup::make([
                     BulkAction::make('bulkLaunchAnalysis')
                         ->label('Запустить парсинг')
+                        ->modalSubmitActionLabel('Запустить')
+                        ->modalCancelActionLabel('Отмена')
                         ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                         ->deselectRecordsAfterCompletion()
                         ->schema([
                             Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
                             ...AnalysisTargetFields::modelEffortModeFields(required: true),
                             Toggle::make('force_fresh')
-                                ->label('Принудительный перепарсинг (без reuse)')
+                                ->label('Принудительный перепарсинг (без повторного использования)')
+                                ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Игнорирует ранее сохранённые результаты подготовки/анализа (reuse) и запускает разбор заново.')
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data): void {
@@ -181,13 +269,16 @@ final class DocumentsTable
                         }),
                     BulkAction::make('bulkReanalyzeTier')
                         ->label('Перепарсить другим тиром/моделью')
+                        ->modalSubmitActionLabel('Запустить')
+                        ->modalCancelActionLabel('Отмена')
                         ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                         ->deselectRecordsAfterCompletion()
                         ->schema([
                             Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
                             ...AnalysisTargetFields::modelEffortModeFields(required: true, includeTierSelector: true),
                             Toggle::make('force_fresh')
-                                ->label('Принудительная переэкстракция (force re-extraction)')
+                                ->label('Принудительная переэкстракция (без повторного использования)')
+                                ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Игнорирует ранее сохранённые результаты подготовки/анализа (reuse) и запускает извлечение заново.')
                                 ->default(true),
                         ])
                         ->action(function (Collection $records, array $data): void {
@@ -221,6 +312,8 @@ final class DocumentsTable
                         }),
                     BulkAction::make('bulkReprepare')
                         ->label('Переподготовить документы')
+                        ->modalSubmitActionLabel('Запустить')
+                        ->modalCancelActionLabel('Отмена')
                         ->authorize(fn (): bool => Auth::user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false)
                         ->requiresConfirmation()
                         ->deselectRecordsAfterCompletion()
@@ -258,7 +351,7 @@ final class DocumentsTable
                             }
                         }),
                 ]),
-            ])
+            ] : [])
             ->defaultSort('id', 'desc')
             ->emptyStateHeading('Документы не найдены')
             ->emptyStateDescription('Документы появятся после получения карточек закупок. Если применены фильтры, попробуйте изменить условия.');
