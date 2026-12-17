@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
@@ -163,7 +164,7 @@ final class PreparePolicy
             || preg_match('/^[a-zA-Z0-9_.:+ -]{1,200}$/D', $languages) !== 1) {
             throw new \InvalidArgumentException('Invalid effective OCR settings.');
         }
-        $hash = ContentHash::of(json_encode(['v' => 1, 'tools' => $this->toolsVersion, 'languages' => $languages, 'tesseract_timeout' => $this->tesseractTimeout,
+        $hash = ContentHash::of(json_encode(['v' => 2, 'positions' => PositionManifest::ALGORITHM, 'tools' => $this->toolsVersion, 'languages' => $languages, 'tesseract_timeout' => $this->tesseractTimeout,
             'max_pages' => $maxPages, 'setup' => $this->setupSeconds, 'batch' => $this->batchSeconds, 'persistence' => $this->persistenceSeconds, 'chain' => $this->chainSeconds, 'quality_threshold' => $threshold,
             'allow_degraded' => false, 'split' => 'whole_pages_singleton_two_failures', 'target_seconds' => 150, 'max_batch' => 20,
             ...($this->paddleBundle === null ? [] : ['paddle_vl_1_8' => $this->paddleBundle])], JSON_THROW_ON_ERROR));

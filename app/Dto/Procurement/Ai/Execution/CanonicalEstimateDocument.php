@@ -43,6 +43,7 @@ final readonly class CanonicalEstimateDocument
     private const array PERSISTED_ROW_TYPES = [RowType::Item->value, RowType::SummaryRow->value];
 
     /**
+     * @param  list<string>  $positionAnchors
      * @param  array<string,mixed>  $header
      * @param  list<array<string,mixed>>  $sections
      * @param  list<array<string,mixed>>  $subsections
@@ -51,7 +52,40 @@ final readonly class CanonicalEstimateDocument
      * @param  list<array{row_index:int, ...<string,mixed>}>  $resources
      * @param  list<array{source_node_id:string,source_parent_node_id:string|null, ...<string,mixed>}>  $totals
      */
-    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null, public ?VerificationResult $verification = null) {}
+    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null, public ?VerificationResult $verification = null,
+        public array $positionAnchors = [], public bool $windowed = false, public bool $requiresCoverageReview = false) {}
+
+    /** Вызывается после сверки всей партии. Подтверждение покрытия не снимает арифметические замечания. */
+    public function withCheckedCoverage(string $confidence): self
+    {
+        $header = $this->header;
+        $raw = $header['validation_notes'] ?? null;
+        $notes = is_string($raw) ? json_decode($raw, true) : [];
+        $notes = is_array($notes) ? $notes : [];
+        $notes['coverage_confidence'] = $confidence;
+        $exact = $confidence === 'exact';
+        $lossSignal = ! $exact && ($this->verification?->hasCode('numbering_gap') || $this->verification?->hasCode('completeness_mismatch')
+            || $this->verification?->hasCode('missing_prices'));
+        if ($confidence === 'unknown' || $lossSignal) {
+            $notes['needs_review'] = true;
+        }
+        if ($exact) {
+            // До проверки собранного документа attached-ветка всегда помечает покрытие как неизвестное.
+            if (($header['validation_status'] ?? null) === 'valid_unverified_coverage') {
+                $header['validation_status'] = 'valid';
+            }
+            unset($notes['coverage_note']);
+            if (($notes[0] ?? null) === AttachedEstimateContract::COVERAGE_NOTE) {
+                unset($notes[0]);
+            }
+        } elseif (($header['validation_status'] ?? null) === 'valid') {
+            $header['validation_status'] = 'valid_unverified_coverage';
+        }
+        $header['validation_notes'] = CanonicalJson::encode($notes);
+
+        return new self($header, $this->sections, $this->subsections, $this->workTypes, $this->items, $this->resources, $this->totals,
+            $this->rawResult, $this->verification, $this->positionAnchors, $this->windowed, requiresCoverageReview: $lossSignal);
+    }
 
     /**
      * @param  array<string, mixed>  $reviewMetadata
@@ -144,6 +178,7 @@ final readonly class CanonicalEstimateDocument
             ...self::provenance($estimate, array_values($chunks), null),
         ];
         $sectionPosition = $subsectionPosition = null;
+        $positionAnchors = [];
         $sectionRows = $subsectionRows = $resources = $itemRows = $workTypeRows = [];
         foreach ($estimate->rows as $anchored) {
             $row = $anchored->row;
@@ -172,6 +207,11 @@ final readonly class CanonicalEstimateDocument
                 continue;
             }
 
+            // Подытоги и сводные строки не подтверждают позиции локальной сметы.
+            // Исключение — КС-3, где сами строки справки имеют тип summary_row.
+            if ($row->row_type === RowType::Item || ($passportInput['estimate_type'] ?? null) === 'ks3') {
+                $positionAnchors[] = $anchored->source_anchor;
+            }
             $attributes = EstimateAttributes::itemAttributes($row);
             foreach (['attributes', 'quality'] as $key) {
                 if (($attributes[$key] ?? null) !== null) {
@@ -203,7 +243,7 @@ final readonly class CanonicalEstimateDocument
                 ...self::provenance($estimate, array_map(static fn ($id): string => $id->value, $estimate->totalChunks[$node->node_id]), $node->source_anchor)];
         }
 
-        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows, CanonicalJson::encode($estimate->payload()), $verificationResult);
+        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows, CanonicalJson::encode($estimate->payload()), $verificationResult, $positionAnchors, windowed: true);
     }
 
     /**
@@ -398,6 +438,7 @@ final readonly class CanonicalEstimateDocument
                 'analysis_provenance_schema_version' => 2,
             ];
         };
+        $positionAnchors = [];
         $sections = $subsections = $workTypeRows = $items = $resources = $totals = [];
         $section = $subsection = null;
         foreach ($estimate['rows'] as $row) {
@@ -422,6 +463,9 @@ final readonly class CanonicalEstimateDocument
             }
             if (! in_array($row['row_type'], self::PERSISTED_ROW_TYPES, true)) {
                 continue;
+            }
+            if ($row['row_type'] === RowType::Item->value || ($estimate['passport']['estimate_type'] ?? null) === 'ks3') {
+                $positionAnchors[] = $row['source_location'];
             }
             $equipment = $row['equipment_costs'] ?? null;
             $ks3 = $row['ks3_amounts'] ?? null;
@@ -593,7 +637,7 @@ final readonly class CanonicalEstimateDocument
             ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
-        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals, CanonicalJson::encode($estimate), $verificationResult);
+        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals, CanonicalJson::encode($estimate), $verificationResult, $positionAnchors);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -28,6 +29,7 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
@@ -40,6 +42,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
 use App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore;
@@ -53,6 +56,7 @@ use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\StructuredResult;
 use ControLlm\Domain\Dto\Requests\StructuredTask;
 use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
@@ -463,10 +467,10 @@ final readonly class EstimateExtractionHandler implements StageHandler
     }
 
     private function safeEffectiveContext(
-        \App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot $run,
-        \App\Dto\Procurement\Process\Primitives\WorkId $workId,
+        AnalysisRunSnapshot $run,
+        WorkId $workId,
         TaskPurpose $purpose,
-    ): ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext {
+    ): ?PinnedLlmContext {
         try {
             return $this->requests->effectiveContext($run, $workId, $purpose);
         } catch (\Throwable) {
@@ -474,7 +478,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         }
     }
 
-    private function shouldRecordSandbox(string $runId, ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext $context): bool
+    private function shouldRecordSandbox(string $runId, ?PinnedLlmContext $context): bool
     {
         return $this->journal()->hasSandbox($runId) || $context?->provider === 'agenthub';
     }
@@ -486,7 +490,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         string $stage,
         string $purpose,
         AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure,
-        ?\ControLlm\Domain\Dto\Requests\PinnedLlmContext $llmContext,
+        ?PinnedLlmContext $llmContext,
         ?string $overrideOutcome = null,
         ?string $overrideCode = null,
     ): void {

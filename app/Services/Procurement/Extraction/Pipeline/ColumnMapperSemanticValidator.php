@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Pipeline;
 
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use ControLlm\Application\Validation\SemanticValidator;
 
 /**
@@ -38,6 +39,11 @@ final readonly class ColumnMapperSemanticValidator implements SemanticValidator
                 $errors[] = 'missing_row_bounds:'.$sheet->sheet_name;
             }
 
+            // В РИМ итог часто находится ниже расценки. Без его графы парсер
+            // не отличит незакрытую позицию от стоимости отдельных ресурсов.
+            if ($sheet->form_variant === EstimateFormVariant::Rim421_12Col && $sheet->columns->total_price_curr === null) {
+                $errors[] = 'missing_rim_total_column:'.$sheet->sheet_name;
+            }
             if ($sheet->columns->name === null) {
                 $errors[] = 'missing_name_column:'.$sheet->sheet_name;
             }

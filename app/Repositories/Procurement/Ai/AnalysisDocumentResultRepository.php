@@ -13,9 +13,9 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Extraction\Orchestration\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
+use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 

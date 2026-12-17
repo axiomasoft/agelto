@@ -39,6 +39,8 @@ final readonly class AssembledRepairPlanner
 
     public function review(PublicationInput $input, PublicationCompleted $result, EstimatePublisher $publisher): PublicationCompleted
     {
+        // Неполное извлечение не устраняется арифметическим переспросом.
+        $documents = $publisher->materialization($input, null, null);
         if ($input->repairKey !== null) {
             return $result;
         }
@@ -52,7 +54,7 @@ final readonly class AssembledRepairPlanner
         if (! is_numeric($primary) || preg_match('/^\d+(?:\.\d{1,8})?$/D', $primary) !== 1 || bccomp($primary, '0', 8) <= 0) {
             return $result;
         }
-        foreach ($publisher->materialization($input, null, null) as $document) {
+        foreach ($documents as $document) {
             $verification = $document->verification;
             $notes = $document->header['validation_notes'] ?? null;
             $ordinal = $document->header['ordinal'] ?? null;

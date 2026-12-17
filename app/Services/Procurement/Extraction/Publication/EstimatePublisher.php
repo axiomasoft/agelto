@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -112,10 +113,86 @@ final readonly class EstimatePublisher
         }
     }
 
-    /** @return iterable<CanonicalEstimateDocument> */
-    public function materialization(PublicationInput $input, ?int $procurement, ?int $platform): iterable
+    /** @return list<CanonicalEstimateDocument> */
+    public function materialization(PublicationInput $input, ?int $procurement, ?int $platform): array
     {
         $run = $this->run($input);
+        $meta = $this->inputs->extractionMetadata($run->representationId);
+        $manifest = PositionManifest::fromMeta($meta, $run->representationHash->hex);
+        if (isset($meta['position_manifest']) && $manifest === null) {
+            self::incomplete('position_manifest_mismatch');
+        }
+        $documents = iterator_to_array($this->canonicalDocuments($run, $input, $procurement, $platform, $meta), false);
+        // Проверяем всю партию до первого вызова EstimateWriter. Иначе пропуск
+        // на последнем листе обнаружится уже после записи предыдущих смет.
+        self::assertComplete($documents, $manifest);
+        if ($manifest !== null) {
+            foreach ($documents as $index => $document) {
+                $documents[$index] = $document->withCheckedCoverage($manifest->confidence);
+            }
+        }
+
+        return $documents;
+    }
+
+    /** @param list<CanonicalEstimateDocument> $documents */
+    public static function assertComplete(array $documents, ?PositionManifest $manifest): void
+    {
+        $anchors = [];
+        $windowed = null;
+        if ($documents === []) {
+            self::incomplete('no_item_rows');
+        }
+        foreach ($documents as $document) {
+            $verification = $document->verification;
+            if ($document->items === [] || $verification?->hasCode('no_item_rows')) {
+                self::incomplete('no_item_rows');
+            }
+            if ($verification?->hasCode('cost_coverage_shortfall')) {
+                self::incomplete('cost_coverage_shortfall');
+            }
+            // Арифметика первоисточника остаётся в ReaskPolicy. При неточном
+            // манифесте потерю целого раздела дополнительно выявляет его подитог.
+            if ($manifest?->confidence !== 'exact') {
+                foreach ($verification->diagnostics ?? [] as $diag) {
+                    if (in_array($diag->code, ['section_subtotal_mismatch', 'subsection_subtotal_mismatch'], true)
+                        && is_numeric($diag->expected) && is_numeric($diag->actual)
+                        && bccomp($diag->actual, '0', 2) > 0 && bccomp($diag->expected, bcmul($diag->actual, '0.85', 4), 4) < 0) {
+                        self::incomplete('section_cost_coverage_shortfall');
+                    }
+                }
+
+                continue;
+            }
+            $windowed ??= $document->windowed;
+            if ($windowed !== $document->windowed) {
+                self::incomplete('mixed_source_coordinates');
+            }
+            foreach ($document->positionAnchors as $anchor) {
+                $anchors[] = $anchor;
+            }
+        }
+        // Сумма может совпасть при пропуске позиции или вообще отсутствовать в ВОР.
+        // Сверяем все контейнеры сразу: модель не может скрыть раздел, сузив свой диапазон.
+        if ($manifest?->confidence === 'exact') {
+            $missing = $manifest->missing($anchors, $windowed ?? false);
+            if ($missing !== []) {
+                self::incomplete('missing_exact_positions='.count($missing).' ids='.implode(',', array_slice($missing, 0, 30)));
+            }
+        }
+    }
+
+    private static function incomplete(string $diagnostic): never
+    {
+        throw new PublicationBlocked(BlockedReason::ExtractionIncomplete, new \UnexpectedValueException($diagnostic));
+    }
+
+    /**
+     * @param  array<array-key,mixed>  $meta
+     * @return iterable<CanonicalEstimateDocument>
+     */
+    private function canonicalDocuments(AnalysisRunSnapshot $run, PublicationInput $input, ?int $procurement, ?int $platform, array $meta): iterable
+    {
         if ($this->isTrack1Native($run)) {
             $staged = $this->readStagedNative($run);
             if ($staged === null) {
@@ -181,7 +258,7 @@ final readonly class EstimatePublisher
         $document = $this->documents->get($run);
         /** @var AttachedResult $payload The immutable v1 result was validated before finalization. */
         $payload = CanonicalJson::decodeAssocObject($document->string('canonical_payload'));
-        $payload = AttachedEstimateContract::withSourceRowCounts($payload, $this->inputs->extractionMetadata($run->representationId));
+        $payload = AttachedEstimateContract::withSourceRowCounts($payload, $meta);
         $rawSummary = $document->nullableString('validation_summary');
         $summary = is_string($rawSummary) ? json_decode($rawSummary, true) : null;
         [$persistedAttempts, $persistedReason] = $this->stitchedRepairMetadata($run);

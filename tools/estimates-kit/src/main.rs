@@ -1,5 +1,6 @@
 mod excel_prepare;
 mod inspect;
+mod position_manifest;
 mod validate;
 
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = OutputFormat::Tsv)]
         format: OutputFormat,
     },
+    /// Count numbered positions in the vector text layer, never infer OCR coverage.
+    PdfManifest { file: PathBuf },
     /// Build a compact UTF-8 reference bundle for AgentHub CLI agents
     PrepareReference {
         file: PathBuf,
@@ -130,6 +133,10 @@ fn validate_trace_id(raw: &str) -> Result<&str> {
 
 fn run(command: Commands) -> Result<()> {
     match command {
+        Commands::PdfManifest { file } => {
+            let text = pdf::extract_pdf(&file, None, OutputFormat::Tsv)?;
+            println!("{}", serde_json::to_string(&position_manifest::pdf(&text))?);
+        }
         Commands::Inspect { file } => {
             let report = inspect::inspect_file(&file)?;
             println!("{}", serde_json::to_string_pretty(&report)?);

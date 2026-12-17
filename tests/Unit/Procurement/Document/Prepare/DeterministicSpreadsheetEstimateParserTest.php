@@ -6,13 +6,17 @@ use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ColumnMapperPassportCell;
 use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use OpenSpout\Common\Entity\Row;
@@ -22,6 +26,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as PhpSpreadsheetXlsxWriter;
+use Tests\Fixtures\Procurement\Extraction\CompletenessFixture;
 
 /** @param list<list<null|float|int|string>> $rows */
 function estimateSpreadsheet(array $rows, string $extension): string
@@ -769,4 +774,86 @@ test('КС-3: две ненумерованные именованные стр�
         ->and($blankParsed['anomalous_ranges'])->toContain(2)
         ->and($blankParsed['totals'][0]['total_kind'])->toBe('grand_total')
         ->and($blankParsed['totals'][0]['amount'])->toBeNull();
+});
+
+test('РИМ #600 и #602 проходят excel-prepare и Track 2a без эскалации', function (int $case, int $physical, int $count, int $sections, string $total): void {
+    $prepared = CompletenessFixture::prepare($case);
+    $manifest = PositionManifest::fromMeta($prepared, hash('sha256', $prepared['text']));
+    expect($prepared['candidate_row_candidates']['sheets'][0]['candidate_physical_rows'])->toBe($physical)
+        ->and($manifest->confidence)->toBe('exact')
+        ->and($manifest->entries)->toHaveCount($count)
+        ->and(PositionManifestBuilder::grid($prepared['text'])->fields())->toEqual($manifest->fields());
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $map = new ColumnMapperOutput([new ColumnMapperSheet('ЛСР', true, EstimateType::LocalEstimate, EstimateFormVariant::Rim421_12Col, CalcMethod::ResourceIndex, 1, 36, 37, 38, null, null, ColumnMapperColumns::forRim421_12Col(), [])]);
+    $parsed = $parser->parseTextGrid($prepared['text'], $map);
+    expect($parsed['items'])->toHaveCount($count)
+        ->and($parsed['sections'])->toHaveCount($sections)
+        ->and($parsed['totals'])->toHaveCount(1)
+        ->and($parsed['anomalous_ranges'])->toBe([])
+        ->and($parsed['items'][0]['total_anchor'])->toBe($manifest->entries[0]->fields()['total_anchor'])
+        ->and($parsed['items'][0]['resources'])->toHaveCount($case === 600 ? 10 : 5);
+    $track = new HybridExcelTrack(new AnalysisRepresentation, $parser);
+    $preview = $track->buildMapperPreview($prepared['text'], $prepared);
+    expect($preview)->toContain("row=37\t1\t2\t3", "row=39\t1", 'row='.($manifest->entries[2]->end - 1)."\t", 'Всего по смете');
+    $outcome = $track->extractFromTextGrid($prepared['text'], $map, $prepared);
+    expect($outcome->escalated)->toBeFalse(json_encode($outcome->telemetry, JSON_UNESCAPED_UNICODE));
+    $estimate = $outcome->attachedResult['estimates'][0];
+    $items = array_values(array_filter($estimate['rows'], fn ($row) => $row['row_type'] === 'item'));
+    expect($estimate['passport']['rows_expected'])->toBe($count)
+        ->and($estimate['total_amount'])->toBe($total)
+        ->and(array_reduce($items, fn ($sum, $row) => bcadd($sum, $row['total_price_curr'], 2), '0'))->toBe($total)
+        ->and($items[0]['fot_curr'])->toBe('100.00')
+        ->and($items[0]['nr_amount'])->toBe('90.00')
+        ->and($items[0]['sp_amount'])->toBe('60.00')
+        ->and($manifest->missing(array_column($items, 'source_location')))->toBe([]);
+})->with([[600, 348, 34, 4, '16436442.21'], [602, 663, 118, 3, '52756334.52']]);
+
+test('РИМ проверяет ПЗ плюс НР и СП после закрытия, включая последнюю незакрытую позицию', function (): void {
+    $rows = [
+        ['№ п/п', 'Обоснование', 'Наименование работ', 'Ед. изм.', 'На ед.', 'Коэфф.', 'Всего', 'На ед. в баз. ценах', 'Индекс (ГОСР)', 'На ед. в текущем уровне цен', 'Коэффициенты', 'Всего в текущем уровне цен'],
+        range(1, 12),
+        [1, 'ГЭСН06', 'Монтаж', 'м3', 1, 1, 1, '', '', 100],
+        ['', '', 'Итого прямые затраты', '', '', '', '', '', '', '', '', 100],
+        ['', '', 'ФОТ', '', '', '', '', '', '', '', '', 10],
+        ['', 'НР', 'Монтаж', '%', 100, '0,9', 90, '', '', '', '', 9],
+        ['', '', 'СП 60%', '', '', '', '', '', '', '', '', 6],
+        ['', '', 'Всего по позиции', '', '', '', '', '', '', '', '', 115],
+        [2, 'ГЭСН07', 'Работы', 'м3', 1, 1, 1],
+        ['', '', 'Итого прямые затраты', '', '', '', '', '', '', '', '', 100],
+        ['', '', 'Итого по позиции', '', '', '', '', '', '', '', '', 115],
+        [3, 'ГЭСН08', 'Работы', 'м3', 1, 1, 1, '', '', 50],
+        ['', '', 'Итого по позиции', '', '', '', '', '', '', '', '', 100],
+        [4, 'ГЭСН09', 'Работы', 'м3', 1, 1, 1],
+    ];
+    $path = estimateSpreadsheet($rows, 'xlsx');
+    try {
+        $parsed = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($parsed['anomalous_ranges'])->toBe([9, 12, 14])
+            ->and($parsed['items'][0]['nr_coeff'])->toBe('0.9')
+            ->and($parsed['items'][0]['nr_rate_base'])->toBe('100')
+            ->and($parsed['items'][0]['nr_rate_applied'])->toBe('90')
+            ->and($parsed['items'][0]['resources'])->toBe([])
+            ->and($parsed['totals'])->toBe([]);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('повторная нумерация граф сдвигает колонку номера и попадает в превью', function (): void {
+    $grid = "## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: ЛСР\n1\t1\t2\t3\t4";
+    for ($i = 1; $i <= 100; $i++) {
+        $offset = '';
+        if ($i === 50) {
+            $grid .= "\n51\t\t1\t2\t3\t4";
+        }
+        if ($i >= 50) {
+            $offset = "\t";
+        }
+        $grid .= "\n".($i + ($i >= 50 ? 2 : 1))."\t{$offset}{$i}\tРаботы\t2";
+    }
+    $manifest = PositionManifestBuilder::grid($grid);
+    $preview = (new HybridExcelTrack(new AnalysisRepresentation))->buildMapperPreview($grid, []);
+    expect($manifest->confidence)->toBe('exact')
+        ->and($manifest->entries)->toHaveCount(100)
+        ->and($preview)->toContain("row=50\t\t1\t2\t3\t4", "row=51\t\t50\tРаботы");
 });

@@ -11,6 +11,7 @@ use App\Dto\Procurement\Ai\Extraction\HybridExcelExtractionOutcome;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
@@ -50,6 +51,7 @@ use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Settings\EstimateParsingSettings;
@@ -176,7 +178,7 @@ final readonly class HybridExcelTrack
     }
 
     /**
-     * Builds the bounded `head 30 + tail 25` multi-sheet preview for the 1-call `column_mapper` LLM step.
+     * Builds the bounded structural multi-sheet preview for the 1-call `column_mapper` LLM step.
      */
     public function buildMapperPreviewForRun(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
@@ -192,7 +194,7 @@ final readonly class HybridExcelTrack
     }
 
     /**
-     * Builds a bounded multi-sheet `head + tail` sample (default head 30 + tail 25 non-empty rows per sheet)
+     * Builds a bounded sample of headers, complete positions, layout changes and totals
      * with 0-based row indices so `column_mapper` v2 can map every sheet in a single cheap call.
      *
      * @param  array<string, mixed>  $meta
@@ -248,30 +250,54 @@ final readonly class HybridExcelTrack
             $metaJson = '{}';
         }
 
+        $manifest = PositionManifest::fromMeta($meta, hash('sha256', $textGrid)) ?? PositionManifestBuilder::grid($textGrid);
+        $samples = [];
+        foreach ($manifest->entries as $entry) {
+            if (count($samples[$entry->containerKey] ?? []) < 3) {
+                $samples[$entry->containerKey][] = $entry;
+            }
+        }
+
         $sections = [];
         foreach ($candidateSheets as $sheet) {
             $rows = $sheet['rows'];
             $count = count($rows);
             $lines = ['## SHEET: '.$sheet['name']." (non_empty_rows={$count})"];
 
-            $headSlice = array_slice($rows, 0, $head);
-            foreach ($headSlice as $row) {
+            // Нумерация граф и целые позиции показывают мапперу разницу между
+            // ценой расценки и суммой на последней строке многострочного блока.
+            $ranges = $samples['sheet:'.$sheet['name']] ?? [];
+            $include = [];
+            foreach ($rows as $i => $row) {
+                if ($i < $head || $i >= $count - $tail) {
+                    $include[$i] = true;
+                }
+                foreach ($ranges as $entry) {
+                    if ($row['excel_row'] >= $entry->start - 1 && $row['excel_row'] <= $entry->end) {
+                        $include[$i] = true;
+                    }
+                }
+                if (preg_match('/^\s*1\s+2\s+3\s+4\b/u', implode(' ', $row['cells']))
+                    || preg_match('/наименование.*(?:кол-во|количество|ед\.\s*изм)/iu', implode(' ', $row['cells']))) {
+                    // Повторная шапка в середине листа может менять смещение граф.
+                    for ($h = max(0, $i - 3); $h <= min($count - 1, $i + 2); $h++) {
+                        $include[$h] = true;
+                    }
+                }
+            }
+            $prev = -1;
+            foreach ($rows as $i => $row) {
+                if (! isset($include[$i])) {
+                    continue;
+                }
+                $skipped = $i - $prev - 1;
+                if ($skipped > 0) {
+                    $lines[] = "... [{$skipped} middle rows omitted for deterministic PHP parser] ...";
+                }
+                $prev = $i;
                 $zeroRow = $row['excel_row'] - 1;
                 $escapedCells = array_map(DeterministicSpreadsheetEstimateParser::escapeTextGridCell(...), $row['cells']);
                 $lines[] = "row={$zeroRow}\t".implode("\t", $escapedCells);
-            }
-
-            if ($count > $head) {
-                $tailStart = max($head, $count - $tail);
-                if ($tailStart > $head) {
-                    $skipped = $tailStart - $head;
-                    $lines[] = "... [{$skipped} middle rows omitted for deterministic PHP parser] ...";
-                }
-                foreach (array_slice($rows, $tailStart) as $row) {
-                    $zeroRow = $row['excel_row'] - 1;
-                    $escapedCells = array_map(DeterministicSpreadsheetEstimateParser::escapeTextGridCell(...), $row['cells']);
-                    $lines[] = "row={$zeroRow}\t".implode("\t", $escapedCells);
-                }
             }
 
             $sections[] = $lines;
@@ -1343,6 +1369,15 @@ final readonly class HybridExcelTrack
                 'index_value' => $this->roundScale($this->nullableString($item['index_value'] ?? null), self::QUANTITY_SCALE),
                 'total_price_base' => $this->scaleMoney($this->nullableString($item['total_price_base'] ?? null), $unitScaleRub, self::MONEY_SCALE),
                 'total_price_curr' => $this->scaleMoney($this->nullableString($item['total_price_curr'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                'fot_curr' => $this->scaleMoney($this->nullableString($item['fot_curr'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                'nr_amount' => $this->scaleMoney($this->nullableString($item['nr_amount'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                'sp_amount' => $this->scaleMoney($this->nullableString($item['sp_amount'] ?? null), $unitScaleRub, self::MONEY_SCALE),
+                'nr_rate_base' => $this->roundScale($this->nullableString($item['nr_rate_base'] ?? null), 2),
+                'nr_coeff' => $this->roundScale($this->nullableString($item['nr_coeff'] ?? null), 7),
+                'nr_rate_applied' => $this->roundScale($this->nullableString($item['nr_rate_applied'] ?? null), 2),
+                'sp_rate_base' => $this->roundScale($this->nullableString($item['sp_rate_base'] ?? null), 2),
+                'sp_coeff' => $this->roundScale($this->nullableString($item['sp_coeff'] ?? null), 7),
+                'sp_rate_applied' => $this->roundScale($this->nullableString($item['sp_rate_applied'] ?? null), 2),
                 'source_position_number' => $this->nullableString($item['num'] ?? null),
                 'work_type_name' => null,
                 'vor_formula' => $this->nullableString($item['vor_formula'] ?? null),

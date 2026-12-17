@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use ControLlm\Application\Schema\CanonicalJson;
+use Tests\Fixtures\Procurement\Extraction\CompletenessFixture;
 
 test('#600 четыре раздела и итог без позиций отклоняются даже без ожидаемого количества', function (): void {
     $contract = new AttachedEstimateContract;
@@ -50,10 +53,7 @@ test('#602 независимый манифест выявляет две по�
         'r' => [['n' => 'Земляные работы', 'ct' => '3000000.00'], ['n' => 'Перевозка', 'ct' => '316693.88']],
     ]]]);
     $payload = $contract->validateStructure($raw, $contract::schema());
-    $checked = $contract::withSourceRowCounts($payload, ['workbook_manifest' => ['candidate_row_candidates' => [
-        'total_candidate_rows' => 118,
-        'sheets' => [['sheet' => 'ЛСР', 'candidate_rows' => 118]],
-    ]]]);
+    $checked = $contract::withSourceRowCounts($payload, CompletenessFixture::prepare(602));
     $result = $contract->verifyEstimate($checked['estimates'][0]);
 
     expect($result->status)->toBe(EstimateValidationStatus::Invalid)
@@ -84,7 +84,7 @@ test('манифест выявляет потерю позиций при со�
         'r' => [['n' => 'Работы', 'ct' => '100.00']],
     ]]]);
     $payload = $contract->validateStructure($raw, $contract::schema());
-    $checked = $contract::withSourceRowCounts($payload, ['workbook_manifest' => ['candidate_row_candidates' => ['total_candidate_rows' => 118]]]);
+    $checked = $contract::withSourceRowCounts($payload, CompletenessFixture::prepare(602));
     $result = $contract->verifyEstimate($checked['estimates'][0]);
 
     expect($result->status)->toBe(EstimateValidationStatus::Invalid)
@@ -101,13 +101,8 @@ test('для нескольких смет кандидаты считаются
         ['sh' => 'Расчёт', ...$item],
     ]]);
     $payload = $contract->validateStructure($raw, $contract::schema());
-    $checked = $contract::withSourceRowCounts($payload, ['workbook_manifest' => ['candidate_row_candidates' => [
-        'total_candidate_rows' => 6,
-        'sheets' => [
-            ['sheet' => 'ЛСР', 'candidate_rows' => 4, 'excel_rows' => [3, 5, 6, 8]],
-            ['sheet' => 'Расчёт', 'candidate_rows' => 2],
-        ],
-    ]]]);
+    $grid = "## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: ЛСР\n1\t1\t2\t3\t4\n3\t1\tРаботы\t2\n5\t2\tРаботы\t2\n6\t3\tРаботы\t2\n8\t4\tРаботы\t2\n## SHEET: Расчёт\n1\t1\t2\t3\t4\n2\t1\tРаботы\t2\n3\t2\tРаботы\t2";
+    $checked = $contract::withSourceRowCounts($payload, ['position_manifest' => PositionManifestBuilder::grid($grid)->fields()]);
 
     expect($contract->verifyEstimate($checked['estimates'][0])->status)->toBe(EstimateValidationStatus::Valid)
         ->and($checked['estimates'][1]['passport']['rows_expected'] ?? null)->toBe(3)
@@ -129,4 +124,43 @@ test('совпадение с промежуточным итогом не ск�
 
     expect($result->status)->toBe(EstimateValidationStatus::Suspicious)
         ->and($result->hasCode('cost_coverage_shortfall'))->toBeTrue();
+});
+
+test('только exact определяет обязательство независимо от физических строк и ответа модели', function (int $case, int $expected): void {
+    $contract = new AttachedEstimateContract;
+    $meta = CompletenessFixture::prepare($case);
+    $payload = $contract->validateStructure(CanonicalJson::encode(['e' => [['pp' => ['et' => 'local_estimate', 're' => 2], 'r' => [['n' => 'Работы', 'ct' => '1.00']]]]]), $contract::schema());
+    expect($contract::withSourceRowCounts($payload, $meta)['estimates'][0]['passport']['rows_expected'])->toBe($expected);
+    foreach (['estimated', 'unknown'] as $confidence) {
+        $meta['position_manifest']['confidence'] = $confidence;
+        expect($contract::withSourceRowCounts($payload, $meta))->toBe($payload);
+    }
+    unset($meta['position_manifest']);
+    expect($contract::withSourceRowCounts($payload, $meta))->toBe($payload);
+})->with([[600, 34], [602, 118], [599, 129]]);
+
+test('#599 подтверждает 129 позиций ВОР на пяти страницах и обнаруживает дубль вместо пропуска', function (): void {
+    $manifest = PositionManifest::fromMeta(CompletenessFixture::prepare(599));
+    $anchors = array_map(fn ($e) => $e->fields()['anchor'], $manifest->entries);
+    expect($manifest->confidence)->toBe('exact')->and($anchors)->toHaveCount(129)
+        ->and($manifest->entries[128]->containerKey)->toBe('page:5')
+        ->and($manifest->missing($anchors))->toBe([]);
+    $anchors[64] = $anchors[63];
+    expect($manifest->missing($anchors))->toBe([64]);
+});
+
+test('#599 подтверждает все 129 строк без цен через контракт ВОР', function (): void {
+    $meta = CompletenessFixture::prepare(599);
+    $manifest = PositionManifest::fromMeta($meta);
+    $rows = array_map(static fn ($entry): array => [
+        'n' => 'Монтаж '.$entry->sourcePositionNumber, 'q' => '3', 'pg' => $entry->containerIndex, 'ln' => $entry->start,
+    ], $manifest->entries);
+    $contract = new AttachedEstimateContract;
+    $raw = CanonicalJson::encode(['e' => [['pp' => ['et' => 'vor', 're' => 2], 'r' => $rows]]]);
+    $payload = $contract->validateStructure($raw, $contract::schema());
+    $estimate = $contract::withSourceRowCounts($payload, $meta)['estimates'][0];
+
+    expect($estimate['passport']['rows_expected'])->toBe(129)
+        ->and($contract->verifyEstimate($estimate)->status)->toBe(EstimateValidationStatus::Valid)
+        ->and($manifest->missing(array_column($estimate['rows'], 'source_location')))->toBe([]);
 });

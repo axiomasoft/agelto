@@ -92,9 +92,13 @@ final readonly class AnalysisReuseService
             return false;
         }
 
+        // Старый рецепт не может легализовать результат до введения гейта полноты.
+        if ($targetRun->recipe->arithmetic?->verifierVersion !== EstimateArithmeticVerifier::VERSION) {
+            return false;
+        }
         $source = $this->reuse->findSource(
             $targetRun,
-            $targetRun->recipe->arithmetic->verifierVersion ?? EstimateArithmeticVerifier::VERSION,
+            EstimateArithmeticVerifier::VERSION,
         );
         if ($source === null) {
             return false;

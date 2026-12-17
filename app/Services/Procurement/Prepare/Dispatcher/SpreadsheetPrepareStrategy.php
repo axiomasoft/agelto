@@ -197,7 +197,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
      *     sheets: int,
      *     rows: int,
      *     hidden_structured_sheets: list<string>,
-     *     workbook_manifest: array<string, mixed>
+     *     workbook_manifest: array<string, mixed>, position_manifest: array<string,mixed>
      * }  $rendered
      */
     private function publishTextGrid(
@@ -225,6 +225,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
                 'hidden_structured_sheets' => $rendered['hidden_structured_sheets'],
                 'has_smeta_ru_source_sheets' => $rendered['hidden_structured_sheets'] !== [],
                 'workbook_manifest' => $rendered['workbook_manifest'],
+                'position_manifest' => $rendered['position_manifest'],
             ],
             toolVersion: $tool,
         );

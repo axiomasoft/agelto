@@ -34,6 +34,7 @@ use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\StagePrepareStrategy;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
+use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
@@ -339,7 +340,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 
     /**
      * @param  resource  $assembledStream
-     * @return array<string, int|float|bool>
+     * @return array<string, mixed>
      */
     private function buildPdfMeta(PrepareOcrCheckpoint $progress, mixed $assembledStream): array
     {
@@ -389,6 +390,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 
         return [
             'page_count' => $progress->originalPages,
+            'position_manifest' => PositionManifestBuilder::pdf($assembledStream, $ocrPages + $lowConfidencePages > 0)->fields(),
             'ocr_page_ratio' => round($ocrPages / $pageCount, 4),
             'low_confidence_pages' => $lowConfidencePages,
             'proved_blank_pages' => $provedBlankPages,

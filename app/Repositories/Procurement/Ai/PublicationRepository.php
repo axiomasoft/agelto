@@ -84,7 +84,11 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
 
             return false;
         }
-        foreach ($this->publisher->materialization($input, $run->nullableInt('procurement_id'), $run->nullableInt('platform_id')) as $estimate) {
+        // Гейт выполняется повторно под блокировкой версии до записи и смены указателя.
+        $documents = $this->publisher->materialization($input, $run->nullableInt('procurement_id'), $run->nullableInt('platform_id'));
+        $autoActivate = true;
+        foreach ($documents as $estimate) {
+            $autoActivate = $autoActivate && ! $estimate->requiresCoverageReview;
             $this->writer->writeEstimate($estimate);
         }
         (new PipelineRunStateRepository)->deleteRunState($input->analysisRunId->value, 'attached_slice_result');
@@ -94,7 +98,7 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
         }
         ($this->diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox)->scheduleCleanupAfterCommit($input->analysisRunId->value);
 
-        return true;
+        return $autoActivate;
     }
 
     private function activatePrimaryLocked(PublicationInput $input, PublicationCompleted $result, LedgerRow $run): void

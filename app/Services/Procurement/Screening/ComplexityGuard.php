@@ -123,8 +123,11 @@ final readonly class ComplexityGuard
             $triggered[] = 'llm_requires_raw_pdf_vision';
         }
 
-        // Signal 2: Scale (page count > 60, excel rows > 1500, or huge bucket).
-        if ($metrics->pageCount > 60 || $metrics->excelTotalRows > 1500 || $signals->estimated_positions_bucket === EstimatedPositionsBucket::Huge) {
+        // Число физических строк не увеличивает ответ маппера: он видит
+        // ограниченное превью, а позиции типовой таблицы разбираются локально.
+        $typicalGrid = $metrics->representationKind === RepresentationKind::TextGrid->value
+            && $hybridExcelEnabled && $this->isTypicalSpreadsheetTemplate($screening);
+        if (! $typicalGrid && ($metrics->pageCount > 60 || $metrics->excelTotalRows > 1500 || $signals->estimated_positions_bucket === EstimatedPositionsBucket::Huge)) {
             $tier = $this->escalate($tier, ComplexityTier::High);
             $triggered[] = 'scale_huge';
         }
@@ -165,7 +168,6 @@ final readonly class ComplexityGuard
             && $isTextGrid
             && in_array($tier, [ComplexityTier::Low, ComplexityTier::Medium], true)
             && $hybridExcelEnabled
-            && $metrics->extension !== 'xlsb'
             && $this->isTypicalSpreadsheetTemplate($screening)) {
             $track = self::TRACK_2A_HYBRID_EXCEL;
             $triggered[] = 'hybrid_excel_eligible';

@@ -90,7 +90,7 @@ test('ComplexityGuard сигнал 1: PDF OCR ratio / low_confidence / ocr_degra
         ->and($resMed->triggeredSignals)->toContain('ocr_partial_scan');
 });
 
-test('ComplexityGuard сигнал 2: масштаб (page_count > 60, excel_total_rows > 1500, huge bucket) повышает до high', function (): void {
+test('ComplexityGuard сигнал 2: масштаб повышает сложность PDF, но не типовой таблицы', function (): void {
     $guard = new ComplexityGuard(makeGuardSettings());
 
     $byPages = $guard->evaluate(
@@ -107,8 +107,8 @@ test('ComplexityGuard сигнал 2: масштаб (page_count > 60, excel_tot
     );
 
     expect($byPages->complexityTier)->toBe(ComplexityTier::High)
-        ->and($byRows->complexityTier)->toBe(ComplexityTier::High)
-        ->and($byRows->analysisTrack)->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM)
+        ->and($byRows->complexityTier)->toBe(ComplexityTier::Low)
+        ->and($byRows->analysisTrack)->toBe(ComplexityGuard::TRACK_2A_HYBRID_EXCEL)
         ->and($byBucket->complexityTier)->toBe(ComplexityTier::High);
 });
 
@@ -412,3 +412,9 @@ test('ComplexityGuard направляет типовые Excel-сметы ур�
     expect($guard->evaluate($v2CommercialForm, $excelMetrics)->analysisTrack)
         ->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM);
 });
+
+test('типовой TextGrid независимо от размера доступен Track 2a', function (string $extension): void {
+    $guard = (new ComplexityGuard(makeGuardSettings()))->evaluate(makeGuardScreening(bucket: EstimatedPositionsBucket::Huge),
+        new PrepareRoutingMetrics(representationKind: 'text_grid', extension: $extension, excelTotalRows: 20000, excelVisibleSheets: 1));
+    expect($guard->analysisTrack)->toBe(ComplexityGuard::TRACK_2A_HYBRID_EXCEL);
+})->with(['xlsb', 'xls', 'xlsx', 'ods']);

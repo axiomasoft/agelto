@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class AnalysisInputRepository
@@ -43,7 +46,7 @@ final readonly class AnalysisInputRepository
     public function spreadsheetMetadata(int $representationId): ?LedgerRow
     {
         return LedgerRow::one(
-            'SELECT r.meta::text AS meta, v.filename
+            'SELECT r.meta::text AS meta, encode(r.content_hash, \'hex\') AS hash, v.filename
              FROM prc_document_representations r
              JOIN prc_document_versions v ON v.id = r.document_version_id
              WHERE r.id = ?',
@@ -54,10 +57,22 @@ final readonly class AnalysisInputRepository
     /** @return array<array-key, mixed> */
     public function extractionMetadata(int $representationId): array
     {
-        $raw = $this->spreadsheetMetadata($representationId)?->nullableString('meta');
+        $representation = $this->spreadsheetMetadata($representationId);
+        $raw = $representation?->nullableString('meta');
         $meta = $raw === null ? null : json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
 
-        return is_array($meta) ? $meta : [];
+        if (! is_array($meta)) {
+            return [];
+        }
+        // Старую подготовку нельзя считать доказательством покрытия новой версии представления.
+        if (isset($meta['position_manifest']) && PositionManifest::fromMeta($meta, $representation->string('hash')) === null) {
+            if (is_array($meta['position_manifest']) && ($meta['position_manifest']['algorithm_version'] ?? null) === PositionManifest::ALGORITHM) {
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            }
+            unset($meta['position_manifest']);
+        }
+
+        return $meta;
     }
 
     public function routingMetrics(int $representationId): ?LedgerRow

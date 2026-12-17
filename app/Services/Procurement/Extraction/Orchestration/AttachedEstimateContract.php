@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Verification\VerificationContext;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
@@ -426,54 +427,31 @@ final class AttachedEstimateContract
     }
 
     /**
-     * Число кандидатов из prepare — нижняя граница для проверки потерь.
-     * Модель может занизить rows_expected или ограничить диапазон первыми строками.
-     *
      * @param  AttachedResult  $payload
      * @param  array<array-key, mixed>  $meta
      * @return AttachedResult
      */
     public static function withSourceRowCounts(array $payload, array $meta): array
     {
-        $manifest = $meta['workbook_manifest'] ?? null;
-        $candidates = is_array($manifest) ? ($manifest['candidate_row_candidates'] ?? null) : null;
-        $sheets = is_array($candidates) ? ($candidates['sheets'] ?? null) : null;
-        $bySheet = [];
-        foreach (is_array($sheets) ? $sheets : [] as $sheet) {
-            if (is_array($sheet) && is_string($sheet['sheet'] ?? null)) {
-                $bySheet[$sheet['sheet']] = $sheet;
-            }
+        // В РИМ одна позиция занимает десятки строк. candidate_rows описывает
+        // плотность таблицы и никогда не задаёт обязательство по полноте.
+        $manifest = PositionManifest::fromMeta($meta);
+        if ($manifest === null || $manifest->confidence !== 'exact') {
+            return $payload;
         }
 
         $single = count($payload['estimates']) === 1;
-        $sheetUses = array_count_values(array_filter(array_column($payload['estimates'], 'source_sheet_name'), 'is_string'));
+        $uses = array_count_values(array_filter(array_column($payload['estimates'], 'source_sheet_name'), 'is_string'));
         foreach ($payload['estimates'] as $index => $estimate) {
             if (! isset($estimate['passport'])) {
                 continue;
             }
 
             $name = $estimate['source_sheet_name'] ?? '';
-            $sheet = $bySheet[$name] ?? null;
-            $expected = $sheet['candidate_rows'] ?? null;
-            if (($sheetUses[$name] ?? 0) > 1) {
-                // Несколько смет на листе: не приписываем каждой весь лист.
-                $rows = $sheet['excel_rows'] ?? null;
-                $start = $estimate['source_row_start'] ?? null;
-                $end = $estimate['source_row_end'] ?? null;
-                $expected = is_array($rows) && is_int($start) && is_int($end)
-                    ? count(array_filter($rows, static fn (mixed $r): bool => is_int($r) && $r >= $start && $r <= $end))
-                    : null;
-            } elseif ($single && $expected === null) {
-                $expected = is_array($candidates) ? ($candidates['total_candidate_rows'] ?? null) : null;
-            }
-            if ($single && is_int($meta['rows_expected'] ?? null)) {
-                $expected = max($meta['rows_expected'], is_int($expected) ? $expected : 0);
-            }
-            if (! is_int($expected) || $expected <= ($estimate['passport']['rows_expected'] ?? 0) || $expected > 2_147_483_647) {
-                continue;
-            }
-
-            if ($expected > self::itemCount($estimate)) {
+            $expected = $single ? count($manifest->entries) : $manifest->countForSheet(
+                $name, ($uses[$name] ?? 0) > 1, $estimate['source_row_start'] ?? null, $estimate['source_row_end'] ?? null,
+            );
+            if ($expected > 0) {
                 $estimate['passport']['rows_expected'] = $expected;
                 $payload['estimates'][$index] = $estimate;
             }

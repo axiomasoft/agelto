@@ -51,6 +51,7 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentRead;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
+use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;

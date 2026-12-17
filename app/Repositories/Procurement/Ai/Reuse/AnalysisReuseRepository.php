@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai\Reuse;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
@@ -40,6 +41,7 @@ final readonly class AnalysisReuseRepository
             "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
              FROM prc_analysis_runs r
              JOIN prc_document_versions donor ON donor.id = r.document_version_id
+             JOIN prc_document_representations prepared ON prepared.id=r.representation_id
              JOIN prc_document_versions target ON target.id = ?
                AND target.content_hash = donor.content_hash AND target.size_bytes = donor.size_bytes
              WHERE r.recipe_hash = decode(?, 'hex')
@@ -54,6 +56,11 @@ final readonly class AnalysisReuseRepository
                    r.screening_disposition IN ('ignore', 'retain')
                    OR (
                        r.screening_disposition = 'extract'
+                       AND (prepared.kind <> 'text_grid' AND lower(donor.filename) NOT LIKE '%.pdf'
+                            OR (prepared.meta->'position_manifest'->>'schema_version' = '1'
+                                AND prepared.meta->'position_manifest'->>'confidence' = 'exact'
+                                AND prepared.meta->'position_manifest'->>'algorithm_version' = ?
+                                AND prepared.meta->'position_manifest'->>'representation_hash' = encode(prepared.content_hash,'hex')))
                        AND r.publication_status = 'published'
                        AND r.publication_digest IS NOT NULL
                        AND EXISTS (
@@ -75,6 +82,7 @@ final readonly class AnalysisReuseRepository
                 AnalysisRecipe::CODEC_VERSION,
                 $verifierVersion,
                 $target->representationHash->hex,
+                PositionManifest::ALGORITHM,
             ],
         );
     }

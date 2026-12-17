@@ -12,6 +12,7 @@ use App\Dto\Procurement\Ai\Output\ColumnMapperPassportCell;
 use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
@@ -73,6 +74,7 @@ use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
+use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -2505,3 +2507,24 @@ test('P0.6: HybridExcelTrack сохраняет 4-6 знаков unit_price_curr
     expect($verification->status)->toBe(EstimateValidationStatus::Valid)
         ->and($verification->diagnostics)->toBe([]);
 });
+
+test('Track 2a сохраняет координаты манифеста после нормализации ответа Rust', function (int $case, int $count): void {
+    config(['ai.prepare.rust_excel_prepare_enabled' => true]);
+    $result = app(TextGridRenderer::class)->tryRustExcelPrepare(
+        base_path("tests/Fixtures/Procurement/Extraction/rim-{$case}.xlsx"), 'xlsx',
+    );
+    expect($result['status'])->toBe('ok');
+    $prepared = $result['rendered'];
+    $manifest = PositionManifest::fromMeta($prepared, hash('sha256', $prepared['text']));
+    expect($manifest->confidence)->toBe('exact')
+        ->and($manifest->windowSpans)->toHaveCount($count);
+    $mapper = new ColumnMapperOutput([new ColumnMapperSheet('ЛСР', true, EstimateType::LocalEstimate, EstimateFormVariant::Rim421_12Col,
+        CalcMethod::ResourceIndex, 1, 36, 37, 38, null, null, ColumnMapperColumns::forRim421_12Col(), [])]);
+    $outcome = (new HybridExcelTrack(new AnalysisRepresentation))->extractFromTextGrid($prepared['text'], $mapper, $prepared);
+    expect($outcome->escalated)->toBeFalse();
+    $estimate = $outcome->attachedResult['estimates'][0];
+    $items = array_filter($estimate['rows'], fn (array $row): bool => $row['row_type'] === 'item');
+    expect($items)->toHaveCount($count)
+        ->and($manifest->missing(array_column($items, 'source_location')))->toBe([])
+        ->and((new AttachedEstimateContract)->verifyEstimate($estimate)->hasCode('cost_coverage_shortfall'))->toBeFalse();
+})->with([[600, 34], [602, 118]]);

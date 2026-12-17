@@ -66,7 +66,7 @@ use Throwable;
  */
 final readonly class EstimateArithmeticVerifier
 {
-    public const string VERSION = '2026.2';
+    public const string VERSION = '2026.3';
 
     public const string ORDER_209_210_EFFECTIVE_DATE = '2026-10-20';
 
@@ -1073,6 +1073,12 @@ final readonly class EstimateArithmeticVerifier
             $directTarget = EstimateBcMath::parse($row->directCostsCurr);
             $hasRowNrSp = $row->nrAmount !== null || $row->spAmount !== null;
 
+            // В РИМ цена единицы может относиться к ПЗ, а итог уже включает НР и СП.
+            // Проверяем обе трактовки даже для attached v2, где нет отдельного поля ПЗ.
+            if ($calcMethod === CalcMethod::ResourceIndex && $directTarget === null && $totalCurr !== null && $hasRowNrSp) {
+                $directTarget = EstimateBcMath::sub(EstimateBcMath::sub($totalCurr, EstimateBcMath::parse($row->nrAmount) ?? '0', 2),
+                    EstimateBcMath::parse($row->spAmount) ?? '0', 2);
+            }
             if ($qty !== null && $unitCurr !== null && $totalCurr !== null) {
                 $targetAmount = $totalCurr;
                 if ($directTarget !== null && $hasRowNrSp) {
@@ -2565,7 +2571,8 @@ final readonly class EstimateArithmeticVerifier
             }
         }
 
-        if ($hasItemsWithPrice && ! $scaleThousandDetected && $estimate->passport->estimateType !== EstimateType::SummaryCertificate) {
+        if (! $scaleThousandDetected && $estimate->passport->estimateType !== EstimateType::SummaryCertificate
+            && ($hasItemsWithPrice || $estimate->passport->estimateType?->hasCostTotals() === true)) {
             $target = $this->costCoverageTarget(
                 EstimateBcMath::parse($preTaxValueRaw),
                 EstimateBcMath::parse($estimate->totalAmount) ?? $resolvedGrandTotal,
@@ -2575,6 +2582,7 @@ final readonly class EstimateArithmeticVerifier
             if (bccomp($target, '0', 2) > 0 && bccomp($itemSum, EstimateBcMath::mul($target, self::MIN_COST_COVERAGE), 4) < 0) {
                 $this->recordDiagnostic($diagnostics, $notes, new VerificationDiagnostic(
                     code: 'cost_coverage_shortfall',
+                    nonReaskable: true,
                     level: 3,
                     severity: 'error',
                     message: "Потеря стоимости более 15%: сумма позиций {$itemSum}, заявлено до налогов {$target}.",
@@ -4124,7 +4132,9 @@ final readonly class EstimateArithmeticVerifier
         }
 
         $ratio = EstimateBcMath::div((string) $diff, (string) $rowsExpected);
-        $severe = bccomp($ratio, self::SEVERE_COMPLETENESS_RATIO, 8) > 0;
+        // Потеря даже одной ожидаемой позиции существенна. Окончательный допуск
+        // проверяет независимые координаты, поэтому ошибка счётчика модели не блокирует запись.
+        $severe = $extracted < $rowsExpected || bccomp($ratio, self::SEVERE_COMPLETENESS_RATIO, 8) > 0;
         $note = "полнота: rows_expected={$rowsExpected}, извлечено позиций={$extracted} (расхождение {$diff})";
 
         $this->recordDiagnostic(

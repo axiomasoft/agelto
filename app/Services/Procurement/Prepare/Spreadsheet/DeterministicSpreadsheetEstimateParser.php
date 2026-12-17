@@ -55,16 +55,16 @@ use RuntimeException;
  *     code: string,
  *     name: string,
  *     unit: string,
- *     quantity: ?string,
+ *     quantity: ?numeric-string,
  *     unit_price: ?string,
- *     unit_price_base: ?string,
- *     unit_price_curr: ?string,
- *     total_price_base: ?string,
- *     total_price_curr: ?string,
+ *     unit_price_base: ?numeric-string,
+ *     unit_price_curr: ?numeric-string,
+ *     total_price_base: ?numeric-string,
+ *     total_price_curr: ?numeric-string,
  *     amount: ?string,
  *     index_code: string,
- *     index_value: ?string,
- *     cost_coefficients: ?string,
+ *     index_value: ?numeric-string,
+ *     cost_coefficients: ?numeric-string,
  *     cost_coefficients_raw?: ?string,
  *     labor_hours: ?string,
  *     is_deductible: bool,
@@ -80,7 +80,11 @@ use RuntimeException;
  *         total_machinist_salary: ?string
  *     }|null,
  *     resources: list<array<string, mixed>>,
- *     cost_elements: list<array<string, mixed>>
+ *     cost_elements: list<array<string, mixed>>,
+ *     total_anchor?: string, direct_costs_curr?: ?numeric-string, direct_costs_base?: ?numeric-string,
+ *     fot_curr?: ?numeric-string, nr_amount?: ?numeric-string, sp_amount?: ?numeric-string,
+ *     nr_rate_base?: ?numeric-string, nr_coeff?: ?numeric-string, nr_rate_applied?: ?numeric-string,
+ *     sp_rate_base?: ?numeric-string, sp_coeff?: ?numeric-string, sp_rate_applied?: ?numeric-string
  * }
  */
 final class DeterministicSpreadsheetEstimateParser
@@ -1250,7 +1254,7 @@ final class DeterministicSpreadsheetEstimateParser
                 columns: $columns,
                 formVariant: $formVariant,
                 estimateType: $estimateType,
-                unitScaleRub: $unitScaleRub,
+                rim: $formVariant === EstimateFormVariant::Rim421_12Col || $calcMethod === CalcMethod::ResourceIndex,
                 mdsCols6And7Swapped: $mdsCols6And7Swapped,
                 inTotalsBlock: $inTotalsBlock,
                 currentSection: $currentSection,
@@ -1268,6 +1272,39 @@ final class DeterministicSpreadsheetEstimateParser
             );
         }
 
+        // К концу листа позиции закрыты даже без явного итога (следующей расценкой
+        // или границей раздела). Только теперь отсутствие суммы является ошибкой.
+        $alreadyInvalid = array_fill_keys($anomalousRanges, true);
+        foreach ($items as $item) {
+            if ($item['row_type'] !== 'item' || ! $estimateType->hasCostTotals() || $formVariant === EstimateFormVariant::Vor301 || isset($alreadyInvalid[$item['row']])) {
+                continue;
+            }
+            $reason = $this->missingRequiredOperandsReason($formVariant, $estimateType, $item['quantity'], $item['total_price_base'], $item['total_price_curr']);
+            $targets = [$item['total_price_curr']];
+            if (isset($item['total_anchor'], $item['total_price_curr'])) {
+                $additions = bcadd($item['nr_amount'] ?? '0', $item['sp_amount'] ?? '0', 6);
+                $pz = $item['direct_costs_curr'] ?? null;
+                if ($pz !== null && ! $this->withinLineTolerance(bcadd($pz, $additions, 6), $item['total_price_curr'], $unitScaleRub)) {
+                    $reason ??= 'arithmetic_mismatch';
+                }
+                // Графа цены единицы может относиться к прямым затратам или ко всей позиции.
+                // Не теряем проверку количества, даже если итог вынесен на отдельную строку.
+                if (isset($item['nr_amount']) || isset($item['sp_amount'])) {
+                    $targets[] = $pz ?? bcsub($item['total_price_curr'], $additions, 6);
+                }
+            }
+            if (array_all($targets, fn (?string $target): bool => $this->isItemArithmeticAnomalous(
+                $formVariant, $item['quantity'], $item['unit_price_base'], $item['unit_price_curr'],
+                $item['cost_coefficients'], $item['index_value'], $item['total_price_base'], $target, $unitScaleRub,
+            ))) {
+                $reason ??= 'arithmetic_mismatch';
+            }
+            if ($reason !== null) {
+                $anomalousRanges[] = $item['row'];
+                $rowDiagnostics[] = ['sheet' => $sheetName, 'row' => $item['row'], 'source_location' => $item['source_location'], 'reason' => $reason];
+            }
+        }
+        sort($anomalousRanges);
         $totalCandidateRows = count($items) + $unparsedRows;
         $problemRows = $unparsedRows + count($anomalousRanges);
         $errorRate = $totalCandidateRows > 0
@@ -1324,7 +1361,7 @@ final class DeterministicSpreadsheetEstimateParser
         ColumnMapperColumns $columns,
         ?EstimateFormVariant $formVariant,
         EstimateType $estimateType,
-        int $unitScaleRub,
+        bool $rim,
         bool $mdsCols6And7Swapped,
         bool $inTotalsBlock,
         ?int &$currentSection,
@@ -1367,6 +1404,63 @@ final class DeterministicSpreadsheetEstimateParser
             ]
             : null;
 
+        // В РИМ затраты и итог идут ниже расценки. Сворачиваем их до общих итогов,
+        // иначе ПЗ попадает в подитоги сметы, а НР и СП повторно учитываются как ресурсы.
+        if ($rim && $currentItem !== null && $ordinal === null && ! $isSubOrdinal) {
+            $title = trim($rawName !== '' ? $rawName : $label);
+            // В выгрузках встречаются и код «НР» с названием вида работ в соседней
+            // графе, и шифр норматива с названием «НР ...» в графе наименования.
+            if (preg_match('/^(?:НР|СП|ФОТ|ПЗ)$/iuD', $rawCode)) {
+                $title = $label;
+            }
+            $kind = match (true) {
+                preg_match('/^(?:всего|итого)\s+по\s+позици[иею]\b/iu', $title) === 1 => 'total',
+                preg_match('/^(?:(?:итого|всего)\s+)?(?:прямые\s+затраты|ПЗ)\b/iu', $title) === 1 => 'direct_costs',
+                preg_match('/^(?:ФОТ|фонд\s+оплаты\s+труда)\b/iu', $title) === 1 => 'fot',
+                preg_match('/^(?:НР|накладные\s+расходы)\b/iu', $title) === 1 => 'nr',
+                preg_match('/^(?:СП|сметная\s+прибыль)\b/iu', $title) === 1 => 'sp',
+                default => null,
+            };
+            if ($kind !== null) {
+                $base = self::number($this->cellAt($cells, $columns->total_price_base));
+                $curr = self::number($this->cellAt($cells, $columns->total_price_curr));
+                $item = $items[$currentItem];
+                if ($kind === 'total') {
+                    $item['total_anchor'] = $anchor;
+                    $item['total_price_curr'] = $curr;
+                    $item['total_price_base'] = $base ?? $item['total_price_base'];
+                    $item['amount'] = $curr ?? $base;
+                    $item['is_deductible'] = $item['is_deductible'] || ($curr !== null && bccomp($curr, '0', 2) < 0);
+                } else {
+                    $rate = $this->extractPercent($title);
+                    $item['cost_elements'][] = ['row' => $excelRow, 'source_location' => $anchor, 'name' => $title, 'amount' => $curr, 'rate' => $rate];
+                    if ($kind === 'direct_costs') {
+                        $item['direct_costs_base'] = $base;
+                        $item['direct_costs_curr'] = $curr;
+                    } elseif ($kind === 'fot') {
+                        $item['fot_curr'] = $curr;
+                    } else {
+                        // В процентных строках графы количества задают норматив, коэффициент
+                        // и применённую ставку. Сумму берём только из денежной графы.
+                        $norm = self::number($this->cellAt($cells, $columns->qty_per_unit)) ?? $rate;
+                        $coeff = Column10SwapInspector::parseMultiplier($this->cellAt($cells, $columns->qty_coefficients));
+                        $applied = self::number($this->cellAt($cells, $columns->quantity))
+                            ?? ($norm !== null && $coeff !== null ? bcmul($norm, $coeff, 6) : $norm);
+                        $item[$kind.'_rate_base'] = $norm;
+                        $item[$kind.'_coeff'] = $coeff;
+                        $item[$kind.'_rate_applied'] = $applied;
+                        $item[$kind.'_amount'] = $curr;
+                    }
+                }
+                $items[$currentItem] = $item;
+                if ($kind === 'total') {
+                    $currentItem = null;
+                }
+
+                return;
+            }
+        }
+
         // 1. Returnable informational rows (NEVER part of totals or VAT base)
         if ($ordinal === null && $this->matchesPatternGroup($label, 'returnable_row')) {
             $amountInfo = $this->extractTotalAmountInfo($cells, $columns, $formVariant, $estimateType);
@@ -1391,6 +1485,7 @@ final class DeterministicSpreadsheetEstimateParser
 
         // 2. Summary / Totals rows (explicit totals block OR summary patterns)
         if ($ordinal === null && ! $isSubOrdinal && ($inTotalsBlock || $this->matchesPatternGroup($label, 'summary'))) {
+            $currentItem = null;
             $totalTitle = $displayName !== '' ? $displayName : $label;
             $classified = $this->classifyTotalLabel($totalTitle, $inTotalsBlock, $formVariant, $estimateType);
             $amountInfo = $this->extractTotalAmountInfo($cells, $columns, $formVariant, $estimateType);
@@ -1427,6 +1522,7 @@ final class DeterministicSpreadsheetEstimateParser
 
         // 3. Subtotals (Итого по разделу / по главе / Итого ...)
         if ($ordinal === null && ! $isSubOrdinal && $this->matchesPatternGroup($label, 'subtotal')) {
+            $currentItem = null;
             $totalTitle = $displayName !== '' ? $displayName : $label;
             $classified = $this->classifyTotalLabel($totalTitle, $inTotalsBlock, $formVariant, $estimateType);
             $amountInfo = $this->extractTotalAmountInfo($cells, $columns, $formVariant, $estimateType);
@@ -1788,47 +1884,17 @@ final class DeterministicSpreadsheetEstimateParser
                 || ($totalPriceCurr !== null && bccomp($totalPriceCurr, '0', 2) < 0)
                 || ($totalPriceBase !== null && bccomp($totalPriceBase, '0', 2) < 0);
 
-            $missingOperandsReason = $this->missingRequiredOperandsReason(
-                formVariant: $formVariant,
-                estimateType: $estimateType,
-                quantity: $quantity,
-                totalPriceBase: $totalPriceBase,
-                totalPriceCurr: $totalPriceCurr,
-            );
-
-            $arithmeticAnomalous = $this->isItemArithmeticAnomalous(
-                formVariant: $formVariant,
-                quantity: $quantity,
-                unitPriceBase: $unitPriceBase,
-                unitPriceCurr: $unitPriceCurr,
-                costCoeff: $costCoeff,
-                indexValue: $indexValue,
-                totalPriceBase: $totalPriceBase,
-                totalPriceCurr: $totalPriceCurr,
-                unitScaleRub: $unitScaleRub,
-            );
-
-            $isAnomalous = $hasCellFormulaError
-                || $hasUnparseableNumericCell
-                || $invalidCostCoeff
-                || $invalidQtyCoeff
-                || $missingOperandsReason !== null
-                || $arithmeticAnomalous;
-
-            if ($isAnomalous) {
+            if ($hasCellFormulaError || $hasUnparseableNumericCell || $invalidCostCoeff || $invalidQtyCoeff) {
                 $anomalousRanges[] = $excelRow;
-                $reason = match (true) {
-                    $hasCellFormulaError => 'formula_error',
-                    $invalidCostCoeff || $invalidQtyCoeff => 'invalid_multiplier',
-                    $hasUnparseableNumericCell => 'unparseable_numeric',
-                    $missingOperandsReason !== null => $missingOperandsReason,
-                    default => 'arithmetic_mismatch',
-                };
                 $rowDiagnostics[] = [
                     'sheet' => $sheetName,
                     'row' => $excelRow,
                     'source_location' => $anchor,
-                    'reason' => $reason,
+                    'reason' => match (true) {
+                        $hasCellFormulaError => 'formula_error',
+                        $invalidCostCoeff || $invalidQtyCoeff => 'invalid_multiplier',
+                        default => 'unparseable_numeric',
+                    },
                 ];
             }
 

@@ -11,6 +11,8 @@ use ControLlm\Application\Schema\CanonicalJson;
 /** Independently prepared original pages and anchors. No model result or raw text. */
 final readonly class PageSourceManifest
 {
+    public const int LOGICAL_PAGE_LINES = 500;
+
     /**
      * @param  array<string,int>  $anchors
      * @param  list<int>  $blankPages

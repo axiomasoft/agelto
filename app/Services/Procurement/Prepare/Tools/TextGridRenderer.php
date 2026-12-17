@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
@@ -105,7 +106,7 @@ final readonly class TextGridRenderer
      *         sheets: int,
      *         rows: int,
      *         hidden_structured_sheets: list<string>,
-     *         workbook_manifest: array<string, mixed>
+     *         workbook_manifest: array<string, mixed>, position_manifest: array<string, mixed>
      *     }
      * }|array{
      *     status: 'reject'|'limit',
@@ -205,7 +206,7 @@ final readonly class TextGridRenderer
      *     sheets: int,
      *     rows: int,
      *     hidden_structured_sheets: list<string>,
-     *     workbook_manifest: array<string, mixed>
+     *     workbook_manifest: array<string, mixed>, position_manifest: array<string, mixed>
      * }|false
      */
     public function render(
@@ -326,7 +327,7 @@ final readonly class TextGridRenderer
      *     sheets: int,
      *     rows: int,
      *     hidden_structured_sheets: list<string>,
-     *     workbook_manifest: array<string, mixed>
+     *     workbook_manifest: array<string, mixed>, position_manifest: array<string, mixed>
      * }|null
      */
     private static function normalizeDecodedPayload(array $decoded, int $maxTextBytes): ?array
@@ -363,6 +364,7 @@ final readonly class TextGridRenderer
             'rows' => $decoded['rows'],
             'hidden_structured_sheets' => $hiddenStructured,
             'workbook_manifest' => $manifest,
+            'position_manifest' => PositionManifestBuilder::preparedGrid($decoded['text'], PositionManifest::fromMeta($decoded, hash('sha256', $decoded['text']))),
         ];
     }
 
@@ -585,7 +587,7 @@ final readonly class TextGridRenderer
      *     sheets: int,
      *     rows: int,
      *     hidden_structured_sheets: list<string>,
-     *     workbook_manifest: array<string, mixed>
+     *     workbook_manifest: array<string, mixed>, position_manifest: array<string, mixed>
      * }|false
      */
     private function renderInProcess(
@@ -710,12 +712,15 @@ final readonly class TextGridRenderer
                 'previews' => $previews,
             ];
 
+            $text = implode("\n", $lines);
+
             return [
-                'text' => implode("\n", $lines),
+                'text' => $text,
                 'sheets' => count($filtered['sheets']),
                 'rows' => $totalRows,
                 'hidden_structured_sheets' => $filtered['hidden_structured_sheets'],
                 'workbook_manifest' => $workbookManifest,
+                'position_manifest' => PositionManifestBuilder::preparedGrid($text),
             ];
         } finally {
             $spreadsheet->disconnectWorksheets();

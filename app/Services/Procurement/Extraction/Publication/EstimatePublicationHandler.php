@@ -14,6 +14,7 @@ use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Support\Process\FailureClassifier;
 
 final readonly class EstimatePublicationHandler implements StageHandler
@@ -31,6 +32,17 @@ final readonly class EstimatePublicationHandler implements StageHandler
 
             return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $this->publisher));
         } catch (PublicationBlocked $blocked) {
+            if ($blocked->reason === BlockedReason::ExtractionIncomplete) {
+                // Журнал живёт вне транзакции публикации. Исходные чанки и квитанции
+                // остаются в анализе, а диагностика сохраняется даже при отказе записи.
+                $lease = $execution->lease();
+                (new AnalysisAttemptJournal)->recordSafely(
+                    analysisRunId: $input->analysisRunId->value, workId: $lease->workId->value->value,
+                    attemptId: $lease->attemptId->value, outcome: 'blocked', stage: $lease->stage->value,
+                    errorCode: $blocked->reason->value, errorSummary: $blocked->getPrevious()?->getMessage() ?? $blocked->getMessage(),
+                    event: 'validation_blocked',
+                );
+            }
             $classified = EstimatePipelineFailure::fromProcessReason($blocked->reason->value)
                 ?? match ($blocked->reason) {
                     BlockedReason::InvalidRecipeConfiguration => EstimatePipelineFailure::InvalidRecipeConfiguration,

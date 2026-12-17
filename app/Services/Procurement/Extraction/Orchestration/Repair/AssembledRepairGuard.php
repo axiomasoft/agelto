@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Extraction\Orchestration;
+namespace App\Services\Procurement\Extraction\Orchestration\Repair;
 
 use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Errors\OperationDenied;
 use Throwable;

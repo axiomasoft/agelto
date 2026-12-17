@@ -173,6 +173,7 @@ pub struct CandidateSheetSummary {
     pub sheet: String,
     pub non_empty_rows: usize,
     pub candidate_rows: usize,
+    pub candidate_physical_rows: usize,
     pub priced_rows: usize,
     pub quantity_rows: usize,
     pub header_rows: usize,
@@ -244,6 +245,7 @@ pub struct ExcelPrepareSuccess {
     pub rows: usize,
     pub hidden_structured_sheets: Vec<String>,
     pub workbook_manifest: WorkbookManifest,
+    pub position_manifest: serde_json::Value,
     pub candidate_row_candidates: CandidateRowCandidates,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_cells: Option<RawCellsIndex>,
@@ -3361,9 +3363,11 @@ fn build_prepare_outcome(
         candidate_row_candidates: candidate_row_candidates.clone(),
     };
 
+    let text = out_lines.join("\n");
     Ok(PrepareOutcome::Ok(ExcelPrepareSuccess {
         ok: true,
-        text: out_lines.join("\n"),
+        position_manifest: crate::position_manifest::grid(&text),
+        text,
         sheets: kept_indices.len(),
         rows: total_rows,
         hidden_structured_sheets,
@@ -3373,6 +3377,8 @@ fn build_prepare_outcome(
     }))
 }
 
+// Это метрика плотности листа. Ресурсы и затраты одной позиции РИМ
+// могут дать десятки кандидатов, поэтому их нельзя переносить в rows_expected.
 fn classify_candidate_rows(sheet: &PreparedSheet) -> CandidateSheetSummary {
     let mut candidate_rows = 0usize;
     let mut priced_rows = 0usize;
@@ -3452,6 +3458,7 @@ fn classify_candidate_rows(sheet: &PreparedSheet) -> CandidateSheetSummary {
         sheet: sheet.name.clone(),
         non_empty_rows: sheet.rows.len(),
         candidate_rows,
+        candidate_physical_rows: candidate_rows,
         priced_rows,
         quantity_rows,
         header_rows,
@@ -3945,6 +3952,23 @@ mod tests {
             ),
             ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
         ]
+    }
+
+    #[test]
+    fn rim_physical_rows_are_not_logical_positions() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/Fixtures/Procurement/Extraction");
+        for (case, physical, positions) in [(600, 348, 34), (602, 663, 118)] {
+            let path = fixtures.join(format!("rim-{case}.xlsx"));
+            let PrepareOutcome::Ok(ok) = prepare_workbook(&path, &default_config()) else {
+                panic!("could not prepare #{case}");
+            };
+            let sheet = &ok.candidate_row_candidates.sheets[0];
+            assert_eq!(sheet.candidate_rows, physical);
+            assert_eq!(sheet.candidate_physical_rows, physical);
+            assert_eq!(ok.position_manifest["confidence"], "exact");
+            assert_eq!(ok.position_manifest["total_positions"], positions);
+        }
     }
 
     #[test]

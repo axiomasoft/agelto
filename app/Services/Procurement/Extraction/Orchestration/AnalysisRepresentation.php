@@ -26,8 +26,6 @@ final class AnalysisRepresentation
 {
     private const int DEFAULT_ARTIFACT_MAX_BYTES = 8_388_608;
 
-    private const int LOGICAL_PAGE_LINES = 500;
-
     public function __construct(
         private readonly ?PreparePolicy $policy = null,
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
@@ -266,7 +264,7 @@ final class AnalysisRepresentation
             return $this->logicalPages($text);
         }
 
-        $chunks = array_chunk($lines, self::LOGICAL_PAGE_LINES);
+        $chunks = array_chunk($lines, PageSourceManifest::LOGICAL_PAGE_LINES);
         if (count($chunks) > 4096) {
             throw new \InvalidArgumentException('Source exceeds logical page bound.');
         }
@@ -389,7 +387,7 @@ final class AnalysisRepresentation
             throw new \InvalidArgumentException('Independent page anchors required.');
         }
         $lines = explode("\n", str_replace("\r\n", "\n", $text));
-        $chunks = array_chunk($lines, self::LOGICAL_PAGE_LINES);
+        $chunks = array_chunk($lines, PageSourceManifest::LOGICAL_PAGE_LINES);
         if (count($chunks) > 4096) {
             throw new \InvalidArgumentException('Source exceeds logical page bound.');
         }
