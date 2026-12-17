@@ -260,6 +260,8 @@ final readonly class AgentHubAsyncGeneration
         ProviderOperationPlan $plan, string $origin, TaskPurpose|string $scope,
         ?InlineFileAttachment $pdf, bool $isSlice): never
     {
+        // Полная книга или agelto_reference.txt дали бы доступ к чужим позициям.
+        // В сообщении уже есть целевой текст, вложить можно только срез для vision.
         $input = $plan->generation ?? throw new OperationDenied('missing_agenthub_generation');
         $file = null;
         $attachments = [];
@@ -1355,7 +1357,8 @@ final readonly class AgentHubAsyncGeneration
             if (! $linkageAlreadyConsumed) {
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
-            if ($nextContext->provider === 'agenthub'
+            // При смене аккаунта окно сохраняет контракт rows, даже если цель принимает вложения.
+            if ($this->mapping->effectiveInputMode($run, $workId) === AnalysisInputMode::AttachedDocumentDialogue && $nextContext->provider === 'agenthub'
                 && ($nextContext->options['input_mode'] ?? null) === AnalysisInputMode::AttachedDocumentDialogue->value
             ) {
                 $attachedKeys = ['attached_schema', 'attached_system', 'attached_user', 'rules_hash', 'attached_schema_name', 'attached_wire_format'];

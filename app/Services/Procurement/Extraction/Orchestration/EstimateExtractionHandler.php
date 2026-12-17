@@ -43,6 +43,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Services\Procurement\Extraction\Legacy\AttachedWorkRecovery;
 use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
@@ -77,7 +78,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         private StructuredCallExecutor $executor,
         private AnalysisAssetRecovery $assetRecovery,
         private AnalysisSendPolicy $sendPolicy,
-        private AttachedDocumentExtractionHandler $attached,
+        private AttachedWorkRecovery $legacy,
         private ChunkRepository $chunks,
         private AnalysisRequestRepository $requests,
         private AssembledRepairRepository $repairs,
@@ -88,7 +89,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
         if ($input instanceof DocumentExtractionInput) {
-            return $this->attached->execute($input, $execution);
+            return $this->legacy->execute($input, $execution);
         }
         if (! $input instanceof ExtractionWindowInput) {
             throw new \InvalidArgumentException('Extraction window input required.');
@@ -308,6 +309,8 @@ final readonly class EstimateExtractionHandler implements StageHandler
             $result = new StructuredResult(StructuredDisposition::Unsupported);
         }
         if ($partial !== null && ($result->data instanceof PageExtractionOutput || $result->data instanceof PageExtractionOutputV2)) {
+            // Одна квитанция закрывает все принятые отрезки. В pending остаются
+            // только пропуски, чтобы добор не повторял оплаченные позиции.
             $artifact = $this->outputs->put(CanonicalJson::encode($result->data->toArray()), $execution);
             [$checkpoint, $chunks] = $partial->project($window, $checkpoint, $result->data, $artifact);
             foreach ($partial->missing as $gap) {

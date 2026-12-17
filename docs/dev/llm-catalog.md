@@ -157,7 +157,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    AG["Agelto\n(AttachedDocumentExtractionHandler)"] -->|"tools/estimates-kit\nrole: reference"| REF["agelto_reference.txt\n(при AGENTHUB_ATTACH_REFERENCE_BUNDLE=true)"]
+    AG["Agelto\nAgentHubAsyncGeneration"] -->|"submitWindow"| REF["Текст окна и при необходимости срез PDF"]
     AG -->|"ProviderSendGate"| PM["Proxyma\n(маршрут agenthub)"]
     PM -->|"AGENTHUB_BASE_URL\nhttp://172.20.0.1:8095"| AH["AgentHub Server\n(config/agenthub.host.toml)"]
     AH -->|"execution_mode = host"| HOST["Хостовый CLI\n(agy)"]
@@ -181,12 +181,10 @@ flowchart LR
 - **Failover и классификация ошибок.** `AgentHubReceiptPolicy` реализует `HeaderAwareReceiptPolicy`
   и зарегистрирован для `agenthub`, `agy`, `grok`, `codex`, `claude`. При отказе терминального чека
   `AgentHubAsyncGeneration` разбирает `attempts[].error_code` / `error_code` через строгий
-  `ProviderErrorCode`, а при переключении цели сохраняет `AttachedEstimateContract::snapshot()`.
-- **Pre-extracted `reference`-пакет (`tools/estimates-kit`) и Compact Wire Format.** При
-  `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и наличии собранного Rust-бинарника
-  `tools/estimates-kit/target/release/agelto-estimates-kit` (или fallback `tools/doc-kit/target/release/agelto-doc-kit`)
-  обработчик `AttachedDocumentExtractionHandler` собирает компактный координатный дамп
-  (`agelto_reference.txt`) и прикладывает его вторым вложением (`role: "reference"`) к задаче AgentHub (поддерживается до 32 вложений).
+  `ProviderErrorCode`, при переключении цели оконный план сохраняется.
+- **Вложения.** Для новых смет [передаётся фрагмент окна](parsing/provider-wires.md).
+  Только для прежних диалоговых заданий `LegacyAttachmentTransport` может прикладывать
+  `agelto_reference.txt` при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true`.
   Ответы в компактном формате (`agelto_compact_estimate_result.v3.schema.json`) детерминированно
   разворачиваются в каноническую модель через `WireToCanonicalHydrator`.
 - **Первый запуск.** Подготовьте цель и бюджетный период командой

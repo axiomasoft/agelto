@@ -10,7 +10,7 @@ use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
+use App\Services\Procurement\Extraction\Pipeline\SourceLocation;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Errors\OperationDenied;
 use Throwable;
@@ -83,7 +83,7 @@ final class AssembledRepairGuard
                     }
                     $page = is_string($item['source_anchor'] ?? null) ? ($anchors[$item['source_anchor']] ?? null) : null;
                     if (is_string($item['source_location'] ?? null)) {
-                        [$oneBased] = (new AttachedSliceMerger)->coordinate($item['source_location']);
+                        [$oneBased] = SourceLocation::pageLine($item['source_location']);
                         $page = $oneBased - 1;
                     }
                     foreach ($ranges as $range) {

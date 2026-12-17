@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
-use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
@@ -18,6 +18,7 @@ use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
@@ -26,13 +27,18 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\TotalKind;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
@@ -45,6 +51,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
+use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
@@ -53,10 +60,10 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
+use App\Services\Procurement\ControLlm\AgentHub\ExecutionTargetSnapshot;
+use App\Services\Procurement\Extraction\Legacy\AttachedWorkRecovery;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
-use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Orchestration\ReferenceBundle;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner;
@@ -66,6 +73,7 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
+use App\Services\Procurement\Extraction\Provider\PreparedReference;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
@@ -77,6 +85,7 @@ use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Application\Execution\RequestLedger;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\OperationPurpose;
@@ -132,14 +141,72 @@ function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, b
     AgentHubFixtures::json($wire, '/v1/catalog', $catalog);
     app(AgentHubCatalogSynchronizer::class)->sync();
     $target = ExecutionTarget::query()->sole();
-    $id = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-        ProcessUuid::random()->value, $basis->documentVersionId, $basis->id->value,
-        AnalysisInputMode::AttachedDocumentDialogue, $target->id, 'low',
-    )));
+    $id = storedDialogueCandidate($basis, $target, 'low');
     $run = app(AnalysisRepository::class)->getRun($id);
     $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->soleValue('id'))));
 
     return [$run, $work, $target];
+}
+
+function storedDialogueContext(ExecutionTarget $target, string $effort): PinnedLlmContext
+{
+    $snapshot = ExecutionTargetSnapshot::select($target, $effort, true);
+    $hub = AgeltoAgentHubConnection::configured($snapshot->connectionId);
+
+    return $snapshot->context($hub->account, $hub->origin, AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::snapshot());
+}
+
+// Только фикстура исторического задания. Производственный запуск создаёт ExtractionWindowInput.
+function storedDialogueCandidate(AnalysisRunSnapshot $basis, ExecutionTarget $target, string $effort): ProcessUuid
+{
+    $id = ProcessUuid::random();
+    $original = $basis->recipe;
+    $recipe = new AnalysisRecipe($original->preparationHash, AnalysisRecipe::LEGACY_ATTACHED_ANALYZER, $original->tasks,
+        storedDialogueContext($target, $effort), $original->coverage, $original->currency, $original->locale, $original->screening, $original->arithmetic);
+    $run = new AnalysisRunSnapshot($id, $basis->documentVersionId, $basis->representationId, $basis->representationHash, $recipe,
+        1, $basis->expectedDocumentHeadGeneration, $basis->expectedAnalysisGeneration, 'legacy-candidate', source: $basis->source,
+        runRole: AnalysisRunRole::Candidate, inputMode: AnalysisInputMode::AttachedDocumentDialogue, basisRunId: $basis->id);
+    app(ProcessTransaction::class)->run(function () use ($id, $run): void {
+        $documentId = DB::table('prc_document_versions')->where('id', $run->documentVersionId)->soleValue('document_id');
+        app(AnalysisRepository::class)->startCandidateLocked(Assert::positiveInteger($documentId), $run);
+        $runs = app(RunStoreRepository::class);
+        $runs->storeRun($id, RunKind::Manual, 'candidate:'.$id->value, null,
+            new VersionedPayload('{"pipeline":"analysis"}', 1), null, ProcessUuid::random(), ProcessUuid::random());
+        $works = app(WorkStoreRepository::class);
+        $work = new WorkId(ProcessUuid::random());
+        $works->storeWork(new StoreWorkData($work, new DocumentExtractionInput($id, $run->recipe->hash), $run->expectedAnalysisGeneration,
+            null, 'manual', null, $id, 100, ProcessUuid::random(), ProcessUuid::random()));
+        $works->linkRun($id, $work, RunWorkRelation::Created, AccountingRole::Required);
+        $runs->completeCreatedRunLocked($id, ProcessUuid::random(), ProcessUuid::random());
+    });
+
+    return $id;
+}
+
+// Воспроизводим границу сбоя после сохранения старого переспроса и погашения первой квитанции.
+function storedDialogueRetry(AnalysisRunSnapshot $run, ExecutionLease $lease, string $raw, string $jobId, ?string $secondAccount): ExecutionLease
+{
+    $context = app(ExecutionContextFactory::class)->open($lease);
+    $hub = app(AgentHubAsyncGeneration::class);
+    $receipt = $hub->resume($run, $context, $lease->inputHash)
+        ?? throw new LogicException('Нет первичной квитанции для восстановления.');
+    $upload = Assert::isInstanceOf($lease->checkpoint?->stageProgress, AttachedDocumentUpload::class);
+    $requests = app(AnalysisRequestRepository::class);
+    if ($secondAccount !== null) {
+        $second = ExecutionTarget::query()->whereHas('account', fn ($query) => $query->where('remote_account_id', $secondAccount))->sole();
+        expect($requests->authorizeSecondOpinion($run->id, 'extraction', $lease->workId->value->value))->toBeTrue();
+        $requests->storeWorkEscalatedContext($lease->workId, 'extraction_second_opinion', storedDialogueContext($second, 'medium'));
+    }
+    $context->checkpoint(new AttachedDocumentUpload(
+        $upload->fileId, $upload->sourceHash, reaskCount: 1, primaryCostUsd: $receipt->assessment->cost ?? '0.00000000',
+        previousJobId: $jobId, pendingCanonicalJson: $raw,
+        pendingRepairPayload: $secondAccount !== null ? ['issues' => []] : ['attempt' => 1, 'targets' => [
+            ['estimate_ordinal' => 1, 'section_id' => 'Раздел 1', 'section_identity' => 'Раздел 1', 'anomalous_row_indexes' => [2]],
+        ]], escalationMode: $secondAccount === null ? null : 'second_opinion',
+    ));
+    $hub->consumeSettledLinkage($context, $receipt);
+
+    return $context->lease();
 }
 
 /** @return array{AnalysisRunSnapshot, WorkId, ExecutionLease} */
@@ -1250,7 +1317,7 @@ test('при ошибке 503 чтения результата терминал
     }
 });
 
-test('ReaskPolicy в live AttachedDocumentExtractionHandler выполняет строго 1 точечный extraction:repair и публикует reask_exhausted, а 0/0 тариф отклоняется терминально', function (): void {
+test('восстановление закреплённого extraction:repair завершает ремонт без нового переспроса', function (): void {
     $wire = new WireFixture;
     try {
         // Часть A: платный metered режим с primary=0.60 USD и repair upper bound=0.20 USD (<= 35% от 0.60 = 0.21):
@@ -1327,6 +1394,9 @@ test('ReaskPolicy в live AttachedDocumentExtractionHandler выполняет �
             ]);
             AgentHubFixtures::tickRemote($physical);
 
+            if ($attempt === 0) {
+                $lease = storedDialogueRetry($run, $lease, $brokenRaw, $jobId, null);
+            }
             $outcome = agentHubDialogueExtract($run, $lease);
             if ($attempt === 0) {
                 expect($outcome)->toBeInstanceOf(StageDeferred::class);
@@ -1354,7 +1424,7 @@ test('ReaskPolicy в live AttachedDocumentExtractionHandler выполняет �
     }
 });
 
-test('ReaskPolicy в live AttachedDocumentExtractionHandler при 0/0 тарифе сразу фиксирует budget_pricing_unavailable без repair-запроса', function (): void {
+test('ReaskPolicy в live AttachedWorkRecovery при 0/0 тарифе сразу фиксирует budget_pricing_unavailable без repair-запроса', function (): void {
     // Нулевой/нетарифицированный primary=0 и upperBound=0 НЕ одобряет ремонт -> 0 вызовов repair и reason=budget_pricing_unavailable!
     $wireZero = new WireFixture;
     try {
@@ -1489,7 +1559,7 @@ test('unit_multiplier_mismatch сохраняется как non-reaskable warni
 });
 
 test('Точечное слияние многосметного ремонта не перезаписывает нецелевые сметы и строки и перепроверяет объединённый документ', function (): void {
-    $handler = app(AttachedDocumentExtractionHandler::class);
+    $handler = app(AttachedWorkRecovery::class);
     $mergeMethod = (new ReflectionClass($handler))->getMethod('mergeAuthorizedRepairTargets');
     $mergeMethod->setAccessible(true);
 
@@ -1553,7 +1623,7 @@ test('Точечное слияние многосметного ремонта 
 });
 
 test('ремонт по цели арифметической проверки сохраняет соседний одноимённый раздел и учитывает ordinal сметы', function (): void {
-    $handler = app(AttachedDocumentExtractionHandler::class);
+    $handler = app(AttachedWorkRecovery::class);
     $merge = new ReflectionMethod($handler, 'mergeAuthorizedRepairTargets');
     $contract = app(AttachedEstimateContract::class);
     $estimate = agentHubV2Estimate([
@@ -1592,7 +1662,7 @@ test('ремонт по цели арифметической проверки �
 });
 
 test('точечный ремонт КС-3 и раздела без заголовка изменяет только отмеченные строки', function (string $identity): void {
-    $handler = app(AttachedDocumentExtractionHandler::class);
+    $handler = app(AttachedWorkRecovery::class);
     $merge = new ReflectionMethod($handler, 'mergeAuthorizedRepairTargets');
     $base = ['estimates' => [agentHubV2Estimate(['ordinal' => 3, 'rows' => [
         agentHubV2Row(['row_index' => 1, 'name' => 'Первая строка']),
@@ -1627,7 +1697,7 @@ test('точечный ремонт КС-3 и раздела без заголо
 })->with(['estimate:3:ks3:2', 'estimate:3:section:root:Без заголовка']);
 
 test('mergeAuthorizedRepairTargets корректно заменяет многострочный раздел без section_title без дублирования строк 2..N и защищает от cross-splice', function (): void {
-    $handler = app(AttachedDocumentExtractionHandler::class);
+    $handler = app(AttachedWorkRecovery::class);
     $mergeMethod = (new ReflectionClass($handler))->getMethod('mergeAuthorizedRepairTargets');
     $mergeMethod->setAccessible(true);
 
@@ -1946,7 +2016,7 @@ test('provider checkpoint_seq синхронизируется с ExecutionConte
     }
 });
 
-test('AttachedDocumentExtractionHandler: resume() -> pinKnownRetry() -> checkpoint($progress) завершается без LeaseLost', function (): void {
+test('AttachedWorkRecovery: resume() -> pinKnownRetry() -> checkpoint($progress) завершается без LeaseLost', function (): void {
     $wire = new WireFixture;
     try {
         [$run, $work, $lease] = agentHubDialogueWork($wire);
@@ -1992,8 +2062,8 @@ test('AttachedDocumentExtractionHandler: resume() -> pinKnownRetry() -> checkpoi
         AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
         AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
 
-        // Путь AttachedDocumentExtractionHandler: resume() -> pinKnownRetry() (seq+1) -> upload -> $execution->checkpoint($progress) -> submit().
-        $outcome = app(AttachedDocumentExtractionHandler::class)->execute(
+        // Путь AttachedWorkRecovery: resume() -> pinKnownRetry() (seq+1) -> upload -> $execution->checkpoint($progress) -> submit().
+        $outcome = app(AttachedWorkRecovery::class)->execute(
             new DocumentExtractionInput($run->id, $run->recipe->hash),
             $execution,
         );
@@ -2090,14 +2160,7 @@ test('subscription_quota переключается по failover на codex и 
         $primaryTarget = ExecutionTarget::query()
             ->whereHas('account', fn ($q) => $q->where('remote_account_id', $accounts[0]['id']))
             ->sole();
-        $runId = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-            ProcessUuid::random()->value,
-            $basis->documentVersionId,
-            $basis->id->value,
-            AnalysisInputMode::AttachedDocumentDialogue,
-            $primaryTarget->id,
-            'low',
-        )));
+        $runId = storedDialogueCandidate($basis, $primaryTarget, 'low');
         $run = app(AnalysisRepository::class)->getRun($runId);
         $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $runId->value)->soleValue('id'))));
         $callsBefore = DB::table('llm_provider_calls')->count();
@@ -2342,7 +2405,7 @@ test('agy CLI квитанция с tool_calls_count: null и валидным r
     }
 });
 
-test('subscription_quota extraction с расхождением вызывает second_opinion на альтернативной модели из роутера и разрешает или помечает конфликт', function (bool $secondResolves, bool $adoptPrimary): void {
+test('сохранённое second_opinion на альтернативной модели разрешает или помечает конфликт', function (bool $secondResolves, bool $adoptPrimary): void {
     $wire = new WireFixture;
     try {
         [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
@@ -2420,14 +2483,7 @@ test('subscription_quota extraction с расхождением вызывает
         $primaryTarget = ExecutionTarget::query()
             ->whereHas('account', fn ($q) => $q->where('remote_account_id', $primarySpec['id']))
             ->sole();
-        $runId = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-            ProcessUuid::random()->value,
-            $basis->documentVersionId,
-            $basis->id->value,
-            AnalysisInputMode::AttachedDocumentDialogue,
-            $primaryTarget->id,
-            'medium',
-        )));
+        $runId = storedDialogueCandidate($basis, $primaryTarget, 'medium');
         $run = app(AnalysisRepository::class)->getRun($runId);
         $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $runId->value)->soleValue('id'))));
         $filename = agentHubDialogueUpload($wire, $run);
@@ -2467,7 +2523,7 @@ test('subscription_quota extraction с расхождением вызывает
         AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
         $finish($lease, agentHubDialogueExtract($run, $lease));
 
-        // Tick 2: primary completes with discrepancy -> automatically submits second opinion to codex / gpt-6.1-terra
+        // Tick 2: primary completes with discrepancy -> resume previously pinned second opinion
         $op0 = DB::table('llm_async_operations')->where('remote_job_id', $jobs[0])->sole();
         Assert::string($op0->physical_call_id);
         $submit0 = collect($wire->receipts())->where('path', '/v1/jobs')->last();
@@ -2495,6 +2551,7 @@ test('subscription_quota extraction с расхождением вызывает
         AgentHubFixtures::tickRemote($op0->physical_call_id);
         $wire->respond('/v1/jobs', json_encode(['job_id' => $jobs[1], 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
         $pollLease = FinalizeFixtures::rerun($work);
+        $pollLease = storedDialogueRetry($run, $pollLease, $brokenRaw, $jobs[0], $secondSpec['id']);
         $escalationOutcome = agentHubDialogueExtract($run, $pollLease);
         expect($escalationOutcome)->toBeInstanceOf(StageDeferred::class);
         $finish($pollLease, $escalationOutcome);
@@ -2738,14 +2795,7 @@ test('503 pool_busy на 4+ попытках подряд в extraction и secon
         $primaryTarget = ExecutionTarget::query()
             ->whereHas('account', fn ($q) => $q->where('remote_account_id', $primarySpec['id']))
             ->sole();
-        $runId = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-            ProcessUuid::random()->value,
-            $basis->documentVersionId,
-            $basis->id->value,
-            AnalysisInputMode::AttachedDocumentDialogue,
-            $primaryTarget->id,
-            'medium',
-        )));
+        $runId = storedDialogueCandidate($basis, $primaryTarget, 'medium');
         $run = app(AnalysisRepository::class)->getRun($runId);
         $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $runId->value)->soleValue('id'))));
         $filename = agentHubDialogueUpload($wire, $run);
@@ -2822,6 +2872,9 @@ test('503 pool_busy на 4+ попытках подряд в extraction и secon
                 recordBody: true,
             );
             $retryLease = FinalizeFixtures::rerun($work);
+            if ($attempt === 1) {
+                $retryLease = storedDialogueRetry($run, $retryLease, $brokenRaw, $jobs[0], $secondSpec['id']);
+            }
             $outcome = agentHubDialogueExtract($run, $retryLease);
             expect($outcome)->toBeInstanceOf(StageDeferred::class)
                 ->and(Assert::isInstanceOf($outcome, StageDeferred::class)->reason)->not->toBe(DeferralReason::HandlerFault);
@@ -2962,14 +3015,7 @@ test('fallback second_opinion на primary через completedCallIdForRemoteJo
         $primaryTarget = ExecutionTarget::query()
             ->whereHas('account', fn ($q) => $q->where('remote_account_id', $primarySpec['id']))
             ->sole();
-        $runId = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-            ProcessUuid::random()->value,
-            $basis->documentVersionId,
-            $basis->id->value,
-            AnalysisInputMode::AttachedDocumentDialogue,
-            $primaryTarget->id,
-            'medium',
-        )));
+        $runId = storedDialogueCandidate($basis, $primaryTarget, 'medium');
         $run = app(AnalysisRepository::class)->getRun($runId);
         $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $runId->value)->soleValue('id'))));
         $filename = agentHubDialogueUpload($wire, $run);
@@ -3029,6 +3075,7 @@ test('fallback second_opinion на primary через completedCallIdForRemoteJo
             recordBody: true,
         );
         $secondLease = FinalizeFixtures::rerun($work);
+        $secondLease = storedDialogueRetry($run, $secondLease, $brokenRaw, $primaryJob, $secondSpec['id']);
         $outcome = agentHubDialogueExtract($run, $secondLease);
         expect($finish($secondLease, $outcome)->state?->value)->toBe('succeeded')
             ->and(DB::table('prc_process_attempts')->where('work_id', $work->value->value)->whereNotNull('fault_signature')->count())->toBe(0);
@@ -3057,7 +3104,7 @@ test('чтение подтверждённого agelto_reference.txt (referenc
         $filename = agentHubDialogueUpload($wire, $run);
 
         $refFileId = '2ae20718-d5ca-4872-a057-aabfc4e9988d';
-        $ocr = AttachedDocumentExtractionHandler::loadPreparedReferenceText(
+        $ocr = PreparedReference::loadPreparedReferenceText(
             $run->documentVersionId,
             representationId: $run->representationId,
             expectedHash: $run->representationHash->hex,
@@ -3217,20 +3264,13 @@ test('отказ AgentHubDocumentRead (missing_read_attachment_ids) на вто�
         $primaryTarget = ExecutionTarget::query()
             ->whereHas('account', fn ($q) => $q->where('remote_account_id', $primarySpec['id']))
             ->sole();
-        $runId = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
-            ProcessUuid::random()->value,
-            $basis->documentVersionId,
-            $basis->id->value,
-            AnalysisInputMode::AttachedDocumentDialogue,
-            $primaryTarget->id,
-            'medium',
-        )));
+        $runId = storedDialogueCandidate($basis, $primaryTarget, 'medium');
         $run = app(AnalysisRepository::class)->getRun($runId);
         $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $runId->value)->soleValue('id'))));
         $filename = agentHubDialogueUpload($wire, $run);
 
         $refFileId1 = '3ae20718-d5ca-4872-a057-aabfc4e9988d';
-        $ocr = AttachedDocumentExtractionHandler::loadPreparedReferenceText(
+        $ocr = PreparedReference::loadPreparedReferenceText(
             $run->documentVersionId,
             representationId: $run->representationId,
             expectedHash: $run->representationHash->hex,
@@ -3316,6 +3356,7 @@ test('отказ AgentHubDocumentRead (missing_read_attachment_ids) на вто�
         $secondJob = '64000000-0000-4000-8000-000000000102';
         $wire->respond('/v1/jobs', json_encode(['job_id' => $secondJob, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
         $secondSubmitLease = FinalizeFixtures::rerun($work);
+        $secondSubmitLease = storedDialogueRetry($run, $secondSubmitLease, $brokenRaw, $primaryJob, $secondSpec['id']);
         expect($finish($secondSubmitLease, agentHubDialogueExtract($run, $secondSubmitLease)))->not->toBeNull();
 
         $op1 = DB::table('llm_async_operations')->where('remote_job_id', $secondJob)->sole();

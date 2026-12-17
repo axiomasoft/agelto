@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
-use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -13,7 +12,6 @@ use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PromptSnapshot;
@@ -238,110 +236,9 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
         ->and($candidate->representationId)->toBe($repId)
         ->and($candidate->runRole->value)->toBe('candidate')
         ->and($candidate->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue)
-        ->and(DB::table('prc_process_work')->where('analysis_run_id', $candidateId)->count())->toBe(2)
+        ->and(DB::table('prc_process_work')->whereIn('analysis_window_id',
+            DB::table('prc_analysis_windows')->select('id')->where('run_id', $candidateId))->count())->toBe(2)
         ->and($candidate->usesPositionPlan())->toBeTrue()
         ->and($candidate->source?->pageCount)->toBe(2)
         ->and(AnalysisRuntime::versionFor(StageCode::Extraction))->toBe('analysis/3');
-});
-
-test('AttachedDocumentWorkPlanner слайсит PDF > 20 стр. с overlap 2 стр. и оставляет <= 20 стр. и Excel одним заданием', function (): void {
-    $planner = new AttachedDocumentWorkPlanner;
-    expect(AttachedDocumentWorkPlanner::MAX_WHOLE_PDF_PAGES)->toBe(20)
-        ->and(AttachedDocumentWorkPlanner::OVERLAP_PAGES)->toBe(2);
-
-    $prepHash = hash('sha256', 'prep-slice-test');
-    $recipe = new AnalysisRecipe(
-        preparationHash: new ContentHash($prepHash),
-        analyzerVersion: 'attached-estimate/1',
-        tasks: new TaskManifest([
-            new TaskSnapshot(
-                TaskPurpose::Rows,
-                new PromptSnapshot('Extract', 1),
-                new CanonicalSchema((object) ['type' => 'object', 'additionalProperties' => false, 'properties' => (object) []]),
-            ),
-        ]),
-        llm: new PinnedLlmContext('agenthub', 'acct-1', 'v1', 'grok-4.7', 'agenthub/1', [], []),
-        coverage: new CoverageStrategy(200, 10),
-        currency: 'RUB',
-        locale: 'ru_RU',
-    );
-    $platformId = DB::table('prc_platforms')->insertGetId([
-        'uuid' => ProcessUuid::random()->value,
-        'code' => 'eis',
-        'name' => 'ЕИС',
-        'is_active' => true,
-        'is_public' => true,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-    $domainId = ProcessUuid::random()->value;
-    DB::table('prc_storage_domains')->insert([
-        'id' => $domainId,
-        'domain_key' => 'local-slice',
-        'capacity_bytes' => 10_000_000_000,
-        'high_watermark_bytes' => 9_000_000_000,
-        'accounted_durable_bytes' => 0,
-        'policy_version' => 1,
-    ]);
-
-    $makeRun = static function (string $filename, string $mime, int $pages) use ($platformId, $domainId, $prepHash, $recipe): AnalysisRunSnapshot {
-        $bId = ProcessUuid::random()->value;
-        $rbId = ProcessUuid::random()->value;
-        $bHash = hash('sha256', 'blob:'.$filename.':'.$pages.':'.$bId);
-        $rHash = hash('sha256', 'rep:'.$filename.':'.$pages.':'.$rbId);
-        DB::table('prc_document_blobs')->insert([
-            ['id' => $bId, 'storage_domain_id' => $domainId, 'content_hash' => DB::raw("decode('{$bHash}', 'hex')"), 'disk' => 'local', 'object_key' => "documents/{$bId}", 'size_bytes' => 1024, 'verified_at' => now()],
-            ['id' => $rbId, 'storage_domain_id' => $domainId, 'content_hash' => DB::raw("decode('{$rHash}', 'hex')"), 'disk' => 'local', 'object_key' => "documents/{$rbId}", 'size_bytes' => 512, 'verified_at' => now()],
-        ]);
-        $docId = DB::table('prc_documents')->insertGetId([
-            'uuid' => ProcessUuid::random()->value, 'platform_id' => $platformId, 'title' => $filename, 'status' => 'downloaded', 'head_generation' => 1, 'created_at' => now(), 'updated_at' => now(),
-        ]);
-        $verId = DB::table('prc_document_versions')->insertGetId([
-            'document_id' => $docId, 'revision_no' => 1, 'blob_id' => $bId, 'first_seen_at' => now(),
-            'content_hash' => DB::raw("decode('{$bHash}', 'hex')"), 'size_bytes' => 1024,
-            'filename' => $filename, 'extension' => pathinfo($filename, PATHINFO_EXTENSION), 'mime' => $mime,
-            'storage_path' => "documents/{$bId}", 'disk' => 'local', 'downloaded_at' => now(), 'analysis_generation' => 1,
-        ]);
-        $repId = DB::table('prc_document_representations')->insertGetId([
-            'document_version_id' => $verId, 'kind' => 'text', 'blob_id' => $rbId,
-            'preparation_recipe_hash' => DB::raw("decode('{$prepHash}', 'hex')"), 'content_hash' => DB::raw("decode('{$rHash}', 'hex')"),
-            'range_key' => 'full', 'tool_version' => 'prepare/1',
-            'coverage_manifest' => json_encode(['source_units' => $pages, 'covered' => [[0, $pages]], 'missing' => []], JSON_THROW_ON_ERROR),
-            'coverage_manifest_schema_version' => 1, 'storage_path' => "documents/{$rbId}", 'disk' => 'local',
-            'size_bytes' => 512, 'mime' => 'text/plain', 'page_count' => $pages, 'generated_at' => now(),
-        ]);
-
-        return new AnalysisRunSnapshot(
-            id: ProcessUuid::random(),
-            documentVersionId: $verId,
-            representationId: $repId,
-            representationHash: new ContentHash($rHash),
-            recipe: $recipe,
-            generation: 1,
-            expectedDocumentHeadGeneration: 1,
-            expectedAnalysisGeneration: 1,
-            requestedReason: 'slice-test',
-        );
-    };
-
-    // <= 20 стр. PDF -> 1 целое задание без sliceIndex
-    $pdf20 = $planner->planForRun($makeRun('small.pdf', 'application/pdf', 20));
-    expect($pdf20)->toHaveCount(1)->and($pdf20[0]->sliceIndex)->toBeNull();
-
-    // 37 стр. PDF (как doc_id=20669) -> 2 слайса: 1..20 (lead=0) и 21..37 (slice 19..37, lead=2)
-    $pdf37 = $planner->planForRun($makeRun('dense37.pdf', 'application/pdf', 37));
-    expect($pdf37)->toHaveCount(2)
-        ->and($pdf37[0]->sliceIndex)->toBe(0)
-        ->and($pdf37[0]->targetStartPage)->toBe(1)->and($pdf37[0]->targetEndPage)->toBe(20)
-        ->and($pdf37[0]->sliceStartPage)->toBe(1)->and($pdf37[0]->contextLeadPages)->toBe(0)
-        ->and($pdf37[1]->sliceIndex)->toBe(1)
-        ->and($pdf37[1]->targetStartPage)->toBe(21)->and($pdf37[1]->targetEndPage)->toBe(37)
-        ->and($pdf37[1]->sliceStartPage)->toBe(19)->and($pdf37[1]->contextLeadPages)->toBe(2);
-
-    // 61 стр. PDF -> 4 слайса (20 + 18 + 18 + 5)
-    expect($planner->planForRun($makeRun('scan61.pdf', 'application/pdf', 61)))->toHaveCount(4);
-
-    // Не-PDF (XLSX 150 стр.) -> всегда 1 задание
-    $xlsx = $planner->planForRun($makeRun('big.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 150));
-    expect($xlsx)->toHaveCount(1)->and($xlsx[0]->sliceIndex)->toBeNull();
 });

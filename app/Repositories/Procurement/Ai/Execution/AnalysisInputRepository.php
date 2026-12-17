@@ -24,17 +24,6 @@ final readonly class AnalysisInputRepository
         );
     }
 
-    public function attachedDocument(int $versionId, int $representationId): ?LedgerRow
-    {
-        return LedgerRow::one(
-            'SELECT v.filename, v.mime, r.page_count
-             FROM prc_document_versions v
-             JOIN prc_document_representations r ON r.document_version_id = v.id
-             WHERE v.id = ? AND r.id = ?',
-            [$versionId, $representationId],
-        );
-    }
-
     public function kind(int $representationId): ?LedgerRow
     {
         return LedgerRow::one(

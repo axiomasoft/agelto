@@ -72,7 +72,7 @@ final readonly class LaunchCandidateAnalysisAction
                 throw new \InvalidArgumentException('Базис другой версии документа.');
             }
             $prepared = $basis->source;
-            if ($prepared?->positions === null && ($attached || $prepared !== null || $basis->inputMode === AnalysisInputMode::AttachedDocumentDialogue)) {
+            if ($prepared?->positions === null && ($attached || $prepared !== null || $basis->recipe->supportsLegacyAttachment() || $basis->inputMode === AnalysisInputMode::AttachedDocumentDialogue)) {
                 $prepared = $this->representation->source($this->representation->text($basis), $basis->representationHash,
                     $this->representation->coverage($basis), (new AnalysisInputRepository)->extractionMetadata($basis->representationId));
             }
@@ -122,7 +122,7 @@ final readonly class LaunchCandidateAnalysisAction
             $recipe = $prepared !== null && ! $basis->usesPositionPlan()
                 ? $this->recipes->make($original->preparationHash, $context, $original->coverage, $original->currency,
                     $original->locale, $original->screening, AnalysisRecipe::POSITION_ANALYZER)
-                : new AnalysisRecipe($original->preparationHash, $original->analyzerVersion, $original->tasks,
+                : new AnalysisRecipe($original->preparationHash, AnalysisRecipe::POSITION_ANALYZER, $original->tasks,
                     $context, $original->coverage, $original->currency, $original->locale, $original->screening, $original->arithmetic);
             $run = new AnalysisRunSnapshot(id: $id, documentVersionId: $versionId, representationId: $basis->representationId,
                 representationHash: $basis->representationHash, recipe: $recipe, generation: 1, expectedDocumentHeadGeneration: $document->int('head_generation'),

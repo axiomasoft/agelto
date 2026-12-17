@@ -17,7 +17,7 @@ description: Строгий регламент наблюдателя за ар�
   - Horizon (`supervisor-process-ai`, `config/horizon.php`): при `PROCESS_AI_SUBTYPE_QUEUES=true` перечисляет очереди `ExtractionQueueGroup::queues()` перед `process-ai` и задаёт `balance => 'off'`.
   - AgentHub (`AgentHubWireCodec`): ставит `priority = 100` для `attached_full`, `rows`, `discovery`, `repair`, `extraction:second_opinion`; `50` для `column_mapper`; `0` для `screening` / `screening:second_opinion`.
 - **Webhook AgentHub:** `http://127.0.0.1:8080/api/agenthub/v1/webhook` (`AGENTHUB_WEBHOOK_CALLBACK_BASE_URL=http://127.0.0.1:8080`, регистрация `php artisan llm:agenthub:register-webhook`).
-- **Тулкит и гибридный трек:** обязателен собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (`agelto_reference.txt` при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и валидатор `agelto_estimate_v3`); простые Excel (`low` сложность или Smeta.ru) идут через `Track 2a` (`HybridExcelTrack` — 1 вызов `column_mapper` + BCMath-парсинг, автоэскалация в `Track 2b`/`3` при >5% ошибок / 0 строк / сбое итогов).
+- **Тулкит и гибридный трек:** обязателен собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (`agelto_reference.txt` только для прежних диалоговых заданий при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` и валидатор `agelto_estimate_v3`); типовые TextGrid (`low`/`medium`) и скрытые листы Smeta.ru идут через `Track 2a` (`HybridExcelTrack` — 1 вызов `column_mapper` + BCMath-парсинг, автоэскалация в `Track 2b`/`3` при >5% ошибок / 0 строк / сбое итогов).
 - **Устойчивость к `pool_busy`:** `AgentHubReceiptPolicy` относит `pool_busy` к временному ожиданию ёмкости (`CapacityWait`), поэтому `pool_busy` больше не вешает `handler_hold`.
 
 ## Единая проверка на каждом тике (ОБЯЗАТЕЛЬНО)
@@ -49,6 +49,7 @@ bash scripts/ops/archive-observer-check.sh
 
 ## Стоп-триггеры (при срабатывании — НЕМЕДЛЕННО диагностировать и сообщить пользователю)
 
+- **Неполный добор.** При новых `extraction_incomplete` на extraction или publication либо повторных завершённых вызовах без уменьшения `pending` проверь окно и прогон по разделу 6.
 - **Нулевой выход смет:** за 15–20 минут `extraction succeeded` = 0 при наличии новых `extraction` или > 20 `screening succeeded`.
 - **Массовый блок `extraction`:** `extraction blocked` вырос на `>= 3` за цикл (особенно `policy_review`, `ai_response_invalid`, `invalid_recipe_configuration`).
 - **Деградация модели в AgentHub:** доля `FAILED` (`timeout`, `provider_error`, `ingest_invalid_input`) превышает **25%** по любой паре `(model, effort)` (проверять `medium` и `high` отдельно от `low`).
@@ -186,12 +187,12 @@ GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
      ```
      (`release-handler-hold` транзакционно снимает `handler_hold` с optimistic lock и аудитом; прямой SQL `UPDATE prc_process_handler_holds` запрещён.)
 
-### 6. Неполные или пустые сметы (`0` позиций, потеря `>15%` стоимости)
-- **Симптомы:** секция №9 `archive-observer-check.sh` выдаёт `ALARM: Incomplete/zero-item estimates detected in last 2h!` (кейсы `#600` — 0/34 позиций при ненулевом итоге, `#602` — 2/118 позиций и потеря 93.7% суммы, `#599` — 2/129 позиций).
-- **Что проверить:**
-  1. Открыть смету в БД / админке, сравнить `items_count` и `sum(items.total_price)` с `total_amount` и исходным файлом.
-  2. Проверить `AI_PREPARE_RUST_EXCEL_PREPARE_ENABLED=true` и наличие независимого подсчёта строк `workbook_manifest.candidate_row_candidates`.
-  3. Немедленно сообщить пользователю с ID конкретных смет, отправить их на повторный разбор и (если проблема системная у конкретной модели) ограничить её на больших файлах / включить разбивку по разделам.
+### 6. Неполный добор и блокировка публикации
+
+- Секция №9 проверяет уже записанные сметы. Отдельно проверяй `prc_process_work` на `blocked` с `reason_code=extraction_incomplete`. Сообщай `id`, `analysis_run_id`, `analysis_window_id` и стадию.
+- При extraction сверяй принятые части и `pending`. Несколько частей одной квитанции допустимы. Если остаток не убывает, проверь `MAX_TOKENS`, привязку `source_anchor` к `source_span` и предел делений.
+- При publication проверяй нулевой выход, пропуски `exact` и потерю более 15 % суммы до налогов. При `estimated`/`unknown` сверяй подытоги и сигналы потерь по [инструкции](../../../docs/dev/runbooks/estimate-review.md).
+- `candidate_physical_rows` и `candidate_rows` измеряют физические строки. У #600 это 348 строк на 34 позиции, у #602 — 663 на 118. Для ВОР #599 проверь 129 позиций. Ожидание из источника задаёт только точный `PositionManifest`. Не меняй чекпойнт и не запускай повтор автоматически.
 
 ### 7. Переполнение диска (`>= 90%`) и падение MinIO (`<title>Agelto</title>` в `bh_tasks`)
 - **Симптомы:** секция №1 `archive-observer-check.sh` выдаёт `ALARM: Disk usage >= 90%`; в `bh_tasks.error_detail` появляется HTML `<title>Agelto</title>` вместо JSON (Laravel HTTP 500 `ArtifactUnavailable` при записи в MinIO).

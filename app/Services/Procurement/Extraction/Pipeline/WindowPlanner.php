@@ -76,6 +76,8 @@ final class WindowPlanner
         if ($manifest->confidence === 'unknown' || $required->end > count($manifest->entries)) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
+        // Даже на одной странице PDF бывает сотня позиций. Ограничиваем объём
+        // ответа по позициям, иначе модель может пропустить середину таблицы.
         // Бюджет в токенах переносим между транспортами. Без известного
         // потолка оставляем запас на ресурсы и служебные поля ответа.
         $tokens = $run->recipe->llm->options['max_output_tokens'] ?? null;

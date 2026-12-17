@@ -192,6 +192,15 @@ final readonly class AnalysisPlanRepository
             if ($original->run != $basis) {
                 throw new \InvalidArgumentException('Cannot combine windows from different analysis runs.');
             }
+            // При смене модели сохраняем границы сметы, но вместимость окна
+            // вычисляем из бюджета нового рецепта. План донора не меняется.
+            if ($original->required instanceof PositionRange && $targetRun->recipe->hash != $basis->recipe->hash) {
+                $plan = (new WindowPlanner)->plan($targetRun, $original->estimateOrdinal, $original->required, []);
+                array_push($allWindows, ...$plan->windows);
+                $plans[] = $plan;
+
+                continue;
+            }
             $windows = [];
             foreach ($original->windows as $source) {
                 $window = new AnalysisWindowSnapshot(

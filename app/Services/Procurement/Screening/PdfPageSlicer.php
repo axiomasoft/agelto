@@ -107,12 +107,8 @@ final readonly class PdfPageSlicer
     }
 
     /**
-     * Произвольный диапазон страниц `[$pageStart, $pageEnd]` (1-based, включительно) `$inputPath`
-     * во ВСЕГДА НОВЫЙ временный файл (оконный путь §4.2 — в отличие от `slice`, здесь нет
-     * короткого пути «документ короче диапазона» — вызывающий код, `WindowedChunkSource`, сам
-     * отвечает за удаление среза сразу после использования, `finally`). Страницы среза
-     * нумеруются заново с 1 — глобальную нумерацию исходного документа несёт вызывающий код
-     * через offset-инструкцию в промте, не этот метод.
+     * Физические границы задаёт вызывающий код. Новый временный файл принадлежит
+     * вызывающему до удаления в finally. Локальная нумерация среза начинается с 1.
      */
     public function sliceRange(string $inputPath, int $pageStart, int $pageEnd, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
     {
@@ -147,118 +143,6 @@ final readonly class PdfPageSlicer
             throw new RuntimeException("qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ".$e->getMessage(), previous: $e);
         } catch (\Throwable $e) {
             @unlink($outputPath);
-
-            throw $e;
-        }
-    }
-
-    /**
-     * Детерминированное планирование разбиения большого PDF (>120 стр.) на ограниченные
-     * пересекающиеся/стыкованные чанки (1-based inclusive). Каждая целевая страница покрывается
-     * ровно один раз (`target_start..target_end`), а `slice_start..slice_end` включает до
-     * `$overlapPages` ведущих read-only страниц контекста при общем размере среза `<= $maxPagesPerChunk`.
-     *
-     * @param  list<array{page_start: int, page_end: int, estimate_ordinal?: int}>|null  $segmentRanges
-     * @return list<array{chunk_index: int, target_start: int, target_end: int, slice_start: int, slice_end: int, context_lead_pages: int, estimate_ordinal?: int}>
-     */
-    public function planPageChunks(
-        int $totalPages,
-        int $maxPagesPerChunk = 120,
-        int $overlapPages = 1,
-        ?array $segmentRanges = null,
-    ): array {
-        if ($totalPages < 1) {
-            throw new \InvalidArgumentException('Total PDF pages must be >= 1.');
-        }
-        if ($maxPagesPerChunk < 2 || $overlapPages < 0 || $overlapPages >= $maxPagesPerChunk) {
-            throw new \InvalidArgumentException('Invalid large-PDF chunk bounds.');
-        }
-
-        $segments = $segmentRanges ?? [['page_start' => 1, 'page_end' => $totalPages]];
-        if ($segments === []) {
-            throw new \InvalidArgumentException('Segment ranges cannot be empty.');
-        }
-
-        $chunks = [];
-        $chunkIndex = 0;
-        foreach ($segments as $segment) {
-            $segStart = $segment['page_start'];
-            $segEnd = $segment['page_end'];
-            $estimateOrdinal = $segment['estimate_ordinal'] ?? null;
-            if ($segStart < 1 || $segEnd < $segStart || $segEnd > $totalPages) {
-                throw new \InvalidArgumentException("Invalid PDF segment range [{$segStart}, {$segEnd}] for {$totalPages} pages.");
-            }
-
-            for ($targetStart = $segStart; $targetStart <= $segEnd;) {
-                $contextLead = $targetStart > $segStart ? min($overlapPages, $targetStart - $segStart) : 0;
-                $maxTargetSpan = $maxPagesPerChunk - $contextLead;
-                $targetEnd = min($segEnd, $targetStart + $maxTargetSpan - 1);
-                $sliceStart = $targetStart - $contextLead;
-
-                $chunk = [
-                    'chunk_index' => $chunkIndex++,
-                    'target_start' => $targetStart,
-                    'target_end' => $targetEnd,
-                    'slice_start' => $sliceStart,
-                    'slice_end' => $targetEnd,
-                    'context_lead_pages' => $contextLead,
-                ];
-                if (is_int($estimateOrdinal) && $estimateOrdinal >= 1) {
-                    $chunk['estimate_ordinal'] = $estimateOrdinal;
-                }
-                $chunks[] = $chunk;
-
-                $targetStart = $targetEnd + 1;
-            }
-        }
-
-        return $chunks;
-    }
-
-    /**
-     * Физическая нарезка PDF >120 стр. (или многосметного тома по сегментам) через ограниченный `qpdf`.
-     * Если документ укладывается в `$maxPagesPerChunk` и `$segmentRanges === null`, возвращает единственный
-     * дескриптор, указывающий на `$inputPath` без создания копии (вызывающий код удаляет только `path !== $inputPath`).
-     *
-     * @param  list<array{page_start: int, page_end: int}>|null  $segmentRanges
-     * @return list<array{chunk_index: int, path: string, target_start: int, target_end: int, slice_start: int, slice_end: int, context_lead_pages: int}>
-     */
-    public function splitLargePdf(
-        string $inputPath,
-        int $maxPagesPerChunk = 120,
-        int $overlapPages = 1,
-        ?array $segmentRanges = null,
-        ?float $deadlineAt = null,
-        ?ExecutionContext $execution = null,
-    ): array {
-        $totalPages = $this->pageCount(path: $inputPath, deadlineAt: $deadlineAt, execution: $execution);
-        $planned = $this->planPageChunks($totalPages, $maxPagesPerChunk, $overlapPages, $segmentRanges);
-
-        if (count($planned) === 1 && $planned[0]['slice_start'] === 1 && $planned[0]['slice_end'] === $totalPages) {
-            return [[
-                ...$planned[0],
-                'path' => $inputPath,
-            ]];
-        }
-
-        $createdPaths = [];
-        $result = [];
-
-        try {
-            foreach ($planned as $chunk) {
-                $path = $this->sliceRange($inputPath, $chunk['slice_start'], $chunk['slice_end'], $deadlineAt, $execution);
-                $createdPaths[] = $path;
-                $result[] = [
-                    ...$chunk,
-                    'path' => $path,
-                ];
-            }
-
-            return $result;
-        } catch (\Throwable $e) {
-            foreach ($createdPaths as $path) {
-                @unlink($path);
-            }
 
             throw $e;
         }

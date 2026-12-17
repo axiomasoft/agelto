@@ -728,7 +728,7 @@ final class AnalysisRequestRepository
     public function effectiveInputMode(AnalysisRunSnapshot $run, ?WorkId $workId = null): AnalysisInputMode
     {
         // Транспорт больше не определяет формат результата и маршрут публикации.
-        if ($run->usesPositionPlan()) {
+        if (! $run->recipe->supportsLegacyAttachment()) {
             return AnalysisInputMode::WindowedStructured;
         }
         if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {

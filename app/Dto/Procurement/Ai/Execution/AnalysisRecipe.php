@@ -19,6 +19,8 @@ final readonly class AnalysisRecipe
 {
     public const int CODEC_VERSION = 2;
 
+    public const string LEGACY_ATTACHED_ANALYZER = 'attached-estimate/1';
+
     public const string POSITION_ANALYZER = 'estimate-positions/3';
 
     public const string BOUNDED_DISCOVERY_ANALYZER = 'estimate-pages/2';
@@ -46,6 +48,13 @@ final readonly class AnalysisRecipe
             'coverage' => $coverage->fields(), 'currency' => $currency, 'locale' => $locale, 'screening' => $screening->fields(),
             ...($arithmetic === null ? [] : ['arithmetic' => $arithmetic->fields()])]);
         $this->hash = ContentHash::of($this->json);
+    }
+
+    // Только эти версии могли сохранить DocumentExtractionInput для сметы.
+    // Неизвестная версия не должна открывать полнофайловую отправку.
+    public function supportsLegacyAttachment(): bool
+    {
+        return in_array($this->analyzerVersion, [self::LEGACY_ATTACHED_ANALYZER, 'estimate-pages/1', self::BOUNDED_DISCOVERY_ANALYZER], true);
     }
 
     public static function restore(string $json, int $version): self

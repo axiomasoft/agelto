@@ -32,7 +32,6 @@ use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
-use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -46,11 +45,11 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\LeaseRenewal;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
@@ -83,8 +82,6 @@ use App\Services\Procurement\ControLlm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
@@ -170,6 +167,7 @@ use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\ProviderReportFixtures;
 use Tests\Support\ProcessCore\ProxymaProviderFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
+use Webmozart\Assert\Assert;
 
 function resetTrack3Storage(): string
 {
@@ -236,7 +234,8 @@ function makeTrack3WindowRun(int $pageCount = 2, int $overlap = 1, array $anchor
     $document = DocumentStorageFixtures::document();
     $domain = DocumentStorageFixtures::domain();
     $source = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload('%PDF-1.7 track3 source', $domain));
-    $rep = DocumentStorageFixtures::upload('track3 anchored rep', $domain);
+    $text = implode("\n", array_map(static fn (int $page): string => "[page:{$page}]\nСтрока {$page}", range(1, $pageCount)));
+    $rep = DocumentStorageFixtures::upload($text, $domain);
     $repId = app(ProcessTransaction::class)->run(function () use ($source, $rep, $recipe, $domain, $pageCount): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
@@ -248,7 +247,8 @@ function makeTrack3WindowRun(int $pageCount = 2, int $overlap = 1, array $anchor
             'complete',
             'fixture/1',
             'text/plain',
-            new RepresentationCoverage(CoverageUnit::Page, $pageCount, [new DocumentRange(0, $pageCount)], []),
+            new RepresentationCoverage(CoverageUnit::Page, $pageCount, [new DocumentRange(0, $pageCount)], [],
+                array_map(static fn (int $page): PreparePage => new PreparePage($page, PageTextStatus::NativeText), range(1, $pageCount)), 'complete'),
         );
     });
 
@@ -445,34 +445,22 @@ test('OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with 
     expect($req->expectedPrefixReuses)->toBe(4);
 });
 
-test('qpdf splits >120 page PDF deterministically without dropping pages or duplicating targets', function (): void {
+test('qpdf вырезает закреплённые диапазоны без повторного планирования', function (): void {
     $slicer = app(PdfPageSlicer::class);
     $tmpPdf = sys_get_temp_dir().'/track3_130p_'.bin2hex(random_bytes(4)).'.pdf';
     file_put_contents($tmpPdf, makeTrack3MinimalPdf(130));
 
-    $chunks = [];
     try {
         expect($slicer->pageCount($tmpPdf))->toBe(130);
-        $chunks = $slicer->splitLargePdf($tmpPdf, maxPagesPerChunk: 120, overlapPages: 1);
-
-        expect($chunks)->toHaveCount(2)
-            ->and($chunks[0]['target_start'])->toBe(1)
-            ->and($chunks[0]['target_end'])->toBe(120)
-            ->and($chunks[0]['slice_start'])->toBe(1)
-            ->and($chunks[0]['slice_end'])->toBe(120)
-            ->and($chunks[0]['context_lead_pages'])->toBe(0)
-            ->and($chunks[1]['target_start'])->toBe(121)
-            ->and($chunks[1]['target_end'])->toBe(130)
-            ->and($chunks[1]['slice_start'])->toBe(120)
-            ->and($chunks[1]['slice_end'])->toBe(130)
-            ->and($chunks[1]['context_lead_pages'])->toBe(1);
-
-        expect($slicer->pageCount($chunks[0]['path']))->toBe(120)
-            ->and($slicer->pageCount($chunks[1]['path']))->toBe(11);
-    } finally {
-        foreach ($chunks as $chunk) {
-            @unlink($chunk['path']);
+        foreach ([[1, 120], [120, 130], [19, 38], [129, 129]] as [$start, $end]) {
+            $slice = $slicer->sliceRange($tmpPdf, $start, $end);
+            try {
+                expect($slicer->pageCount($slice))->toBe($end - $start + 1);
+            } finally {
+                @unlink($slice);
+            }
         }
+    } finally {
         @unlink($tmpPdf);
     }
 });
@@ -805,8 +793,8 @@ test('EstimatePublisher multi-window stitching and ParseEstimateCommand live res
         ->and(Schema::hasColumn('llm_budget_reservations', 'physical_call_id'))->toBeFalse();
 });
 
-test('130-page attached qpdf dispatch, screening preview never suppresses PDF upload, account/model-scoped interactions, and multi-poll PROCESSING->ACTIVE', function (): void {
-    // 1. 130-page attached/qpdf dispatch via ScreeningFinalizer + AttachedDocumentExtractionHandler
+test('130-page window dispatch, screening preview never suppresses PDF upload, account/model-scoped interactions, and multi-poll PROCESSING->ACTIVE', function (): void {
+    // 1. AgentHub routing must preserve the window plan sealed at discovery.
     PermitFixtures::clean();
     $pdf130 = makeTrack3MinimalPdf(130);
     $geminiAttachedBase = new PinnedLlmContext(
@@ -941,66 +929,24 @@ test('130-page attached qpdf dispatch, screening preview never suppresses PDF up
         $finRes = $finalizer->finish($lease130, $stageOut);
         expect($stageOut)->toBeInstanceOf(StageSucceeded::class)
             ->and($finRes->status->value)->toBe('applied')
-            ->and(app(AnalysisRequestRepository::class)->effectiveInputMode($run130))->toBe(AnalysisInputMode::AttachedDocumentDialogue);
+            ->and(app(AnalysisRequestRepository::class)->effectiveInputMode($run130))->toBe(AnalysisInputMode::WindowedStructured);
 
-        $attachedRows = DB::table('prc_process_work')->where('analysis_run_id', $run130->id->value)->where('stage', 'extraction')->get();
-        expect($attachedRows)->toHaveCount(8);
+        $rows = DB::table('prc_process_work')->whereIn('analysis_window_id',
+            DB::table('prc_analysis_windows')->select('id')->where('run_id', $run130->id->value))->where('stage', 'extraction')->get();
+        $windows = app(AnalysisPlanRepository::class)->plans($run130)[0]->windows;
         $codec = app(ProcessPayloadCodec::class);
-        $inputs = [];
-        foreach ($attachedRows as $row) {
-            $decodedInput = $codec->decodeInput(new VersionedPayload($row->input_payload, (int) $row->input_schema_version));
-            expect($decodedInput)->toBeInstanceOf(DocumentExtractionInput::class);
-            $inputs[$decodedInput->sliceIndex] = $decodedInput;
+        $keys = [];
+        foreach ($rows as $row) {
+            $input = $codec->decodeInput(new VersionedPayload(Assert::string($row->input_payload), Assert::positiveInteger($row->input_schema_version)));
+            $keys[] = Assert::isInstanceOf($input, ExtractionWindowInput::class)->windowKey;
         }
-        // Планировщик вложений ограничивает каждый файл 20 страницами, включая две страницы контекста.
-        ksort($inputs);
-        expect(array_keys($inputs))->toBe(range(0, 7));
-        $nextPage = 1;
-        foreach ($inputs as $index => $input) {
-            $lead = $index === 0 ? 0 : 2;
-            $lastPage = min(130, $nextPage + 19 - $lead);
-            expect($input->targetStartPage)->toBe($nextPage)
-                ->and($input->targetEndPage)->toBe($lastPage)
-                ->and($input->sliceStartPage)->toBe($nextPage - $lead)
-                ->and($input->sliceEndPage)->toBe($lastPage)
-                ->and($input->contextLeadPages)->toBe($lead);
-            $nextPage = $lastPage + 1;
+        expect($keys)->toEqualCanonicalizing(array_column($windows, 'windowKey'));
+        $cursor = 0;
+        foreach ($windows as $window) {
+            expect($window->range->start)->toBe($cursor);
+            $cursor = $window->range->end;
         }
-        expect($nextPage)->toBe(131);
-
-        // Второй файл содержит 19..38, для извлечения предназначены 21..38.
-        $tmp130 = sys_get_temp_dir().'/slice_size_check_'.bin2hex(random_bytes(4)).'.pdf';
-        file_put_contents($tmp130, $pdf130);
-        $probeSlicePath = (new PdfPageSlicer)->sliceRange($tmp130, 19, 38);
-        $expectedSliceBytes = filesize($probeSlicePath);
-        @unlink($probeSlicePath);
-        @unlink($tmp130);
-        expect($expectedSliceBytes)->toBeInt()->toBeGreaterThan(0);
-
-        $hubWire->respond('/v1/files', json_encode([
-            'id' => AgentHubFixtures::FILE,
-            'bytes' => $expectedSliceBytes,
-            'filename' => 'document_slice_1.pdf',
-        ], JSON_THROW_ON_ERROR), 201, ['Content-Type' => 'application/json'], method: 'POST', recordBody: true);
-        $hubWire->respond('/v1/jobs', json_encode(['job_id' => AgentHubFixtures::JOB, 'status' => 'queued'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], method: 'POST', recordBody: true);
-        $slice1Row = $attachedRows->first(function (object $r) use ($codec): bool {
-            $inp = $codec->decodeInput(new VersionedPayload($r->input_payload, (int) $r->input_schema_version));
-
-            return $inp instanceof DocumentExtractionInput && $inp->sliceIndex === 1;
-        });
-        $slice1Work = new WorkId(new ProcessUuid($slice1Row->id));
-        $slice1Lease = FinalizeFixtures::running($slice1Work);
-        $slice1Outcome = app(AttachedDocumentExtractionHandler::class)->execute($inputs[1], $contexts->open($slice1Lease));
-        expect($slice1Outcome)->toBeInstanceOf(StageDeferred::class);
-
-        $sliceReceipts = collect($hubWire->receipts());
-        $fileReceipt = $sliceReceipts->firstWhere('path', '/v1/files');
-        $jobReceipt = $sliceReceipts->firstWhere('path', '/v1/jobs');
-        expect($fileReceipt)->not->toBeNull()
-            ->and($jobReceipt)->not->toBeNull();
-        $jobSubmit = json_decode(base64_decode($jobReceipt['body_base64'], true), true, flags: JSON_THROW_ON_ERROR);
-        expect($jobSubmit['messages'][1]['content'])->toContain('19..38')
-            ->and($jobSubmit['messages'][1]['content'])->toContain('21..38');
+        expect($cursor)->toBe(130);
     } finally {
         $hubWire->stop();
         PermitFixtures::clean();
@@ -1626,43 +1572,8 @@ test('AnalysisDocumentResultRepository isolates slice estimate_ordinal, deduplic
     }
 });
 
-test('AttachedDocumentWorkPlanner dispatches single work for <=20p/non-PDF and bounded slices for >20p including LaunchCandidateAnalysisAction', function (): void {
-    $period = resetTrack3Storage();
-    [, , $run18] = makeTrack3WindowRun(pageCount: 18);
-    app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($run18));
-    $discovery18 = new DiscoveryCheckpoint([], array_merge(array_fill(0, 9, 1), array_fill(0, 9, 2)));
-    $planned18 = (new AttachedDocumentWorkPlanner)->planForRun($run18, discovery: $discovery18);
-    expect($planned18)->toHaveCount(1)
-        ->and($planned18[0]->sliceIndex)->toBeNull();
-
-    // Non-PDF attachment even with >20 pages metadata -> single whole-file job
-    $xlsxDoc = DocumentStorageFixtures::document();
-    $xlsxDomain = DocumentStorageFixtures::domain();
-    $xlsxSrc = DocumentStorageFixtures::observe(
-        new DocumentHead($xlsxDoc->id, 1, null),
-        DocumentStorageFixtures::upload('xlsx-bytes', $xlsxDomain),
-        new SourceDocumentMetadata('big.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
-    );
-    $xlsxRep = DocumentStorageFixtures::upload('xlsx-rep', $xlsxDomain);
-    $xlsxRepId = app(ProcessTransaction::class)->run(function () use ($xlsxSrc, $xlsxRep, $run18, $xlsxDomain): int {
-        app(StorageCapacityRepository::class)->lockDomains([$xlsxDomain]);
-
-        return app(DocumentRepresentationRepository::class)->storeLocked(
-            $xlsxSrc->head,
-            $xlsxRep,
-            $run18->recipe->preparationHash,
-            RepresentationKind::Text,
-            'complete',
-            'fixture/1',
-            'text/plain',
-            new RepresentationCoverage(CoverageUnit::Page, 150, [new DocumentRange(0, 150)], []),
-        );
-    });
-    $runXlsx = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $xlsxSrc->id, $xlsxRepId, $xlsxRep->hash, $run18->recipe, 1, $xlsxSrc->head->generation, 2, 'xlsx-test');
-    app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($runXlsx));
-    expect((new AttachedDocumentWorkPlanner)->planForRun($runXlsx))->toHaveCount(1);
-
-    // >20p PDF reanalysis via LaunchCandidateAnalysisAction -> bounded slices with unique work owners (37p -> 2 slices: 1..20 + 19..37 lead=2)
+test('кандидат AgentHub по старому PDF получает изолированные окна вместо целого документа', function (): void {
+    resetTrack3Storage();
     [, , $basisRun] = makeTrack3WindowRun(pageCount: 37);
     $sealedPlan = (new WindowPlanner)->plan($basisRun, 1, new PageRange(0, 37), $basisRun->source?->anchors ?? []);
     app(ProcessTransaction::class)->run(function () use ($basisRun, $sealedPlan): void {
@@ -1694,8 +1605,14 @@ test('AttachedDocumentWorkPlanner dispatches single work for <=20p/non-PDF and b
             actorId: null,
             reasoningEffort: 'low',
         ));
-        $candidateWorks = DB::table('prc_process_work')->where('analysis_run_id', $candidateId)->orderBy('id')->get();
-        expect($candidateWorks)->toHaveCount(2);
+        $candidateWorks = DB::table('prc_process_work')->whereIn('analysis_window_id',
+            DB::table('prc_analysis_windows')->select('id')->where('run_id', $candidateId))->orderBy('id')->get();
+        $candidate = app(AnalysisRepository::class)->getRun(new ProcessUuid($candidateId));
+        expect($candidate->usesPositionPlan())->toBeTrue()
+            ->and($candidateWorks)->toHaveCount(37);
+        foreach ($candidateWorks as $work) {
+            expect($work->analysis_window_id)->not->toBeNull();
+        }
     } finally {
         $hubWire->stop();
     }
@@ -1848,22 +1765,3 @@ test('CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent 
     }
     expect($attachedProp->getValue(null))->toBe($vInst);
 });
-
-test('план PDF сохраняет каждую целевую страницу ровно один раз вокруг границы 20', function (int $pages, array $expected): void {
-    resetTrack3Storage();
-    [, , $run] = makeTrack3WindowRun(pageCount: $pages);
-    $work = (new AttachedDocumentWorkPlanner)->planForRun($run);
-    if ($pages <= 20) {
-        expect($work)->toHaveCount(1)->and($work[0]->sliceIndex)->toBeNull();
-
-        return;
-    }
-    expect(array_map(static fn (DocumentExtractionInput $input): array => [
-        $input->sliceStartPage, $input->targetStartPage, $input->targetEndPage,
-    ], $work))->toBe($expected);
-})->with([
-    [19, []],
-    [20, []],
-    [21, [[1, 1, 20], [19, 21, 21]]],
-    [41, [[1, 1, 20], [19, 21, 38], [37, 39, 41]]],
-]);

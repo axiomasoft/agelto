@@ -9,7 +9,6 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
@@ -22,10 +21,7 @@ use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Динамический селектор альтернативной или более сильной модели из `llm_routing_policies`
- * для второго мнения и эскалации без хардкода моделей и без ложных outage-алертов.
- */
+/** Выбирает независимую цель только для второго мнения на скрининге. */
 final readonly class EscalationTargetSelector
 {
     /** @var array<string, int> */
@@ -54,7 +50,6 @@ final readonly class EscalationTargetSelector
 
         $docType = $screening->document_type->value;
         $policies = $this->activePoliciesFor(
-            purposes: [TaskPurpose::Screening->value],
             docType: $docType,
             excludeModelKey: $primary->model,
         );
@@ -66,7 +61,6 @@ final readonly class EscalationTargetSelector
         $policies = $this->sortPolicies(
             policies: $policies,
             docType: $docType,
-            preferPurpose: TaskPurpose::Screening->value,
             preferSubscription: $preferSubscription,
         );
 
@@ -101,100 +95,22 @@ final readonly class EscalationTargetSelector
         return null;
     }
 
-    public function resolveExtractionEscalation(
-        PinnedLlmContext $primary,
-        string $docType,
-        bool $attachedMode,
-        bool $requiresRawPdfVision,
-        int $estimatedInputTokens,
-        int $pageCount,
-        int $documentVersionId,
-        bool $requireSubscriptionIfZeroBudget = false,
-    ): ?PinnedLlmContext {
-        $resolver = $this->resolver();
-        if ($resolver === null || ! $this->hasCatalog()) {
-            return null;
-        }
-
-        $policies = $this->activePoliciesFor(
-            purposes: [
-                TaskPurpose::Repair->value,
-                'extraction',
-                TaskPurpose::Rows->value,
-                TaskPurpose::AttachedFull->value,
-            ],
-            docType: $docType,
-            excludeModelKey: $primary->model,
-            inputMode: $attachedMode ? AnalysisInputMode::AttachedDocumentDialogue->value : null,
-        );
-        if ($policies === []) {
-            return null;
-        }
-
-        $preferSubscription = $requireSubscriptionIfZeroBudget || AgentHubAsyncGeneration::isSubscriptionCliContext($primary);
-        $policies = $this->sortPolicies(
-            policies: $policies,
-            docType: $docType,
-            preferPurpose: $requireSubscriptionIfZeroBudget ? 'extraction' : TaskPurpose::Repair->value,
-            preferSubscription: $preferSubscription,
-        );
-
-        foreach ($policies as $policy) {
-            $request = new TargetSelectionRequest(
-                docType: $docType,
-                purpose: $policy->purpose,
-                tier: $policy->complexity_tier,
-                requiresRawPdfVision: $requiresRawPdfVision,
-                estimatedInputTokens: max(0, $estimatedInputTokens),
-                pageCount: max(1, $pageCount),
-                expectedPrefixReuses: 1,
-                isScanned: $requiresRawPdfVision,
-                spendScopeKey: 'doc_ver:'.$documentVersionId,
-            );
-            $resolved = $resolver->resolveForCandidatePolicy($request, $policy);
-            if (! $resolved instanceof ResolvedExecutionTarget) {
-                continue;
-            }
-            $pinned = AnalysisContextFactory::fromTarget($resolved);
-            if ($attachedMode && $pinned->provider !== 'agenthub') {
-                continue;
-            }
-            if ($requireSubscriptionIfZeroBudget && ! AgentHubAsyncGeneration::isSubscriptionCliContext($pinned)) {
-                continue;
-            }
-            if ($attachedMode) {
-                $pinned = $this->withAttachedContractOptions($pinned, $primary);
-            }
-
-            return $pinned;
-        }
-
-        return null;
-    }
-
     /**
-     * @param  list<string>  $purposes
      * @return list<LlmRoutingPolicy>
      */
     private function activePoliciesFor(
-        array $purposes,
         string $docType,
         string $excludeModelKey,
-        ?string $inputMode = null,
     ): array {
         $query = LlmRoutingPolicy::query()
             ->with(['model', 'pinnedAccount'])
             ->where('is_active', true)
-            ->whereIn('purpose', $purposes)
+            ->where('purpose', TaskPurpose::Screening->value)
             ->whereIn('scope_key', array_values(array_unique([$docType, 'any'])))
             ->whereHas('model', static function (Builder $modelQuery) use ($excludeModelKey): void {
                 $modelQuery->where('is_active', true)
                     ->where('model_key', '<>', $excludeModelKey);
             });
-
-        if ($inputMode !== null) {
-            $query->where('input_mode', $inputMode);
-        }
 
         /** @var list<LlmRoutingPolicy> $items */
         $items = $query->orderBy('priority')->orderBy('id')->get()->all();
@@ -209,16 +125,9 @@ final readonly class EscalationTargetSelector
     private function sortPolicies(
         array $policies,
         string $docType,
-        string $preferPurpose,
         bool $preferSubscription,
     ): array {
-        usort($policies, static function (LlmRoutingPolicy $a, LlmRoutingPolicy $b) use ($docType, $preferPurpose, $preferSubscription): int {
-            $aPurposeRank = $a->purpose === $preferPurpose ? 0 : 1;
-            $bPurposeRank = $b->purpose === $preferPurpose ? 0 : 1;
-            if ($aPurposeRank !== $bPurposeRank) {
-                return $aPurposeRank <=> $bPurposeRank;
-            }
-
+        usort($policies, static function (LlmRoutingPolicy $a, LlmRoutingPolicy $b) use ($docType, $preferSubscription): int {
             $aTier = self::TIER_RANK[$a->complexity_tier] ?? 0;
             $bTier = self::TIER_RANK[$b->complexity_tier] ?? 0;
             if ($aTier !== $bTier) {
@@ -247,26 +156,6 @@ final readonly class EscalationTargetSelector
         });
 
         return $policies;
-    }
-
-    private function withAttachedContractOptions(PinnedLlmContext $pinned, PinnedLlmContext $primary): PinnedLlmContext
-    {
-        if (isset($pinned->options['attached_schema'], $pinned->options['attached_system'], $pinned->options['attached_user'])) {
-            return $pinned;
-        }
-
-        if (DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
-            return AnalysisContextFactory::withOptions($pinned, AttachedEstimateContract::snapshot());
-        }
-
-        $fallback = [];
-        foreach (['attached_schema', 'attached_system', 'attached_user', 'attached_schema_name'] as $key) {
-            if (is_string($primary->options[$key] ?? null)) {
-                $fallback[$key] = $primary->options[$key];
-            }
-        }
-
-        return $fallback === [] ? $pinned : AnalysisContextFactory::withOptions($pinned, $fallback);
     }
 
     private function resolver(): ?SmartTargetResolver

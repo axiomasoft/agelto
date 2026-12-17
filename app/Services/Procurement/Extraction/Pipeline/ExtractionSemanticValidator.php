@@ -137,7 +137,8 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
     {
         $coordinates = [];
         foreach ($rows as $anchored) {
-            // До этого проверено равенство row_index и координаты source_anchor.
+            // Проверенный source_anchor может указывать на шифр или на название.
+            // Обе строки внутри source_span дают один ID, независимо от модели.
             if ($anchored->isLineItem()) {
                 $coordinates[] = $anchored->row->row_index;
             }

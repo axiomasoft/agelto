@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
+use App\Services\Procurement\Extraction\Legacy\StoredDocumentSlices;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /**
@@ -28,10 +28,10 @@ test('сшивка сохраняет исходную координату, у�
     $total = ['node_id' => 'a', 'parent_id' => null, 'kind' => 'grand_total', 'source_location' => 'page:20:line:4', 'value' => '25.00', 'label' => 'Итого'];
     [$first, $a] = attachedSliceFixture(0, [$row], [$total]);
     [$last, $b] = attachedSliceFixture(1, [['source_location' => 'СТР. 20, строка 03'] + $row], [['node_id' => 'b', 'source_location' => 'Page 20 line 4'] + $total]);
-    $merger = new AttachedSliceMerger;
-    $result = $merger->merge([$b, $a], [$first, $last], 'source');
+    $merger = new StoredDocumentSlices;
+    $result = $merger->restore([$b, $a], [$first, $last], 'source');
     $estimate = CanonicalJson::decodeAssocObject($result['canonical_json']);
-    expect($result)->toBe($merger->merge([$a, $b], [$last, $first], 'source'))
+    expect($result)->toBe($merger->restore([$a, $b], [$last, $first], 'source'))
         ->and(data_get($estimate, 'estimates.0.rows'))->toHaveCount(1)
         ->and(data_get($estimate, 'estimates.0.rows.0.source_location'))->toBe('page:20:line:3')
         ->and(data_get($estimate, 'estimates.0.totals'))->toHaveCount(1);
@@ -41,17 +41,17 @@ test('противоречивая строка PDF не проходит как
     $row = ['row_index' => 1, 'row_type' => 'item', 'source_location' => 'page:20:line:3', 'quantity' => '1.0000001', 'index_value' => '1.0000001', 'unit_price_curr' => '1.000001', 'name' => 'A'];
     [$first, $a] = attachedSliceFixture(0, [$row]);
     [$last, $b] = attachedSliceFixture(1, [$replacement + $row]);
-    expect(fn () => (new AttachedSliceMerger)->merge([$a, $b], [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
+    expect(fn () => (new StoredDocumentSlices)->restore([$a, $b], [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
 })->with([[['quantity' => '1.0000002']], [['index_value' => '1.0000002']], [['unit_price_curr' => '1.000002']],
     [['source_location' => 'page:20:line:2']], [['source_location' => 'sheet:A:row:1']], [['source_location' => 'page:22:line:1']]]);
 
 test('подмена плана, повтор, потеря последнего интервала и подмена результата не закрывают покрытие', function (): void {
     [$first, $a] = attachedSliceFixture(0, [['row_index' => 1, 'name' => 'A', 'row_type' => 'item', 'source_location' => 'page:1:line:2']]);
     [$last, $b] = attachedSliceFixture(1, []);
-    $merger = new AttachedSliceMerger;
-    expect($merger->merge([$a, $b], [$first, $last], 'source')['slice_receipts'])->toHaveCount(2);
+    $merger = new StoredDocumentSlices;
+    expect($merger->restore([$a, $b], [$first, $last], 'source')['slice_receipts'])->toHaveCount(2);
     foreach ([[$a], [$a, $b, $b], [$a, str_replace('"target_end_page":21', '"target_end_page":22', $b)], [str_replace('page:1:', 'page:2:', $a), $b]] as $rows) {
-        expect(fn () => $merger->merge($rows, [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
+        expect(fn () => $merger->restore($rows, [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
     }
 });
 
@@ -59,17 +59,17 @@ test('одинаковая координата итога не допускае
     $total = ['node_id' => 'g', 'parent_id' => null, 'kind' => 'grand_total', 'source_location' => 'page:20:line:4', 'value' => '25.00', 'label' => 'Итого'];
     [$first, $a] = attachedSliceFixture(0, [], [$total]);
     [$last, $b] = attachedSliceFixture(1, [], [['value' => '25.01', 'source_location' => 'стр. 20, строка 4'] + $total]);
-    expect(fn () => (new AttachedSliceMerger)->merge([$a, $b], [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
+    expect(fn () => (new StoredDocumentSlices)->restore([$a, $b], [$first, $last], 'source'))->toThrow(PublicationBlocked::class);
 });
 
 test('прежний формат части без отдельного хеша канонического JSON сохраняет проверку плана', function (): void {
     [$first, $a] = attachedSliceFixture(0, [['row_index' => 1, 'name' => 'A', 'row_type' => 'item', 'source_location' => 'page:1:line:2']]);
     $old = CanonicalJson::decodeAssocObject($a);
     unset($old['canonical_hash']);
-    $merger = new AttachedSliceMerger;
-    expect($merger->merge([CanonicalJson::encode($old)], [$first], 'source')['slice_receipts'])->toHaveCount(1);
+    $merger = new StoredDocumentSlices;
+    expect($merger->restore([CanonicalJson::encode($old)], [$first], 'source')['slice_receipts'])->toHaveCount(1);
     $old['target_end_page'] = 19;
-    expect(fn () => $merger->merge([CanonicalJson::encode($old)], [$first], 'source'))->toThrow(PublicationBlocked::class);
+    expect(fn () => $merger->restore([CanonicalJson::encode($old)], [$first], 'source'))->toThrow(PublicationBlocked::class);
 });
 
 test('сборка по 20 страниц покрывает границу и хвост при обратном порядке частей', function (int $pages): void {
@@ -91,10 +91,10 @@ test('сборка по 20 страниц покрывает границу и �
         ]);
     }
 
-    $merger = new AttachedSliceMerger;
-    $result = $merger->merge(array_reverse($slices), $plan, 'source');
+    $merger = new StoredDocumentSlices;
+    $result = $merger->restore(array_reverse($slices), $plan, 'source');
     $locations = data_get(CanonicalJson::decodeAssocObject($result['canonical_json']), 'estimates.0.rows.*.source_location');
-    expect($result)->toBe($merger->merge($slices, $plan, 'source'))
+    expect($result)->toBe($merger->restore($slices, $plan, 'source'))
         ->and($locations)->toBe(array_map(static fn (int $n): string => "page:{$n}:line:1", range(1, $pages)));
 })->with([19, 20, 21, 41]);
 
@@ -105,10 +105,10 @@ test('пустой PDF-фрагмент сохраняет квитанцию, �
     $empty['canonical_json'] = '{"estimates":[]}';
     $empty['canonical_hash'] = hash('sha256', $empty['canonical_json']);
     $payload = CanonicalJson::encode($empty);
-    $merger = new AttachedSliceMerger;
-    $merged = $merger->merge([$a, $payload], [$first, $last], 'source');
+    $merger = new StoredDocumentSlices;
+    $merged = $merger->restore([$a, $payload], [$first, $last], 'source');
 
     expect(array_column($merged['slice_receipts'], 'slice_index'))->toBe([0, 1])
-        ->and($merged['canonical_json'])->toBe($merger->merge([$a], [$first], 'source')['canonical_json'])
-        ->and(fn () => $merger->merge([$payload], [$last], 'source'))->toThrow(PublicationBlocked::class);
+        ->and($merged['canonical_json'])->toBe($merger->restore([$a], [$first], 'source')['canonical_json'])
+        ->and(fn () => $merger->restore([$payload], [$last], 'source'))->toThrow(PublicationBlocked::class);
 });

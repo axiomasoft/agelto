@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Verification\VerificationContext;
@@ -73,7 +74,7 @@ use Illuminate\Support\Facades\File;
  */
 final class AttachedEstimateContract
 {
-    public const string ANALYZER_VERSION = 'attached-estimate/1';
+    public const string ANALYZER_VERSION = AnalysisRecipe::LEGACY_ATTACHED_ANALYZER;
 
     public const string COVERAGE_NOTE = 'Полнота покрытия не подтверждена независимым манифестом';
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
@@ -20,9 +21,11 @@ use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionStageCodec;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionWindowSplitter;
@@ -224,22 +227,65 @@ test('лимит вызовов окна и однозначность пози�
     expect(fn () => PositionBatch::partition($manifest, $window->range, [1, 2]))->toThrow(InvalidArgumentException::class);
 });
 
-test('план из 5000 позиций принадлежит ровно одному окну на ID', function (): void {
+test('в масштабном плане каждая позиция принадлежит ровно одному окну', function (int $count): void {
+    $pages = intdiv($count, 100);
     $entries = $anchors = [];
     $hash = ContentHash::of('large');
-    for ($i = 0; $i < 5000; $i++) {
+    for ($i = 0; $i < $count; $i++) {
         $page = intdiv($i, 100);
         $line = $i % 100;
         $anchors["page:{$page}"] = $page;
         $anchors["page:{$page}:line:{$line}"] = $page;
         $entries[] = new PositionManifestEntry($i, 'page:'.($page + 1), $page + 1, $line + 1, $line + 1, (string) $i, null, false, false);
     }
-    $source = new PageSourceManifest($hash, 50, $anchors, [], new PositionManifest($hash->hex, 'exact', $entries));
+    $source = new PageSourceManifest($hash, $pages, $anchors, [], new PositionManifest($hash->hex, 'exact', $entries));
     $run = positionRun('fixture', 1, prepared: PageSourceManifest::restore(CanonicalJson::encode($source->fields())));
-    $plan = (new WindowPlanner)->plan($run, 1, new PositionRange(0, 5000), []);
+    $plan = (new WindowPlanner)->plan($run, 1, new PositionRange(0, $count), []);
     $ids = [];
     foreach ($plan->windows as $window) {
         array_push($ids, ...range($window->range->start, $window->range->end - 1));
     }
-    expect($plan->windows)->toHaveCount(200)->and($ids)->toBe(range(0, 4999));
+    expect($plan->windows)->toHaveCount(4 * $pages)->and($ids)->toBe(range(0, $count - 1));
+})->with([500, 1000, 5000]);
+
+test('версия запечатанного рецепта определяет доступность старого диалога', function (string $version, AnalysisInputMode $expected): void {
+    $basis = positionRun('agenthub', 1);
+    $original = $basis->recipe;
+    $recipe = new AnalysisRecipe($original->preparationHash, $version, $original->tasks, $original->llm,
+        $original->coverage, $original->currency, $original->locale);
+    $restored = AnalysisRecipe::restore($recipe->json, AnalysisRecipe::CODEC_VERSION);
+    $run = new AnalysisRunSnapshot($basis->id, 1, 1, $basis->representationHash, $restored, 1, 1, 1, 'test',
+        source: $basis->source, inputMode: AnalysisInputMode::AttachedDocumentDialogue);
+
+    expect(app(AnalysisRequestRepository::class)->effectiveInputMode($run))->toBe($expected);
+})->with([
+    ['attached-estimate/1', AnalysisInputMode::AttachedDocumentDialogue],
+    ['estimate-pages/1', AnalysisInputMode::AttachedDocumentDialogue],
+    ['estimate-pages/2', AnalysisInputMode::AttachedDocumentDialogue],
+    ['estimate-positions/3', AnalysisInputMode::WindowedStructured],
+    ['unknown/9', AnalysisInputMode::WindowedStructured],
+]);
+
+test('AgentHub использует границы неизвестного PDF из общего плана при любом числе страниц', function (int $pages): void {
+    $hash = ContentHash::of('pdf');
+    $anchors = [];
+    for ($i = 0; $i < $pages; $i++) {
+        $anchors['page:'.$i] = $i;
+    }
+    $source = new PageSourceManifest($hash, $pages, $anchors, [], new PositionManifest($hash->hex, 'unknown', []));
+    $run = positionRun('agenthub', 1, prepared: $source);
+    $plan = (new WindowPlanner)->plan($run, 1, new PageRange(0, $pages), $anchors);
+
+    expect($plan->windows)->toHaveCount($pages);
+    foreach ($plan->windows as $i => $window) {
+        expect($window->range)->toEqual(new PageRange($i, $i + 1));
+    }
+})->with([19, 20, 21, 37, 41, 61, 130]);
+
+test('восстановление уже начатого диалога сохраняет границы и закреплённый переспрос', function (): void {
+    $progress = new AttachedDocumentUpload(ProcessUuid::derived('legacy'), ContentHash::of('pdf'),
+        sliceIndex: 1, targetStartPage: 20, targetEndPage: 37, sliceStartPage: 19, sliceEndPage: 37, contextLeadPages: 1,
+        reaskCount: 1, previousJobId: 'old-job', pendingCanonicalJson: '{}', pendingRepairPayload: ['section' => 2]);
+    $codec = new ExtractionStageCodec;
+    expect($codec->decodeCheckpoint($codec->encodeCheckpoint($progress)))->toEqual($progress);
 });

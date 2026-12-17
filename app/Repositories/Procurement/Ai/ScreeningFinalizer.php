@@ -19,7 +19,6 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
-use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
@@ -35,8 +34,6 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
-use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
@@ -66,7 +63,6 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         private AnalysisResultProjectionRepository $projection,
         private ?ComplexityGuard $complexityGuard = null,
         private ?SmartTargetResolver $smartResolver = null,
-        private ?AttachedDocumentWorkPlanner $attachedPlanner = null,
         private ?AnalysisDiagnosticsSandbox $diagnosticsSandbox = null) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
@@ -245,7 +241,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
 
         $successors = [];
         if ($decision->disposition === ScreeningDisposition::Extract) {
-            if (! $this->policy->pipeline($screening->document_type)?->usesWindowPlan()) {
+            $pipeline = $this->policy->pipeline($screening->document_type)
+                ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
+            if (! $pipeline->usesWindowPlan()) {
                 $successors[] = new DocumentExtractionInput($run->id, $run->recipe->hash);
             } elseif ($isTrack1Native) {
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
@@ -277,7 +275,6 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 if ($windows === [] || count($windows) > 4096) {
                     throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
                 }
-                $resolved = null;
                 if ($guard !== null) {
                     /** @var ScreeningOutputV2|ScreeningResult $screening */
                     if ($wasHybridEscalated) {
@@ -303,17 +300,11 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                         );
                     }
                     $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
-                    $resolved = $this->resolveAndStoreExtractionContext($run->id, $targetRequest, $run->usesPositionPlan());
+                    $this->resolveAndStoreExtractionContext($run, $targetRequest);
                 }
-                $effectiveMode = $this->mapping->effectiveInputMode($run);
-                $isAttached = $resolved?->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
-                    || $effectiveMode === AnalysisInputMode::AttachedDocumentDialogue;
-                if ($isAttached && ! $run->usesPositionPlan()) {
-                    $successors = $this->buildAttachedSuccessors($run, $metrics, $accepted->discovery);
-                } else {
-                    foreach ($windows as $window) {
-                        $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
-                    }
+                // Режим доставки не меняет уже запечатанные границы сметы.
+                foreach ($windows as $window) {
+                    $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
                 }
             }
         }
@@ -481,19 +472,19 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
     }
 
-    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request, bool $windowed): ?ResolvedExecutionTarget
+    private function resolveAndStoreExtractionContext(AnalysisRunSnapshot $run, TargetSelectionRequest $request): void
     {
         $container = Container::getInstance();
         $hasCatalog = DB::table('llm_routing_policies')->exists()
             || DB::table('llm_models')->exists()
             || DB::table('llm_accounts')->exists();
         if (! $hasCatalog) {
-            return null;
+            return;
         }
 
         $resolver = $this->smartResolver ?? ($container->bound(SmartTargetResolver::class) ? $container->make(SmartTargetResolver::class) : null);
         if ($resolver === null) {
-            return null;
+            return;
         }
 
         $resolved = $resolver->resolve($request);
@@ -506,24 +497,11 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
 
         $pinned = AnalysisContextFactory::fromTarget($resolved);
-        if (! $windowed && $resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
-            && ! isset($pinned->options['attached_schema'])
-            && DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
-            $contract = AttachedEstimateContract::snapshot();
-            $pinned = AnalysisContextFactory::withOptions($pinned, $contract);
+        // У старых рецептов, ещё не вышедших из screening, публикация читает
+        // режим из контекста. Уже созданные задания сохраняют прежний контекст.
+        if (! $run->usesPositionPlan() && $resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value) {
+            $pinned = AnalysisContextFactory::withOptions($pinned, ['input_mode' => AnalysisInputMode::WindowedStructured->value]);
         }
-        $this->mapping->storeExtractionContext($runId, $pinned);
-
-        return $resolved;
-    }
-
-    /** @return non-empty-list<DocumentExtractionInput> */
-    private function buildAttachedSuccessors(AnalysisRunSnapshot $run, PrepareRoutingMetrics $metrics, ?DiscoveryCheckpoint $discovery): array
-    {
-        return ($this->attachedPlanner ?? new AttachedDocumentWorkPlanner)->planForRun(
-            run: $run,
-            metrics: $metrics,
-            discovery: $discovery,
-        );
+        $this->mapping->storeExtractionContext($run->id, $pinned);
     }
 }

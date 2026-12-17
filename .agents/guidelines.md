@@ -20,9 +20,16 @@
   - `llm:reservations:reconcile` — освобождение зависших `unknown`-резервов.
 - **AgentHub, тулкит и приоритет `extraction > screening`**:
   - Нативный хостовый режим: `execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`, webhook обратных событий на `http://127.0.0.1:8080/api/agenthub/v1/webhook` (`AGENTHUB_WEBHOOK_CALLBACK_BASE_URL=http://127.0.0.1:8080`).
-  - Для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используется собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (`AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` → `agelto_reference.txt`, валидатор `agelto_estimate_v3`); простые Excel (`low` сложность и Smeta.ru) разбираются через `Track 2a` (`HybridExcelTrack` + BCMath).
+  - Для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используется собранный release-бинарник `tools/estimates-kit/target/release/agelto-estimates-kit` (`AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` → `agelto_reference.txt` только для прежних диалоговых заданий, валидатор `agelto_estimate_v3`); типовые TextGrid (`low`/`medium`, включая `xlsb`) и скрытые листы Smeta.ru разбираются через `Track 2a` (`HybridExcelTrack` + BCMath).
   - Сквозной приоритет `extraction > screening`: `WorkFeeder` (`ProcessPolicy::PRIORITY_STAGES_BY_PARENT`), Horizon `supervisor-process-ai` (`balance => 'off'`, очереди `ExtractionQueueGroup::queues()` перед `process-ai`), AgentHub (`priority = 100` для extraction, `50` для `column_mapper`, `0` для screening).
   - Для `subscription_quota` не считай и не выводи USD — только `— (подписка)`, вызовы и токены; для `metered_api` источник правды — биллинг API провайдера.
+
+### Извлечение и публикация смет
+
+- В `app/` не более 25 прямых PHP-файлов на каталог. Проверяй `DirectorySizeGuardTest`.
+- [ADR 0011](../docs/dev/adr/0011-position-manifest-and-unified-windowing.md) закрепляет `PositionManifest` до генерации. Только `exact` определяет обязательные позиции. Не подставляй `candidate_rows` или `candidate_physical_rows` в `rows_expected`.
+- Для `estimate-positions/3` используй единый план и до 40 логических позиций на вызов. Полная книга и полный reference в `rows` и `repair` запрещены. Заголовки `read_only` не извлекай. Принятые интервалы не запрашивай повторно.
+- Проверяй всю партию до публикации. При `extraction_incomplete` следуй [инструкции](../docs/dev/runbooks/estimate-review.md).
 
 ## 3. BrowseHub-worker и профили браузера (ОБЯЗАТЕЛЬНО)
 

@@ -468,6 +468,11 @@ final readonly class AnalysisGeneration
 
             $targetRange = $this->resolveTargetRange($run, $purpose, $fields);
 
+            // У кандидата на старой основе может не быть координат. Отсутствие
+            // среза не должно превращать добор в отправку целого представления.
+            if ($isolated && ($run->source === null || $targetRange === null)) {
+                throw new OperationDenied('analysis_range_codec_drift');
+            }
             $visionRange = $targetRange;
             if ($targetRange instanceof PositionRange && $requiresRawPdfVision) {
                 $owned = $run->source?->positionAnchors($targetRange) ?? throw new OperationDenied('raw_pdf_vision_source_unavailable');

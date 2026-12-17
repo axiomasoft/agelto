@@ -48,6 +48,7 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
 
 pest()->group('analysis-execution', 'structured-extraction-contract');
@@ -278,8 +279,7 @@ test('запуск кандидата отклоняет некорректны�
 });
 
 test('в режиме attached_document_dialogue кандидат допускает fallback на неопубликованный current_analysis_run_id, а оконный режим требует published', function (): void {
-    [, , $window] = ExtractionRuntimeFixtures::work();
-    $basis = $window->run;
+    [, , $basis] = PageRuntimeFixtures::work();
     $version = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
     expect($version->published_analysis_run_id)->toBeNull()
         ->and($version->current_analysis_run_id)->toBe($basis->id->value)
@@ -372,7 +372,9 @@ test('в режиме attached_document_dialogue кандидат допуска
     expect($candidateRun->basisRunId?->value)->toBe($basis->id->value)
         ->and($candidateRun->representationId)->toBe($basis->representationId)
         ->and($candidateRun->runRole->value)->toBe('candidate')
-        ->and($candidateRun->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue);
+        ->and($candidateRun->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue)
+        ->and($candidateRun->usesPositionPlan())->toBeTrue()
+        ->and(DB::table('prc_process_work')->where('origin_run_id', $candidateId)->whereNotNull('analysis_window_id')->count())->toBe(4);
 });
 
 test('кандидат и его работа используют текущее поколение документа при той же версии', function (): void {

@@ -13,8 +13,8 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Extraction\Legacy\StoredDocumentSlices;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
-use App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger;
 use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +40,9 @@ final readonly class AnalysisDocumentResultRepository
         CallerTransaction::require('Attached document extraction finalization');
         LedgerRow::one('SELECT id FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$input->analysisRunId->value]);
         $run = $this->analyses->getRun($input->analysisRunId);
+        if (! $run->recipe->supportsLegacyAttachment()) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
         $physical = $result->physicalCallId->value;
         $link = $this->requests->physicalForInput($physical, $run, $input);
         if ($link === null || $this->requests->effectiveInputMode($run, $link->workId) !== AnalysisInputMode::AttachedDocumentDialogue
@@ -129,7 +132,7 @@ final readonly class AnalysisDocumentResultRepository
              WHERE analysis_run_id=? AND stage='extraction' AND input_payload->>'slice_index' IS NOT NULL",
             [$run->id->value],
         );
-        $merged = (new AttachedSliceMerger)->merge(
+        $merged = (new StoredDocumentSlices)->restore(
             $rows,
             array_map(static fn (LedgerRow $row): string => $row->string('payload'), $plan),
             $result->sourceHash->hex,
@@ -216,7 +219,7 @@ final readonly class AnalysisDocumentResultRepository
                 'canonical_json' => $result->canonicalJson, 'canonical_hash' => hash('sha256', $result->canonicalJson),
                 'output_hash' => $result->outputHash->hex,
             ]);
-            $merged = (new AttachedSliceMerger)->merge($rows, array_map(static fn (LedgerRow $row): string => $row->string('payload'), $plan),
+            $merged = (new StoredDocumentSlices)->restore($rows, array_map(static fn (LedgerRow $row): string => $row->string('payload'), $plan),
                 $result->sourceHash->hex, $run->recipe->arithmetic);
             /** @var AttachedResult $document */
             $document = CanonicalJson::decodeAssocObject($merged['canonical_json']);

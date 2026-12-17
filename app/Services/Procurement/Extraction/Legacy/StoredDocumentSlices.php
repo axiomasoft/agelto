@@ -2,18 +2,23 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Extraction\Orchestration;
+namespace App\Services\Procurement\Extraction\Legacy;
 
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Pipeline\SourceLocation;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /**
+ * В старых работах перекрытие страниц записано в payload. Воспроизводим его по сохранённому плану,
+ * чтобы не менять происхождение строк и digest при восстановлении прерванной публикации.
+ *
  * @phpstan-import-type AttachedEstimate from AttachedEstimateContract
  * @phpstan-import-type AttachedRow from AttachedEstimateContract
  */
-final readonly class AttachedSliceMerger
+final readonly class StoredDocumentSlices
 {
     /**
      * @param  list<string>  $payloads
@@ -36,7 +41,7 @@ final readonly class AttachedSliceMerger
      *     total_provenance: array<int|string, array<int|string, int>>
      * }
      */
-    public function merge(
+    public function restore(
         array $payloads,
         array $plan,
         string $expectedSourceHash,
@@ -147,7 +152,7 @@ final readonly class AttachedSliceMerger
 
                 $prefix = "s{$sliceIndex}_";
                 foreach ($estimate['rows'] as $row) {
-                    [$page, $key] = $this->coordinate($row['source_location']);
+                    [$page, $key] = SourceLocation::pageLine($row['source_location']);
                     if ($page < $from || $page > $end || ($page < $start && ! isset($seenRowCoords[$ordinal][$key]))) {
                         throw new PublicationBlocked(BlockedReason::ChunkConflict);
                     }
@@ -155,7 +160,7 @@ final readonly class AttachedSliceMerger
                 $prefixedTotals = [];
                 $ids = [];
                 foreach ($estimate['totals'] as $node) {
-                    [$page, $key] = $this->coordinate($node['source_location']);
+                    [$page, $key] = SourceLocation::pageLine($node['source_location']);
                     if ($page < $from || $page > $end || ($page < $start && ! isset($seenTotals[$ordinal][$key]))) {
                         throw new PublicationBlocked(BlockedReason::ChunkConflict);
                     }
@@ -163,7 +168,7 @@ final readonly class AttachedSliceMerger
                     $ids[$node['node_id']] = $seenTotals[$ordinal][$key]['node_id'];
                 }
                 foreach ($estimate['totals'] as $total) {
-                    [, $key] = $this->coordinate($total['source_location']);
+                    [, $key] = SourceLocation::pageLine($total['source_location']);
                     $prefixedNodeId = $ids[$total['node_id']] ?? throw new \LogicException('Missing prefixed total node_id.');
                     $total['node_id'] = $prefixedNodeId;
                     if (is_string($total['parent_id'] ?? null)) {
@@ -343,19 +348,7 @@ final readonly class AttachedSliceMerger
     /** @param AttachedRow $row */
     private function rowCoordinateKey(array $row): string
     {
-        return $this->coordinate($row['source_location'])[1];
-    }
-
-    /** @return array{int, string} */
-    public function coordinate(string $location): array
-    {
-        if (preg_match('/^(?:page|p|стр\.?)\s*:?\s*(\d{1,9})[\s,:]+(?:line|row|строка)\s*:?\s*(\d{1,9})$/iuD', trim($location), $m) !== 1
-            || (int) $m[1] < 1 || (int) $m[2] < 1) {
-            throw new PublicationBlocked(BlockedReason::ChunkConflict);
-        }
-        $page = (int) $m[1];
-
-        return [$page, $page.':'.(int) $m[2]];
+        return SourceLocation::pageLine($row['source_location'])[1];
     }
 
     /**

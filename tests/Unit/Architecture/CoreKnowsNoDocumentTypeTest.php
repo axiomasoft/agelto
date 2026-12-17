@@ -62,7 +62,7 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     // Счётчик — канарейка периметра ядра (после выноса ControLlm остаётся host-периметр).
-    expect($classes)->toHaveCount(125)
+    expect($classes)->toHaveCount(127)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Tracks\HybridPositionRows')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Pipeline\PositionBatch')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard')
@@ -87,7 +87,13 @@ test('периметр ядра собран правилом вычитания
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ExtractionWindowSplitter')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget')
-        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\AttachedSliceMerger')
+        ->and(array_column($classes, 'class'))->toContain(
+            'App\Services\Procurement\Extraction\Legacy\AttachedWorkRecovery',
+            'App\Services\Procurement\Extraction\Legacy\StoredDocumentSlices',
+            'App\Services\Procurement\Extraction\Pipeline\SourceLocation',
+            'App\Services\Procurement\Extraction\Provider\LegacyAttachmentTransport',
+            'App\Services\Procurement\Extraction\Provider\PreparedReference',
+        )
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\AnalysisFeederBackoff')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ReferenceBundle')
         ->and(array_column($classes, 'class'))->toContain('App\Repositories\Llm\LlmAccountReadRepository')

@@ -2,16 +2,26 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
-use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
+use App\Dto\Procurement\Ai\Output\DiscoveredPage;
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
+use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
+use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Estimate\RowType;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Filament\Resources\Procurement\Documents\RelationManagers\ChildDocumentsRelationManager;
@@ -34,6 +44,7 @@ use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateActio
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use App\Services\Procurement\Screening\ScreeningHandler;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
@@ -45,7 +56,9 @@ use Tests\Support\ProcessCore\AiUiFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
-use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
+use Tests\Support\ProcessCore\PageRuntimeFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
+use Webmozart\Assert\Assert;
 
 use function Pest\Laravel\actingAs;
 
@@ -348,11 +361,115 @@ test('ChildDocumentsRelationManager применяет единый scope (remov
         ->and((bool) $records->get($prepReuseChild->id)?->getAttribute('has_reused_prepare'))->toBeTrue();
 });
 
-test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialogue через DocumentExtractionInput до публикации, завершает запрос при reuse-попадании и поддерживает force_fresh поверх reuse', function (): void {
+/** @param list<string> $responses */
+function finishDocumentWork(WireFixture $wire, ExecutionTarget $target, WorkId $work, ScreeningInput|ExtractionWindowInput $input, array $responses): void
+{
+    $handler = $input instanceof ScreeningInput ? app(ScreeningHandler::class) : app(ExtractionHandler::class);
+    $job = null;
+    $operation = null;
+    for ($tick = 0; $tick < 24; $tick++) {
+        if ($job === null && $responses !== []) {
+            $job = ProcessUuid::random()->value;
+            AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => $job, 'status' => 'QUEUED'], 202, 'POST');
+        }
+        if ($operation !== null) {
+            AgentHubFixtures::tickRemote(Assert::string($operation->physical_call_id));
+        }
+        $lease = FinalizeFixtures::rerun($work);
+        $outcome = $handler->execute($input, app(ExecutionContextFactory::class)->open($lease));
+        app(WorkFinalizer::class)->finish($lease, $outcome);
+        if ($outcome instanceof StageSucceeded) {
+            expect($responses)->toBe([]);
+
+            return;
+        }
+        if ($outcome instanceof StagePartial) {
+            if ($operation !== null) {
+                $job = $operation = null;
+            }
+
+            continue;
+        }
+        expect($outcome)->toBeInstanceOf(StageDeferred::class);
+        if ($operation === null && $job !== null) {
+            $operation = DB::table('llm_async_operations')->where('remote_job_id', $job)
+                ->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+            $canonicalPayload = Assert::string(array_shift($responses));
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$job, [
+                'job_id' => $job,
+                'status' => 'COMPLETED',
+                'request_sha256' => $operation->request_hash,
+            ]);
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/receipt', [
+                'schema_version' => '1.0',
+                'job_id' => $job,
+                'status' => 'COMPLETED',
+                'request_sha256' => $operation->request_hash,
+                'idempotency_key' => $operation->physical_call_id,
+                'result_sha256' => hash('sha256', $canonicalPayload),
+                'actual_account_id' => AgentHubFixtures::ACCOUNT,
+                'provider' => 'agy',
+                'requested_model' => $target->remote_model_id,
+                'requested_effort' => 'low',
+                'cost_confirmed' => true,
+                'total_cost_usd' => '0.000000',
+                'billing_mode' => 'subscription_quota',
+                'usage' => AgentHubFixtures::documentUsage(),
+                'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
+            ]);
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/result', [
+                'job_id' => $job,
+                'status' => 'COMPLETED',
+                'raw_output' => $canonicalPayload,
+                'output' => json_decode($canonicalPayload, false, flags: JSON_THROW_ON_ERROR),
+            ]);
+        }
+    }
+    throw new LogicException('Задание AgentHub не завершилось за 24 доставки.');
+}
+
+function publishDocumentWindows(WireFixture $wire, ExecutionTarget $target, AnalysisRunSnapshot $run, string $number): void
+{
+    expect($run->usesPositionPlan())->toBeTrue();
+    $screening = DB::table('prc_process_work')->where('document_version_id', $run->documentVersionId)
+        ->where('stage', 'screening')->where('state', 'ready')->soleValue('id');
+    $discovery = new PageDiscoveryOutput(array_map(static fn (int $page): DiscoveredPage => new DiscoveredPage($page, 1), range(0, 3)), []);
+    finishDocumentWork($wire, $target, new WorkId(new ProcessUuid(Assert::string($screening))),
+        new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash),
+        [ScreeningRuntimeFixtures::raw(), $discovery->toJson()]);
+
+    $windows = DB::table('prc_analysis_windows as aw')->join('prc_process_work as w', 'w.analysis_window_id', '=', 'aw.id')
+        ->where('aw.run_id', $run->id->value)->orderBy('aw.window_key')->get(['w.id', 'aw.window_key']);
+    expect($windows)->toHaveCount(4);
+    foreach ($windows as $page => $window) {
+        // Точный манифест PageRuntimeFixtures содержит три позиции на первой странице и по одной на остальных.
+        $rows = [];
+        foreach (($page === 0 ? [1, 2, 3] : [$page + 3]) as $line => $position) {
+            $price = ($position * 10).'.00';
+            $row = new EstimateRow($page * 100000 + $line, RowType::Item, 'Работа', source_position_number: (string) $position,
+                unit: 'шт', quantity: '1', unit_price_curr: $price, total_price_curr: $price);
+            $rows[] = new AnchoredEstimateRow(1, "page:{$page}:line:{$line}", $page, $row);
+        }
+        $output = new PageExtractionOutputV2($rows, [], [$page], estimate_number: $number);
+        finishDocumentWork($wire, $target, new WorkId(new ProcessUuid(Assert::string($window->id))),
+            new ExtractionWindowInput($run->id, Assert::string($window->window_key), $run->recipe->hash), [$output->toJson()]);
+    }
+
+    $id = DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)->where('stage', 'publication')->soleValue('id');
+    $lease = FinalizeFixtures::running(new WorkId(new ProcessUuid(Assert::string($id))));
+    $outcome = app(PublicationHandler::class)->execute(
+        new PublicationInput($run->id, $run->recipe->hash, $run->generation),
+        app(ExecutionContextFactory::class)->open($lease),
+    );
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class);
+    app(WorkFinalizer::class)->finish($lease, $outcome);
+}
+
+test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialogue через скрининг и окна до публикации, завершает запрос при reuse-попадании и поддерживает force_fresh поверх reuse', function (): void {
     $wire = new WireFixture;
     try {
         // Prepare source document BEFORE installing AgentHubFixtures so FinancialFixtures::reset() does not wipe agenthub-fixture ledger
-        [, , , $window] = PublicationRuntimeFixtures::ready();
+        [$sourceRun] = PageRuntimeFixtures::prepared(analyzerVersion: AnalysisRecipe::POSITION_ANALYZER);
 
         PermitFixtures::clean();
         AgentHubFixtures::install($wire);
@@ -368,8 +485,7 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
         $operator->assignRole(OperatorRole::class);
         actingAs($operator);
 
-        // 1. AttachedDocumentDialogue on a prepared document (NO prior run) -> DocumentExtractionInput -> Publication -> Estimate!
-        $sourceVer = DocumentVersion::query()->findOrFail($window->run->documentVersionId);
+        $sourceVer = DocumentVersion::query()->findOrFail($sourceRun->documentVersionId);
         $sourceDoc = Document::query()->findOrFail($sourceVer->document_id);
         $sourceBlob = DB::table('prc_document_blobs')
             ->where('id', $sourceVer->blob_id)
@@ -390,7 +506,7 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
             'filename' => 'document.pdf',
         ]);
         $sourceRepr = DB::table('prc_document_representations')
-            ->where('id', $window->run->representationId)
+            ->where('id', $sourceRun->representationId)
             ->selectRaw("id, blob_id, kind, encode(preparation_recipe_hash, 'hex') AS prep_hex, encode(content_hash, 'hex') AS content_hex, size_bytes, mime, disk, storage_path, tool_version, coverage_manifest, meta")
             ->sole();
         DB::table('prc_document_representations')->insert([
@@ -425,118 +541,8 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
         $attachedRunId = DB::table('prc_document_versions')->where('id', $attachedVer->id)->value('current_analysis_run_id');
         expect($attachedRunId)->not->toBeNull();
         $attachedRun = app(AnalysisRepository::class)->getRun(new ProcessUuid((string) $attachedRunId));
-        expect($attachedRun->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue)
-            ->and($attachedRun->recipe->analyzerVersion)->toBe('attached-estimate/1')
-            ->and(DB::table('prc_process_work')->where('document_version_id', $attachedVer->id)->where('stage', 'screening')->count())->toBe(0);
-
-        $extractWorkUuid = DB::table('prc_process_work')
-            ->where('analysis_run_id', $attachedRun->id->value)
-            ->where('stage', 'extraction')
-            ->value('id');
-        expect($extractWorkUuid)->not->toBeNull();
-
-        $extractWork = new WorkId(new ProcessUuid((string) $extractWorkUuid));
-        $extractLease = FinalizeFixtures::running($extractWork);
-
-        $wire->respond('/v1/files', json_encode(['id' => AgentHubFixtures::FILE, 'bytes' => strlen('fixture source'), 'filename' => 'document.pdf'], JSON_THROW_ON_ERROR), 201, ['Content-Type' => 'application/json'], 'POST');
-        $canonicalPayload = json_encode([
-            'estimates' => [[
-                'ordinal' => 1,
-                'estimate_number' => 'ATT-100',
-                'currency' => 'RUB',
-                'source_sheet_name' => null,
-                'source_row_start' => null,
-                'source_row_end' => null,
-                'source_page_start' => null,
-                'source_page_end' => null,
-                'total_amount' => '100.00',
-                'passport' => [
-                    'estimate_type' => 'local_estimate', 'reference' => null, 'target' => null, 'form_variant' => null,
-                    'calc_method' => null, 'tax_regime' => null, 'vat_rate' => null, 'input_vat_compensation_amount' => null,
-                    'base_year' => null, 'price_level' => null, 'regulatory_base' => null, 'regulatory_amendments' => null,
-                    'frsn_date' => null, 'index_letter' => null, 'estimate_guid' => null, 'object_name' => null,
-                    'address' => null, 'software' => null, 'document_number' => null, 'document_date' => null,
-                    'period_start' => null, 'period_end' => null, 'contract_number' => null, 'contract_date' => null,
-                    'labor_hours_workers' => null, 'labor_hours_machinists' => null, 'unit_scale_rub' => 1, 'rows_expected' => null,
-                ],
-                'rows' => [[
-                    'row_index' => 1, 'row_type' => 'item', 'source_position_number' => null, 'code' => null,
-                    'name' => 'Монтаж', 'unit' => null, 'quantity' => null, 'is_deductible' => false,
-                    'unit_price_base' => null, 'unit_price_curr' => null, 'index_code' => null, 'index_value' => null,
-                    'total_price_base' => null, 'total_price_curr' => null, 'work_type_name' => null, 'vor_formula' => null,
-                    'vor_project_link' => null, 'equipment_costs' => null, 'modifiers' => [], 'ks3_amounts' => null,
-                    'quality' => null, 'source_location' => 'A1', 'resources' => [],
-                ]],
-                'totals' => [],
-            ]],
-        ], JSON_THROW_ON_ERROR);
-        $wire->respond('/v1/jobs', json_encode(['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST');
-
-        // Run AttachedDocumentExtractionHandler -> PublicationHandler
-        $extractOutcome = app(ExtractionHandler::class)->execute(
-            new DocumentExtractionInput($attachedRun->id, $attachedRun->recipe->hash),
-            app(ExecutionContextFactory::class)->open($extractLease),
-        );
-        if ($extractOutcome instanceof StageDeferred) {
-            app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-            $operation = DB::table('llm_async_operations')
-                ->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")
-                ->sole();
-            $job = AgentHubFixtures::JOB;
-            AgentHubFixtures::json($wire, '/v1/jobs/'.$job, [
-                'job_id' => $job,
-                'status' => 'COMPLETED',
-                'request_sha256' => $operation->request_hash,
-            ]);
-            AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/receipt', [
-                'schema_version' => '1.0',
-                'job_id' => $job,
-                'status' => 'COMPLETED',
-                'request_sha256' => $operation->request_hash,
-                'idempotency_key' => $operation->physical_call_id,
-                'result_sha256' => hash('sha256', $canonicalPayload),
-                'actual_account_id' => AgentHubFixtures::ACCOUNT,
-                'provider' => 'agy',
-                'requested_model' => $target->remote_model_id,
-                'requested_effort' => 'low',
-                'cost_confirmed' => true,
-                'total_cost_usd' => '0.000000',
-                'billing_mode' => 'subscription_quota',
-                'usage' => AgentHubFixtures::documentUsage(),
-                'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
-            ]);
-            AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/result', [
-                'job_id' => $job,
-                'status' => 'COMPLETED',
-                'raw_output' => $canonicalPayload,
-                'output' => json_decode($canonicalPayload, false, flags: JSON_THROW_ON_ERROR),
-            ]);
-            for ($attempt = 0; $attempt < 5 && $extractOutcome instanceof StageDeferred; $attempt++) {
-                AgentHubFixtures::tickRemote($operation->physical_call_id);
-                $extractLease = FinalizeFixtures::rerun($extractWork);
-                $extractOutcome = app(ExtractionHandler::class)->execute(
-                    new DocumentExtractionInput($attachedRun->id, $attachedRun->recipe->hash),
-                    app(ExecutionContextFactory::class)->open($extractLease),
-                );
-                app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-            }
-        } else {
-            app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-        }
-        expect($extractOutcome)->toBeInstanceOf(StageSucceeded::class);
-
-        $pubWorkUuid = DB::table('prc_process_work')
-            ->where('analysis_run_id', $attachedRun->id->value)
-            ->where('stage', 'publication')
-            ->value('id');
-        expect($pubWorkUuid)->not->toBeNull();
-        $pubWork = new WorkId(new ProcessUuid((string) $pubWorkUuid));
-        $pubLease = FinalizeFixtures::running($pubWork);
-        $pubOutcome = app(PublicationHandler::class)->execute(
-            new PublicationInput($attachedRun->id, $attachedRun->recipe->hash, $attachedRun->generation),
-            app(ExecutionContextFactory::class)->open($pubLease),
-        );
-        app(WorkFinalizer::class)->finish($pubLease, $pubOutcome);
+        expect($attachedRun->inputMode)->toBe(AnalysisInputMode::AttachedDocumentDialogue);
+        publishDocumentWindows($wire, $target, $attachedRun, 'ATT-100');
 
         expect(Estimate::query()->where('analysis_run_id', $attachedRun->id->value)->where('estimate_number', 'ATT-100')->exists())->toBeTrue();
 
@@ -574,16 +580,6 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
             'created_at' => now(),
         ]);
 
-        // Ensure $attachedRun has screening_result + screening_disposition='extract' + valid estimate so AnalysisReuseService finds it
-        DB::table('prc_analysis_runs')->where('id', $attachedRun->id->value)->update([
-            'screening_result' => json_encode(['document_type' => 'estimate', 'confidence' => 0.99, 'summary' => 'Смета', 'estimate_cardinality' => 'single', 'tags' => []], JSON_THROW_ON_ERROR),
-            'screening_result_schema_version' => 1,
-            'screening_disposition' => ScreeningDisposition::Extract->value,
-        ]);
-        DB::table('prc_estimates')->where('analysis_run_id', $attachedRun->id->value)->update([
-            'validation_status' => 'valid',
-        ]);
-
         $reuseContext = $attachedRun->recipe->llm;
         $cmdReuse = ProcessUuid::random();
         app(ManualDocumentAnalysis::class)->request($reuseDoc->id, $cmdReuse, $reuseContext, $operator->id, forceFresh: false);
@@ -608,10 +604,10 @@ test('ManualDocumentAnalysis маршрутизирует AttachedDocumentDialog
     }
 });
 
-test('PublicationRepository отсекает ручное продвижение по work.created_at для attached rerun (document_version_id IS NULL) до и после старта перепрогона', function (): void {
+test('PublicationRepository отсекает ручное продвижение по work.created_at для повторного запуска AgentHub до и после старта перепрогона', function (): void {
     $wire = new WireFixture;
     try {
-        [, , , $window] = PublicationRuntimeFixtures::ready();
+        [$sourceRun] = PageRuntimeFixtures::prepared(analyzerVersion: AnalysisRecipe::POSITION_ANALYZER);
 
         PermitFixtures::clean();
         AgentHubFixtures::install($wire);
@@ -627,14 +623,14 @@ test('PublicationRepository отсекает ручное продвижение
         $operator->assignRole(OperatorRole::class);
         actingAs($operator);
 
-        $sourceVer = DocumentVersion::query()->findOrFail($window->run->documentVersionId);
+        $sourceVer = DocumentVersion::query()->findOrFail($sourceRun->documentVersionId);
         $sourceDoc = Document::query()->findOrFail($sourceVer->document_id);
         $sourceBlob = DB::table('prc_document_blobs')
             ->where('id', $sourceVer->blob_id)
             ->selectRaw("id, size_bytes, disk, object_key, encode(content_hash, 'hex') AS content_hash_hex")
             ->sole();
         $sourceRepr = DB::table('prc_document_representations')
-            ->where('id', $window->run->representationId)
+            ->where('id', $sourceRun->representationId)
             ->selectRaw("id, blob_id, kind, encode(preparation_recipe_hash, 'hex') AS prep_hex, encode(content_hash, 'hex') AS content_hex, size_bytes, mime, disk, storage_path, tool_version, coverage_manifest, meta")
             ->sole();
 
@@ -680,121 +676,8 @@ test('PublicationRepository отсекает ручное продвижение
             ->assertHasNoErrors();
         expect(app(ManualDocumentAnalysis::class)->reconcile())->toBe(1);
 
-        $completeAttached = function (ProcessUuid $runId, string $estNumber, string $jobId) use ($wire, $target): void {
-            $run = app(AnalysisRepository::class)->getRun($runId);
-            $extractWorkUuid = (string) DB::table('prc_process_work')
-                ->where('analysis_run_id', $run->id->value)
-                ->where('stage', 'extraction')
-                ->value('id');
-            expect($extractWorkUuid)->not->toBe('')
-                ->and(DB::table('prc_process_work')->where('id', $extractWorkUuid)->value('document_version_id'))->toBeNull();
-
-            $extractWork = new WorkId(new ProcessUuid($extractWorkUuid));
-            $extractLease = FinalizeFixtures::running($extractWork);
-            $canonicalPayload = json_encode([
-                'estimates' => [[
-                    'ordinal' => 1,
-                    'estimate_number' => $estNumber,
-                    'currency' => 'RUB',
-                    'source_sheet_name' => null,
-                    'source_row_start' => null,
-                    'source_row_end' => null,
-                    'source_page_start' => null,
-                    'source_page_end' => null,
-                    'total_amount' => '100.00',
-                    'passport' => [
-                        'estimate_type' => 'local_estimate', 'reference' => null, 'target' => null, 'form_variant' => null,
-                        'calc_method' => null, 'tax_regime' => null, 'vat_rate' => null, 'input_vat_compensation_amount' => null,
-                        'base_year' => null, 'price_level' => null, 'regulatory_base' => null, 'regulatory_amendments' => null,
-                        'frsn_date' => null, 'index_letter' => null, 'estimate_guid' => null, 'object_name' => null,
-                        'address' => null, 'software' => null, 'document_number' => null, 'document_date' => null,
-                        'period_start' => null, 'period_end' => null, 'contract_number' => null, 'contract_date' => null,
-                        'labor_hours_workers' => null, 'labor_hours_machinists' => null, 'unit_scale_rub' => 1, 'rows_expected' => null,
-                    ],
-                    'rows' => [[
-                        'row_index' => 1, 'row_type' => 'item', 'source_position_number' => null, 'code' => null,
-                        'name' => 'Монтаж', 'unit' => null, 'quantity' => null, 'is_deductible' => false,
-                        'unit_price_base' => null, 'unit_price_curr' => null, 'index_code' => null, 'index_value' => null,
-                        'total_price_base' => null, 'total_price_curr' => null, 'work_type_name' => null, 'vor_formula' => null,
-                        'vor_project_link' => null, 'equipment_costs' => null, 'modifiers' => [], 'ks3_amounts' => null,
-                        'quality' => null, 'source_location' => 'A1', 'resources' => [],
-                    ]],
-                    'totals' => [],
-                ]],
-            ], JSON_THROW_ON_ERROR);
-
-            $wire->respond('/v1/files', json_encode(['id' => AgentHubFixtures::FILE, 'bytes' => strlen('fixture source'), 'filename' => 'document.pdf'], JSON_THROW_ON_ERROR), 201, ['Content-Type' => 'application/json'], 'POST');
-            $wire->respond('/v1/jobs', json_encode(['job_id' => $jobId, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST');
-            DB::table('pxm_budgets')->update(['tat' => DB::raw('clock_timestamp()'), 'send_tat' => DB::raw('clock_timestamp()')]);
-
-            $extractOutcome = app(ExtractionHandler::class)->execute(
-                new DocumentExtractionInput($run->id, $run->recipe->hash),
-                app(ExecutionContextFactory::class)->open($extractLease),
-            );
-            if ($extractOutcome instanceof StageDeferred) {
-                app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-                $operation = DB::table('llm_async_operations')
-                    ->where('remote_job_id', $jobId)
-                    ->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")
-                    ->first();
-                expect($operation)->not->toBeNull('Extract outcome was '.var_export($extractOutcome, true).' remote_jobs='.json_encode(DB::table('llm_async_operations')->pluck('remote_job_id')->all()));
-                AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId, [
-                    'job_id' => $jobId,
-                    'status' => 'COMPLETED',
-                    'request_sha256' => $operation->request_hash,
-                ]);
-                AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/receipt', [
-                    'schema_version' => '1.0',
-                    'job_id' => $jobId,
-                    'status' => 'COMPLETED',
-                    'request_sha256' => $operation->request_hash,
-                    'idempotency_key' => $operation->physical_call_id,
-                    'result_sha256' => hash('sha256', $canonicalPayload),
-                    'actual_account_id' => AgentHubFixtures::ACCOUNT,
-                    'provider' => 'agy',
-                    'requested_model' => $target->remote_model_id,
-                    'requested_effort' => 'low',
-                    'cost_confirmed' => true,
-                    'total_cost_usd' => '0.000000',
-                    'billing_mode' => 'subscription_quota',
-                    'usage' => AgentHubFixtures::documentUsage(),
-                    'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
-                ]);
-                AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/result', [
-                    'job_id' => $jobId,
-                    'status' => 'COMPLETED',
-                    'raw_output' => $canonicalPayload,
-                    'output' => json_decode($canonicalPayload, false, flags: JSON_THROW_ON_ERROR),
-                ]);
-                for ($attempt = 0; $attempt < 5 && $extractOutcome instanceof StageDeferred; $attempt++) {
-                    AgentHubFixtures::tickRemote($operation->physical_call_id);
-                    $extractLease = FinalizeFixtures::rerun($extractWork);
-                    $extractOutcome = app(ExtractionHandler::class)->execute(
-                        new DocumentExtractionInput($run->id, $run->recipe->hash),
-                        app(ExecutionContextFactory::class)->open($extractLease),
-                    );
-                    app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-                }
-            } else {
-                app(WorkFinalizer::class)->finish($extractLease, $extractOutcome);
-            }
-            expect($extractOutcome)->toBeInstanceOf(StageSucceeded::class);
-
-            $pubWorkUuid = (string) DB::table('prc_process_work')
-                ->where('analysis_run_id', $run->id->value)
-                ->where('stage', 'publication')
-                ->soleValue('id');
-            $pubWork = new WorkId(new ProcessUuid($pubWorkUuid));
-            $pubLease = FinalizeFixtures::running($pubWork);
-            $pubOutcome = app(PublicationHandler::class)->execute(
-                new PublicationInput($run->id, $run->recipe->hash, $run->generation),
-                app(ExecutionContextFactory::class)->open($pubLease),
-            );
-            app(WorkFinalizer::class)->finish($pubLease, $pubOutcome);
-        };
-
         $initialRunId = (string) DB::table('prc_document_versions')->where('id', $ver->id)->value('current_analysis_run_id');
-        $completeAttached(new ProcessUuid($initialRunId), 'ATT-INIT', AgentHubFixtures::JOB);
+        publishDocumentWindows($wire, $target, app(AnalysisRepository::class)->getRun(new ProcessUuid($initialRunId)), 'ATT-INIT');
         expect(DB::table('prc_document_versions')->where('id', $ver->id)->value('published_analysis_run_id'))->toBe($initialRunId);
 
         // Seed a published candidate run and manually promote it BEFORE attached rerun #1 starts.
@@ -846,7 +729,7 @@ test('PublicationRepository отсекает ручное продвижение
         $rerun1Cmd = ProcessUuid::random();
         app(RerunAnalysisAction::class)->runFromRun(new ProcessUuid($initialRunId), $attachedContext, $rerun1Cmd, $operator->id);
         $rerun1Id = ProcessUuid::derived('analysis-command:'.$rerun1Cmd->value);
-        $completeAttached($rerun1Id, 'ATT-RERUN-1', '99999999-8888-4777-8666-555555555551');
+        publishDocumentWindows($wire, $target, app(AnalysisRepository::class)->getRun($rerun1Id), 'ATT-RERUN-1');
 
         expect(DB::table('prc_document_versions')->where('id', $ver->id)->value('published_analysis_run_id'))
             ->toBe($rerun1Id->value);
@@ -867,7 +750,7 @@ test('PublicationRepository отсекает ручное продвижение
             'Manual promotion after rerun 2 started',
         ));
 
-        $completeAttached($rerun2Id, 'ATT-RERUN-2', '99999999-8888-4777-8666-555555555552');
+        publishDocumentWindows($wire, $target, app(AnalysisRepository::class)->getRun($rerun2Id), 'ATT-RERUN-2');
 
         expect(DB::table('prc_document_versions')->where('id', $ver->id)->value('published_analysis_run_id'))
             ->toBe($candRunId);

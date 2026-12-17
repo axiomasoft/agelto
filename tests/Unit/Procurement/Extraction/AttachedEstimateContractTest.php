@@ -7,8 +7,8 @@ use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
-use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Provider\PreparedReference;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -962,105 +962,6 @@ test('AttachedEstimateContract::validateStructure отклоняет пусто�
     expect($contract->validateStructure(CanonicalJson::encode($withAmountOnly), $schema)['estimates'])->toHaveCount(1);
 });
 
-test('AttachedDocumentExtractionHandler::compactStructuredXmlReference сжимает GSFX, GGE и fallback JSON без потери данных', function (): void {
-    $gsfx = json_encode([
-        'passport' => ['doc_type' => 'sdtSmeta', 'loc_num' => '02-01-01', 'total' => '12345.67', 'object_name' => null],
-        'chapters' => [[
-            'caption' => 'Раздел 1. Лестницы',
-            'positions' => [[
-                'number' => '1',
-                'code' => 'ГЭСНр61-01-001-09',
-                'name' => 'Штукатурка стен',
-                'unit' => '100 м2',
-                'quantity' => '0,35',
-                'price_base' => null,
-                'price_curr' => '12345.67',
-                'work_type_id' => '10076',
-                'index_code' => '_',
-                'resources' => [[
-                    'resource_type' => 'Mat',
-                    'code' => '01.7.03.01-0001',
-                    'name' => 'Вода',
-                    'unit' => 'м3',
-                    'quantity' => '0,5',
-                    'price_base' => null,
-                    'price_curr' => '28,57',
-                ]],
-            ]],
-            'chapters' => [],
-        ]],
-        'work_type_groups' => [[
-            'caption' => 'Ремонт',
-            'work_types' => [
-                ['id' => '10076', 'caption' => 'Штукатурные работы', 'nacl_curr' => '89', 'plan_curr' => '44'],
-                ['id' => '99999', 'caption' => 'Неиспользуемый вид работ', 'nacl_curr' => '50', 'plan_curr' => '30'],
-            ],
-        ]],
-        'unmapped' => ['NoiseTag' => 400],
-    ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-
-    $gsfxDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gsfx);
-    expect($gsfxDigest)->toContain('# STRUCTURED_XML_DIGEST format=gsfx')
-        ->and($gsfxDigest)->toContain('total=12345.67')
-        ->and($gsfxDigest)->toContain('10076')
-        ->and($gsfxDigest)->not->toContain('Неиспользуемый вид работ')
-        ->and($gsfxDigest)->not->toContain('NoiseTag')
-        ->and($gsfxDigest)->toContain('ГЭСНр61-01-001-09')
-        ->and($gsfxDigest)->toContain('Вода')
-        ->and(strlen($gsfxDigest))->toBeLessThan(strlen($gsfx));
-
-    $gge = json_encode([
-        'schema_family' => 'gge_rim',
-        'schema_version' => '1_01',
-        'guid' => null,
-        'sections' => [[
-            'num' => null,
-            'name' => 'Жилые комнаты',
-            'section_price' => ['other' => '0', 'total' => '16849185.81'],
-        ]],
-        'items' => [[
-            'kind' => 'item',
-            'section_index' => 0,
-            'section_num' => null,
-            'section_name' => 'Жилые комнаты',
-            'num' => '1',
-            'prefix' => 'ГЭСНр',
-            'code' => '57-01-002-01',
-            'name' => 'Разборка покрытий полов',
-            'unit' => '100 м2',
-            'quantity' => '12.393',
-            'quantity_formula' => '(4,25*2,7)/100',
-            'quantity_total' => '12.393',
-            'price_cur' => null,
-            'price_base' => null,
-            'overheads_price_cur' => '33935.5',
-            'profits_price_cur' => '18683.59',
-            'is_deductible' => false,
-            'resources' => [[
-                'resource_type' => 'material',
-                'num' => null,
-                'code' => '999-9900',
-                'name' => 'Строительный мусор',
-                'unit' => 'т',
-                'price_cur' => '0',
-                'price_per_unit_cur' => '0',
-            ]],
-        ]],
-    ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-
-    $ggeDigest = AttachedDocumentExtractionHandler::compactStructuredXmlReference($gge);
-    expect($ggeDigest)->toContain('# STRUCTURED_XML_DIGEST format=gge_rim schema_version=1_01')
-        ->and($ggeDigest)->toContain('total=16849185.81')
-        ->and($ggeDigest)->toContain('ГЭСНр 57-01-002-01')
-        ->and($ggeDigest)->toContain('33935.5')
-        ->and($ggeDigest)->toContain('Строительный мусор')
-        ->and(strlen($ggeDigest))->toBeLessThan(strlen($gge));
-
-    $genericJson = json_encode(['a' => '1', 'empty' => null, 'arr' => [], 'unmapped' => ['x' => 1]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
-    expect(AttachedDocumentExtractionHandler::compactStructuredXmlReference($genericJson))->toBe('{"a":"1"}')
-        ->and(AttachedDocumentExtractionHandler::compactStructuredXmlReference("  обычный текст  \n"))->toBe('обычный текст');
-});
-
 test('WireToCanonicalHydrator нормализует составной БИМ index_value в строках и ресурсах, сохраняя сырые индексы в index_code', function (): void {
     $contract = new AttachedEstimateContract;
     $schema = $contract::schema();
@@ -1182,7 +1083,7 @@ test('multi-slice валидация структуры принимает сл�
         ->toThrow(InvalidArgumentException::class, 'Дерево итогов содержит цикл или неизвестного родителя.');
 });
 
-test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхватывает text_grid с приоритетом text > text_grid > structured_xml', function (): void {
+test('PreparedReference::loadPreparedReferenceText подхватывает text_grid с приоритетом text > text_grid > structured_xml', function (): void {
     Storage::fake('local');
 
     $platformId = DB::table('prc_platforms')->insertGetId([
@@ -1273,11 +1174,11 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
 
     // 1. Только structured_xml -> возвращает компактный дайджест.
     $insertRep('structured_xml', 'reps/xml.json', json_encode(['a' => 'xml_only', 'empty' => null], JSON_THROW_ON_ERROR));
-    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('{"a":"xml_only"}');
+    expect(PreparedReference::loadPreparedReferenceText($verId))->toBe('{"a":"xml_only"}');
 
     // 2. Появился text_grid -> приоритет выше structured_xml (legacy BIFF .xls и обрезанные имена).
     $insertRep('text_grid', 'reps/grid.txt', "## TEXT_GRID_FORMAT: escaped_v1\n[sheet:1:row:1]\n1\tСмета");
-    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))
+    expect(PreparedReference::loadPreparedReferenceText($verId))
         ->toContain('TEXT_GRID_FORMAT: escaped_v1');
 
     $gridId = DB::table('prc_document_representations')->where('document_version_id', $verId)->where('kind', 'text_grid')->value('id');
@@ -1286,39 +1187,11 @@ test('AttachedDocumentExtractionHandler::loadPreparedReferenceText подхва�
 
     // 3. Появился text -> наивысший приоритет.
     $insertRep('text', 'reps/ocr.txt', 'OCR plain text');
-    expect(AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId))->toBe('OCR plain text');
-    $read = static fn () => AttachedDocumentExtractionHandler::loadPreparedReferenceText($verId, representationId: Assert::integer($gridId), expectedHash: $hash);
+    expect(PreparedReference::loadPreparedReferenceText($verId))->toBe('OCR plain text');
+    $read = static fn () => PreparedReference::loadPreparedReferenceText($verId, representationId: Assert::integer($gridId), expectedHash: $hash);
     expect($read())->toContain('TEXT_GRID_FORMAT: escaped_v1');
     Storage::disk('local')->put('reps/grid.txt', str_repeat('x', strlen($grid)));
     expect($read())->toBeNull();
-});
-
-test('AttachedDocumentExtractionHandler::sliceOcrTextByPageRange вырезает диапазон страниц по [page:N], --- Page N ---, \\f и безопасно откатывается без маркеров', function (): void {
-    // 1. Канонические маркеры [page:N]
-    $anchored = "[page:1]\nТитул\n[page:2]\nПозиция 1\n[page:3]\nПозиция 2\n[page:4]\nПодписи\n";
-    $sliced = AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($anchored, 2, 3);
-    expect($sliced)->toContain('[page:2]')
-        ->and($sliced)->toContain('Позиция 1')
-        ->and($sliced)->toContain('[page:3]')
-        ->and($sliced)->toContain('Позиция 2')
-        ->and($sliced)->not->toContain('Титул')
-        ->and($sliced)->not->toContain('Подписи');
-
-    // 2. Альтернативные маркеры === Страница N === / --- Page N ---
-    $alt = "=== Страница 1 ===\nШапка\n=== Страница 2 ===\nРаздел 1\n=== Страница 3 ===\nИтог\n";
-    $altSliced = AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($alt, 2, 2);
-    expect($altSliced)->toContain('Раздел 1')
-        ->and($altSliced)->not->toContain('Шапка')
-        ->and($altSliced)->not->toContain('Итог');
-
-    // 3. Form-feed \f
-    $ff = "Стр 1\fСтр 2\fСтр 3\fСтр 4";
-    expect(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($ff, 2, 3))->toBe("Стр 2\fСтр 3");
-
-    // 4. Fallback на весь текст, если маркеров нет или диапазон вне файла
-    $plain = "Обычный текст без маркеров страниц\nСтрока 2";
-    expect(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($plain, 1, 2))->toBe($plain)
-        ->and(AttachedDocumentExtractionHandler::sliceOcrTextByPageRange($anchored, 10, 20))->toBe($anchored);
 });
 
 test('P0.5: AttachedEstimateContract соблюдает режимы full / repair / slice и совпадает с cross-language golden фикстурами validate.rs', function (): void {
