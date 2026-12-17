@@ -843,7 +843,7 @@ final readonly class HybridExcelTrack
         try {
             $contract = $this->contract ?? new AttachedEstimateContract;
             $validated = $contract->validateLocalPayload(
-                payload: $payload,
+                payload: AttachedEstimateContract::withSourceRowCounts($payload, $meta),
                 schema: AttachedEstimateContract::schema(),
                 arithmetic: new ExtractionArithmeticPolicy(roundingTolerance: '0.05', coefficientTolerance: '0.05'),
                 anomalousRowLocations: array_values(array_unique($anomalousRowLocations)),

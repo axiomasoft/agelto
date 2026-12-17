@@ -181,6 +181,7 @@ final readonly class EstimatePublisher
         $document = $this->documents->get($run);
         /** @var AttachedResult $payload The immutable v1 result was validated before finalization. */
         $payload = CanonicalJson::decodeAssocObject($document->string('canonical_payload'));
+        $payload = AttachedEstimateContract::withSourceRowCounts($payload, $this->inputs->extractionMetadata($run->representationId));
         $rawSummary = $document->nullableString('validation_summary');
         $summary = is_string($rawSummary) ? json_decode($rawSummary, true) : null;
         [$persistedAttempts, $persistedReason] = $this->stitchedRepairMetadata($run);

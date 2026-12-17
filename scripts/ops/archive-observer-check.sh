@@ -52,6 +52,30 @@ if ! echo "$RECON" | grep -q "matched=0"; then
   alarm "Stale LLM reservations detected: $RECON"
 fi
 
+echo "=== 9. ESTIMATE QUALITY & COMPLETENESS (2H) ==="
+BAD_EST=$(docker exec agelto_dev-postgres-1 psql -U agelto -d agelto -tAc "
+SELECT e.id || ' (items=' || COALESCE(s.cnt, 0) || ', sum=' || COALESCE(round(s.sum_price, 2), 0) || ', total=' || COALESCE(round(e.total_amount, 2), 0) || ')'
+FROM prc_estimates e
+LEFT JOIN (
+  SELECT estimate_id, count(*) AS cnt, sum(COALESCE(total_price, 0)) AS sum_price
+  FROM prc_estimate_items
+  GROUP BY estimate_id
+) s ON s.estimate_id = e.id
+WHERE e.created_at > now() - interval '2 hours'
+  AND (
+    COALESCE(s.cnt, 0) = 0
+    OR (e.total_amount IS NOT NULL AND e.total_amount > 0 AND COALESCE(s.sum_price, 0) < e.total_amount * 0.85)
+  )
+ORDER BY e.id DESC
+LIMIT 10;
+")
+if [ -n "$BAD_EST" ]; then
+  echo "$BAD_EST"
+  alarm "Incomplete/zero-item estimates detected in last 2h!"
+else
+  echo "ok (no 0-item or >15% sum-loss estimates in last 2h)"
+fi
+
 if [ "$ALARM" -ne 0 ]; then
   echo "=== RESULT: ALARM TRIGGERED ==="
   exit 2

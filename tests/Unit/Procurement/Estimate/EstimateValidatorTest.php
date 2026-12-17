@@ -132,7 +132,7 @@ test('validate помечает каждое пустое обязательно
         ]);
 });
 
-test('validate не проверяет обязательные поля у непозиционных строк', function (): void {
+test('validate отклоняет один заголовок без проверки обязательных полей позиции', function (): void {
     $row = new EstimateRow(
         row_index: 1,
         row_type: RowType::SectionHeader,
@@ -141,10 +141,10 @@ test('validate не проверяет обязательные поля у не
 
     $report = app(EstimateValidator::class)->validate(rowsExpected: 0, rows: [$row], totals: null);
 
-    expect($report->status)->toBe(EstimateValidationStatus::Valid)
+    expect($report->status)->toBe(EstimateValidationStatus::Invalid)
         ->and($report->rowReasons)->toBe([])
         ->and($report->rowNotes)->toBe([])
-        ->and($report->notes)->toBe([]);
+        ->and($report->notes[0])->toContain('нет ни одной позиции');
 });
 
 test('причина незаполненного обязательного поля остаётся validator-origin', function (): void {

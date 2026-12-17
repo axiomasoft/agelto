@@ -19,11 +19,13 @@ use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateValidator;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Extraction\Verification\QuantityFormulaEvaluator;
 use App\Support\Numbers\EstimateBcMath;
 use App\Support\Numbers\UnitNormalizer;
+use ControLlm\Application\Schema\CanonicalJson;
 
 test('EstimateBcMath использует строго HalfAwayFromZero (НЕ Banker HalfEven) и 7 значащих цифр для объёмов по 421/пр', function (): void {
     // Banker's HalfEven дал бы 2 и 1.00 / 1.02; Методика 421/пр требует строго HalfAwayFromZero!
@@ -227,7 +229,7 @@ test('EstimateArithmeticVerifier::verifyAttached проверяет канони
     // SSRSS п. 180-181: вычет ст. 149 НК из налоговой базы НДС 22% + footer NR/SP verification
     $ssrssEstimate = new VerifiableEstimate(
         passport: new VerifiablePassport(estimateType: EstimateType::SummaryEstimate, taxRegime: TaxRegime::OsnoVat22),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '1000000.00')],
         totals: [
             new VerifiableTotal('f1', null, 'Оплата труда рабочих', '100000.00', TotalKind::Labor),
             new VerifiableTotal('f2', null, 'Накладные расходы', '90000.00', TotalKind::Overhead, rate: '90'),
@@ -327,37 +329,18 @@ test('Оба адаптера VerifiableEstimate переносят ФОТ и Н
     $verifier = new EstimateArithmeticVerifier;
 
     // 1. VerifiableEstimate::fromAttached()
-    $attachedEst = [
-        'ordinal' => 1,
-        'currency' => 'RUB',
-        'total_amount' => '1285.00',
-        'passport' => [
-            'tax_regime' => 'vat_exempt_no_compensation',
-            'unit_scale_rub' => 1,
-        ],
-        'rows' => [[
-            'row_index' => 1,
-            'row_type' => 'item',
-            'name' => 'Штукатурка',
-            'unit' => 'м2',
-            'quantity' => '1',
-            'unit_price_curr' => '1000.00',
-            'total_price_curr' => '1000.00',
-            'fot_curr' => '500.00',
-            'nr_rate_base' => '100',
-            'nr_coeff' => '1.0',
-            'nr_rate_applied' => '100',
-            'nr_amount' => '400.00', // expected 500 * 100% = 500.00 != 400.00!
-            'sp_rate_base' => '50',
-            'sp_coeff' => '1.0',
-            'sp_rate_applied' => '50',
-            'sp_amount' => '250.00',
-            'modifiers' => [],
-            'resources' => [],
-            'source_location' => 'p0:r1',
+    $contract = new AttachedEstimateContract;
+    $raw = CanonicalJson::encode(['e' => [[
+        'ta' => '1285.00',
+        'pp' => ['tr' => 'vat_exempt_no_compensation'],
+        'r' => [[
+            'n' => 'Штукатурка', 'u' => 'м2', 'q' => '1', 'cu' => '1000.00', 'ct' => '1000.00',
+            'ft' => '500.00',
+            'nrb' => '100', 'nrc' => '1.0', 'nr' => '100', 'nt' => '400.00', // Ожидается 500.00.
+            'spb' => '50', 'spc' => '1.0', 'sr' => '50', 'st' => '250.00',
         ]],
-        'totals' => [],
-    ];
+    ]]]);
+    $attachedEst = $contract->validateStructure($raw, $contract::schema())['estimates'][0];
     $attachedRes = $verifier->verifyAttached($attachedEst);
     expect($attachedRes->hasCode('nr_arithmetic_mismatch'))->toBeTrue();
 

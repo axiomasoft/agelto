@@ -216,9 +216,13 @@ final readonly class ReaskPolicy
         // Track unresolved monetary arithmetic discrepancies independently of reask eligibility or warning severity.
         $hasUnresolvedDiscrepancy = $result->hasMonetaryDiscrepancy();
 
-        $terminalStatus = $hasUnresolvedDiscrepancy
-            ? EstimateValidationStatus::ArithmeticDiscrepancyFlagged
-            : $result->status;
+        // Потеря позиций приоритетнее общей пометки об арифметическом расхождении.
+        $terminalStatus = match (true) {
+            $result->status === EstimateValidationStatus::Invalid => EstimateValidationStatus::Invalid,
+            $result->hasCode('cost_coverage_shortfall') => EstimateValidationStatus::Suspicious,
+            $hasUnresolvedDiscrepancy => EstimateValidationStatus::ArithmeticDiscrepancyFlagged,
+            default => $result->status,
+        };
 
         $structuredNotes = null;
         if ($hasUnresolvedDiscrepancy || $result->diagnostics !== []) {

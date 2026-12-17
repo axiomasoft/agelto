@@ -51,6 +51,15 @@ final readonly class AnalysisInputRepository
         );
     }
 
+    /** @return array<array-key, mixed> */
+    public function extractionMetadata(int $representationId): array
+    {
+        $raw = $this->spreadsheetMetadata($representationId)?->nullableString('meta');
+        $meta = $raw === null ? null : json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($meta) ? $meta : [];
+    }
+
     public function routingMetrics(int $representationId): ?LedgerRow
     {
         return LedgerRow::one(

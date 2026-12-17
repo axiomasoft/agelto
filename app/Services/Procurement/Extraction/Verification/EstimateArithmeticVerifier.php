@@ -66,7 +66,7 @@ use Throwable;
  */
 final readonly class EstimateArithmeticVerifier
 {
-    public const string VERSION = '2026.1';
+    public const string VERSION = '2026.2';
 
     public const string ORDER_209_210_EFFECTIVE_DATE = '2026-10-20';
 
@@ -91,6 +91,8 @@ final readonly class EstimateArithmeticVerifier
     private const string REVERSE_BIM_MIN_TOLERANCE = '0.02';
 
     private const string SEVERE_COMPLETENESS_RATIO = '0.10';
+
+    private const string MIN_COST_COVERAGE = '0.85';
 
     /** @var array<string, string> */
     private const array REQUIRED_FIELD_LABELS = [
@@ -2563,6 +2565,26 @@ final readonly class EstimateArithmeticVerifier
             }
         }
 
+        if ($hasItemsWithPrice && ! $scaleThousandDetected && $estimate->passport->estimateType !== EstimateType::SummaryCertificate) {
+            $target = $this->costCoverageTarget(
+                EstimateBcMath::parse($preTaxValueRaw),
+                EstimateBcMath::parse($estimate->totalAmount) ?? $resolvedGrandTotal,
+                $vatLines,
+                $declaredCompRaw,
+            );
+            if (bccomp($target, '0', 2) > 0 && bccomp($itemSum, EstimateBcMath::mul($target, self::MIN_COST_COVERAGE), 4) < 0) {
+                $this->recordDiagnostic($diagnostics, $notes, new VerificationDiagnostic(
+                    code: 'cost_coverage_shortfall',
+                    level: 3,
+                    severity: 'error',
+                    message: "Потеря стоимости более 15%: сумма позиций {$itemSum}, заявлено до налогов {$target}.",
+                    expected: $target,
+                    actual: $itemSum,
+                    delta: EstimateBcMath::sub($target, $itemSum, 2),
+                ));
+            }
+        }
+
         if ($resolvedTotalNode !== null
             && $resolvedGrandTotal !== null
             && ! $scaleThousandDetected
@@ -2715,6 +2737,36 @@ final readonly class EstimateArithmeticVerifier
             'computed_grand_total' => $computedGrandTotal,
             'grand_total_delta' => $grandTotalDelta,
         ];
+    }
+
+    /**
+     * Промежуточный итог может относиться только к извлечённому разделу.
+     * Сравниваем его с общим итогом за вычетом НДС и компенсации, без повторного учёта дочерних строк НДС.
+     *
+     * @param  ?numeric-string  $subtotal
+     * @param  ?numeric-string  $gross
+     * @param  list<array{node: VerifiableTotal, category: string}>  $vatLines
+     * @param  ?numeric-string  $compensation
+     * @return numeric-string
+     */
+    private function costCoverageTarget(?string $subtotal, ?string $gross, array $vatLines, ?string $compensation): string
+    {
+        if ($gross === null) {
+            return $subtotal ?? '0';
+        }
+
+        $net = EstimateBcMath::sub($gross, $compensation ?? '0', 2);
+        $vatIds = [];
+        foreach ($vatLines as ['node' => $node]) {
+            $vatIds[$node->nodeId] = true;
+        }
+        foreach ($vatLines as ['node' => $node]) {
+            if ($node->parentId === null || ! isset($vatIds[$node->parentId])) {
+                $net = EstimateBcMath::sub($net, EstimateBcMath::parse($node->value) ?? '0', 2);
+            }
+        }
+
+        return EstimateBcMath::max($subtotal ?? '0', $net);
     }
 
     /**
@@ -4043,15 +4095,28 @@ final readonly class EstimateArithmeticVerifier
      */
     private function checkCompleteness(?int $rowsExpected, array $rows, array &$diagnostics, array &$notes, bool $allowSummaryRows = false): bool
     {
-        if ($rowsExpected === null || $rowsExpected <= 0) {
-            return false;
-        }
-
         $extracted = count(array_filter(
             $rows,
             static fn (VerifiableRow $r): bool => $r->rowType === RowType::Item
                 || ($allowSummaryRows && $r->rowType === RowType::SummaryRow),
         ));
+        if ($extracted === 0) {
+            $this->recordDiagnostic($diagnostics, $notes, new VerificationDiagnostic(
+                code: 'no_item_rows',
+                level: 2,
+                severity: 'error',
+                message: 'В смете нет ни одной позиции. Заголовки и итоги не подтверждают полноту.',
+                expected: (string) max(1, $rowsExpected ?? 0),
+                actual: '0',
+            ));
+
+            return true;
+        }
+
+        if ($rowsExpected === null || $rowsExpected <= 0) {
+            return false;
+        }
+
         $diff = abs($extracted - $rowsExpected);
 
         if ($diff === 0) {

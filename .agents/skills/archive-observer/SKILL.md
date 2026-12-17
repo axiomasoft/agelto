@@ -29,7 +29,7 @@ bash scripts/ops/archive-observer-check.sh
 ```
 
 - **`exit 2` = `ALARM`** (немедленно диагностировать и сообщить пользователю; писать «всё штатно» запрещено).
-- Скрипт проверяет 8 блоков: 1) диск (`>= 90%`), 2) `prc_estimates` (30м / 24ч), 3) активные `prc_process_handler_holds` (исключая устаревшие `analysis/1`, `analysis/2`), 4) `ready`-очередь и нулевой выход смет при `extraction ready >= 10`, 5) исходы `extraction` за 30м (`created_at > now() - interval '24 hours'`), 6) `execution_jobs` в AgentHub за 30м, 7) `bh_tasks` за 5м, 8) `llm:reservations:reconcile --dry-run` (`matched=0`).
+- Скрипт проверяет 9 блоков: 1) диск (`>= 90%`), 2) `prc_estimates` (30м / 24ч), 3) активные `prc_process_handler_holds` (исключая устаревшие `analysis/1`, `analysis/2`), 4) `ready`-очередь и нулевой выход смет при `extraction ready >= 10`, 5) исходы `extraction` за 30м (`created_at > now() - interval '24 hours'`), 6) `execution_jobs` в AgentHub за 30м, 7) `bh_tasks` за 5м, 8) `llm:reservations:reconcile --dry-run` (`matched=0`), 9) **качество и полнота смет за 2ч** (`0` позиций или потеря `>15%` стоимости относительно `total_amount` → `ALARM`).
 
 ## Обязательные показатели на каждой проверке (каждые 4–5 мин)
 
@@ -185,3 +185,23 @@ GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
      php artisan process:control release-handler-hold <stage>:<handler_version> --user=1 --expected=<v> --reason="..."
      ```
      (`release-handler-hold` транзакционно снимает `handler_hold` с optimistic lock и аудитом; прямой SQL `UPDATE prc_process_handler_holds` запрещён.)
+
+### 6. Неполные или пустые сметы (`0` позиций, потеря `>15%` стоимости)
+- **Симптомы:** секция №9 `archive-observer-check.sh` выдаёт `ALARM: Incomplete/zero-item estimates detected in last 2h!` (кейсы `#600` — 0/34 позиций при ненулевом итоге, `#602` — 2/118 позиций и потеря 93.7% суммы, `#599` — 2/129 позиций).
+- **Что проверить:**
+  1. Открыть смету в БД / админке, сравнить `items_count` и `sum(items.total_price)` с `total_amount` и исходным файлом.
+  2. Проверить `AI_PREPARE_RUST_EXCEL_PREPARE_ENABLED=true` и наличие независимого подсчёта строк `workbook_manifest.candidate_row_candidates`.
+  3. Немедленно сообщить пользователю с ID конкретных смет, отправить их на повторный разбор и (если проблема системная у конкретной модели) ограничить её на больших файлах / включить разбивку по разделам.
+
+### 7. Переполнение диска (`>= 90%`) и падение MinIO (`<title>Agelto</title>` в `bh_tasks`)
+- **Симптомы:** секция №1 `archive-observer-check.sh` выдаёт `ALARM: Disk usage >= 90%`; в `bh_tasks.error_detail` появляется HTML `<title>Agelto</title>` вместо JSON (Laravel HTTP 500 `ArtifactUnavailable` при записи в MinIO).
+- **Что проверить:**
+  1. `df -h /` и `docker system df` (частый источник — старые `agelto_e2e_*` тома и build cache).
+  2. Временно поставить `acquisition:stage:detail` на паузу через `process:control pause`, запросить у пользователя подтверждение на очистку (`docker builder prune -f && docker image prune -f && docker volume prune -a -f`), после освобождения места возобновить `detail`.
+
+### 8. Переключение провайдеров (`agy` ↔ `codex`) и `account_disabled` / `missing_read_attachment_ids`
+- **Симптомы:** после выключения/включения аккаунта задачи уходят в `blocked (policy_review / account_disabled)` или `ai_response_invalid (missing_read_attachment_ids)`, либо модалка «Разобрать другой моделью» не показывает модели.
+- **Что проверить:**
+  1. При включении аккаунта в `llm_accounts` (`locally_enabled = true`) обязательно проверить, что `llm_execution_targets.locally_enabled = true` для его моделей (`llm:agenthub:sync` не поднимает обратно вручную выключенные таргеты).
+  2. При полном переключении на одного провайдера (например, только `codex`) деактивировать политики второго (`llm_routing_policies.is_active = false`), иначе более приоритетная политика будет выбираться первой и падать с `account_disabled`.
+  3. Проверить параллельность в AgentHub DB: `cli_accounts.max_concurrency` (до `8` для CLI-провайдеров) и `agenthub.host.toml` (`max_concurrent_jobs`).

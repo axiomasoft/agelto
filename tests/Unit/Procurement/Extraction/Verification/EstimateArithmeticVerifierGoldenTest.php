@@ -29,6 +29,7 @@ use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\EstimateBcMath;
 use App\Support\Numbers\UnitNormalizer;
+use Tests\Support\Procurement\ExtractionFixture;
 
 // =================================================================================================
 // GOLDEN UNIT TEST 1 (R3 §1): ЛСР РИМ 3.01 (ГЭСН 15-04-005-03) до копейки + БИМ vs РИМ vs РМ
@@ -206,7 +207,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
             vatRate: '5',
             inputVatCompensationAmount: '626331.20',
         ),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '5000000.00')],
         totals: [
             new VerifiableTotal('c1', null, 'Оплата труда рабочих', '1000000.00', TotalKind::Labor),
             new VerifiableTotal('c2', null, 'Эксплуатация машин', '500000.00', TotalKind::Machines),
@@ -253,7 +254,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
     // 2. УСН без выходного НДС + компенсация входного НДС (ст. 145 НК РФ <= 20 млн ₽)
     $usnExempt = new VerifiableEstimate(
         passport: new VerifiablePassport(calcMethod: CalcMethod::BaseIndex, taxRegime: TaxRegime::UsnNoVatCompensation),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '5000000.00')],
         totals: [
             new VerifiableTotal('c1', null, 'Оплата труда рабочих', '1000000.00', TotalKind::Labor),
             new VerifiableTotal('c2', null, 'Эксплуатация машин', '500000.00', TotalKind::Machines),
@@ -272,7 +273,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
     // 3. ОСНО НДС 22% (2026) — валидный + инерционная галлюцинация LLM 20% вместо 22% (non-reaskable!)
     $osno22Ok = new VerifiableEstimate(
         passport: new VerifiablePassport(taxRegime: TaxRegime::OsnoVat22),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '100000.00')],
         totals: [
             new VerifiableTotal('t1', null, 'Итого без НДС', '100000.00', TotalKind::SubtotalNoVat),
             new VerifiableTotal('t2', null, 'НДС 22%', '22000.00', TotalKind::Vat, rate: '22'),
@@ -316,7 +317,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
     // 5. Льготный НДС 10% + смешанные ставки (22% СМР + 10% медоборудование)
     $mixedVat = new VerifiableEstimate(
         passport: new VerifiablePassport(taxRegime: TaxRegime::ReducedVat10),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '1500000.00')],
         totals: [
             new VerifiableTotal('t1', null, 'Итого без НДС', '1500000.00', TotalKind::SubtotalNoVat),
             new VerifiableTotal('t2', null, 'НДС 22% (СМР)', '220000.00', TotalKind::Vat, rate: '22', taxableBase: '1000000.00'),
@@ -329,7 +330,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
     // 6. Без НДС и без компенсации (vat_0 / no_vat)
     $noVat = new VerifiableEstimate(
         passport: new VerifiablePassport(taxRegime: TaxRegime::VatExemptNoCompensation),
-        rows: [],
+        rows: [new VerifiableRow(1, RowType::Item, 'Работы', totalPriceCurr: '250000.00')],
         totals: [
             new VerifiableTotal('t1', null, 'Итого по смете', '250000.00', TotalKind::SubtotalNoVat),
             new VerifiableTotal('t2', null, 'Всего по смете (НДС не облагается)', '250000.00', TotalKind::GrandTotal),
@@ -558,6 +559,9 @@ test('UnitNormalizer (1 000 шт), unit_multiplier_mismatch, 7 знаков 421/
 test('безопасный BCMath QuantityFormulaEvaluator (ZERO dynamic PHP evaluation) и ВОР (NO PRICES, формулы, ВОР↔ЛСР 250 символов)', function (): void {
     // Static security check: strictly ZERO dynamic PHP evaluation in QuantityFormulaEvaluator!
     $source = file_get_contents(base_path('app/Services/Procurement/Extraction/Verification/QuantityFormulaEvaluator.php'));
+    if ($source === false) {
+        throw new RuntimeException('Не удалось прочитать QuantityFormulaEvaluator');
+    }
     expect($source)->toBeString()
         ->and(preg_match('/\beval\s*\(/i', $source))->toBe(0);
 
@@ -828,8 +832,8 @@ test('ReaskPolicy соблюдает max 2, потолок <= 35%, запрет 
         ->and($attempt1->purpose)->toBe('repair')
         ->and($attempt1->promptStep)->toBe('extraction:repair')
         ->and($attempt1->escalationModel)->toBe('gpt-6.2-sol')
-        ->and($attempt1->repairPayload['targets'][0]['missing_position_numbers'])->toBe(['11'])
-        ->and($attempt1->repairPayload['targets'][0]['delta'])->toBe('700.00');
+        ->and(ExtractionFixture::field($attempt1->repairPayload, 'targets.0.missing_position_numbers'))->toBe(['11'])
+        ->and(ExtractionFixture::field($attempt1->repairPayload, 'targets.0.delta'))->toBe('700.00');
 
     // Attempt 2 (reaskCount = 1 >= max 1) -> REFUSED with reask_exhausted (ONE re-ask per document contract!)
     $exhausted = $policy->decide($gapResult, new ReaskBudgetContext(
@@ -842,9 +846,9 @@ test('ReaskPolicy соблюдает max 2, потолок <= 35%, запрет 
     expect($exhausted->shouldReask)->toBeFalse()
         ->and($exhausted->reason)->toBe('reask_exhausted')
         ->and($exhausted->terminalStatus)->toBe(EstimateValidationStatus::ArithmeticDiscrepancyFlagged)
-        ->and($exhausted->structuredValidationNotes['status'])->toBe('arithmetic_discrepancy_flagged')
-        ->and($exhausted->structuredValidationNotes['anomalous_row_indexes'])->toContain(2, 3, 4)
-        ->and($exhausted->structuredValidationNotes['delta'])->toBe('700.00');
+        ->and(ExtractionFixture::field($exhausted->structuredValidationNotes, 'status'))->toBe('arithmetic_discrepancy_flagged')
+        ->and(ExtractionFixture::field($exhausted->structuredValidationNotes, 'anomalous_row_indexes'))->toContain(2, 3, 4)
+        ->and(ExtractionFixture::field($exhausted->structuredValidationNotes, 'delta'))->toBe('700.00');
 
     // Zero/unavailable pricing (primary = 0 & estimated = 0, or null) -> REFUSED as budget_pricing_unavailable!
     $zeroZeroPricing = $policy->decide($gapResult, new ReaskBudgetContext(
@@ -986,7 +990,8 @@ test('жёсткие максимумы ReaskPolicy, валидация стои
         ));
         expect($atHardMax->shouldReask)->toBeFalse()
             ->and($atHardMax->reason)->toBe('reask_exhausted')
-            ->and($atHardMax->terminalStatus)->toBe(EstimateValidationStatus::ArithmeticDiscrepancyFlagged);
+            ->and($res->hasCode('cost_coverage_shortfall'))->toBeTrue()
+            ->and($atHardMax->terminalStatus)->toBe(EstimateValidationStatus::Suspicious);
 
         // Без explicit discrepancyRatio вычисляется |1000 - 650| / |1000| = 0.35 (на границе -> разрешено!)
         $exact35 = $clampedPolicy->decide($res, new ReaskBudgetContext(

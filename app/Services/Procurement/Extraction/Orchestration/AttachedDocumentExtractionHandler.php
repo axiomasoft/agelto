@@ -433,9 +433,10 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     if ($isSecondOpinionRun && $canFallbackToPending && $pendingCanonicalJson !== null) {
                         $typedBase = $this->contract->validateStructure($pendingCanonicalJson, $schema, requireNonEmptyRows: true);
                         $primaryContext = $requests->effectiveContext($run, $lease->workId);
+                        $meta = $this->inputs->extractionMetadata($run->representationId);
                         $reconciledSecondOpinion = $reconciler->reconcile(
-                            primary: $typedBase,
-                            secondOpinion: $decodedCanonical,
+                            primary: AttachedEstimateContract::withSourceRowCounts($typedBase, $meta),
+                            secondOpinion: AttachedEstimateContract::withSourceRowCounts($decodedCanonical, $meta),
                             contract: $this->contract,
                             contextBuilder: $contextBuilder,
                             documentVersionId: $run->documentVersionId,
@@ -535,7 +536,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $hasAnyDiscrepancy = false;
         $verificationContextCache = [];
         if ($input->sliceIndex === null && $reconciledSecondOpinion === null) {
-            foreach ($canonical['estimates'] as $estimate) {
+            $checked = AttachedEstimateContract::withSourceRowCounts($canonical, $this->inputs->extractionMetadata($run->representationId));
+            foreach ($checked['estimates'] as $estimate) {
                 $verification = $reconciler->verifyCanonicalEstimate(
                     estimate: $estimate,
                     contract: $this->contract,

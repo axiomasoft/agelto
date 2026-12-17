@@ -395,8 +395,13 @@ final class AttachedEstimateContract
                 }
             }
             $this->validateTotals($estimate['totals']);
-            if ($requireNonEmptyRows && ! $allowEmpty && $estimate['rows'] === []) {
-                throw new \InvalidArgumentException('Смета должна содержать хотя бы одну строку.');
+            if ($requireNonEmptyRows && ! $allowEmpty) {
+                if ($estimate['rows'] === []) {
+                    throw new \InvalidArgumentException('Смета должна содержать хотя бы одну строку.');
+                }
+                if ($validateWholeEstimateTotals && self::itemCount($estimate) === 0) {
+                    throw new \InvalidArgumentException('В смете нет ни одной позиции.');
+                }
             }
             $totalAmount = $estimate['total_amount'] ?? null;
             if ($estimate['rows'] !== [] || $estimate['totals'] !== [] || (is_string($totalAmount) && trim($totalAmount) !== '')) {
@@ -418,6 +423,72 @@ final class AttachedEstimateContract
         }
 
         return $data;
+    }
+
+    /**
+     * Число кандидатов из prepare — нижняя граница для проверки потерь.
+     * Модель может занизить rows_expected или ограничить диапазон первыми строками.
+     *
+     * @param  AttachedResult  $payload
+     * @param  array<array-key, mixed>  $meta
+     * @return AttachedResult
+     */
+    public static function withSourceRowCounts(array $payload, array $meta): array
+    {
+        $manifest = $meta['workbook_manifest'] ?? null;
+        $candidates = is_array($manifest) ? ($manifest['candidate_row_candidates'] ?? null) : null;
+        $sheets = is_array($candidates) ? ($candidates['sheets'] ?? null) : null;
+        $bySheet = [];
+        foreach (is_array($sheets) ? $sheets : [] as $sheet) {
+            if (is_array($sheet) && is_string($sheet['sheet'] ?? null)) {
+                $bySheet[$sheet['sheet']] = $sheet;
+            }
+        }
+
+        $single = count($payload['estimates']) === 1;
+        $sheetUses = array_count_values(array_filter(array_column($payload['estimates'], 'source_sheet_name'), 'is_string'));
+        foreach ($payload['estimates'] as $index => $estimate) {
+            if (! isset($estimate['passport'])) {
+                continue;
+            }
+
+            $name = $estimate['source_sheet_name'] ?? '';
+            $sheet = $bySheet[$name] ?? null;
+            $expected = $sheet['candidate_rows'] ?? null;
+            if (($sheetUses[$name] ?? 0) > 1) {
+                // Несколько смет на листе: не приписываем каждой весь лист.
+                $rows = $sheet['excel_rows'] ?? null;
+                $start = $estimate['source_row_start'] ?? null;
+                $end = $estimate['source_row_end'] ?? null;
+                $expected = is_array($rows) && is_int($start) && is_int($end)
+                    ? count(array_filter($rows, static fn (mixed $r): bool => is_int($r) && $r >= $start && $r <= $end))
+                    : null;
+            } elseif ($single && $expected === null) {
+                $expected = is_array($candidates) ? ($candidates['total_candidate_rows'] ?? null) : null;
+            }
+            if ($single && is_int($meta['rows_expected'] ?? null)) {
+                $expected = max($meta['rows_expected'], is_int($expected) ? $expected : 0);
+            }
+            if (! is_int($expected) || $expected <= ($estimate['passport']['rows_expected'] ?? 0) || $expected > 2_147_483_647) {
+                continue;
+            }
+
+            if ($expected > self::itemCount($estimate)) {
+                $estimate['passport']['rows_expected'] = $expected;
+                $payload['estimates'][$index] = $estimate;
+            }
+        }
+
+        return $payload;
+    }
+
+    /** @param AttachedEstimate $estimate */
+    private static function itemCount(array $estimate): int
+    {
+        $ks3 = ($estimate['passport']['estimate_type'] ?? null) === 'ks3';
+
+        return count(array_filter($estimate['rows'], static fn (array $row): bool => $row['row_type'] === 'item'
+            || ($ks3 && $row['row_type'] === 'summary_row')));
     }
 
     /** @param AttachedEstimate $estimate */
