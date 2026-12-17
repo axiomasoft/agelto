@@ -24,4 +24,14 @@ enum EstimateLlmPurpose: string implements LlmPurpose
     {
         return 0.0;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Discovery => 'Поиск структуры',
+            self::ExtractPassport => 'Паспорт документа',
+            self::ExtractRows => 'Извлечение позиций',
+            self::ExtractTotals => 'Извлечение итогов',
+        };
+    }
 }

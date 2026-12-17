@@ -1,0 +1,235 @@
+[
+    {
+        "status": "invalid",
+        "diagnostics": [
+            {
+                "code": "completeness_mismatch",
+                "level": 2,
+                "severity": "error",
+                "message": "полнота: rows_expected=3, извлечено позиций=2 (расхождение 1)",
+                "rowIndex": null,
+                "expected": "3",
+                "actual": "2",
+                "delta": "-1",
+                "nonReaskable": false,
+                "context": []
+            },
+            {
+                "code": "row_arithmetic_mismatch",
+                "level": 1,
+                "severity": "error",
+                "message": "Арифметика строки (row_index=3, текущий уровень): ожидалось 40.00 ≠ 60.",
+                "rowIndex": 3,
+                "expected": "40.00",
+                "actual": "60",
+                "delta": "20.00",
+                "nonReaskable": false,
+                "context": []
+            },
+            {
+                "code": "numbering_gap",
+                "level": 2,
+                "severity": "warning",
+                "message": "Разрыв нумерации позиций в «Глава 1»: 1 → 4 (пропущены: 2, 3).",
+                "rowIndex": 3,
+                "expected": null,
+                "actual": null,
+                "delta": null,
+                "nonReaskable": false,
+                "context": {
+                    "previous": "1",
+                    "current": "4",
+                    "missing": [
+                        "2",
+                        "3"
+                    ]
+                }
+            },
+            {
+                "code": "section_subtotal_mismatch",
+                "level": 2,
+                "severity": "error",
+                "message": "арифметика раздела: сумма позиций 100.00 ≠ subtotal 105.00 (row_index=4)",
+                "rowIndex": 4,
+                "expected": "100.00",
+                "actual": "105.00",
+                "delta": "5.00",
+                "nonReaskable": false,
+                "context": {
+                    "item_rows": 2,
+                    "priced_items": 2,
+                    "base_items": 0
+                }
+            },
+            {
+                "code": "vat_rate_inertia_20_vs_22",
+                "level": 3,
+                "severity": "warning",
+                "message": "Инерция ставки НДС 20% вместо 22%: при базе 100.00 получено 20.00 (20%), ожидалось 22.00 (22%).",
+                "rowIndex": null,
+                "expected": "22.00",
+                "actual": "20.00",
+                "delta": "-2.00",
+                "nonReaskable": true,
+                "context": []
+            }
+        ],
+        "repairTargets": [
+            {
+                "sectionId": "Глава 1",
+                "pageRange": "2-5",
+                "missingPositionNumbers": [
+                    "2",
+                    "3"
+                ],
+                "declaredSubtotal": "105.00",
+                "computedSubtotal": "100.00",
+                "delta": "5.00",
+                "anomalousRowIndexes": [
+                    2,
+                    3,
+                    4
+                ],
+                "reason": "section_gap_or_subtotal",
+                "estimateOrdinal": 3,
+                "sectionIdentity": "estimate:3:section:1:Глава 1",
+                "pageStart": 2,
+                "pageEnd": 5
+            }
+        ],
+        "anomalousRowIndexes": [
+            3,
+            2,
+            4
+        ],
+        "rowReasons": {
+            "2": [
+                "required_field_missing",
+                "required_field_missing",
+                "arithmetic_mismatch"
+            ],
+            "3": [
+                "required_field_missing",
+                "required_field_missing",
+                "arithmetic_mismatch",
+                "numbering_gap",
+                "arithmetic_mismatch"
+            ],
+            "4": [
+                "arithmetic_mismatch"
+            ]
+        },
+        "rowNotes": {
+            "2": [
+                "не заполнено обязательное поле «Шифр расценки»",
+                "не заполнено обязательное поле «Ед. изм.»",
+                "арифметика раздела: сумма позиций 100.00 ≠ subtotal 105.00 (row_index=4)"
+            ],
+            "3": [
+                "не заполнено обязательное поле «Шифр расценки»",
+                "не заполнено обязательное поле «Ед. изм.»",
+                "Арифметика строки (row_index=3, текущий уровень): ожидалось 40.00 ≠ 60.",
+                "Разрыв нумерации позиций в «Глава 1»: 1 → 4 (пропущены: 2, 3).",
+                "арифметика раздела: сумма позиций 100.00 ≠ subtotal 105.00 (row_index=4)"
+            ],
+            "4": [
+                "арифметика раздела: сумма позиций 100.00 ≠ subtotal 105.00 (row_index=4)"
+            ]
+        },
+        "notes": [
+            "полнота: rows_expected=3, извлечено позиций=2 (расхождение 1)",
+            "Арифметика строки (row_index=3, текущий уровень): ожидалось 40.00 ≠ 60.",
+            "Разрыв нумерации позиций в «Глава 1»: 1 → 4 (пропущены: 2, 3).",
+            "арифметика раздела: сумма позиций 100.00 ≠ subtotal 105.00 (row_index=4)",
+            "Инерция ставки НДС 20% вместо 22%: при базе 100.00 получено 20.00 (20%), ожидалось 22.00 (22%)."
+        ],
+        "detectedNrSpRoundingMode": null,
+        "wholeRubleMode": false,
+        "scaleThousandDetected": false,
+        "detectedTaxRegime": "osno_vat_22",
+        "resolvedGrandTotal": "120.00",
+        "computedGrandTotal": "122.00",
+        "grandTotalDelta": null,
+        "nmckVariancePct": null,
+        "metadata": []
+    },
+    {
+        "status": "valid",
+        "diagnostics": [],
+        "repairTargets": [],
+        "anomalousRowIndexes": [],
+        "rowReasons": [],
+        "rowNotes": [],
+        "notes": [],
+        "detectedNrSpRoundingMode": null,
+        "wholeRubleMode": false,
+        "scaleThousandDetected": false,
+        "detectedTaxRegime": "usn_vat_5",
+        "resolvedGrandTotal": "105.11",
+        "computedGrandTotal": "105.11",
+        "grandTotalDelta": null,
+        "nmckVariancePct": null,
+        "metadata": []
+    },
+    {
+        "status": "suspicious",
+        "diagnostics": [
+            {
+                "code": "grand_total_mismatch",
+                "level": 3,
+                "severity": "error",
+                "message": "итог: сумма позиций 100.10 ≠ «Итого по смете (header total_amount)» 150.00 (best-effort сверка)",
+                "rowIndex": null,
+                "expected": "100.10",
+                "actual": "150.00",
+                "delta": "49.90",
+                "nonReaskable": false,
+                "context": []
+            },
+            {
+                "code": "cost_coverage_shortfall",
+                "level": 3,
+                "severity": "error",
+                "message": "Потеря стоимости более 15%: сумма позиций 100.10, заявлено до налогов 150.",
+                "rowIndex": null,
+                "expected": "150",
+                "actual": "100.10",
+                "delta": "49.90",
+                "nonReaskable": true,
+                "context": []
+            }
+        ],
+        "repairTargets": [
+            {
+                "sectionId": "Итого по смете",
+                "pageRange": "7",
+                "missingPositionNumbers": [],
+                "declaredSubtotal": "150.00",
+                "computedSubtotal": "100.10",
+                "delta": "49.90",
+                "anomalousRowIndexes": [],
+                "reason": "grand_total_mismatch",
+                "estimateOrdinal": 1,
+                "sectionIdentity": "estimate:1:root",
+                "pageStart": 7,
+                "pageEnd": 7
+            }
+        ],
+        "anomalousRowIndexes": [],
+        "rowReasons": [],
+        "rowNotes": [],
+        "notes": [
+            "итог: сумма позиций 100.10 ≠ «Итого по смете (header total_amount)» 150.00 (best-effort сверка)",
+            "Потеря стоимости более 15%: сумма позиций 100.10, заявлено до налогов 150."
+        ],
+        "detectedNrSpRoundingMode": null,
+        "wholeRubleMode": false,
+        "scaleThousandDetected": false,
+        "detectedTaxRegime": null,
+        "resolvedGrandTotal": "150.00",
+        "computedGrandTotal": "100.10",
+        "grandTotalDelta": "49.90",
+        "nmckVariancePct": null,
+        "metadata": []
+    }
+]

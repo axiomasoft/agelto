@@ -8,6 +8,7 @@ use App\Enums\Procurement\ProcurementStatus;
 use App\Filament\Resources\Procurement\Procurements\Filters\OrganizationFilter;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use Filament\Forms\Components\TextInput;
@@ -34,7 +35,9 @@ class ProcurementsTable
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('status')->label('Статус закупки')->badge(),
+                TextColumn::make('status')->label('Статус закупки')->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(ProcurementStatus::class))
+                    ->color(AdminPresentation::colorFormatter(ProcurementStatus::class)),
                 TextColumn::make('initial_price')
                     ->label('Начальная цена')
                     ->money(fn (Procurement $record): ?string => $record->currency)
@@ -65,7 +68,7 @@ class ProcurementsTable
                     ->options(fn (): array => app(PlatformCatalogRepository::class)->publicRegistries()),
                 SelectFilter::make('platform_id')->label('Площадка')->multiple()->searchable()
                     ->options(fn (): array => app(PlatformCatalogRepository::class)->publicPlatforms()),
-                SelectFilter::make('status')->label('Статус закупки')->multiple()->options(ProcurementStatus::class)->columnSpanFull(),
+                SelectFilter::make('status')->label('Статус закупки')->multiple()->options(AdminPresentation::options(ProcurementStatus::class))->columnSpanFull(),
                 ...($includeOrganizationFilter ? [OrganizationFilter::make()] : []),
                 SelectFilter::make('detail_state')
                     ->label('Получение карточки')

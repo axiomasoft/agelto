@@ -14,4 +14,11 @@ enum TechSpecLlmPurpose: string implements LlmPurpose
     {
         return 0.0;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ExtractTechSpecSummary => 'Извлечение резюме технического задания',
+        };
+    }
 }

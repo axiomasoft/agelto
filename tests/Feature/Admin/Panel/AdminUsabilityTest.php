@@ -7,6 +7,7 @@ use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Procurements\Pages\ListProcurements;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use PHPUnit\Framework\Assert;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
@@ -33,13 +35,13 @@ beforeEach(function (): void {
 });
 
 test('статус закупки возвращает корректный цвет для каждого кейса', function (): void {
-    expect(ProcurementStatus::Bidding->getColor())->toBe('info')
-        ->and(ProcurementStatus::Evaluation->getColor())->toBe('warning')
-        ->and(ProcurementStatus::Awarded->getColor())->toBe('primary')
-        ->and(ProcurementStatus::Completed->getColor())->toBe('success')
-        ->and(ProcurementStatus::Cancelled->getColor())->toBe('danger')
-        ->and(ProcurementStatus::Unsuccessful->getColor())->toBe('danger')
-        ->and(ProcurementStatus::Unknown->getColor())->toBe('gray');
+    expect(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Bidding))->toBe('info')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Evaluation))->toBe('warning')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Awarded))->toBe('primary')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Completed))->toBe('success')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Cancelled))->toBe('danger')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Unsuccessful))->toBe('danger')
+        ->and(AdminPresentation::color(ProcurementStatus::class, ProcurementStatus::Unknown))->toBe('gray');
 });
 
 test('реестр закупок показывает колонку Обработка и фильтруется по состоянию карточки, документам и сметам', function (): void {
@@ -121,7 +123,9 @@ test('карточка закупки сокращает длинный breadcru
         ->assertActionVisible('openOnPlatform')
         ->assertSeeHtml('href="'.$expectedUrl.'"');
 
-    expect(mb_strlen($component->instance()->getBreadcrumb()))->toBeLessThanOrEqual(63);
+    $page = $component->instance();
+    Assert::assertInstanceOf(ViewProcurement::class, $page);
+    expect(mb_strlen($page->getBreadcrumb()))->toBeLessThanOrEqual(63);
 });
 
 test('таблица документов отображает расширение и фильтрует по нему', function (): void {

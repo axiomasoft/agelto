@@ -60,7 +60,9 @@ class ProcurementInfolist
                         ->columns(3)
                         ->columnSpanFull()
                         ->schema([
-                            TextEntry::make('status')->label('Статус закупки')->badge(),
+                            TextEntry::make('status')->label('Статус закупки')->badge()
+                                ->formatStateUsing(AdminPresentation::formatter(ProcurementStatus::class))
+                                ->color(AdminPresentation::colorFormatter(ProcurementStatus::class)),
                             TextEntry::make('initial_price')->label('Начальная цена')
                                 ->money(fn (Procurement $record): ?string => $record->currency)->placeholder('—'),
                             TextEntry::make('published_at')->label('Опубликована')->date('d.m.Y'),
@@ -293,7 +295,7 @@ class ProcurementInfolist
                             TextEntry::make('history.terminal_status')
                                 ->label('Итог закупки')
                                 ->hintIcon('heroicon-m-information-circle', 'Статус, в котором закупка завершилась, была отменена или признана несостоявшейся')
-                                ->state(fn (Procurement $record): ?string => self::durations($record)->terminalStatus?->getLabel())
+                                ->state(fn (Procurement $record): ?string => self::durations($record)->terminalStatus?->label())
                                 ->placeholder('Итог пока неизвестен'),
                             TextEntry::make('history.total_duration')
                                 ->label('Наблюдаемая длительность')

@@ -35,7 +35,7 @@ function coreNamespacesOfContract(): array
  * вычетом сегмента `\Analyzers\` (типовая поверхность). Динамический сбор — не перечень руками:
  * новый файл ядра попадает в периметр сам, новый файл анализатора вычитается сам.
  *
- * @return list<array{class: class-string, path: string}>
+ * @return list<array{class: string, path: string|false}>
  */
 function coreClassesOfContract(): array
 {
@@ -62,7 +62,8 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     // Счётчик — канарейка периметра ядра (после выноса ControLlm остаётся host-периметр).
-    expect($classes)->toHaveCount(127)
+    expect($classes)->toHaveCount(156)
+        ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Screening\ExtractionRoutePolicy')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Tracks\HybridPositionRows')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Pipeline\PositionBatch')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard')

@@ -37,4 +37,16 @@ enum EstimatePromptStep: string implements PromptStep
     {
         return AiDocumentType::Estimate;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ExtractionGlobal => 'Общие правила извлечения',
+            self::ExtractionDiscovery => 'Поиск структуры сметы',
+            self::ExtractionRows => 'Позиции сметы',
+            self::ExtractionColumnMapper => 'Сопоставление колонок сметы',
+            self::ExtractionAttachedFull => 'Разбор файла целиком',
+            self::ExtractionRepair => 'Исправление результата разбора',
+        };
+    }
 }

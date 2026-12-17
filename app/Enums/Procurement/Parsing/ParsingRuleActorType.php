@@ -14,4 +14,15 @@ enum ParsingRuleActorType: string
     case Cli = 'cli';
     case Seeder = 'seeder';
     case AutoHeal = 'auto_heal';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::User => 'Пользователь',
+            self::System => 'Система',
+            self::Cli => 'Командная строка',
+            self::Seeder => 'Начальные настройки',
+            self::AutoHeal => 'Автоисправление',
+        };
+    }
 }

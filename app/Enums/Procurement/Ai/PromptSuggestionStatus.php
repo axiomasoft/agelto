@@ -15,4 +15,15 @@ enum PromptSuggestionStatus: string
     case Rejected = 'rejected';
     case Applied = 'applied';
     case Reverted = 'reverted';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Pending => 'Ожидает решения',
+            self::Approved => 'Одобрено',
+            self::Rejected => 'Отклонено',
+            self::Applied => 'Применено',
+            self::Reverted => 'Отменено',
+        };
+    }
 }

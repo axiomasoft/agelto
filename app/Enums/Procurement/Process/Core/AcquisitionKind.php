@@ -10,4 +10,13 @@ enum AcquisitionKind: string
     case Fresh = 'fresh';
     case Archive = 'archive';
     case Delta = 'delta';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Fresh => 'Новые закупки',
+            self::Archive => 'Архив за период',
+            self::Delta => 'Изменения закупок',
+        };
+    }
 }

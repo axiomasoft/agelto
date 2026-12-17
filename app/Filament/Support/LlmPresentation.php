@@ -5,6 +5,12 @@ declare(strict_types=1);
 namespace App\Filament\Support;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\CoreLlmPurpose;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
+use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Enums\Procurement\Analyzers\TechSpec\TechSpecLlmPurpose;
+use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -16,43 +22,23 @@ final class LlmPresentation
 {
     public static function documentType(AiDocumentType|DocumentTypeScope $type): string
     {
-        return match ($type) {
-            DocumentTypeScope::Any => 'Любой тип документа',
-            AiDocumentType::Estimate => 'Смета',
-            AiDocumentType::TechSpec => 'Техническое задание',
-            AiDocumentType::ContractDraft => 'Проект договора',
-            AiDocumentType::Protocol => 'Протокол',
-            AiDocumentType::Unknown => 'Не определён',
-        };
+        return $type instanceof AiDocumentType ? $type->label() : 'Любой тип документа';
     }
 
     public static function promptStep(PromptStep $step): string
     {
-        return match ($step->value) {
-            'global' => 'Общие правила',
-            'screening:global' => 'Общие правила скрининга',
-            'screening:classify' => 'Определение типа документа',
-            'prompt:critic' => 'Проверка инструкций',
-            'extraction:global' => 'Общие правила извлечения',
-            'extraction:discovery' => 'Поиск структуры сметы',
-            'extraction:rows' => 'Позиции сметы',
-            default => $step->value,
-        };
+        return CorePromptStep::tryFrom($step->value)?->label()
+            ?? EstimatePromptStep::tryFrom($step->value)?->label()
+            ?? TechSpecPromptStep::tryFrom($step->value)?->label()
+            ?? $step->value;
     }
 
     public static function purpose(LlmPurpose $purpose): string
     {
-        return match ($purpose->value) {
-            'screening' => 'Скрининг документа',
-            'eval' => 'Проверка качества',
-            'shadow' => 'Теневая проверка',
-            'prompt_critic' => 'Проверка инструкций',
-            'discovery' => 'Поиск структуры',
-            'extract_passport' => 'Паспорт документа',
-            'extract_rows' => 'Извлечение позиций',
-            'extract_totals' => 'Извлечение итогов',
-            default => $purpose->value,
-        };
+        return CoreLlmPurpose::tryFrom($purpose->value)?->label()
+            ?? EstimateLlmPurpose::tryFrom($purpose->value)?->label()
+            ?? TechSpecLlmPurpose::tryFrom($purpose->value)?->label()
+            ?? $purpose->value;
     }
 
     /** @return array<string, string> */

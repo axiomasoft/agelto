@@ -11,4 +11,12 @@ enum AnalysisStep: string
 {
     case Screening = 'screening';
     case Extraction = 'extraction';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Screening => 'Определение типа документа',
+            self::Extraction => 'Извлечение данных',
+        };
+    }
 }

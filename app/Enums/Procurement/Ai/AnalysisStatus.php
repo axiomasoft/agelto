@@ -11,4 +11,11 @@ namespace App\Enums\Procurement\Ai;
 enum AnalysisStatus: string
 {
     case Succeeded = 'succeeded';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Succeeded => 'Завершён',
+        };
+    }
 }

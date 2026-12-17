@@ -4,19 +4,17 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Proxy;
 
-use Filament\Support\Contracts\HasLabel;
-
 /**
  * Исторические метаданные назначения. Доступ дают только membership и effective policy.
  */
-enum ProxyScope: string implements HasLabel
+enum ProxyScope: string
 {
     case CrawlListing = 'crawl_listing';
     case CrawlDetail = 'crawl_detail';
     case DocumentDownload = 'document_download';
     case Llm = 'llm';
 
-    public function getLabel(): string
+    public function label(): string
     {
         return match ($this) {
             self::CrawlListing => 'Сбор списков',

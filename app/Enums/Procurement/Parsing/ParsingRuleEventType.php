@@ -18,4 +18,19 @@ enum ParsingRuleEventType: string
     case DriftDetected = 'drift_detected';
     case CandidateProposed = 'candidate_proposed';
     case CandidateVerified = 'candidate_verified';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Created => 'Создано правило',
+            self::Validated => 'Проверка пройдена',
+            self::ValidationFailed => 'Проверка не пройдена',
+            self::Activated => 'Включена версия',
+            self::RolledBack => 'Восстановлена версия',
+            self::Archived => 'Отправлено в архив',
+            self::DriftDetected => 'Изменилась структура данных',
+            self::CandidateProposed => 'Предложено исправление',
+            self::CandidateVerified => 'Исправление проверено',
+        };
+    }
 }

@@ -99,7 +99,7 @@ class EventsRelationManager extends RelationManager
 
     private static function eventValue(string $state): string
     {
-        return ProcurementStatus::tryFrom($state)?->getLabel() ?? $state;
+        return AdminPresentation::label(ProcurementStatus::class, $state);
     }
 
     private static function historyPeriodFilter(string $column): TernaryFilter

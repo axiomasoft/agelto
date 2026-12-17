@@ -10,4 +10,14 @@ enum EstimateCardinality: string
     case Single = 'single';
     case Multiple = 'multiple';
     case Unknown = 'unknown';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::None => 'Нет',
+            self::Single => 'Одна',
+            self::Multiple => 'Несколько',
+            self::Unknown => 'Не определено',
+        };
+    }
 }

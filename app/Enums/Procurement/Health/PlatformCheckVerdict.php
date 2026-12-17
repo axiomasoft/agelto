@@ -35,4 +35,14 @@ enum PlatformCheckVerdict: string
             self::Broken => 3,
         };
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Ok => 'В норме',
+            self::Degraded => 'Есть отклонения',
+            self::Broken => 'Ошибка',
+            self::NotEnoughData => 'Мало данных',
+        };
+    }
 }

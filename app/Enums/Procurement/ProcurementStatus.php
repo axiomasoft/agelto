@@ -4,16 +4,13 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement;
 
-use Filament\Support\Contracts\HasColor;
-use Filament\Support\Contracts\HasLabel;
-
 /**
  * Канонический закрытый набор статусов закупки. Bidding/Evaluation/Completed/Cancelled
  * соответствуют этапам источника; Unknown сохраняет незнакомое отображение.
  * Awarded и Unsuccessful представляют результаты определения поставщика и могут
  * заполняться detail-слоем, когда источник содержит достаточные факты.
  */
-enum ProcurementStatus: string implements HasColor, HasLabel
+enum ProcurementStatus: string
 {
     case Bidding = 'bidding';
     case Evaluation = 'evaluation';
@@ -23,7 +20,7 @@ enum ProcurementStatus: string implements HasColor, HasLabel
     case Unsuccessful = 'unsuccessful';
     case Unknown = 'unknown';
 
-    public function getLabel(): string
+    public function label(): string
     {
         return match ($this) {
             self::Bidding => 'Подача заявок',
@@ -33,18 +30,6 @@ enum ProcurementStatus: string implements HasColor, HasLabel
             self::Cancelled => 'Отменена',
             self::Unsuccessful => 'Не состоялась',
             self::Unknown => 'Не определён',
-        };
-    }
-
-    public function getColor(): string
-    {
-        return match ($this) {
-            self::Bidding => 'info',
-            self::Evaluation => 'warning',
-            self::Awarded => 'primary',
-            self::Completed => 'success',
-            self::Cancelled, self::Unsuccessful => 'danger',
-            self::Unknown => 'gray',
         };
     }
 

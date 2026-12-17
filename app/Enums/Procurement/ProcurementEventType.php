@@ -41,4 +41,28 @@ enum ProcurementEventType: string
      * `newValue` — validation_status, `payload` — ordinal и rows_extracted.
      */
     case EstimateExtracted = 'estimate_extracted';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Discovered => 'Закупка найдена',
+            self::RevisionPublished => 'Опубликована редакция',
+            self::StatusChanged => 'Изменился статус',
+            self::PriceChanged => 'Изменилась цена',
+            self::DatesChanged => 'Изменились сроки',
+            self::DocumentAdded => 'Добавлен документ',
+            self::DocumentReplaced => 'Заменён документ',
+            self::DocumentRemoved => 'Удалён документ',
+            self::LotChanged => 'Изменился лот',
+            self::ProtocolPublished => 'Опубликован протокол',
+            self::ClarificationPublished => 'Опубликовано разъяснение',
+            self::Cancelled => 'Закупка отменена',
+            self::Restored => 'Закупка восстановлена',
+            self::AwardMade => 'Определён поставщик',
+            self::Succeeded => 'Закупка успешно завершена',
+            self::Ignored => 'Исключена из обработки',
+            self::DocumentScreened => 'Определён тип документа',
+            self::EstimateExtracted => 'Извлечена смета',
+        };
+    }
 }

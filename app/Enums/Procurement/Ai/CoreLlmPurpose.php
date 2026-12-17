@@ -25,4 +25,14 @@ enum CoreLlmPurpose: string implements LlmPurpose
     {
         return 0.0;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Screening => 'Скрининг документа',
+            self::Eval => 'Проверка качества',
+            self::Shadow => 'Теневая проверка',
+            self::PromptCritic => 'Проверка инструкций',
+        };
+    }
 }

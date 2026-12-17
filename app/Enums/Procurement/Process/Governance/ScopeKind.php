@@ -14,4 +14,17 @@ enum ScopeKind: string
     case Provider = 'provider';
     case Cohort = 'cohort';
     case Stage = 'stage';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::System => 'Вся система',
+            self::Acquisition => 'Сбор закупок',
+            self::Documents => 'Обработка документов',
+            self::Platform => 'Площадка',
+            self::Provider => 'Провайдер',
+            self::Cohort => 'Группа задач',
+            self::Stage => 'Этап обработки',
+        };
+    }
 }

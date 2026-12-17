@@ -34,4 +34,15 @@ enum AiDocumentType: string implements DocumentScope
     {
         return $this->value;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Estimate => 'Смета',
+            self::TechSpec => 'Техническое задание',
+            self::ContractDraft => 'Проект договора',
+            self::Protocol => 'Протокол',
+            self::Unknown => 'Не определён',
+        };
+    }
 }

@@ -40,7 +40,9 @@ final class StatusMappingsTable
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('canonical_status')
                     ->label('Статус в реестре закупок')
-                    ->badge(),
+                    ->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(ProcurementStatus::class))
+                    ->color(AdminPresentation::colorFormatter(ProcurementStatus::class)),
             ])
             ->filters([
                 SelectFilter::make('platform')
@@ -81,7 +83,7 @@ final class StatusMappingsTable
                     }),
                 SelectFilter::make('canonical_status')
                     ->label('Статус в реестре закупок')
-                    ->options(ProcurementStatus::class),
+                    ->options(AdminPresentation::options(ProcurementStatus::class)),
                 Filter::make('only_unknown')
                     ->label('Только неопределённые')
                     ->query(fn (Builder $query): Builder => $query->where(

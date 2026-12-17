@@ -25,4 +25,29 @@ enum DeferralReason: string
     case LeaseRecovery = 'lease_recovery';
     case SliceExhausted = 'slice_exhausted';
     case HandlerFault = 'handler_fault';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ProxyWait => 'Ожидание прокси',
+            self::NoRoute => 'Нет доступного подключения',
+            self::TargetCooldown => 'Площадка временно недоступна',
+            self::RateLimit => 'Достигнут лимит запросов',
+            self::CapacityWait => 'Ожидает свободного исполнителя',
+            self::StatusRefreshBudget => 'Достигнут лимит обновлений статуса',
+            self::AttemptsExhausted => 'Исчерпан лимит попыток',
+            self::DependencyUnavailable => 'Недоступен необходимый сервис',
+            self::ItemRetry => 'Запланирована повторная попытка',
+            self::StorageUnavailable => 'Недоступно хранилище',
+            self::ConverterUnavailable => 'Недоступно преобразование файла',
+            self::ProviderUnavailable => 'Недоступен провайдер ИИ',
+            self::ProviderUploadUnavailable => 'Файл пока нельзя передать провайдеру',
+            self::ProviderBudget => 'Достигнут бюджет провайдера',
+            self::WaitingRemoteJob => 'Ожидает ответа внешнего сервиса',
+            self::WaitingReference => 'Ожидает данные справочника',
+            self::LeaseRecovery => 'Восстанавливается после остановки исполнителя',
+            self::SliceExhausted => 'Работа продолжится в следующей попытке',
+            self::HandlerFault => 'Ошибка обработки',
+        };
+    }
 }

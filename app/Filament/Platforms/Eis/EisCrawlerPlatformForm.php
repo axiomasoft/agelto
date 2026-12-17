@@ -46,7 +46,11 @@ final readonly class EisCrawlerPlatformForm
             self::sourceDateField('filter.publishedTo', 'Дата размещения по'),
             TextInput::make('filter.searchString')->label('Строка поиска'),
             Toggle::make('filter.morphology')->label('Морфология поиска'),
-            Select::make('filter.sortField')->label('Сортировка выдачи')->options(ListingSortField::class),
+            Select::make('filter.sortField')->label('Сортировка выдачи')->options(
+                collect(ListingSortField::cases())
+                    ->mapWithKeys(static fn (ListingSortField $field): array => [$field->value => $field->label()])
+                    ->all(),
+            ),
             Toggle::make('filter.sortAscending')->label('По возрастанию'),
         ];
     }

@@ -15,4 +15,19 @@ enum WorkState: string
     case FailedItem = 'failed_item';
     case Cancelled = 'cancelled';
     case Superseded = 'superseded';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Ready => 'В очереди',
+            self::Admitted => 'Назначено',
+            self::Running => 'В работе',
+            self::Deferred => 'Отложено',
+            self::Blocked => 'Приостановлено',
+            self::Succeeded => 'Готово',
+            self::FailedItem => 'Не удалось',
+            self::Cancelled => 'Отменено',
+            self::Superseded => 'Заменено новой задачей',
+        };
+    }
 }

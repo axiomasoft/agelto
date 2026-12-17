@@ -115,7 +115,7 @@ final class StatusMappingForm
                             ->dehydrated(),
                         Select::make('canonical_status')
                             ->label('Статус в реестре закупок')
-                            ->options(ProcurementStatus::class)
+                            ->options(AdminPresentation::options(ProcurementStatus::class))
                             ->required(),
                     ])
                     ->columns(2),

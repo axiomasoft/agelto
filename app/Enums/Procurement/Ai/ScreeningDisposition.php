@@ -10,4 +10,14 @@ enum ScreeningDisposition: string
     case Retain = 'retain';
     case Review = 'review';
     case Ignore = 'ignore';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Extract => 'Извлечь данные',
+            self::Retain => 'Сохранить документ',
+            self::Review => 'Проверить вручную',
+            self::Ignore => 'Пропустить документ',
+        };
+    }
 }

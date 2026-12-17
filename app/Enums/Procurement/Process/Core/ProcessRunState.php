@@ -24,4 +24,16 @@ enum ProcessRunState: string
             self::Requested, self::Running, self::Waiting => false,
         };
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Requested => 'Ожидает запуска',
+            self::Running => 'Выполняется',
+            self::Waiting => 'Ожидает продолжения',
+            self::Completed => 'Завершён',
+            self::CompletedWithIssues => 'Завершён с замечаниями',
+            self::Cancelled => 'Отменён',
+        };
+    }
 }

@@ -34,4 +34,14 @@ enum CorePromptStep: string implements PromptStep
     {
         return DocumentTypeScope::Any;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Global => 'Общие правила',
+            self::ScreeningGlobal => 'Общие правила скрининга',
+            self::ScreeningClassify => 'Определение типа документа',
+            self::PromptCritic => 'Проверка инструкций',
+        };
+    }
 }

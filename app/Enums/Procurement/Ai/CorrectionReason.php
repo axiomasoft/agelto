@@ -15,4 +15,16 @@ enum CorrectionReason: string
     case WrongType = 'wrong_type';
     case SplitError = 'split_error';
     case Other = 'other';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::WrongValue => 'Неверное значение',
+            self::MissedRow => 'Пропущена позиция',
+            self::ExtraRow => 'Лишняя позиция',
+            self::WrongType => 'Неверный тип',
+            self::SplitError => 'Ошибка разделения',
+            self::Other => 'Другая причина',
+        };
+    }
 }

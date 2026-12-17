@@ -10,4 +10,14 @@ enum PlatformCheckKind: string
     case CardParse = 'card_parse';
     case ListingShape = 'listing_shape';
     case EstimateFields = 'estimate_fields';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ListingFilter => 'Фильтры поиска',
+            self::CardParse => 'Чтение карточки',
+            self::ListingShape => 'Структура списка',
+            self::EstimateFields => 'Поля сметы',
+        };
+    }
 }

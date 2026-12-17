@@ -20,4 +20,19 @@ enum ProcurementPartyRole: string
     case Winner = 'winner';
     case Participant = 'participant';
     case Guarantor = 'guarantor';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Customer => 'Заказчик',
+            self::Placer => 'Размещающая организация',
+            self::AuthorizedBody => 'Уполномоченный орган',
+            self::AuthorizedInstitution => 'Уполномоченное учреждение',
+            self::SpecializedOrganization => 'Специализированная организация',
+            self::PlatformOperator => 'Оператор электронной площадки',
+            self::Winner => 'Победитель',
+            self::Participant => 'Участник',
+            self::Guarantor => 'Гарант',
+        };
+    }
 }

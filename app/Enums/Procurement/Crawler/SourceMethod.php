@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Crawler;
 
-use Filament\Support\Contracts\HasLabel;
-
 /**
  * Способ забора данных с площадки.
  */
-enum SourceMethod: string implements HasLabel
+enum SourceMethod: string
 {
     case Csv = 'csv';
     case Html = 'html';
     case Api = 'api';
 
-    public function getLabel(): string
+    public function label(): string
     {
         return match ($this) {
             self::Csv => 'CSV-файл',

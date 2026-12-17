@@ -12,4 +12,12 @@ enum PromptSuggestionKind: string
 {
     case PromptPatch = 'prompt_patch';
     case CorrectionHint = 'correction_hint';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::PromptPatch => 'Изменение инструкции',
+            self::CorrectionHint => 'Уточнение по исправлению',
+        };
+    }
 }

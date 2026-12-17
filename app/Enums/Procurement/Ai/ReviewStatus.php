@@ -12,4 +12,13 @@ enum ReviewStatus: string
     case Unreviewed = 'unreviewed';
     case Approved = 'approved';
     case Rejected = 'rejected';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Unreviewed => 'Не проверен',
+            self::Approved => 'Подтверждён',
+            self::Rejected => 'Отклонён',
+        };
+    }
 }

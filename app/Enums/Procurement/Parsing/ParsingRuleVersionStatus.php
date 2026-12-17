@@ -14,4 +14,15 @@ enum ParsingRuleVersionStatus: string
     case Active = 'active';
     case Superseded = 'superseded';
     case Rejected = 'rejected';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Draft => 'Черновик',
+            self::Validated => 'Проверена',
+            self::Active => 'Действует',
+            self::Superseded => 'Заменена',
+            self::Rejected => 'Отклонена',
+        };
+    }
 }

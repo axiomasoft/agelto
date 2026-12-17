@@ -21,4 +21,11 @@ enum TechSpecPromptStep: string implements PromptStep
     {
         return AiDocumentType::TechSpec;
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ExtractionSummary => 'Резюме технического задания',
+        };
+    }
 }
