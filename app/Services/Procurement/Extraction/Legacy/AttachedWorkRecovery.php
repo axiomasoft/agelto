@@ -98,13 +98,12 @@ final readonly class AttachedWorkRecovery implements StageHandler
         $this->journal->clearAttemptFailureFlag($input->analysisRunId->value, $lease->attemptId->value);
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
-            if (! $run->recipe->supportsLegacyAttachment()) {
-                return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
-            }
             $requests = $this->requests;
             $llmContext = $requests->effectiveContext($run, $lease->workId, $workScope);
             $effectiveMode = $requests->effectiveInputMode($run, $lease->workId);
-            if ($run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
+            // Старый рецепт проверяем вместе с контекстом, чтобы блокировка попала в телеметрию.
+            if (! $run->recipe->supportsLegacyAttachment()
+                || $run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                 || $llmContext->provider !== 'agenthub') {
                 FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
                 if ($llmContext->provider === 'agenthub' || $this->journal->hasSandbox($run->id->value)) {
@@ -527,9 +526,11 @@ final readonly class AttachedWorkRecovery implements StageHandler
                     break;
                 }
             }
-            if ($currentReaskCount > 0 && $terminalReason === null) {
-                $terminalReason = 'repair_succeeded';
-            }
+        }
+        // Срез не проверяется отдельно, но успешный ремонт среза тоже фиксируем в результате
+        // стадии, как до разделения обработчика.
+        if ($reconciledSecondOpinion === null && $currentReaskCount > 0 && $terminalReason === null) {
+            $terminalReason = 'repair_succeeded';
         }
 
         $encodedCanonical = CanonicalJson::encode($canonical);

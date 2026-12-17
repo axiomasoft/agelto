@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Support\Numbers\EstimateBcMath;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /**
@@ -568,9 +569,11 @@ final class WireToCanonicalHydrator
             if (! is_finite($value)) {
                 return null;
             }
-            $formatted = rtrim(rtrim(sprintf('%.10F', $value), '0'), '.');
 
-            return $formatted === '-0' ? '0' : $formatted;
+            // Фиксированный `%.10F` печатал двоичный хвост крупных сумм
+            // (12345678901.23 → «12345678901.2299995422»). Общее правило
+            // ограничивает запись 15 значащими цифрами, как в Excel и Rust-ките.
+            return EstimateBcMath::floatText($value);
         }
 
         return null;

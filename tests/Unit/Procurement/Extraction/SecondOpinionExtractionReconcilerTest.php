@@ -11,10 +11,14 @@ use App\Enums\Procurement\Estimate\TotalKind;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Verification\SecondOpinionExtractionReconciler;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use ControLlm\Application\Schema\CanonicalJson;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\Procurement\ExtractionFixture;
 
-uses(RefreshDatabase::class);
+beforeEach(function (): void {
+    // Здесь сравниваем два извлечения одного файла без связанных документов.
+    DB::shouldReceive('selectOne')->withArgs(static fn (string $sql, array $bindings): bool => str_contains($sql, 'FROM prc_document_versions') && $bindings === [1])->andReturnNull();
+});
 
 /** @phpstan-import-type AttachedEstimate from AttachedEstimateContract */
 final class ReconcilerFixture
@@ -268,3 +272,28 @@ test('SecondOpinionExtractionReconciler проверяет все сметы, к
     expect($methodMismatch['second_opinion']['agreed'])->toBeFalse()
         ->and($methodMismatch['needs_review'])->toBeTrue();
 });
+
+test('второе мнение без сметы не выигрывает из-за меньшего числа ошибок', function (): void {
+    $contract = new AttachedEstimateContract;
+    $first = ['ta' => '100', 'r' => [['n' => 'Монтаж', 'ct' => '100']]];
+    $second = ['ta' => '50', 'r' => [['n' => 'Окраска', 'q' => '2', 'cu' => '10', 'ct' => '50']]];
+    $full = $contract->validateStructure(CanonicalJson::encode(['e' => [$first, $second]]), $contract::schema());
+    $partial = $contract->validateStructure(CanonicalJson::encode(['e' => [$first]]), $contract::schema());
+    $reconciler = new SecondOpinionExtractionReconciler;
+    foreach ([[$full, $partial, 'primary'], [$partial, $full, 'second']] as [$a, $b, $chosen]) {
+        $result = $reconciler->reconcile($a, $b, $contract, new VerificationContextBuilder, 1, null, null, 'm1', 'm2');
+        expect($result['adopted'])->toBe($chosen)
+            ->and($result['second_opinion']['agreement_reason'])->toBe('estimate_count_mismatch')
+            ->and($result['needs_review'])->toBeTrue();
+    }
+});
+
+test('для ВОР с одинаковыми объёмами сверяются денежные итоги', function (bool $hasTotal, string $reason): void {
+    $contract = new AttachedEstimateContract;
+    $vor = static fn (string $amount) => $contract->validateStructure(CanonicalJson::encode(['e' => [[
+        'pp' => ['et' => 'vor'], 'ta' => $hasTotal ? $amount : null, 'r' => [['n' => 'Монтаж', 'q' => '1', 'ct' => $amount]],
+    ]]]), $contract::schema());
+    $result = (new SecondOpinionExtractionReconciler)->reconcile($vor('100'), $vor('120'), $contract, new VerificationContextBuilder, 1, null, null, 'm1', 'm2');
+    expect($result['second_opinion']['agreement_reason'])->toBe($reason)
+        ->and($result['needs_review'])->toBeTrue();
+})->with([[true, 'grand_total_mismatch'], [false, 'missing_totals']]);

@@ -1050,8 +1050,17 @@ final readonly class HybridExcelTrack
             if (str_contains($passportTax, 'усн') || str_contains($passportTax, 'упрощен')) {
                 $hasUsnSignal = true;
             }
-            if ($vatRate === null && preg_match('/(\d+(?:[.,]\d+)?)\s*%/', $passportTax, $m) === 1) {
-                $vatRate = $this->roundScale($m[1], self::MONEY_SCALE);
+            // Паспорт может нести не только ставку НДС («УСН 6%», «УСН 15%»): такие
+            // проценты не являются НДС и ломали бы проверку суммы налога и режим.
+            if ($vatRate === null && preg_match_all('/(\d+(?:[.,]\d+)?)\s*%/u', $passportTax, $matches) > 0) {
+                foreach ($matches[1] as $candidate) {
+                    $rate = $this->roundScale($candidate, self::MONEY_SCALE);
+                    if ($rate !== null && in_array($rate, ['0.00', '5.00', '7.00', '10.00', '20.00', '22.00'], true)) {
+                        $vatRate = $rate;
+
+                        break;
+                    }
+                }
             }
             if (str_contains($passportTax, 'не облагается') || str_contains($passportTax, 'без ндс')) {
                 $hasVatExemptSignal = true;
@@ -1709,19 +1718,17 @@ final readonly class HybridExcelTrack
     /** @return array{0: int, 1: int} */
     private function previewRowLimits(): array
     {
-        $settings = $this->settings;
-        if ($settings === null) {
-            try {
-                $settings = app(EstimateParsingSettings::class);
-            } catch (MissingSettings|QueryException) {
-                $settings = null;
-            }
-        }
+        try {
+            // Spatie загружает настройки при первом обращении к свойству.
+            $settings = $this->settings ?? app(EstimateParsingSettings::class);
 
-        return [
-            $settings !== null ? max(5, $settings->screening_excel_preview_head_rows) : self::DEFAULT_HEAD_ROWS,
-            $settings !== null ? max(5, $settings->screening_excel_preview_tail_rows) : self::DEFAULT_TAIL_ROWS,
-        ];
+            return [
+                max(5, $settings->screening_excel_preview_head_rows),
+                max(5, $settings->screening_excel_preview_tail_rows),
+            ];
+        } catch (MissingSettings|QueryException) {
+            return [self::DEFAULT_HEAD_ROWS, self::DEFAULT_TAIL_ROWS];
+        }
     }
 
     private function hasRequiredColumnsForSheet(

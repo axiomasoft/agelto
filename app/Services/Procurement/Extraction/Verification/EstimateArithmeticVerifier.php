@@ -2024,6 +2024,10 @@ final readonly class EstimateArithmeticVerifier
         $sectionHeaderRowIndex = null;
         $sectionAcc = '0.00';
         $sectionItemCount = 0;
+        // Все позиции области, включая позиции без текущей цены. Отличает потерю
+        // строк раздела от позиций, оценённых в другом уровне цен.
+        $sectionItemRows = 0;
+        $sectionBaseItems = 0;
         $sectionRowIndexes = [];
         $sectionPages = [];
         $sectionMissingPositions = [];
@@ -2034,6 +2038,8 @@ final readonly class EstimateArithmeticVerifier
         $subsectionHeaderRowIndex = null;
         $subsectionAcc = '0.00';
         $subsectionItemCount = 0;
+        $subsectionItemRows = 0;
+        $subsectionBaseItems = 0;
         $subsectionRowIndexes = [];
         $subsectionPages = [];
         $subsectionMissingPositions = [];
@@ -2059,6 +2065,8 @@ final readonly class EstimateArithmeticVerifier
                 $sectionHeaderRowIndex = $row->rowIndex;
                 $sectionAcc = '0.00';
                 $sectionItemCount = 0;
+                $sectionItemRows = 0;
+                $sectionBaseItems = 0;
                 $sectionRowIndexes = [];
                 $sectionPages = $row->pageNumber !== null ? [$row->pageNumber] : [];
                 $sectionMissingPositions = [];
@@ -2069,6 +2077,8 @@ final readonly class EstimateArithmeticVerifier
                 $subsectionHeaderRowIndex = null;
                 $subsectionAcc = '0.00';
                 $subsectionItemCount = 0;
+                $subsectionItemRows = 0;
+                $subsectionBaseItems = 0;
                 $subsectionRowIndexes = [];
                 $subsectionPages = [];
                 $subsectionMissingPositions = [];
@@ -2087,6 +2097,8 @@ final readonly class EstimateArithmeticVerifier
                 $subsectionHeaderRowIndex = $row->rowIndex;
                 $subsectionAcc = '0.00';
                 $subsectionItemCount = 0;
+                $subsectionItemRows = 0;
+                $subsectionBaseItems = 0;
                 $subsectionRowIndexes = [];
                 $subsectionPages = $row->pageNumber !== null ? [$row->pageNumber] : [];
                 $subsectionMissingPositions = [];
@@ -2101,6 +2113,11 @@ final readonly class EstimateArithmeticVerifier
             if ($row->rowType === RowType::Item) {
                 if ($this->isReturnableLabel($row->name)) {
                     continue;
+                }
+
+                $sectionItemRows++;
+                if ($subsectionOpen) {
+                    $subsectionItemRows++;
                 }
 
                 if ($row->pageNumber !== null) {
@@ -2164,6 +2181,11 @@ final readonly class EstimateArithmeticVerifier
                         $subsectionItemCount++;
                         $subsectionRowIndexes[] = $row->rowIndex;
                     }
+                } elseif (EstimateBcMath::parse($row->totalPriceBase) !== null) {
+                    $sectionBaseItems++;
+                    if ($subsectionOpen) {
+                        $subsectionBaseItems++;
+                    }
                 }
 
                 continue;
@@ -2180,6 +2202,19 @@ final readonly class EstimateArithmeticVerifier
 
             $declared = EstimateBcMath::parse($row->totalPriceCurr);
             if ($declared === null) {
+                continue;
+            }
+
+            // «Итого по смете», оставленное строкой после разделов, относится ко всей смете.
+            // Сравнение с последним разделом дало бы ложную потерю; общий итог проверяет уровень 3.
+            if ($sectionHeaderRowIndex !== null && $this->isEstimateLevelSubtotal($row)) {
+                continue;
+            }
+
+            // Повторный подытог сразу после закрытия области («Итого по разделу» → «Всего по разделу»)
+            // не относится ни к одной позиции. Сравнение с нулём дало бы ложную потерю раздела.
+            // Раздел с заголовком без позиций по-прежнему сверяется: это признак потерянных строк.
+            if (! $subsectionOpen && $sectionHadSubtotal && $sectionItemRows === 0) {
                 continue;
             }
             $declaredRounded = EstimateBcMath::roundMoney($declared);
@@ -2211,6 +2246,7 @@ final readonly class EstimateArithmeticVerifier
                             expected: $subsectionAcc,
                             actual: $declaredRounded,
                             delta: $delta,
+                            context: ['item_rows' => $subsectionItemRows, 'priced_items' => $subsectionItemCount, 'base_items' => $subsectionBaseItems],
                         ),
                     );
                     foreach ($affected as $idx) {
@@ -2241,6 +2277,8 @@ final readonly class EstimateArithmeticVerifier
                 $subsectionHeaderRowIndex = null;
                 $subsectionAcc = '0.00';
                 $subsectionItemCount = 0;
+                $subsectionItemRows = 0;
+                $subsectionBaseItems = 0;
                 $subsectionRowIndexes = [];
                 $subsectionPages = [];
                 $subsectionMissingPositions = [];
@@ -2268,6 +2306,7 @@ final readonly class EstimateArithmeticVerifier
                         expected: $sectionAcc,
                         actual: $declaredRounded,
                         delta: $delta,
+                        context: ['item_rows' => $sectionItemRows, 'priced_items' => $sectionItemCount, 'base_items' => $sectionBaseItems],
                     ),
                 );
                 foreach ($affected as $idx) {
@@ -2293,6 +2332,8 @@ final readonly class EstimateArithmeticVerifier
             // Reset both section and subsection accumulators after closing section subtotal.
             $sectionAcc = '0.00';
             $sectionItemCount = 0;
+            $sectionItemRows = 0;
+            $sectionBaseItems = 0;
             $sectionRowIndexes = [];
             $sectionPages = [];
             $sectionMissingPositions = [];
@@ -2301,6 +2342,8 @@ final readonly class EstimateArithmeticVerifier
             $subsectionHeaderRowIndex = null;
             $subsectionAcc = '0.00';
             $subsectionItemCount = 0;
+            $subsectionItemRows = 0;
+            $subsectionBaseItems = 0;
             $subsectionRowIndexes = [];
             $subsectionPages = [];
             $subsectionMissingPositions = [];
@@ -2384,6 +2427,8 @@ final readonly class EstimateArithmeticVerifier
         $totals = $estimate->totals;
         $itemSum = '0.00';
         $hasItemsWithPrice = false;
+        $hasItemsWithBasePriceOnly = false;
+        $hasItemsWithoutAmount = false;
 
         foreach ($rows as $row) {
             if ($row->rowType !== RowType::Item || $this->isReturnableLabel($row->name)) {
@@ -2393,6 +2438,10 @@ final readonly class EstimateArithmeticVerifier
             if ($val !== null) {
                 $itemSum = EstimateBcMath::add($itemSum, EstimateBcMath::roundMoney($val), EstimateBcMath::MONEY_PRECISION);
                 $hasItemsWithPrice = true;
+            } elseif (EstimateBcMath::parse($row->totalPriceBase) !== null) {
+                $hasItemsWithBasePriceOnly = true;
+            } else {
+                $hasItemsWithoutAmount = true;
             }
         }
 
@@ -2571,7 +2620,20 @@ final readonly class EstimateArithmeticVerifier
             }
         }
 
-        if (! $scaleThousandDetected && $estimate->passport->estimateType !== EstimateType::SummaryCertificate
+        if (! $hasItemsWithPrice && $hasItemsWithBasePriceOnly && ! $hasItemsWithoutAmount && $calcMethod === CalcMethod::BaseIndex
+            && $estimate->passport->estimateType !== EstimateType::SummaryCertificate) {
+            // БИМ с индексацией в концовке: позиции законно содержат только базисные суммы,
+            // а итог заявлен в текущих ценах. Без индекса уровни цен несравнимы, и нулевая «текущая» сумма
+            // позиций ложно блокировала бы публикацию. Полноту тогда подтверждает только манифест позиций;
+            // без точного манифеста смета уходит на проверку (CanonicalEstimateDocument::withCheckedCoverage).
+            $this->recordDiagnostic($diagnostics, $notes, new VerificationDiagnostic(
+                code: 'cost_coverage_unverified',
+                level: 3,
+                severity: 'info',
+                message: 'Позиции содержат только базисные суммы: покрытие стоимости не проверяется деньгами.',
+                nonReaskable: true,
+            ));
+        } elseif (! $scaleThousandDetected && $estimate->passport->estimateType !== EstimateType::SummaryCertificate
             && ($hasItemsWithPrice || $estimate->passport->estimateType?->hasCostTotals() === true)) {
             $target = $this->costCoverageTarget(
                 EstimateBcMath::parse($preTaxValueRaw),
@@ -4257,6 +4319,19 @@ final readonly class EstimateArithmeticVerifier
         }
 
         return preg_match('/^(?:итого\s+|всего\s+)?(?:нр|накладные расходы|сп|сметная прибыль|фот|фонд оплаты труда|оплата труда|озп|зпм|отм|эм|эксплуатация машин|материалы|оборудование)(?:\s|$)/iu', $label) === 1;
+    }
+
+    /** Строка-итог всей сметы (а не раздела), которую модель оставила среди строк таблицы. */
+    private function isEstimateLevelSubtotal(VerifiableRow $row): bool
+    {
+        $label = str_replace('ё', 'е', mb_strtolower(trim($row->name)));
+        foreach (['по смете', 'по локальной смете', 'по локальному сметному расчету', 'по сметному расчету', 'по лср', 'по акту', 'по разделам', 'по объекту'] as $needle) {
+            if (str_contains($label, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isSubsectionSubtotal(VerifiableRow $row, bool $subsectionOpen, int $subsectionItemCount): bool

@@ -10,6 +10,7 @@ use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
+use App\Dto\Procurement\Ai\Verification\VerificationDiagnostic;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
@@ -129,10 +130,8 @@ final readonly class EstimatePublisher
         // Проверяем всю партию до первого вызова EstimateWriter. Иначе пропуск
         // на последнем листе обнаружится уже после записи предыдущих смет.
         self::assertComplete($documents, $manifest);
-        if ($manifest !== null) {
-            foreach ($documents as $index => $document) {
-                $documents[$index] = $document->withCheckedCoverage($manifest->confidence);
-            }
+        foreach ($documents as $index => $document) {
+            $documents[$index] = $document->withCheckedCoverage($manifest?->confidence);
         }
 
         return $documents;
@@ -158,9 +157,7 @@ final readonly class EstimatePublisher
             // манифесте потерю целого раздела дополнительно выявляет его подитог.
             if ($manifest?->confidence !== 'exact') {
                 foreach ($verification->diagnostics ?? [] as $diag) {
-                    if (in_array($diag->code, ['section_subtotal_mismatch', 'subsection_subtotal_mismatch'], true)
-                        && is_numeric($diag->expected) && is_numeric($diag->actual)
-                        && bccomp($diag->actual, '0', 2) > 0 && bccomp($diag->expected, bcmul($diag->actual, '0.85', 4), 4) < 0) {
+                    if (self::sectionCostShortfall($diag)) {
                         self::incomplete('section_cost_coverage_shortfall');
                     }
                 }
@@ -183,6 +180,27 @@ final readonly class EstimatePublisher
                 self::incomplete('missing_exact_positions='.count($missing).' ids='.implode(',', array_slice($missing, 0, 30)));
             }
         }
+    }
+
+    /**
+     * Подитог раздела превышает сумму извлечённых позиций более чем на 15%.
+     * expected — сумма позиций, actual — заявленный подитог (см. EstimateArithmeticVerifier, уровень 2).
+     */
+    private static function sectionCostShortfall(VerificationDiagnostic $diag): bool
+    {
+        if (! in_array($diag->code, ['section_subtotal_mismatch', 'subsection_subtotal_mismatch'], true)
+            || ! is_numeric($diag->expected) || ! is_numeric($diag->actual)) {
+            return false;
+        }
+        // Позиции раздела есть, но ни у одной нет текущей суммы (БИМ с индексацией в концовке).
+        // Это расхождение уровней цен, а не потеря строк: оставляем его ReaskPolicy и проверке.
+        $itemRows = $diag->context['item_rows'] ?? null;
+        if (is_int($itemRows) && $itemRows > 0 && ($diag->context['priced_items'] ?? null) === 0
+            && ($diag->context['base_items'] ?? null) === $itemRows) {
+            return false;
+        }
+
+        return bccomp($diag->actual, '0', 2) > 0 && bccomp($diag->expected, bcmul($diag->actual, '0.85', 4), 4) < 0;
     }
 
     private static function incomplete(string $diagnostic): never

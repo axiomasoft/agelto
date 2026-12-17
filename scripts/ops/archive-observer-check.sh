@@ -57,7 +57,7 @@ BAD_EST=$(docker exec agelto_dev-postgres-1 psql -U agelto -d agelto -tAc "
 SELECT e.id || ' (items=' || COALESCE(s.cnt, 0) || ', sum=' || COALESCE(round(s.sum_price, 2), 0) || ', total=' || COALESCE(round(e.total_amount, 2), 0) || ')'
 FROM prc_estimates e
 LEFT JOIN (
-  SELECT estimate_id, count(*) AS cnt, sum(COALESCE(total_price, 0)) AS sum_price
+  SELECT estimate_id, count(*) AS cnt, sum(COALESCE(total_price_curr, total_price_base, 0)) AS sum_price
   FROM prc_estimate_items
   GROUP BY estimate_id
 ) s ON s.estimate_id = e.id

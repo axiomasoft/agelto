@@ -18,12 +18,14 @@ use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
+use App\Support\Numbers\EstimateBcMath;
 use DateTimeInterface;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Cell\ErrorCell;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Common\Entity\Cell\NumericCell;
+use OpenSpout\Reader\ODS\Options as OdsOptions;
 use OpenSpout\Reader\ODS\Reader as OdsReader;
 use OpenSpout\Reader\ODS\Sheet as OdsSheet;
 use OpenSpout\Reader\XLSX\Options as XlsxOptions;
@@ -298,10 +300,15 @@ final class DeterministicSpreadsheetEstimateParser
 
             $xlsxOptions = new XlsxOptions;
             $xlsxOptions->SHOULD_PRESERVE_EMPTY_ROWS = true;
+            // Без этого ODS RowIterator пропускает пустые строки и нумерует только непустые:
+            // номер строки расходится с RawSpreadsheetNumericReader, и точное число
+            // подставляется из чужой строки, а source_location смещается.
+            $odsOptions = new OdsOptions;
+            $odsOptions->SHOULD_PRESERVE_EMPTY_ROWS = true;
 
             $reader = match ($effectiveExtension) {
                 'xlsx' => new XlsxReader($xlsxOptions),
-                'ods' => new OdsReader,
+                'ods' => new OdsReader($odsOptions),
             };
 
             $filter = $this->sheetFilter ?? new SpreadsheetSheetFilter;
@@ -672,6 +679,16 @@ final class DeterministicSpreadsheetEstimateParser
         ?EstimateType $estimateType = null,
     ): array {
         $lower = mb_strtolower(trim($label), 'UTF-8');
+
+        // «Итого с НДС», «Всего с учётом НДС», «Итого по смете с учётом НДС» — общий итог,
+        // а не сам налог: иначе короткий алиас «ндс» (или «итого по смете») выигрывает у
+        // формулировок, которых нет в словаре, и итог с налогом попадает в Vat/SubtotalNoVat.
+        $normalizedTotal = str_replace('ё', 'е', $lower);
+        if (preg_match('/(?:^|\s)(?:итого|всего)\b.*\b(?:с|включая)\s+(?:учетом\s+)?ндс\b/u', $normalizedTotal) === 1
+            && preg_match('/без\s+ндс|по\s+(?:под)?раздел|по\s+глав/u', $normalizedTotal) !== 1) {
+            return ['total_kind' => TotalKind::GrandTotal, 'is_section_subtotal' => false, 'rate' => null];
+        }
+
         $entries = $this->totalLabels();
 
         $bestKey = null;
@@ -826,22 +843,28 @@ final class DeterministicSpreadsheetEstimateParser
         array $sheetRawNumerics = [],
     ): array {
         $rows = [];
-        $seen = 0;
+        $iterated = 0;
+        $emptyRow = null;
         $limitExceeded = false;
 
         foreach ($sheet->getRowIterator() as $rowIndex => $row) {
-            $seen++;
-            if ($deadlineAt !== null && ($seen % self::DEADLINE_CHECK_INTERVAL) === 0 && microtime(true) >= $deadlineAt) {
+            $iterated++;
+            if ($deadlineAt !== null && ($iterated % self::DEADLINE_CHECK_INTERVAL) === 0 && microtime(true) >= $deadlineAt) {
                 throw OperationBudgetExceeded::forOperation(operation: 'чтения таблицы', availableSeconds: 0, requiredSeconds: 1);
             }
 
-            if ($seen > $maxRowsPerSheet) {
+            // OpenSpout повторно отдаёт тот же объект для пустого хвоста ODS.
+            // Не обрываем чтение на разрыве — после него могут остаться данные.
+            if ($iterated > 1_048_576) {
                 $limitExceeded = true;
 
                 break;
             }
+            if ($row === $emptyRow) {
+                continue;
+            }
 
-            $excelRow = is_int($rowIndex) ? $rowIndex : $seen;
+            $excelRow = is_int($rowIndex) ? $rowIndex : $iterated;
             $rawRowCells = array_values($row->getCells());
             $cells = [];
             foreach ($rawRowCells as $colZero => $cell) {
@@ -857,7 +880,15 @@ final class DeterministicSpreadsheetEstimateParser
             }
 
             if (self::isEmpty($cells)) {
+                $emptyRow = $row;
+
                 continue;
+            }
+
+            if ($excelRow > $maxRowsPerSheet) {
+                $limitExceeded = true;
+
+                break;
             }
 
             $rows[] = [
@@ -950,6 +981,8 @@ final class DeterministicSpreadsheetEstimateParser
             }
 
             $sectionOffset = count($allSections);
+            // Индексы подразделов тоже локальны для листа: сдвигаем их вместе с разделами.
+            $subsectionOffset = count($allSubsections);
             foreach ($parsedSheet['sections'] as $sec) {
                 $allSections[] = $sec;
             }
@@ -962,6 +995,9 @@ final class DeterministicSpreadsheetEstimateParser
             foreach ($parsedSheet['items'] as $item) {
                 if (is_int($item['section_index'] ?? null)) {
                     $item['section_index'] += $sectionOffset;
+                }
+                if (is_int($item['subsection_index'] ?? null)) {
+                    $item['subsection_index'] += $subsectionOffset;
                 }
                 $allItems[] = $item;
             }
@@ -1195,6 +1231,25 @@ final class DeterministicSpreadsheetEstimateParser
                 continue;
             }
 
+            // Signal A': нумерация граф с объединёнными ячейками. excel_prepare размножает значение
+            // merge-якоря («1 2 3 3 3 4 …»), numberingSpan её не узнаёт, и строка с «1» в графе
+            // номера становилась фиктивной позицией. Если исходная нумерация была без
+            // объединений, физическая раскладка граф изменилась — это сдвиг макета.
+            if (self::mergedNumberingSpan($cells) !== null) {
+                if ($initialNumbering !== null) {
+                    $layoutShiftRows[] = $excelRow;
+                    $rowDiagnostics[] = [
+                        'sheet' => $sheetName,
+                        'excel_row' => $excelRow,
+                        'source_location' => "sheet:{$sheetNumber}:row:{$excelRow}",
+                        'reason' => 'mid_sheet_layout_shift',
+                        'kind' => 'shifted_numbering_row',
+                    ];
+                }
+
+                continue;
+            }
+
             // Signal B: Repeated header row mid-sheet (identical columns vs horizontally shifted columns)
             if ($this->isRepeatedHeaderRow($cells, $headerSignatures)) {
                 $positionalSig = $this->rowPositionalSignature($cells);
@@ -1406,7 +1461,10 @@ final class DeterministicSpreadsheetEstimateParser
 
         // В РИМ затраты и итог идут ниже расценки. Сворачиваем их до общих итогов,
         // иначе ПЗ попадает в подитоги сметы, а НР и СП повторно учитываются как ресурсы.
-        if ($rim && $currentItem !== null && $ordinal === null && ! $isSubOrdinal) {
+        // Концовка сметы/раздела («Итого прямые затраты по смете») сюда не относится: если
+        // последняя позиция не закрыта «Всего по позиции», она бы поглотила итоги сметы.
+        if ($rim && $currentItem !== null && $ordinal === null && ! $isSubOrdinal && ! $inTotalsBlock
+            && preg_match('/\bпо\s+(?:смете|(?:под)?разделу|главе|акту|объекту)\b/iu', $label) !== 1) {
             $title = trim($rawName !== '' ? $rawName : $label);
             // В выгрузках встречаются и код «НР» с названием вида работ в соседней
             // графе, и шифр норматива с названием «НР ...» в графе наименования.
@@ -1701,10 +1759,18 @@ final class DeterministicSpreadsheetEstimateParser
         }
 
         // 8. Resource / Equipment / Deductible sub-row under current item (never swallows top-level integer ordinals!)
+        // «N.k» — ресурс только под позицией N. В ВОР и коммерческих сметах «1.1, 1.2, 1.3» —
+        // иерархическая нумерация самих позиций: без проверки префикса все позиции после
+        // первой уходили в resources[] позиции 1.1. Позиция без номера сохраняет прежнее поведение.
+        $parentNum = $currentItem !== null ? trim((string) ($items[$currentItem]['num'] ?? '')) : '';
+        $isChildOrdinal = $isSubOrdinal
+            && ! in_array($estimateType, [EstimateType::BillOfQuantities, EstimateType::DefectList], true)
+            && $formVariant !== EstimateFormVariant::Vor301
+            && ($parentNum === '' || str_starts_with($trimmedPosNo, $parentNum.'.'));
         $isResourceSubRow = $currentItem !== null
             && $ordinal === null
             && (
-                ($isSubOrdinal && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $rawCode))
+                ($isChildOrdinal && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $rawCode))
                 || (trim($rawPosNo) === '' && (
                     $this->matchesPatternGroup($label, 'resource')
                     || $this->matchesPatternGroup($label, 'equipment_row')
@@ -1879,7 +1945,9 @@ final class DeterministicSpreadsheetEstimateParser
                 ];
             }
 
-            $isDeductible = $this->matchesPatternGroup($label, 'deductible_row')
+            // «Замена» в имени позиции — вид работ («Замена оконных блоков»), а не вычет:
+            // для позиций учитываем только явные маркеры исключения и отрицательные значения.
+            $isDeductible = $this->matchesPatternGroup((string) preg_replace('/\bзамена\b/iu', ' ', $label), 'deductible_row')
                 || ($quantity !== null && bccomp($quantity, '0', 6) < 0)
                 || ($totalPriceCurr !== null && bccomp($totalPriceCurr, '0', 2) < 0)
                 || ($totalPriceBase !== null && bccomp($totalPriceBase, '0', 2) < 0);
@@ -1969,7 +2037,7 @@ final class DeterministicSpreadsheetEstimateParser
         if ($formVariant === EstimateFormVariant::Bim421_12Col) {
             if ($quantity !== null && $unitPriceBase !== null && $totalPriceBase !== null) {
                 $expectedBase = bcmul(bcmul($quantity, $unitPriceBase, 6), $coeff, 6);
-                if (! $this->withinLineTolerance($expectedBase, $totalPriceBase, $unitScaleRub)) {
+                if (! $this->withinLineTolerance($expectedBase, $totalPriceBase, $unitScaleRub, $this->priceRoundingSlack($quantity, $coeff, $unitPriceBase))) {
                     return true;
                 }
             }
@@ -1987,7 +2055,7 @@ final class DeterministicSpreadsheetEstimateParser
             }
             if ($quantity !== null && $unitPriceCurr !== null && $totalPriceCurr !== null) {
                 $expectedTotalCurr = bcmul(bcmul($quantity, $unitPriceCurr, 6), $coeff, 6);
-                if (! $this->withinLineTolerance($expectedTotalCurr, $totalPriceCurr, $unitScaleRub)) {
+                if (! $this->withinLineTolerance($expectedTotalCurr, $totalPriceCurr, $unitScaleRub, $this->priceRoundingSlack($quantity, $coeff, $unitPriceCurr))) {
                     return true;
                 }
             }
@@ -2004,7 +2072,7 @@ final class DeterministicSpreadsheetEstimateParser
             }
             if ($quantity !== null && $unitPriceCurr !== null && $totalPriceCurr !== null) {
                 $expectedTotalCurr = bcmul(bcmul($quantity, $unitPriceCurr, 6), $coeff, 6);
-                if (! $this->withinLineTolerance($expectedTotalCurr, $totalPriceCurr, $unitScaleRub)) {
+                if (! $this->withinLineTolerance($expectedTotalCurr, $totalPriceCurr, $unitScaleRub, $this->priceRoundingSlack($quantity, $coeff, $unitPriceCurr))) {
                     return true;
                 }
             }
@@ -2015,13 +2083,13 @@ final class DeterministicSpreadsheetEstimateParser
         // 11-col MDS, 10-col Resource, KS-2, commercial: check whichever (unit, total) pair is present
         if ($quantity !== null && $unitPriceCurr !== null && $totalPriceCurr !== null) {
             $expected = bcmul(bcmul($quantity, $unitPriceCurr, 6), $coeff, 6);
-            if (! $this->withinLineTolerance($expected, $totalPriceCurr, $unitScaleRub)) {
+            if (! $this->withinLineTolerance($expected, $totalPriceCurr, $unitScaleRub, $this->priceRoundingSlack($quantity, $coeff, $unitPriceCurr))) {
                 return true;
             }
         }
         if ($quantity !== null && $unitPriceBase !== null && $totalPriceBase !== null) {
             $expected = bcmul(bcmul($quantity, $unitPriceBase, 6), $coeff, 6);
-            if (! $this->withinLineTolerance($expected, $totalPriceBase, $unitScaleRub)) {
+            if (! $this->withinLineTolerance($expected, $totalPriceBase, $unitScaleRub, $this->priceRoundingSlack($quantity, $coeff, $unitPriceBase))) {
                 return true;
             }
         }
@@ -2032,8 +2100,9 @@ final class DeterministicSpreadsheetEstimateParser
     /**
      * @param  numeric-string  $expected
      * @param  numeric-string  $actual
+     * @param  numeric-string|null  $roundingSlack
      */
-    private function withinLineTolerance(string $expected, string $actual, int $unitScaleRub = 1): bool
+    private function withinLineTolerance(string $expected, string $actual, int $unitScaleRub = 1, ?string $roundingSlack = null): bool
     {
         $scale = $unitScaleRub > 1 ? 6 : 4;
         $diff = bcsub($expected, $actual, $scale);
@@ -2049,8 +2118,38 @@ final class DeterministicSpreadsheetEstimateParser
         $tolerance = bccomp($relative, $absFloor, $scale) > 0
             ? $relative
             : $absFloor;
+        if ($roundingSlack !== null && bccomp($roundingSlack, $tolerance, $scale) > 0) {
+            $tolerance = $roundingSlack;
+        }
 
         return bccomp($diff, $tolerance, $scale) <= 0;
+    }
+
+    /**
+     * Погрешность итога от округления напечатанной цены за единицу.
+     *
+     * Цена в смете показана с округлением (обычно до копеек), а итог посчитан от точной:
+     * 1500 × 0,37 (точно 0,3705) даёт расхождение 0,75 ₽ при допуске 0,1 % = 0,555 ₽.
+     * Допускаем |кол-во × коэффициент| × половину последнего разряда цены.
+     *
+     * @param  numeric-string  $quantity
+     * @param  numeric-string  $coeff
+     * @param  numeric-string  $unitPrice
+     * @return numeric-string
+     */
+    private function priceRoundingSlack(string $quantity, string $coeff, string $unitPrice): string
+    {
+        $fraction = explode('.', $unitPrice, 2)[1] ?? '';
+        // Не грубее копейки: целая цена после нормализации («370.00» → «370») не должна
+        // раздувать допуск до половины рубля на единицу количества.
+        $digits = max(2, min(6, strlen(rtrim($fraction, '0'))));
+        $halfUnit = bcdiv('0.5', bcpow('10', (string) $digits, 0), 7);
+        $magnitude = bcmul($quantity, $coeff, 6);
+        if (bccomp($magnitude, '0', 6) < 0) {
+            $magnitude = bcsub('0', $magnitude, 6);
+        }
+
+        return bcmul($magnitude, $halfUnit, 6);
     }
 
     /**
@@ -3560,7 +3659,11 @@ final class DeterministicSpreadsheetEstimateParser
                         if ($legacySets !== [] && in_array($patterns, $legacySets, true) && isset(self::DEFAULT_ROW_PATTERNS[$key])) {
                             $merged[$key] = self::DEFAULT_ROW_PATTERNS[$key];
                         } else {
-                            $merged[$key] = $patterns;
+                            // Словарь расширяет встроенные паттерны, но не отключает их: засеянный
+                            // spreadsheet_row_patterns отстаёт от кода (нет «^всего», резерва,
+                            // лимитированных и зимних затрат), и такие строки концовки иначе
+                            // становились фиктивными позициями с деньгами.
+                            $merged[$key] = array_values(array_unique([...(self::DEFAULT_ROW_PATTERNS[$key] ?? []), ...$patterns]));
                         }
                     }
 
@@ -3667,10 +3770,8 @@ final class DeterministicSpreadsheetEstimateParser
         }
 
         if (is_float($value)) {
-            // Convert raw PHP float from OpenSpout safely into decimal string without scientific loss
-            $formatted = sprintf('%.10F', $value);
-
-            return rtrim(rtrim($formatted, '0'), '.');
+            // 15 значащих цифр без двоичного хвоста, как в estimates-kit.
+            return EstimateBcMath::floatText($value);
         }
 
         return is_scalar($value) ? trim((string) $value) : '';
@@ -3748,6 +3849,31 @@ final class DeterministicSpreadsheetEstimateParser
         }
 
         return $best;
+    }
+
+    /**
+     * Строка нумерации граф, в которой объединённые ячейки дали подряд идущие дубли
+     * («1 2 3 3 3 4 5 6»). Возвращает логический пролёт без дублей или null, если дублей
+     * нет (тогда строку уже обрабатывает {@see numberingSpan()}). Позиции колонок из него
+     * брать нельзя: физические индексы смещены объединениями.
+     *
+     * @param  list<string>  $cells
+     * @return array{start: int, width: int}|null
+     */
+    private static function mergedNumberingSpan(array $cells): ?array
+    {
+        $deduped = [];
+        $previous = null;
+        foreach ($cells as $cell) {
+            $trimmed = trim($cell);
+            if ($trimmed !== '' && $trimmed === $previous) {
+                continue;
+            }
+            $deduped[] = $cell;
+            $previous = $trimmed === '' ? null : $trimmed;
+        }
+
+        return count($deduped) === count($cells) ? null : self::numberingSpan($deduped);
     }
 
     /**

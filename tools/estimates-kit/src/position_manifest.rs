@@ -49,14 +49,53 @@ impl Manifest {
     }
 }
 
+/// Mirrors `DeterministicSpreadsheetEstimateParser::unescapeTextGridCell`: only `\\`, `\n`,
+/// `\r` and `\t` are escape sequences; any other backslash is kept literally.
+fn unescape_cell(cell: &str) -> String {
+    if !cell.contains('\\') {
+        return cell.to_owned();
+    }
+    let mut out = String::with_capacity(cell.len());
+    let mut chars = cell.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('\\') => out.push('\\'),
+            Some('n' | 'r') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            _ => {
+                out.push('\\');
+                continue;
+            }
+        }
+        chars.next();
+    }
+    out
+}
+
 pub fn grid(text: &str) -> Value {
     let mut m = Manifest::default();
+    // escaped_v1 stores multi-line cells as `\n`; without decoding, a wrapped
+    // "Всего по\nпозиции" would not close the position and the Rust manifest
+    // would diverge from the PHP fallback (PositionManifestBuilder::grid).
+    let escaped = text
+        .lines()
+        .any(|line| line.trim() == "## TEXT_GRID_FORMAT: escaped_v1");
     let number = Regex::new(r"^[0-9]{1,8}(?:[./-][0-9]{1,6})?[а-яА-Яa-zA-Z]?$").unwrap();
     let boundary = Regex::new(r"^(?:под)?раздел\b|^глава\b").unwrap();
     let total = Regex::new(r"^(?:итого|всего)\s+по\s+позици[иею]\b").unwrap();
-    for (sheet, block) in text.split("\n## SHEET: ").skip(1).enumerate() {
+    let Some(sheets) = text
+        .strip_prefix("## SHEET: ")
+        .or_else(|| text.split_once("\n## SHEET: ").map(|(_, rest)| rest))
+    else {
+        return m.finish(text);
+    };
+    for (sheet, block) in sheets.split("\n## SHEET: ").enumerate() {
         let mut rows = block.lines();
-        let key = format!("sheet:{}", rows.next().unwrap_or(""));
+        let key = format!("sheet:{}", rows.next().unwrap_or("").trim());
         let mut open: Option<Position> = None;
         let mut section = None;
         let mut starts = 0;
@@ -69,20 +108,43 @@ pub fn grid(text: &str) -> Value {
                 continue;
             };
             let Ok(r) = r.parse::<usize>() else { continue };
-            let cells: Vec<_> = data.split('\t').map(str::trim).collect();
-            let label = data
-                .split_whitespace()
+            let owned: Vec<String> = data
+                .split('\t')
+                .map(|c| {
+                    if escaped {
+                        unescape_cell(c).trim().to_owned()
+                    } else {
+                        c.trim().to_owned()
+                    }
+                })
+                .collect();
+            let cells: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let label = cells
+                .iter()
+                .flat_map(|c| c.split_whitespace())
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_lowercase();
-            if label.starts_with("1 2 3 4")
+            // Merged graph cells are propagated by excel_prepare ("1 2 3 3 3 4"):
+            // collapse consecutive duplicates so the numbering row is still a header.
+            let mut graphs: Vec<&str> = Vec::new();
+            for c in cells.iter().copied().filter(|c| !c.is_empty()) {
+                if graphs.last() != Some(&c) {
+                    graphs.push(c);
+                    if graphs.len() == 4 {
+                        break;
+                    }
+                }
+            }
+            let numbering = graphs.starts_with(&["1", "2", "3", "4"]);
+            if numbering
                 || (label.contains("наименование")
                     && (label.contains("№") || label.contains("обоснование")))
             {
                 header = true;
                 // Repeated column numbering can move the ordinal mid-sheet.
                 // A blank ordinal on a resource row must not move it back.
-                if label.starts_with("1 2 3 4") {
+                if numbering {
                     ordinal_col = cells.iter().position(|v| *v == "1").unwrap_or(0);
                 }
                 continue;
@@ -192,6 +254,26 @@ mod tests {
         assert_eq!(m["entries"][0]["total_anchor"], "sheet:1:row:42");
         assert_eq!(m["entries"][1]["position_id"], 1);
     }
+    #[test]
+    fn escaped_multiline_total_closes_position() {
+        let m = grid(
+            "## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: ЛСР\n40\t1\tМонтаж\\nстен\t2\n41\t\tВсего по\\nпозиции\t6\n42\t2\tРаботы\t3\n43\t\tИтого по позиции\t8",
+        );
+        assert_eq!(m["confidence"], "exact");
+        assert_eq!(m["total_positions"], 2);
+        assert_eq!(m["entries"][0]["total_anchor"], "sheet:1:row:41");
+        assert_eq!(unescape_cell(r"a\\b\q\tc"), "a\\b\\q\tc");
+    }
+
+    #[test]
+    fn merged_numbering_row_is_still_a_header() {
+        let m = grid(
+            "## SHEET: A\n1\t\t1\t2\t3\t3\t3\t4\n2\t\t1\tWork\tWork\tWork\tm\t2\n3\t\t2\tMore\tMore\tMore\tm\t3",
+        );
+        assert_eq!(m["confidence"], "exact");
+        assert_eq!(m["total_positions"], 2);
+    }
+
     #[test]
     fn ordinal_follows_repeated_headers() {
         let m = grid(

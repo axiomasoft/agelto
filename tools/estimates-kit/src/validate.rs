@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -1368,41 +1368,68 @@ fn validate_totals_tree(
         }
     }
 
+    // O(1) parent lookup: a linear `find` per step made deep chains O(n^2) per node
+    // (a 64 MiB payload could stall the validator). First occurrence wins, as before.
+    let mut parent_of: HashMap<&str, Option<&str>> = HashMap::with_capacity(parents.len());
+    for (id, parent, _) in &parents {
+        parent_of.entry(id.as_str()).or_insert(parent.as_deref());
+    }
+
+    // Cache failing chains too. Each cycle member reports itself as the first
+    // repeated node, while a path leading into the cycle reports its entry.
+    #[derive(Clone, Copy)]
+    enum Chain<'a> {
+        Root,
+        Missing(&'a str),
+        Cycle(&'a str),
+    }
+    let mut resolved = HashMap::with_capacity(parents.len());
     for (start_id, _, idx) in &parents {
-        let mut cursor = Some(start_id.as_str());
-        let mut visited = HashSet::new();
-        while let Some(curr) = cursor {
-            if !visited.insert(curr) {
-                errors.push(ValidationIssue {
-                    code: "totals_tree_cycle_or_missing_parent".into(),
-                    path: format!("{totals_path}/{idx}"),
-                    message: format!("Totals tree contains a cycle involving node_id '{curr}'"),
-                    source_ref: None,
-                    expected: None,
-                    actual: Some(curr.to_string()),
-                });
-                break;
+        let mut curr = start_id.as_str();
+        let mut path = Vec::new();
+        let mut seen = HashSet::new();
+        let result = loop {
+            if let Some(&known) = resolved.get(curr) {
+                break known;
             }
-            let Some((_, parent_opt, _)) = parents.iter().find(|(id, _, _)| id == curr) else {
-                break;
-            };
-            if let Some(parent) = parent_opt.as_deref() {
-                if !ids.contains(parent) {
-                    errors.push(ValidationIssue {
-                        code: "totals_tree_cycle_or_missing_parent".into(),
-                        path: format!("{totals_path}/{idx}"),
-                        message: format!("Totals node references unknown parent_id '{parent}'"),
-                        source_ref: None,
-                        expected: None,
-                        actual: Some(parent.to_string()),
-                    });
-                    break;
+            if !seen.insert(curr) {
+                for &member in path.iter().rev() {
+                    resolved.insert(member, Chain::Cycle(member));
+                    if member == curr {
+                        break;
+                    }
                 }
-                cursor = Some(parent);
-            } else {
-                cursor = None;
+                break Chain::Cycle(curr);
             }
+            path.push(curr);
+            match parent_of.get(curr) {
+                Some(Some(parent)) => curr = parent,
+                Some(None) => break Chain::Root,
+                None => break Chain::Missing(curr),
+            }
+        };
+        for node in path {
+            resolved.entry(node).or_insert(result);
         }
+        let (actual, message) = match result {
+            Chain::Root => continue,
+            Chain::Cycle(id) => (
+                id,
+                format!("Totals tree contains a cycle involving node_id '{id}'"),
+            ),
+            Chain::Missing(id) => (
+                id,
+                format!("Totals node references unknown parent_id '{id}'"),
+            ),
+        };
+        errors.push(ValidationIssue {
+            code: "totals_tree_cycle_or_missing_parent".into(),
+            path: format!("{totals_path}/{idx}"),
+            message,
+            source_ref: None,
+            expected: None,
+            actual: Some(actual.to_owned()),
+        });
     }
 }
 
@@ -1567,6 +1594,27 @@ fn check_decimal_bounded(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn totals_tree_preserves_each_cycle_entry_and_missing_parent() {
+        let nodes = [
+            json!({"id":"a","pid":"b"}),
+            json!({"id":"b","pid":"c"}),
+            json!({"id":"c","pid":"b"}),
+            json!({"id":"d","pid":"c"}),
+            json!({"id":"e","pid":"missing"}),
+            json!({"id":"f","pid":"e"}),
+            json!({"id":"root"}),
+            json!({"id":"ok","pid":"root"}),
+        ];
+        let mut errors = Vec::new();
+        validate_totals_tree(&nodes, "/tt", true, &mut errors);
+        let actual: Vec<_> = errors
+            .iter()
+            .map(|e| e.actual.as_deref().unwrap())
+            .collect();
+        assert_eq!(actual, ["b", "b", "c", "c", "missing", "missing"]);
+    }
 
     #[test]
     fn slice_accepts_anchored_rows_without_a_document_footer() {

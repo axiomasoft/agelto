@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Gold;
 
 use App\Dto\Procurement\Gold\GoldFormProfileColumns;
+use App\Support\Numbers\EstimateBcMath;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
@@ -60,7 +61,7 @@ final readonly class WorksheetCellReader
         }
 
         if (is_float($value)) {
-            return rtrim(rtrim(sprintf('%.10F', $value), '0'), '.');
+            return EstimateBcMath::floatText($value);
         }
 
         return is_scalar($value) || $value instanceof \Stringable ? trim((string) $value) : '';

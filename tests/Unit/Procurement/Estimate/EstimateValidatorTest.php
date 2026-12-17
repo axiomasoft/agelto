@@ -37,13 +37,19 @@ test('validate возвращает valid когда полнота и ариф�
         ->and($report->notes)->toBe([]);
 });
 
-test('validate помечает suspicious при небольшом расхождении rows_expected/извлечено (≤10%)', function () {
+test('validate считает потерю одной позиции существенной даже при расхождении 5%', function (): void {
     $rows = array_map(static fn (int $i): EstimateRow => validatorRow($i, totalPrice: '10.00'), range(1, 19));
 
     $report = app(EstimateValidator::class)->validate(rowsExpected: 20, rows: $rows, totals: null);
 
-    expect($report->status)->toBe(EstimateValidationStatus::Suspicious)
+    expect($report->status)->toBe(EstimateValidationStatus::Invalid)
         ->and($report->notes)->not->toBe([]);
+
+    $rows[] = validatorRow(20, totalPrice: '10.00');
+    $rows[] = validatorRow(21, totalPrice: '10.00');
+    $extra = app(EstimateValidator::class)->validate(rowsExpected: 20, rows: $rows, totals: null);
+    expect($extra->status)->toBe(EstimateValidationStatus::Suspicious)
+        ->and($extra->notes)->not->toBe([]);
 });
 
 test('validate помечает invalid при серьёзной потере позиций (>10% расхождение)', function () {

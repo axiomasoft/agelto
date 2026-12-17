@@ -5,7 +5,9 @@ use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use calamine::{Data, Dimensions, Reader, SheetType, SheetVisible, Xls, Xlsb};
+use calamine::{
+    Data, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsb,
+};
 use encoding_rs::{UTF_16BE, UTF_16LE, WINDOWS_1251};
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader as XmlReader, XmlVersion};
@@ -18,6 +20,12 @@ const MANIFEST_PREVIEW_SHEETS: usize = 3;
 const MANIFEST_HEAD_ROWS: usize = 30;
 const MANIFEST_TAIL_ROWS: usize = 25;
 const MAX_ODS_REPEAT_EXPAND: u32 = 1_000;
+/// Per-cell text cap for ODS `<text:s text:c="N"/>` expansion (26 bytes of XML -> 32 KB).
+const MAX_ODS_CELL_TEXT_BYTES: usize = 131_072;
+/// Cell values are cloned per referenced cell (shared strings, merges, ODS repeats):
+/// `max_cells` counts cells, not bytes, so a single huge string could exhaust memory
+/// long before the `max_text_bytes` output check.
+const MAX_SHEET_VALUE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XLSX_ROW: u32 = 1_048_576;
 const MAX_XLSX_COL: u32 = 16_384;
 const MAX_RAW_CELLS_JSON_BYTES: usize = 1_572_864;
@@ -252,7 +260,7 @@ pub struct ExcelPrepareSuccess {
 }
 
 pub enum PrepareOutcome {
-    Ok(ExcelPrepareSuccess),
+    Ok(Box<ExcelPrepareSuccess>),
     Rejected(ExcelPrepareFailure),
 }
 
@@ -1456,12 +1464,11 @@ fn parse_xlsx_shared_strings<R: Read + Seek>(
             Ok(Event::End(ref e)) => match e.local_name().as_ref() {
                 "t" => in_t = false,
                 "rPh" => phonetic_depth = phonetic_depth.saturating_sub(1),
-                "si" => {
-                    if in_si {
-                        strings.push(std::mem::take(&mut current));
-                        in_si = false;
-                        in_t = false;
-                    }
+                "si" if in_si => {
+                    strings.push(decode_ooxml_escapes(&current));
+                    current.clear();
+                    in_si = false;
+                    in_t = false;
                 }
                 _ => {}
             },
@@ -1478,6 +1485,38 @@ fn parse_xlsx_shared_strings<R: Read + Seek>(
     }
 
     Ok(strings)
+}
+
+/// Decodes OOXML `_xHHHH_` escapes (e.g. `Кабель_x000D_\nВВГ`) exactly like PhpSpreadsheet
+/// `StringHelper::controlCharacterOOXML2PHP`, so the Rust and PHP grids stay identical.
+fn decode_ooxml_escapes(text: &str) -> String {
+    static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"_x([0-9A-F]{4})_(?:_x(D[CDEF][0-9A-F]{2})_)?").unwrap()
+    });
+    if !text.contains("_x") {
+        return text.to_owned();
+    }
+    PATTERN
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            let hex = |s: &str| u32::from_str_radix(s, 16).unwrap_or(0xFFFD);
+            let high = hex(&caps[1]);
+            let as_char = |v: u32| char::from_u32(v).unwrap_or('\u{FFFD}');
+            let Some(low) = caps.get(2).map(|m| hex(m.as_str())) else {
+                return if (0xD800..=0xDFFF).contains(&high) {
+                    "\u{FFFD}".to_owned()
+                } else {
+                    as_char(high).to_string()
+                };
+            };
+            if (0xDC00..=0xDFFF).contains(&high) {
+                "\u{FFFD}".to_owned()
+            } else if !(0xD800..=0xDBFF).contains(&high) {
+                format!("{}\u{FFFD}", as_char(high))
+            } else {
+                as_char(0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00)).to_string()
+            }
+        })
+        .into_owned()
 }
 
 fn resolve_xml_entity(r: &BytesRef<'_>) -> std::result::Result<Option<char>, InternalError> {
@@ -1659,6 +1698,7 @@ fn parse_xlsx_worksheet_xml(
 
     let mut total_rows: usize = 0;
     let mut cell_nodes: usize = 0;
+    let mut value_bytes: usize = 0;
     let mut values: BTreeMap<(u32, u32), String> = BTreeMap::new();
     let mut merges: Vec<MergeRange> = Vec::new();
     let mut formulas: BTreeMap<(u32, u32), String> = BTreeMap::new();
@@ -1861,6 +1901,17 @@ fn parse_xlsx_worksheet_xml(
                         if let Some((val, ctype)) = resolved
                             && !val.is_empty()
                         {
+                            // Shared strings are cloned per referencing cell: bound the bytes.
+                            value_bytes = value_bytes.saturating_add(val.len());
+                            if value_bytes > MAX_SHEET_VALUE_BYTES {
+                                return Err(InternalError::limit(
+                                    "max_text_bytes",
+                                    format!(
+                                        "Превышен лимит объёма значений на листе {sheet_path}."
+                                    ),
+                                    false,
+                                ));
+                            }
                             values.insert(coord, val);
                             cell_types.insert(coord, ctype);
                         }
@@ -1907,7 +1958,7 @@ fn resolve_xlsx_cell_value(
             (!text.is_empty()).then_some((text, "s"))
         }
         "inlineStr" => {
-            let text = is_raw.trim().to_owned();
+            let text = decode_ooxml_escapes(is_raw).trim().to_owned();
             (!text.is_empty()).then_some((text, "s"))
         }
         "str" => {
@@ -2144,7 +2195,8 @@ fn parse_ods_content(
 ) -> std::result::Result<Vec<ParsedSheet>, InternalError> {
     let xml = decode_xml_to_utf8(bytes);
     let mut reader = XmlReader::from_str(xml.as_ref());
-    reader.config_mut().trim_text(false);
+    // Even a self-closing cell may contain an office:value or a cached formula.
+    reader.config_mut().expand_empty_elements = true;
 
     let mut sheets: Vec<ParsedSheet> = Vec::new();
     let mut total_cells_budget: usize = 0;
@@ -2158,6 +2210,7 @@ fn parse_ods_content(
     let mut cur_formulas: BTreeMap<(u32, u32), String> = BTreeMap::new();
     let mut cur_types: BTreeMap<(u32, u32), &'static str> = BTreeMap::new();
     let mut cur_sheet_info_rows: u32 = 0;
+    let mut cur_value_bytes: usize = 0;
 
     let mut row_index: u32 = 0;
     let mut row_repeat: u32 = 1;
@@ -2197,6 +2250,7 @@ fn parse_ods_content(
                     cur_formulas.clear();
                     cur_types.clear();
                     cur_sheet_info_rows = 0;
+                    cur_value_bytes = 0;
                     row_index = 0;
                     row_repeat = 1;
                     col_index = 0;
@@ -2215,24 +2269,12 @@ fn parse_ods_content(
                         .and_then(|s| s.parse::<u32>().ok())
                         .unwrap_or(1)
                         .max(1);
-                    let delta = (row_repeat as usize)
-                        .checked_mul(cell_col_repeat as usize)
-                        .ok_or_else(|| {
-                            InternalError::limit("max_cells", "Превышен лимит ячеек ODS.", false)
-                        })?;
-                    total_cells_budget = total_cells_budget.saturating_add(delta);
-                    if total_cells_budget > config.max_cells {
-                        return Err(InternalError::limit(
-                            "max_cells",
-                            "Превышен лимит ячеек ODS.",
-                            false,
-                        ));
-                    }
+                    // The cell budget is charged only when values are materialised
+                    // (End `table-cell`): LibreOffice routinely writes a styled tail
+                    // `rows-repeated=1048553 x columns-repeated=1024` with no data.
 
-                    cell_start_col = col_index + 1;
+                    cell_start_col = col_index.saturating_add(1);
                     if !is_covered {
-                        cur_sheet_info_rows =
-                            cur_sheet_info_rows.max(row_index.saturating_add(row_repeat - 1));
                         in_cell = true;
                         cell_value_type = attr_by_local_name(e, "value-type")?;
                         cell_raw_value = attr_by_local_name(e, "value")?;
@@ -2263,51 +2305,6 @@ fn parse_ods_content(
                     }
                     p_count += 1;
                     in_p = true;
-                }
-                "s" if in_cell && in_p && annotation_depth == 0 => {
-                    let count = attr_by_local_name(e, "c")?
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .unwrap_or(1)
-                        .min(32_767);
-                    for _ in 0..count {
-                        cell_text.push(' ');
-                    }
-                }
-                "tab" if in_cell && in_p && annotation_depth == 0 => {
-                    cell_text.push('\t');
-                }
-                "line-break" if in_cell && in_p && annotation_depth == 0 => {
-                    cell_text.push('\n');
-                }
-                _ => {}
-            },
-            Ok(Event::Empty(ref e)) => match e.local_name().as_ref() {
-                "table-row" if in_table => {
-                    let rep = attr_by_local_name(e, "number-rows-repeated")?
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(1)
-                        .max(1);
-                    row_index = row_index.saturating_add(rep);
-                }
-                "table-cell" | "covered-table-cell" if in_table => {
-                    let col_rep = attr_by_local_name(e, "number-columns-repeated")?
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(1)
-                        .max(1);
-                    let delta = (row_repeat as usize)
-                        .checked_mul(col_rep as usize)
-                        .ok_or_else(|| {
-                            InternalError::limit("max_cells", "Превышен лимит ячеек ODS.", false)
-                        })?;
-                    total_cells_budget = total_cells_budget.saturating_add(delta);
-                    if total_cells_budget > config.max_cells {
-                        return Err(InternalError::limit(
-                            "max_cells",
-                            "Превышен лимит ячеек ODS.",
-                            false,
-                        ));
-                    }
-                    col_index = col_index.saturating_add(col_rep);
                 }
                 "s" if in_cell && in_p && annotation_depth == 0 => {
                     let count = attr_by_local_name(e, "c")?
@@ -2371,11 +2368,9 @@ fn parse_ods_content(
                         cur_merges.push(merge);
                     }
 
-                    if row_repeat <= MAX_ODS_REPEAT_EXPAND
-                        && cell_col_repeat <= MAX_ODS_REPEAT_EXPAND
                     {
                         let formula_norm = cell_formula.as_deref().map(normalize_ods_formula);
-                        if let Some((val, ctype)) = resolve_ods_cell_value(
+                        let resolved = resolve_ods_cell_value(
                             cell_value_type.as_deref(),
                             cell_raw_value.as_deref(),
                             cell_date_value.as_deref(),
@@ -2383,8 +2378,45 @@ fn parse_ods_content(
                             cell_bool_value.as_deref(),
                             cell_formula.is_some(),
                             &cell_text,
-                        ) && !val.is_empty()
-                        {
+                        )
+                        .filter(|(val, _)| !val.is_empty());
+                        if resolved.is_some() || formula_norm.is_some() {
+                            // Never silently omit a repeated non-empty range.
+                            if row_repeat > MAX_ODS_REPEAT_EXPAND
+                                || cell_col_repeat > MAX_ODS_REPEAT_EXPAND
+                                || row_index.checked_add(row_repeat - 1).is_none()
+                                || cell_start_col.checked_add(cell_col_repeat - 1).is_none()
+                            {
+                                return Err(InternalError::limit(
+                                    "max_cells",
+                                    "Превышен лимит повторения ячеек ODS.",
+                                    false,
+                                ));
+                            }
+                            let copies = row_repeat as usize * cell_col_repeat as usize;
+                            total_cells_budget = total_cells_budget.saturating_add(copies);
+                            if total_cells_budget > config.max_cells {
+                                return Err(InternalError::limit(
+                                    "max_cells",
+                                    "Превышен лимит ячеек ODS.",
+                                    false,
+                                ));
+                            }
+                            let cell_bytes = resolved.as_ref().map_or(0, |(v, _)| v.len())
+                                + formula_norm.as_ref().map_or(0, String::len);
+                            cur_value_bytes =
+                                cur_value_bytes.saturating_add(cell_bytes.saturating_mul(copies));
+                            if cur_value_bytes > MAX_SHEET_VALUE_BYTES {
+                                return Err(InternalError::limit(
+                                    "max_text_bytes",
+                                    "Превышен лимит объёма значений листа ODS.",
+                                    false,
+                                ));
+                            }
+                            cur_sheet_info_rows =
+                                cur_sheet_info_rows.max(row_index.saturating_add(row_repeat - 1));
+                        }
+                        if let Some((val, ctype)) = resolved {
                             for r_off in 0..row_repeat {
                                 for c_off in 0..cell_col_repeat {
                                     let coord = (row_index + r_off, cell_start_col + c_off);
@@ -2435,6 +2467,13 @@ fn parse_ods_content(
                 ));
             }
             _ => {}
+        }
+        if cell_text.len() > MAX_ODS_CELL_TEXT_BYTES {
+            return Err(InternalError::limit(
+                "max_text_bytes",
+                "Превышен лимит текста ячейки ODS.",
+                false,
+            ));
         }
         buf.clear();
     }
@@ -2917,12 +2956,29 @@ fn parse_xls_container(
         ));
     }
 
-    let mut book = Xls::new(Cursor::new(bytes.as_slice())).map_err(|err| {
-        InternalError::corrupt(
-            "calamine_xls_open",
-            format!("Не удалось открыть .xls: {err}"),
-        )
-    })?;
+    // Xls reads every sheet into dense ranges while opening; calamine's default
+    // budget (100M cells incl. empty ones) lets a tiny file allocate gigabytes
+    // before any of our checks run. Keep the dense budget proportional to max_cells.
+    let mut xls_options = XlsOptions::default();
+    xls_options.max_cells = config
+        .max_cells
+        .max(1)
+        .saturating_mul(8)
+        .min(xls_options.max_cells);
+    let mut book =
+        Xls::new_with_options(Cursor::new(bytes.as_slice()), xls_options).map_err(|err| {
+            if matches!(err, XlsError::CellLimitExceeded { .. }) {
+                return InternalError::limit(
+                    "max_cells",
+                    format!("Превышен лимит ячеек .xls: {err}"),
+                    false,
+                );
+            }
+            InternalError::corrupt(
+                "calamine_xls_open",
+                format!("Не удалось открыть .xls: {err}"),
+            )
+        })?;
 
     let metadata_sheets: Vec<(String, String)> = book
         .sheets_metadata()
@@ -3020,6 +3076,8 @@ where
         let merges: Vec<MergeRange> = raw_merges
             .into_iter()
             .filter(|d| d.end.0 >= d.start.0 && d.end.1 >= d.start.1)
+            // Raw u32 bounds from the file: `+ 1` on u32::MAX would overflow.
+            .filter(|d| d.end.0 < MAX_XLSX_ROW && d.end.1 < MAX_XLSX_COL)
             .map(|d| MergeRange {
                 start_row: d.start.0 + 1,
                 start_col: d.start.1 + 1,
@@ -3145,12 +3203,26 @@ fn build_prepare_outcome(
     let mut prepared_cache: Vec<PreparedSheet> = Vec::with_capacity(parsed_sheets.len());
 
     for mut sheet in parsed_sheets {
+        // Merge propagation clones the anchor into every covered cell; the area is
+        // budgeted in cells, so also bound the bytes it can allocate.
+        let mut merge_bytes: usize = 0;
         for merge in &sheet.merges {
             let anchor = sheet
                 .values
                 .get(&(merge.start_row, merge.start_col))
                 .cloned()
                 .unwrap_or_default();
+            merge_bytes = merge_bytes.saturating_add(anchor.len().saturating_mul(merge.area()));
+            if merge_bytes > MAX_SHEET_VALUE_BYTES {
+                return Err(InternalError::limit(
+                    "max_text_bytes",
+                    format!(
+                        "Превышен лимит объёма объединённых ячеек на листе {}.",
+                        sheet.name
+                    ),
+                    false,
+                ));
+            }
             for r in merge.start_row..=merge.end_row {
                 for c in merge.start_col..=merge.end_col {
                     if anchor.is_empty() {
@@ -3246,8 +3318,8 @@ fn build_prepare_outcome(
         let row_count = sheet.rows.len();
         let col_count = sheet.columns.len();
 
-        if col_count > 0 {
-            if row_count > remaining_grid_positions / col_count {
+        if let Some(max_rows) = remaining_grid_positions.checked_div(col_count) {
+            if row_count > max_rows {
                 return Err(InternalError::limit(
                     "grid_cells_budget",
                     "Превышен лимит размерности текстовой сетки.",
@@ -3257,7 +3329,9 @@ fn build_prepare_outcome(
             remaining_grid_positions -= row_count * col_count;
         }
 
-        let header_line = format!("## SHEET: {}", sheet.name);
+        // A line break in an ODS/XLSX sheet name would split the header and turn
+        // its tail into a fake row for decodeTextGridSheets and position_manifest.
+        let header_line = format!("## SHEET: {}", sheet.name.replace(['\r', '\n', '\t'], " "));
         emitted_bytes = emitted_bytes.saturating_add(1 + header_line.len());
         if emitted_bytes > effective_max_text_bytes {
             return Err(InternalError::limit(
@@ -3364,7 +3438,7 @@ fn build_prepare_outcome(
     };
 
     let text = out_lines.join("\n");
-    Ok(PrepareOutcome::Ok(ExcelPrepareSuccess {
+    Ok(PrepareOutcome::Ok(Box::new(ExcelPrepareSuccess {
         ok: true,
         position_manifest: crate::position_manifest::grid(&text),
         text,
@@ -3374,7 +3448,7 @@ fn build_prepare_outcome(
         workbook_manifest,
         candidate_row_candidates,
         raw_cells,
-    }))
+    })))
 }
 
 // Это метрика плотности листа. Ресурсы и затраты одной позиции РИМ
@@ -3706,12 +3780,26 @@ pub fn escape_text_grid_cell(cell: &str) -> String {
     out
 }
 
+/// Formats a binary cell value (calamine xls/xlsb, ODS formula caches) without float noise.
+///
+/// A fixed `{:.10}` leaked binary noise into large money values
+/// (12345678901.23 -> "12345678901.2299995422"). Excel keeps 15 significant digits,
+/// so use the same fixed precision as EstimateBcMath::floatText without a second rounding.
+/// The 10-decimal cap is kept for tiny residues such as `=A1-B1` -> 1.42e-14 -> "0".
 pub fn format_php_float(value: f64) -> String {
     if !value.is_finite() {
         return String::new();
     }
-    let clean = if value == 0.0 { 0.0 } else { value };
-    let mut s = format!("{clean:.10}");
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    if value.abs() >= 1e15 {
+        let scientific = format!("{value:.14e}");
+        let (mantissa, exponent) = scientific.split_once('e').unwrap();
+        return mantissa.replace('.', "") + &"0".repeat(exponent.parse::<usize>().unwrap() - 14);
+    }
+    let decimals = (14.0 - value.abs().log10().floor()).clamp(0.0, 10.0) as usize;
+    let mut s = format!("{value:.decimals$}");
     if s.contains('.') {
         while s.ends_with('0') {
             s.pop();
@@ -3882,6 +3970,30 @@ fn is_well_formed_bcmath(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn php_float_drops_binary_noise() {
+        assert_eq!(format_php_float(0.1 + 0.2), "0.3");
+        assert_eq!(format_php_float(12_345_678_901.23), "12345678901.23");
+        assert_eq!(format_php_float(1_234_567.89), "1234567.89");
+        assert_eq!(format_php_float(-1.421_085_471_520_2e-14), "0");
+        assert_eq!(format_php_float(-0.0), "0");
+        assert_eq!(format_php_float(0.000_123_456_789_012), "0.0001234568");
+        assert_eq!(format_php_float(45_000.5), "45000.5");
+        assert_eq!(
+            format_php_float(1_234_567_890_123_456.0),
+            "1234567890123460"
+        );
+    }
+
+    #[test]
+    fn ooxml_escapes_match_phpspreadsheet() {
+        assert_eq!(decode_ooxml_escapes("Кабель_x000D_\nВВГ"), "Кабель\r\nВВГ");
+        assert_eq!(decode_ooxml_escapes("_x005F_x000D_"), "_x000D_");
+        assert_eq!(decode_ooxml_escapes("_xD83D__xDE00_"), "\u{1F600}");
+        assert_eq!(decode_ooxml_escapes("_xD800_"), "\u{FFFD}");
+        assert_eq!(decode_ooxml_escapes("_x000d_ без"), "_x000d_ без");
+    }
     use std::io::Write;
     use std::path::PathBuf;
     use zip::ZipWriter;
@@ -4078,7 +4190,10 @@ mod tests {
       <table:table-row>
         <table:table-cell office:value-type="string" table:number-columns-spanned="2"><text:p>Позиция ODS</text:p></table:table-cell>
         <table:covered-table-cell/>
-        <table:table-cell office:value-type="float" office:value="12345678901234.56"><text:p>12345678901234.56</text:p></table:table-cell>
+        <table:table-cell office:value-type="float" office:value="12345678901234.56"/>
+      </table:table-row>
+      <table:table-row table:number-rows-repeated="1048575">
+        <table:table-cell table:number-columns-repeated="1024"/>
       </table:table-row>
     </table:table>
   </office:spreadsheet></office:body>

@@ -61,10 +61,22 @@ final class PositionManifestBuilder
                 $cells = array_map(trim(...), $row['cells']);
                 $r = $row['excel_row'];
                 $label = mb_strtolower(trim(preg_replace('/\s+/u', ' ', implode(' ', $cells)) ?? ''));
-                if (str_starts_with($label, '1 2 3 4') || (str_contains($label, 'наименование') && (str_contains($label, '№') || str_contains($label, 'обоснование')))) {
+                // Объединённые графы размножены excel_prepare («1 2 3 3 3 4»): схлопываем
+                // подряд идущие дубли, чтобы строка нумерации оставалась шапкой.
+                $graphs = [];
+                foreach ($cells as $cell) {
+                    if ($cell !== '' && end($graphs) !== $cell) {
+                        $graphs[] = $cell;
+                        if (count($graphs) === 4) {
+                            break;
+                        }
+                    }
+                }
+                $numbering = $graphs === ['1', '2', '3', '4'];
+                if ($numbering || (str_contains($label, 'наименование') && (str_contains($label, '№') || str_contains($label, 'обоснование')))) {
                     $header = true;
                     // Только новая нумерация граф может сдвинуть колонку позиции.
-                    if (str_starts_with($label, '1 2 3 4')) {
+                    if ($numbering) {
                         $ordinalColumn = array_search('1', $cells, true) ?: 0;
                     }
 

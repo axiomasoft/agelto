@@ -57,16 +57,24 @@ final readonly class CanonicalEstimateDocument
         public array $positionAnchors = [], public bool $windowed = false, public bool $requiresCoverageReview = false) {}
 
     /** Вызывается после сверки всей партии. Подтверждение покрытия не снимает арифметические замечания. */
-    public function withCheckedCoverage(string $confidence): self
+    public function withCheckedCoverage(?string $confidence): self
     {
+        $exact = $confidence === 'exact';
+        // Без точного манифеста эти сигналы не блокируют запись, но запрещают автоактивацию.
+        // cost_coverage_unverified: суммы позиций в другом уровне цен, денежная сверка полноты невозможна.
+        $lossSignal = ! $exact && ($this->verification?->hasCode('numbering_gap') || $this->verification?->hasCode('completeness_mismatch')
+            || $this->verification?->hasCode('missing_prices') || $this->verification?->hasCode('cost_coverage_unverified'));
+        // Сохраняем статус старых документов без манифеста, если нет признаков потерь.
+        if ($confidence === null && ! $lossSignal) {
+            return $this;
+        }
+
+        $confidence ??= 'unknown';
         $header = $this->header;
         $raw = $header['validation_notes'] ?? null;
         $notes = is_string($raw) ? json_decode($raw, true) : [];
         $notes = is_array($notes) ? $notes : [];
         $notes['coverage_confidence'] = $confidence;
-        $exact = $confidence === 'exact';
-        $lossSignal = ! $exact && ($this->verification?->hasCode('numbering_gap') || $this->verification?->hasCode('completeness_mismatch')
-            || $this->verification?->hasCode('missing_prices'));
         if ($confidence === 'unknown' || $lossSignal) {
             $notes['needs_review'] = true;
         }

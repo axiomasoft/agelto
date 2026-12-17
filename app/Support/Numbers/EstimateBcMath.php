@@ -55,12 +55,45 @@ final readonly class EstimateBcMath
                 return null;
             }
 
-            $formatted = rtrim(rtrim(sprintf('%.10F', $value), '0'), '.');
-
-            return self::parse($formatted === '-0' ? '0' : $formatted);
+            return self::parse(self::floatText($value));
         }
 
         return self::parse($value);
+    }
+
+    /**
+     * Десятичная запись двоичного числа ячейки без «шума» float.
+     *
+     * Фиксированный `%.10F` печатал двоичный хвост у крупных сумм
+     * (12345678901.23 → «12345678901.2299995422»). Excel хранит 15 значащих
+     * цифр, поэтому печатаем ровно их, но не больше 10 знаков после запятой:
+     * остаток формулы вроде `=A1-B1` (1.42e-14) по-прежнему даёт «0».
+     * Правило совпадает с `format_php_float` в tools/estimates-kit.
+     */
+    public static function floatText(float $value): string
+    {
+        if (! is_finite($value)) {
+            return '';
+        }
+        if ($value == 0.0) {
+            return '0';
+        }
+
+        if (abs($value) >= 1e15) {
+            // В целой части больше 15 цифр. Младшие разряды тоже округляем.
+            [$mantissa, $exponent] = explode('E', sprintf('%.14E', $value));
+
+            return str_replace(['.', ','], '', $mantissa).str_repeat('0', (int) $exponent - 14);
+        }
+
+        $magnitude = (int) floor(log10(abs($value)));
+        $decimals = max(0, min(10, 14 - $magnitude));
+        $text = sprintf('%.'.$decimals.'F', $value);
+        if (str_contains($text, '.')) {
+            $text = rtrim(rtrim($text, '0'), '.');
+        }
+
+        return $text === '-0' ? '0' : $text;
     }
 
     /**

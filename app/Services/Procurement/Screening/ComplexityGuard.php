@@ -156,11 +156,15 @@ final readonly class ComplexityGuard
         }
 
         // Signal 6 (Spreadsheet & Track selection):
-        $isSpreadsheet = in_array($metrics->extension, ['xlsx', 'xls', 'ods', 'xlsb'], true);
+        // xlsm — тот же OOXML-контейнер, что и xlsx (estimates-kit разбирает их одним путём). Расширение
+        // берётся из имени файла, поэтому без него табличная смета .xlsm уходила в Track 3.
+        $isSpreadsheet = in_array($metrics->extension, ['xlsx', 'xlsm', 'xls', 'ods', 'xlsb'], true);
         $isTextGrid = $metrics->representationKind === RepresentationKind::TextGrid->value;
         if ($screening->document_type !== AiDocumentType::Estimate) {
             $track = self::TRACK_NON_ESTIMATE;
         } elseif ($isSpreadsheet && $isTextGrid && $metrics->excelVisibleSheets === 0 && $metrics->hasSmetaRuSourceSheets) {
+            // Единственное осознанное понижение: скрытые исходные листы Smeta.ru разбираются
+            // детерминированно, LLM нужен только как дешёвый ColumnMapper.
             $tier = ComplexityTier::Low;
             $track = self::TRACK_2A_SMETA_RU_STRUCTURED;
             $triggered[] = 'smeta_ru_hidden_structured';

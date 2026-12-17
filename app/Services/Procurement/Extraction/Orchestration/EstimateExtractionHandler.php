@@ -344,12 +344,13 @@ final readonly class EstimateExtractionHandler implements StageHandler
         } elseif ($result->disposition === StructuredDisposition::SplitRequired
             || ($window->run->usesPositionPlan() && in_array($result->disposition, [StructuredDisposition::InvalidSchema,
                 StructuredDisposition::InvalidSemantics, StructuredDisposition::Incomplete, StructuredDisposition::Unsupported], true))) {
-            $split = ExtractionWindowSplitter::split($window, $progress);
+            $split = ExtractionWindowSplitter::split($window, $progress, rejection: $result->disposition);
             if ($split instanceof BlockedReason) {
                 $blocked = $split;
             } else {
                 $checkpoint = $split->checkpoint ?? throw new \LogicException('Missing split checkpoint.');
                 $depths = $split->depths;
+                $reasks = $split->reasks;
             }
         } elseif ($ordinal === 0 && in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true)) {
             $reasks[$key] = 1;

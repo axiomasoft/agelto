@@ -32,6 +32,7 @@ use App\Support\Numbers\EstimateBcMath;
  * @phpstan-type ReconcilerEstimateSummary array{
  *     ordinal: int,
  *     is_vor: bool,
+ *     has_prices: bool,
  *     calc_method: ?string,
  *     total_rows: int,
  *     item_count: int,
@@ -156,6 +157,8 @@ final readonly class SecondOpinionExtractionReconciler
      * @return array{
      *     valid_count: int,
      *     non_valid_count: int,
+     *     incomplete_count: int,
+     *     item_count: int,
      *     has_discrepancy: bool,
      *     unreadable_rows: int,
      *     error_count: int,
@@ -176,6 +179,8 @@ final readonly class SecondOpinionExtractionReconciler
     ): array {
         $validCount = 0;
         $nonValidCount = 0;
+        $incompleteCount = 0;
+        $itemCount = 0;
         $hasDiscrepancy = false;
         $unreadableRows = 0;
         $errorCount = 0;
@@ -192,6 +197,7 @@ final readonly class SecondOpinionExtractionReconciler
             $itemSignatures = [];
             $baseSum = null;
             $baseRowsCount = 0;
+            $hasPrices = false;
 
             foreach ($rows as $row) {
                 if (isset($row['quality'])) {
@@ -204,6 +210,8 @@ final readonly class SecondOpinionExtractionReconciler
                     continue;
                 }
                 if ($rowType === RowType::Item->value || $rowType === RowType::SummaryRow->value) {
+                    $hasPrices = $hasPrices || isset($row['total_price_curr']) || isset($row['unit_price_curr'])
+                        || isset($row['total_price_base']) || isset($row['unit_price_base']);
                     $qtyParsed = EstimateBcMath::parse($row['quantity'] ?? null);
                     if ($qtyParsed !== null && ($row['is_deductible'] ?? false) === true && bccomp($qtyParsed, '0', EstimateBcMath::QUANTITY_PRECISION) > 0) {
                         $qtyParsed = EstimateBcMath::mul($qtyParsed, '-1', EstimateBcMath::QUANTITY_PRECISION);
@@ -249,6 +257,10 @@ final readonly class SecondOpinionExtractionReconciler
             if ($verification->hasMonetaryDiscrepancy()) {
                 $hasDiscrepancy = true;
             }
+            if (self::isIncomplete($verification)) {
+                $incompleteCount++;
+            }
+            $itemCount += count($itemSignatures);
             if ($verification->hasCode('model_unreadable_fields') && $unreadableRows === 0) {
                 $unreadableRows++;
             }
@@ -263,6 +275,14 @@ final readonly class SecondOpinionExtractionReconciler
             $estResolvedTotal = $verification->resolvedGrandTotal !== null
                 ? EstimateBcMath::parse($verification->resolvedGrandTotal)
                 : null;
+            // ВОР проходит только проверки объёмов, и верификатор не выбирает для неё итог.
+            // Без этого ВОР с ценами ошибочно считалась бы «без цен», и разные суммы не сверялись.
+            if ($estType === EstimateType::BillOfQuantities && ($estimate['totals'] !== [] || isset($estimate['total_amount']))) {
+                $estResolvedTotal ??= (new EstimateArithmeticVerifier)->resolveAuthoritativeGrandTotalFromRaw(
+                    $estimate['totals'],
+                    $estimate['total_amount'] ?? null,
+                );
+            }
             if ($estResolvedTotal !== null) {
                 $estResolvedTotal = EstimateBcMath::roundMoney($estResolvedTotal);
                 $grandTotalAcc = $grandTotalAcc === null
@@ -273,6 +293,7 @@ final readonly class SecondOpinionExtractionReconciler
             $estimateSummaries[] = [
                 'ordinal' => (int) $estimate['ordinal'],
                 'is_vor' => $estType === EstimateType::BillOfQuantities,
+                'has_prices' => $hasPrices,
                 'calc_method' => $rawCalcMethod !== '' ? $rawCalcMethod : null,
                 'total_rows' => count($rows),
                 'item_count' => count($itemSignatures),
@@ -292,6 +313,8 @@ final readonly class SecondOpinionExtractionReconciler
         return [
             'valid_count' => $validCount,
             'non_valid_count' => $nonValidCount,
+            'incomplete_count' => $incompleteCount,
+            'item_count' => $itemCount,
             'has_discrepancy' => $hasDiscrepancy,
             'unreadable_rows' => $unreadableRows,
             'error_count' => $errorCount,
@@ -307,6 +330,8 @@ final readonly class SecondOpinionExtractionReconciler
      * @param  array{
      *     valid_count: int,
      *     non_valid_count: int,
+     *     incomplete_count: int,
+     *     item_count: int,
      *     has_discrepancy: bool,
      *     unreadable_rows: int,
      *     error_count: int,
@@ -319,6 +344,8 @@ final readonly class SecondOpinionExtractionReconciler
      * @param  array{
      *     valid_count: int,
      *     non_valid_count: int,
+     *     incomplete_count: int,
+     *     item_count: int,
      *     has_discrepancy: bool,
      *     unreadable_rows: int,
      *     error_count: int,
@@ -331,6 +358,20 @@ final readonly class SecondOpinionExtractionReconciler
      */
     private function isSecondBetter(array $primary, array $second): bool
     {
+        // Потеря позиций хуже любой арифметики: арифметика уходит на проверку, а неполная
+        // смета блокирует публикацию всего документа (EstimatePublisher::assertComplete).
+        if ($second['incomplete_count'] !== $primary['incomplete_count']) {
+            return $second['incomplete_count'] < $primary['incomplete_count'];
+        }
+        // Счётчики ниже агрегированы по сметам. При разном числе смет вариант, потерявший
+        // целую смету, выиграл бы их без заслуг. Поэтому сначала сравниваем покрытие.
+        if (count($second['estimates']) !== count($primary['estimates'])) {
+            if ($second['item_count'] !== $primary['item_count']) {
+                return $second['item_count'] > $primary['item_count'];
+            }
+
+            return count($second['estimates']) > count($primary['estimates']);
+        }
         if ($second['non_valid_count'] !== $primary['non_valid_count']) {
             return $second['non_valid_count'] < $primary['non_valid_count'];
         }
@@ -349,6 +390,24 @@ final readonly class SecondOpinionExtractionReconciler
         }
         if ($second['row_count'] !== $primary['row_count']) {
             return $second['row_count'] > $primary['row_count'];
+        }
+
+        return false;
+    }
+
+    /**
+     * Признаки неполного извлечения, совпадающие с гейтом публикации: нет позиций,
+     * потеря стоимости более 15% или позиций меньше, чем в независимом манифесте (rows_expected).
+     */
+    private static function isIncomplete(VerificationResult $verification): bool
+    {
+        if ($verification->hasCode('no_item_rows') || $verification->hasCode('cost_coverage_shortfall')) {
+            return true;
+        }
+        foreach ($verification->diagnosticsByCode('completeness_mismatch') as $diag) {
+            if (is_numeric($diag->delta) && (int) $diag->delta < 0) {
+                return true;
+            }
         }
 
         return false;
@@ -393,6 +452,7 @@ final readonly class SecondOpinionExtractionReconciler
 
             $isPricelessVor = $pEst['is_vor']
                 && $sEst['is_vor']
+                && ! $pEst['has_prices'] && ! $sEst['has_prices']
                 && $pEst['resolved_grand_total'] === null
                 && $sEst['resolved_grand_total'] === null
                 && $pEst['resolved_base_total'] === null
