@@ -148,7 +148,7 @@ final readonly class EvictedDocumentRepository
 
         return <<<SQL
             SELECT b.id,b.disk,b.object_key,b.storage_domain_id,b.size_bytes,encode(b.content_hash,'hex') AS hash,
-                   b.deletion_generation,r.id AS representation_id,v.id AS version_id,d.id AS document_id,d.parent_document_id,
+                   b.deletion_generation,r.id AS representation_id,v.id AS version_id,d.id AS document_id,d.status,d.parent_document_id,
                    jsonb_build_array(b.xmin::text,b.ctid::text,s.xmin::text,s.ctid::text,original.deletion_generation,a.id)::text AS revision,
                    {$decision}
             FROM prc_document_representations r

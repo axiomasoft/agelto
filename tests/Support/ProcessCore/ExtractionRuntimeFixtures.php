@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
@@ -48,13 +49,13 @@ final class ExtractionRuntimeFixtures
     }
 
     /** @return array{WorkId,ExecutionLease,AnalysisWindowSnapshot,string} */
-    public static function work(?RowRange $range = null, ?AnalysisRecipe $recipe = null, ?RepresentationCoverage $coverage = null, bool $sealPlan = true): array
+    public static function work(?RowRange $range = null, ?AnalysisRecipe $recipe = null, ?RepresentationCoverage $coverage = null, bool $sealPlan = true, ?SourceDocumentMetadata $metadata = null): array
     {
         $period = FinancialFixtures::reset();
         self::bind();
         app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, self::VERSION);
         app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, self::VERSION);
-        $window = AiFixtures::window(range: $range, recipe: $recipe, coverage: $coverage, sealPlan: $sealPlan);
+        $window = AiFixtures::window(range: $range, recipe: $recipe, coverage: $coverage, sealPlan: $sealPlan, metadata: $metadata);
         $work = new WorkId(LedgerFixtures::uuid());
         $input = new ExtractionWindowInput($window->run->id, $window->windowKey, $window->run->recipe->hash);
         app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(

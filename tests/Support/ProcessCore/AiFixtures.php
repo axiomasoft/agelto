@@ -12,9 +12,12 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
+use App\Dto\Procurement\Ai\Planning\PositionManifestEntry;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -138,13 +141,24 @@ final class AiFixtures
             new CoverageStrategy(20, 1), 'RUB', 'ru-RU');
     }
 
-    public static function window(?PinnedLlmContext $context = null, ?RowRange $range = null, ?AnalysisRecipe $recipe = null, ?RepresentationCoverage $coverage = null, bool $sealPlan = true): AnalysisWindowSnapshot
+    /** @return array{position_manifest: array<string, mixed>} */
+    public static function singlePositionMeta(ContentHash $hash): array
+    {
+        // Независимая разметка фикстуры: заголовок и одна позиция на второй строке.
+        $manifest = new PositionManifest($hash->hex, 'exact', [
+            new PositionManifestEntry(0, 'page:1', 1, 2, 2, '1', null, false, false),
+        ]);
+
+        return ['position_manifest' => $manifest->fields()];
+    }
+
+    public static function window(?PinnedLlmContext $context = null, ?RowRange $range = null, ?AnalysisRecipe $recipe = null, ?RepresentationCoverage $coverage = null, bool $sealPlan = true, ?SourceDocumentMetadata $metadata = null): AnalysisWindowSnapshot
     {
         self::storageDomains();
         $recipe ??= self::recipe($context);
         $document = DocumentStorageFixtures::document();
         $domain = DocumentStorageFixtures::domain();
-        $source = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload('fixture source', $domain));
+        $source = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload('fixture source', $domain), $metadata);
         $representation = DocumentStorageFixtures::upload('fixture anchored representation', $domain);
         $repId = app(ProcessTransaction::class)->run(function () use ($source, $representation, $recipe, $domain, $coverage): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);

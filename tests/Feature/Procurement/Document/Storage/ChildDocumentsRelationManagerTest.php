@@ -47,6 +47,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -377,9 +378,10 @@ function finishDocumentWork(WireFixture $wire, ExecutionTarget $target, WorkId $
         }
         $lease = FinalizeFixtures::rerun($work);
         $outcome = $handler->execute($input, app(ExecutionContextFactory::class)->open($lease));
-        app(WorkFinalizer::class)->finish($lease, $outcome);
+        $completion = app(WorkFinalizer::class)->finish($lease, $outcome);
         if ($outcome instanceof StageSucceeded) {
-            expect($responses)->toBe([]);
+            expect($completion->state?->value)->toBe('succeeded')
+                ->and($responses)->toBe([]);
 
             return;
         }
@@ -431,6 +433,18 @@ function finishDocumentWork(WireFixture $wire, ExecutionTarget $target, WorkId $
 function publishDocumentWindows(WireFixture $wire, ExecutionTarget $target, AnalysisRunSnapshot $run, string $number): void
 {
     expect($run->usesPositionPlan())->toBeTrue();
+    LlmRoutingPolicy::query()->updateOrCreate(
+        ['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'medium', 'priority' => 0],
+        [
+            'model_id' => $target->model_id,
+            'preferred_execution_via' => 'agenthub_cli',
+            'pinned_account_id' => $target->account_id,
+            'input_mode' => AnalysisInputMode::AttachedDocumentDialogue->value,
+            'effort' => 'low',
+            'criteria' => ['requires_raw_pdf_vision' => false],
+            'is_active' => true,
+        ],
+    );
     $screening = DB::table('prc_process_work')->where('document_version_id', $run->documentVersionId)
         ->where('stage', 'screening')->where('state', 'ready')->soleValue('id');
     $discovery = new PageDiscoveryOutput(array_map(static fn (int $page): DiscoveredPage => new DiscoveredPage($page, 1), range(0, 3)), []);

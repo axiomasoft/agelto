@@ -655,8 +655,8 @@ test('estimate:parse --live фиксирует grand_total_mismatch, когда 
         $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
 
         expect($exitCode)->toBe(0, $output)
-            ->and($decoded['verification']['status'] ?? null)->toBe('arithmetic_discrepancy_flagged')
-            ->and($decoded['verification']['diagnostic_codes'] ?? [])->toContain('grand_total_mismatch')
+            ->and($decoded['verification']['status'] ?? null)->toBe('suspicious')
+            ->and($decoded['verification']['diagnostic_codes'] ?? [])->toContain('grand_total_mismatch', 'cost_coverage_shortfall')
             ->and($decoded['verification']['delta'] ?? null)->toBe('699.00')
             ->and($decoded['verification']['reask_reason'] ?? null)->toBe('discrepancy_ratio_exceeded')
             ->and($decoded['verification']['reask_decision']['should_reask'] ?? null)->toBeFalse()

@@ -42,6 +42,10 @@ test('загрузка приложения регистрирует мигра�
         'proxyma:doctor', 'proxyma:diagnose', 'proxyma:metrics', 'proxyma:health-reset', 'proxyma:probe',
     ]);
 
+    // Планировщик приложения проверяет таблицы CleanupPipeline в основной тестовой схеме.
+    DB::setDefaultConnection('pgsql');
+    expect(Schema::hasTable('cleanup_handler_runs'))->toBeTrue()
+        ->and(Schema::hasTable('prc_settings'))->toBeTrue();
     $retention = collect(app(Schedule::class)->events())->sole(fn ($event): bool => str_contains($event->command ?? '', 'cleanup:run --due --apply'));
     expect(config('cleanup.handlers')['proxyma.retention']['interval_minutes'])->toBe(60)
         ->and($retention->expression)->toBe('* * * * *')

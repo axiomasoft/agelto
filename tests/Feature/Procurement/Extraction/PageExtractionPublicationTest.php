@@ -117,7 +117,8 @@ test('одна квитанция сохраняет два чанка, посл
     $screen(FinalizeFixtures::running($screeningWork));
     $sealed = $ledger->value('declared_coverage');
     $window = app(AnalysisPlanRepository::class)->plans($run)[0]->windows[0];
-    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)
+    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_window_id', $window->id->value)
+        ->where('input_payload->analysis_run_id', $run->id->value)
         ->where('input_payload->window_key', $window->windowKey)->soleValue('id')));
     $input = new ExtractionWindowInput($run->id, $window->windowKey, $run->recipe->hash);
     $execute = static fn ($lease) => app(ExtractionHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));

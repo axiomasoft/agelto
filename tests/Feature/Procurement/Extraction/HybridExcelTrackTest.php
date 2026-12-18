@@ -772,21 +772,14 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
         ->and(hybridScreeningProgress($out3)->hybridEscalationReason)->toBe(HybridExcelTrack::ESCALATION_REASON);
     $finalizer->finish($lease3, $out3);
 
-    // Tick 4: Escalated run seamlessly executes DiscoveryStep
+    // Точный манифест листа уже задаёт границы. Лишняя квитанция discovery оставила бы активный запрос.
+    expect($run->source?->positions?->confidence)->toBe('exact');
     $lease4 = FinalizeFixtures::running($work);
-    $discoveryJson = json_encode([
-        'pages' => [['page_index' => 0, 'estimate_ordinal' => 1]],
-        'ambiguous_pages' => [],
-    ], JSON_THROW_ON_ERROR);
-    PageRuntimeFixtures::capture($lease4, $run, $period, $discoveryJson, new PageRange(0, $run->source->pageCount ?? throw new RuntimeException('Нет числа страниц')));
-    $finalizer->finish($lease4, $handler->execute($input, $contexts->open($lease4)));
-
-    // Tick 5: Screening completes -> escalates prc_analysis_runs to track_3_llm + medium & spawns ExtractionWindowInput!
-    $lease5 = FinalizeFixtures::running($work);
-    $out5 = $handler->execute($input, $contexts->open($lease5));
-    expect($out5)->toBeInstanceOf(StageSucceeded::class)
-        ->and(Assert::isInstanceOf(Assert::isInstanceOf($out5, StageSucceeded::class)->result, ScreeningCompleted::class)->hybridExcel)->toBeFalse();
-    expect($finalizer->finish($lease5, $out5)->state?->value)->toBe('succeeded');
+    $out4 = $handler->execute($input, $contexts->open($lease4));
+    expect($out4)->toBeInstanceOf(StageSucceeded::class)
+        ->and(Assert::isInstanceOf(Assert::isInstanceOf($out4, StageSucceeded::class)->result, ScreeningCompleted::class)->hybridExcel)->toBeFalse()
+        ->and($finalizer->finish($lease4, $out4)->state?->value)->toBe('succeeded')
+        ->and(DB::table('llm_provider_calls')->count())->toBe(2);
 
     $runRow = DB::table('prc_analysis_runs')->where('id', $run->id->value)->sole();
     $escalation = app(AnalysisRequestRepository::class)->hybridEscalation($run->id);

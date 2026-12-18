@@ -148,7 +148,7 @@ XML;
     return $bytes;
 }
 
-function runTrack1Pipeline(string $bytes, string $filename, string $extension, string $mime): array
+function runTrack1Pipeline(string $bytes, string $filename, string $extension, string $mime, bool $expectShortfall = false): array
 {
     app()->instance(StageRegistry::class, new StageRegistry);
     app()->instance(AnalysisProviderConnections::class, new AnalysisProviderConnections);
@@ -205,7 +205,17 @@ function runTrack1Pipeline(string $bytes, string $filename, string $extension, s
     $pubLease = FinalizeFixtures::running($pubWork);
     $pubInput = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
     $pubOutcome = app(PublicationHandler::class)->execute($pubInput, $contexts->open($pubLease));
-    expect($finalizer->finish($pubLease, $pubOutcome)->state?->value)->toBe('succeeded');
+    $finished = $finalizer->finish($pubLease, $pubOutcome);
+    if ($expectShortfall) {
+        expect($finished->state?->value)->toBe('blocked')
+            ->and(DB::table('prc_process_work')->where('id', $pubWork->value->value)->soleValue('reason_code'))->toBe('extraction_incomplete')
+            ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse()
+            ->and(DB::table('prc_document_versions')->where('id', $run->documentVersionId)->soleValue('published_analysis_run_id'))->toBeNull();
+        Http::assertNothingSent();
+
+        return app(NativeEstimateTrack::class)->buildCanonicalDocuments($run, null, null);
+    }
+    expect($finished->state?->value)->toBe('succeeded');
 
     Http::assertNothingSent();
 
@@ -229,7 +239,7 @@ test('NativeEstimateTrack обрабатывает GSFX сквозным пот�
         ->and($result['estimate']->calc_method)->toBe(CalcMethod::ResourceIndex->value)
         ->and($result['estimate']->tax_regime)->toBe(TaxRegime::UsnVat5->value)
         ->and($result['estimate']->total_amount)->toBe('30975.00')
-        ->and($result['estimate']->validation_status)->toBe('valid')
+        ->and($result['estimate']->validation_status)->toBe('valid_unverified_coverage')
         ->and($result['sections'])->toHaveCount(1)
         ->and($result['items'])->toHaveCount(1)
         ->and($result['items'][0]->code)->toBe('ФЕР06-01-001-01')
@@ -454,11 +464,11 @@ XML;
 test('NativeEstimateTrack обрабатывает АРПС 1.10 за $0 (off-by-one фиксы, тип 50, пропуск 40, Q_sub и ресурсы 30)', function (): void {
     $arpsLines = [
         '1#АРПС 1.10#Гранд-Смета#2026#',
-        '3#Договор №1#Объект Б#г. Казань#ЛСР-АРПС-1#Смета на ремонт#########15000.00#2001#0#Стройка#ПД#ФЕР-2022#',
+        '3#Договор №1#Объект Б#г. Казань#ЛСР-АРПС-1#Смета на ремонт#########1220.00#2001#0#Стройка#ПД#ФЕР-2022#',
         '10#0#1#Общестроительные работы#',
         '20#1#ФЕР01-01-001#м3#Разработка грунта#100#40#50#10#10#0#0#0#2.0#0.5#100#40#50#10#10#0#0#0#2.0#0.5#0#10#0###',
         '30#01.1.01#м3#Песок строительный#2#1.5#200#0#0#',
-        '50#НДС 22%#0#2703.28#',
+        '50#НДС 22%#0#220.00#',
         '40#нестандартная запись#',
     ];
     $arpsBytes = mb_convert_encoding(implode("\r\n", $arpsLines)."\r\n", 'CP866', 'UTF-8');
@@ -468,7 +478,8 @@ test('NativeEstimateTrack обрабатывает АРПС 1.10 за $0 (off-by
     expect($res['run']->analysis_track)->toBe(ComplexityGuard::TRACK_1_NATIVE)
         ->and($res['estimate']->estimate_number)->toBe('ЛСР-АРПС-1')
         ->and($res['estimate']->tax_regime)->toBe(TaxRegime::OsnoVat22->value)
-        ->and($res['estimate']->total_amount)->toBe('15000.00')
+        ->and($res['estimate']->total_amount)->toBe('1220.00')
+        ->and($res['totals']->firstWhere('kind', TotalKind::Vat->value)->amount)->toBe('220.00')
         ->and($res['sections'])->toHaveCount(1)
         ->and($res['sections'][0]->title)->toBe('1. Общестроительные работы')
         ->and($res['items'])->toHaveCount(1)
@@ -1083,8 +1094,10 @@ test('NativeEstimateTrack отклоняет legacy GGE summary без node_seq/
   </ObjectEstimate>
 </Construction>
 XML;
-    $multiRes = runTrack1Pipeline($multiChapterXml, 'multi-subtree.gge', 'gge', 'application/xml');
-    expect($multiRes['estimate']->total_amount)->toBe('150.00');
+    // Сумма глав восстановлена, но позиции подтверждают лишь 50 из 150. Публикация запрещена.
+    [$multi] = runTrack1Pipeline($multiChapterXml, 'multi-subtree.gge', 'gge', 'application/xml', expectShortfall: true);
+    expect($multi->header['total_amount'])->toBe('150.00')
+        ->and($multi->verification?->hasCode('cost_coverage_shortfall'))->toBeTrue();
 
     // 7: GSFX resource summation retains combined scale (decimals(qty) + decimals(rate) = 12) before single final round:
     // 1.005001 * (2500.123456 + 2499.876544) = 5025.005 -> 5025.01 (NOT 5025.00!)
@@ -1200,7 +1213,7 @@ XML;
     $kaPassport = json_decode($kaRes['estimate']->passport, true, flags: JSON_THROW_ON_ERROR);
     $kaAttrs = json_decode($kaRes['items'][0]->attributes, true, flags: JSON_THROW_ON_ERROR);
 
-    expect($kaRes['estimate']->validation_status)->toBe('valid')
+    expect($kaRes['estimate']->validation_status)->toBe('valid_unverified_coverage')
         ->and($kaRes['estimate']->total_amount)->toBeNull()
         ->and($kaPassport['type'])->toBe('market_analysis')
         ->and($kaPassport['object_name'])->toBe('Капитальный ремонт кинозала ФОК "Светлогорский"')
@@ -1290,7 +1303,7 @@ XML;
     $ka402Res = runTrack1Pipeline($ka402Xml, 'ka-402.gge', 'gge', 'application/xml');
     $ka402Attrs = json_decode((string) $ka402Res['items'][0]->attributes, true, flags: JSON_THROW_ON_ERROR);
 
-    expect($ka402Res['estimate']->validation_status)->toBe('valid')
+    expect($ka402Res['estimate']->validation_status)->toBe('valid_unverified_coverage')
         ->and($ka402Res['items'][0]->unit_price_curr)->toBe('5900.00')
         ->and($ka402Res['items'][0]->total_price_curr)->toBe('59000.00')
         ->and($ka402Res['estimate']->total_amount)->toBe('59000.00')

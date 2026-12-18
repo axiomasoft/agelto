@@ -15,6 +15,8 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Crawler\Crawler;
@@ -31,6 +33,7 @@ use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
+use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -54,7 +57,15 @@ use ControLlm\Application\Execution\ProviderCodecs;
 use ControLlm\Application\Execution\ReceiptPolicies;
 use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
 use ControLlm\Application\Providers\GeminiWireCodec;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Queue\Jobs\RedisJob;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -83,6 +94,8 @@ use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('e2e');
 
+const E2E_GEMINI_MODEL = 'fixture-model';
+
 function e2eTwoPagePdfBytes(string $workDir): string
 {
     $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
@@ -93,10 +106,58 @@ function e2eTwoPagePdfBytes(string $workDir): string
     return (string) file_get_contents($target);
 }
 
+/** The scanned PDF must resolve to the same loopback connection in both worker modes. */
+function e2eGeminiContext(WireFixture $wire): PinnedLlmContext
+{
+    $provider = Provider::query()->updateOrCreate(['code' => 'gemini'], [
+        'driver' => 'gemini', 'transport_kind' => 'direct_api', 'is_active' => true,
+        'base_url' => $wire->url('/')->origin->value(),
+        'connection_config' => ['api_version' => 'v1beta'],
+    ]);
+    $account = LlmAccount::query()->updateOrCreate(['label' => 'fixture-account'], [
+        'provider_id' => $provider->id, 'execution_via' => 'direct_api',
+        'budget_account_id' => 'fixture-account', 'credential_key' => 'fixture-key',
+        'billing_mode' => 'metered_api', 'billing_tier' => 'paid_standard',
+        'status' => 'active', 'credit_deposited_micros' => 50_000_000,
+        'is_available_remote' => true, 'locally_enabled' => true,
+    ]);
+    $model = LlmModel::query()->updateOrCreate(['model_key' => E2E_GEMINI_MODEL], [
+        'vendor' => 'gemini', 'display_name' => 'Gemini fixture', 'complexity_tier' => 'high',
+        'context_window_tokens' => 1_048_576, 'max_output_tokens' => 4096,
+        'allowed_efforts' => ['low'], 'default_effort' => 'low',
+        'capabilities' => ['native_json_schema' => true, 'wire_protocol' => 'generate_content'],
+        'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 1_000_000, 'output_per_1m' => 8_000_000],
+        'is_active' => true, 'sort_order' => 100,
+    ]);
+    ExecutionTarget::query()->updateOrCreate(['account_id' => $account->id, 'model_id' => $model->id], [
+        'remote_model_id' => $model->model_key,
+        'quota_group' => 'fixture', 'allowed_efforts' => $model->allowed_efforts, 'default_effort' => $model->default_effort,
+        'availability' => 'ready', 'priority' => 1, 'is_available_remote' => true, 'locally_enabled' => true,
+    ]);
+    $mode = AnalysisInputMode::WindowedStructured->value;
+    LlmRoutingPolicy::query()->updateOrCreate(
+        ['scope_key' => 'estimate', 'purpose' => 'extraction', 'complexity_tier' => 'high', 'priority' => 0],
+        [
+            'model_id' => $model->id, 'preferred_execution_via' => 'direct_api', 'pinned_account_id' => $account->id,
+            'input_mode' => $mode, 'effort' => 'low', 'max_output_tokens' => 4096,
+            'criteria' => ['requires_raw_pdf_vision' => false], 'is_active' => true,
+        ],
+    );
+    $route = app(SmartTargetResolver::class)->resolve(new TargetSelectionRequest(
+        'estimate', TaskPurpose::Rows, 'high', pageCount: 2, preferredMode: $mode, isScanned: true,
+    ));
+    if (! $route instanceof ResolvedExecutionTarget) {
+        throw new RuntimeException('Для тестового скана PDF не найден маршрут Gemini.');
+    }
+    expect($route->model->model_key)->toBe(E2E_GEMINI_MODEL);
+
+    return AnalysisContextFactory::fromTarget($route);
+}
+
 function e2eGeminiEnvelope(string $modelJson): string
 {
     return json_encode([
-        'modelVersion' => 'fixture-model-resolved/1',
+        'modelVersion' => E2E_GEMINI_MODEL,
         'candidates' => [
             [
                 'content' => [
@@ -285,27 +346,19 @@ function processPipelineE2e(bool $horizon): Closure
 
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
 
-        $llmContext = new PinnedLlmContext(
-            'fixture-provider',
-            'fixture-account',
-            'v1beta',
-            'fixture-model',
-            'route/1',
-            ['max_output_tokens' => 4096, 'temperature' => '0.25'],
-            ['budget' => 128, 'include_thoughts' => false],
-        );
+        $llmContext = e2eGeminiContext($wire);
         $providerProfile = TransportFixtures::profile(['total_seconds' => 4]);
-        app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('fixture-provider'), [
+        app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('gemini'), [
             new SourceTargetDefinition(
-                'provider:fixture-provider:generate',
+                'provider:gemini:generate',
                 'provider',
                 $wire->url('/', false)->origin,
                 [$providerProfile],
             ),
         ]));
 
-        app(ReceiptPolicies::class)->register('fixture-provider', new GeminiAssetReceiptPolicy);
-        app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
+        app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
+        app(ProviderCodecs::class)->register('gemini', new GeminiWireCodec);
         $connections = new AnalysisProviderConnections;
         $connections->register(new AnalysisProviderConnection(
             $llmContext,
@@ -405,24 +458,28 @@ function processPipelineE2e(bool $horizon): Closure
             'Content-Length' => (string) strlen($pdfBytes),
         ]);
 
+        $generatePath = '/v1beta/models/'.E2E_GEMINI_MODEL.':generateContent';
         $wire->respond(
-            '/v1beta/models/fixture-model:generateContent',
+            $generatePath,
             e2eGeminiEnvelope(ScreeningRuntimeFixtures::raw()),
             headers: ['Content-Type' => 'application/json'],
             method: 'POST',
         );
         $wire->respond(
-            '/v1beta/models/fixture-model:generateContent',
+            $generatePath,
             e2eGeminiEnvelope('{"pages":[{"page_index":0,"estimate_ordinal":1},{"page_index":1,"estimate_ordinal":1}],"ambiguous_pages":[]}'),
             headers: ['Content-Type' => 'application/json'],
             method: 'POST',
         );
-        $wire->respond(
-            '/v1beta/models/fixture-model:generateContent',
-            e2eGeminiEnvelope(e2eExtractionJson(1, new PageRange(0, 2), [[0, 0], [1, 0]])),
-            headers: ['Content-Type' => 'application/json'],
-            method: 'POST',
-        );
+        foreach ([0, 1] as $page) {
+            $wire->respond(
+                $generatePath,
+                e2eGeminiEnvelope(e2eExtractionJson(1, new PageRange($page, $page + 1), [[$page, 0]])),
+                headers: ['Content-Type' => 'application/json'],
+                method: 'POST',
+                bodyContains: "[page:{$page}:line:0;row_index:",
+            );
+        }
 
         Okpd2Node::query()->firstOrCreate(
             ['platform_id' => $platform->id, 'code' => '41.20'],
@@ -497,6 +554,12 @@ function processPipelineE2e(bool $horizon): Closure
             }
         }
 
+        $work = DB::table('prc_process_work')->get(['stage', 'state', 'reason_code', 'execution_attempts']);
+        $succeeded = $work->where('state', 'succeeded')->pluck('stage')->all();
+        $diagnostics = json_encode($work, JSON_THROW_ON_ERROR);
+        foreach (['listing', 'detail', 'download', 'prepare', 'screening', 'extraction', 'publication'] as $stage) {
+            expect(in_array($stage, $succeeded, true))->toBeTrue("Стадия {$stage} не завершилась успешно. ".$diagnostics);
+        }
         expect($totalDispatched)->toBeGreaterThanOrEqual(10);
 
         $procurement = Procurement::query()->where('source_identity_value', $regNumber)->sole();
@@ -539,20 +602,19 @@ function processPipelineE2e(bool $horizon): Closure
 
         $analysisRun = DB::table('prc_analysis_runs')->where('id', $version->published_analysis_run_id)->sole();
         expect($analysisRun->publication_status)->toBe('published')
-            ->and(DB::table('prc_analysis_windows')->where('run_id', $analysisRun->id)->count())->toBe(1)
-            ->and(DB::table('prc_analysis_chunks')->where('run_id', $analysisRun->id)->count())->toBe(1)
-            ->and(DB::table('llm_provider_calls')->where('receipt_state', 'verified')->where('outcome', 'success')->count())->toBe(3)
-            ->and(DB::table('llm_provider_requests')->where('state', 'completed')->count())->toBe(3)
-            ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->count())->toBe(3);
+            ->and(DB::table('prc_analysis_windows')->where('run_id', $analysisRun->id)->count())->toBe(2)
+            ->and(DB::table('prc_analysis_chunks')->where('run_id', $analysisRun->id)->count())->toBe(2)
+            ->and(DB::table('prc_process_work')->where('stage', 'extraction')->where('state', 'succeeded')
+                ->whereIn('analysis_window_id', DB::table('prc_analysis_windows')->select('id')->where('run_id', $analysisRun->id))
+                ->distinct()->count('analysis_window_id'))->toBe(2)
+            ->and(DB::table('llm_provider_calls')->where('receipt_state', 'verified')->where('outcome', 'success')
+                ->pluck('resolved_model_version')->all())->toBe(array_fill(0, 4, E2E_GEMINI_MODEL))
+            ->and(DB::table('llm_provider_requests')->where('state', 'completed')->count())->toBe(4)
+            ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->count())->toBe(4);
 
         $estimate = Estimate::query()->where('document_version_id', $version->id)->sole();
         expect($estimate->procurement_id)->toBe($procurement->id)
             ->and(DB::table('prc_estimate_items')->where('estimate_id', $estimate->id)->count())->toBe(2);
-
-        foreach (['listing', 'detail', 'download', 'prepare', 'screening', 'extraction', 'publication'] as $stage) {
-            expect(DB::table('prc_process_work')->where('stage', $stage)->where('state', 'succeeded')->count())
-                ->toBeGreaterThanOrEqual(1, "Stage {$stage} must have succeeded work");
-        }
 
         // Exercise status_refresh stage through RefreshRepository producer and real Redis queue delivery.
         $refreshShell = '<a class="cardMainInfo__purchaseLink">№ '.$regNumber.'</a>'
@@ -561,8 +623,10 @@ function processPipelineE2e(bool $horizon): Closure
         $wire->respond('/eis/card/common-info', $refreshShell.CardHtmlFixture::commonInfo(), headers: ['Content-Type' => 'text/html; charset=utf-8']);
 
         DB::update("UPDATE prc_procurements SET next_status_due_at = clock_timestamp() - interval '1 second' WHERE id = ?", [$procurement->id]);
-        $refreshWork = app(RefreshRepository::class)->scheduleStatus($procurement->id);
-        expect($refreshWork)->not->toBeNull();
+        $refreshWork = app(RefreshRepository::class)->scheduleStatus($procurement->id)
+            ?? throw new RuntimeException('Не удалось запланировать обновление статуса.');
+        expect(DB::table('prc_process_work')->where('id', $refreshWork->value->value)->soleValue('stage'))
+            ->toBe(StageCode::StatusRefresh->value);
 
         app(FeederDaemon::class)->tick();
         $relay->tick();

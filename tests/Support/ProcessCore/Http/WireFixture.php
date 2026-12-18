@@ -19,7 +19,7 @@ final class WireFixture
 
     private Process $process;
 
-    /** @var array<string, list<array{status: int, headers: array<string, string>, body_base64: string, drop: bool, record_body: bool}>> */
+    /** @var array<string, list<array{status: int, headers: array<string, string>, body_base64: string, drop: bool, record_body: bool, body_contains: ?string}>> */
     private array $responses = [];
 
     /** @var ?array{key: string, cert: string} */
@@ -94,13 +94,13 @@ final class WireFixture
     }
 
     /** @param array<string, string> $headers */
-    public function respond(string $path, string $body, int $status = 200, array $headers = [], string $method = 'GET', bool $replace = false, bool $drop = false, bool $recordBody = false): void
+    public function respond(string $path, string $body, int $status = 200, array $headers = [], string $method = 'GET', bool $replace = false, bool $drop = false, bool $recordBody = false, ?string $bodyContains = null): void
     {
         $key = $method.' '.$path;
         if ($replace) {
             $this->responses[$key] = [];
         }
-        $this->responses[$key][] = ['status' => $status, 'headers' => (object) $headers, 'body_base64' => base64_encode($body), 'drop' => $drop, 'record_body' => $recordBody];
+        $this->responses[$key][] = ['status' => $status, 'headers' => (object) $headers, 'body_base64' => base64_encode($body), 'drop' => $drop, 'record_body' => $recordBody, 'body_contains' => $bodyContains];
         file_put_contents($this->root.'/responses.tmp', json_encode($this->responses, JSON_THROW_ON_ERROR));
         rename($this->root.'/responses.tmp', $this->root.'/responses.json');
     }

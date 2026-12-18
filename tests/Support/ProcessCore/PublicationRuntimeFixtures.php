@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\ProcessCore;
 
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
@@ -19,9 +20,9 @@ use Illuminate\Support\Facades\DB;
 final class PublicationRuntimeFixtures
 {
     /** @return array{WorkId,ExecutionLease,PublicationInput,AnalysisWindowSnapshot} */
-    public static function ready(?string $raw = null, ?RepresentationCoverage $coverage = null): array
+    public static function ready(?string $raw = null, ?RepresentationCoverage $coverage = null, ?SourceDocumentMetadata $metadata = null): array
     {
-        [$work, $lease, $window, $period] = ExtractionRuntimeFixtures::work(coverage: $coverage);
+        [$work, $lease, $window, $period] = ExtractionRuntimeFixtures::work(coverage: $coverage, metadata: $metadata);
         ExtractionRuntimeFixtures::capture($lease, $window, $period, $raw ?? AiFixtures::raw());
         $input = new ExtractionWindowInput($window->run->id, $window->windowKey, $window->run->recipe->hash);
         for ($i = 0; $i < 2; $i++) {

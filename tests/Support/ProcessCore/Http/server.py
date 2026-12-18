@@ -53,6 +53,13 @@ class Http(http.server.BaseHTTPRequestHandler):
             responses = definitions.get(route_key)
             if responses:
                 response = responses[min(ordinal - 1, len(responses) - 1)]
+                if response.get("body_contains"):
+                    matches = [item for item in responses if item.get("body_contains")
+                               and item["body_contains"].encode() in request_body]
+                    if len(matches) != 1:
+                        self.send_error(400, "Expected exactly one matching fixture")
+                        return
+                    response = matches[0]
         evidence = {"kind": "http", "path": self.path, "method": self.command, "ordinal": ordinal,
                     "headers": dict(self.headers), "body_sha256": hashlib.sha256(request_body).hexdigest()}
         if response and response.get("record_body"):

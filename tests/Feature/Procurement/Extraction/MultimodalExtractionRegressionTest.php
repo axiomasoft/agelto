@@ -683,38 +683,86 @@ test('sparse PostgresBulkInserter and manual platform_id=NULL reanalysis & Launc
         ->and($reanalysis?->cohortKey)->toBe('manual');
 });
 
-test('LaunchCandidateAnalysisAction rejects missing basis plan before inserting candidate run and uses expectedAnalysisGeneration', function (): void {
+function publishedTrack3Basis(bool $missingPageProof = false): AnalysisRunSnapshot
+{
     [$emptyBasis, $docId, $period] = PageRuntimeFixtures::prepared();
     app(AnalysisProviderConnections::class)->register(
         new AnalysisProviderConnection($emptyBasis->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, TransportFixtures::profile(), 'key'),
         name: 'openai',
     );
-    app(ProcessTransaction::class)->run(function () use ($emptyBasis, $docId): void {
+
+    return app(ProcessTransaction::class)->run(function () use ($emptyBasis, $docId, $missingPageProof): AnalysisRunSnapshot {
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$docId]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$emptyBasis->documentVersionId]);
+        if ($missingPageProof) {
+            // Старое представление заявляет четыре страницы, но содержит доказательства только для первых трёх.
+            $representationId = DB::scalar("INSERT INTO prc_document_representations
+                (document_version_id, kind, blob_id, preparation_recipe_hash, content_hash, range_key, tool_version,
+                 coverage_manifest, coverage_manifest_schema_version, storage_path, disk, size_bytes, mime, generated_at)
+                SELECT document_version_id, kind, blob_id, preparation_recipe_hash, content_hash, 'legacy', tool_version,
+                    coverage_manifest #- '{pages,3}', coverage_manifest_schema_version, storage_path, disk, size_bytes, mime, generated_at
+                FROM prc_document_representations WHERE id = ? RETURNING id", [$emptyBasis->representationId]);
+            Assert::integer($representationId);
+            $emptyBasis = new AnalysisRunSnapshot(
+                $emptyBasis->id, $emptyBasis->documentVersionId, $representationId, $emptyBasis->representationHash,
+                $emptyBasis->recipe, $emptyBasis->generation, $emptyBasis->expectedDocumentHeadGeneration,
+                $emptyBasis->expectedAnalysisGeneration, $emptyBasis->requestedReason, source: $emptyBasis->source,
+            );
+        }
         app(AnalysisRepository::class)->storeRunLocked($emptyBasis);
+        DB::table('prc_document_versions')->where('id', $emptyBasis->documentVersionId)->update(['published_analysis_run_id' => $emptyBasis->id->value]);
+        DB::table('prc_analysis_runs')->where('id', $emptyBasis->id->value)->update([
+            'publication_status' => 'published',
+            'publication_digest' => DB::raw("decode('".str_repeat('a', 64)."', 'hex')"),
+        ]);
+
+        return $emptyBasis;
     });
-    DB::table('prc_document_versions')->where('id', $emptyBasis->documentVersionId)->update(['published_analysis_run_id' => $emptyBasis->id->value]);
-    DB::table('prc_analysis_runs')->where('id', $emptyBasis->id->value)->update([
-        'publication_status' => 'published',
-        'publication_digest' => DB::raw("decode('".str_repeat('a', 64)."', 'hex')"),
-    ]);
+}
+
+test('LaunchCandidateAnalysisAction отклоняет базис без подтверждения четвёртой страницы до создания кандидата', function (): void {
+    $basis = publishedTrack3Basis(missingPageProof: true);
+    $runsBefore = DB::table('prc_analysis_runs')->count();
+    $command = new CandidateLaunchCommand(LedgerFixtures::uuid()->value, $basis->documentVersionId,
+        $basis->id->value, AnalysisInputMode::WindowedStructured, 'openai');
+
+    expect(fn () => app(LaunchCandidateAnalysisAction::class)->launch($command))
+        ->toThrow(InvalidArgumentException::class, 'Missing original page proof.');
+    expect(DB::table('prc_analysis_runs')->count())->toBe($runsBefore);
+});
+
+test('LaunchCandidateAnalysisAction восстанавливает план из источника, проверяет версию и использует analysis_generation', function (): void {
+    $emptyBasis = publishedTrack3Basis();
     $runsBefore = DB::table('prc_analysis_runs')->count();
     $action = app(LaunchCandidateAnalysisAction::class);
 
     expect(fn () => $action->launch(new CandidateLaunchCommand(
         commandId: LedgerFixtures::uuid()->value,
-        documentVersionId: $emptyBasis->documentVersionId,
+        documentVersionId: $emptyBasis->documentVersionId + 1,
         basisRunId: $emptyBasis->id->value,
         inputMode: AnalysisInputMode::WindowedStructured,
         targetRef: 'openai',
         actorId: null,
-    )))->toThrow(InvalidArgumentException::class, 'непустой план окон');
+    )))->toThrow(InvalidArgumentException::class, 'Базис другой версии документа.');
 
     expect(DB::table('prc_analysis_runs')->count())->toBe($runsBefore);
 
-    // When basis plan exists, candidate work gets basis version's analysis_generation (2) instead of head_generation (1).
-    $sealedPlan = (new WindowPlanner)->plan($emptyBasis, 1, new PageRange(0, 4), $emptyBasis->source?->anchors ?? []);
+    // У старого базиса без плана достаточно подготовленного текста с доказанным покрытием.
+    $recover = new CandidateLaunchCommand(LedgerFixtures::uuid()->value, $emptyBasis->documentVersionId,
+        $emptyBasis->id->value, AnalysisInputMode::WindowedStructured, 'openai');
+    $recoveredId = $action->launch($recover);
+    $recovered = app(AnalysisRepository::class)->getRun(new ProcessUuid($recoveredId));
+    expect($action->launch($recover))->toBe($recoveredId)
+        ->and(DB::table('prc_analysis_runs')->count())->toBe($runsBefore + 1)
+        ->and($recovered->recipe->analyzerVersion)->toBe(AnalysisRecipe::POSITION_ANALYZER)
+        ->and($recovered->source?->positions?->confidence)->toBe('unknown')
+        ->and(DB::table('prc_analysis_windows')->where('run_id', $emptyBasis->id->value)->count())->toBe(0)
+        ->and(DB::table('prc_analysis_windows')->where('run_id', $recoveredId)->orderBy('window_key')->pluck('window_key')->all())
+        ->toBe(['estimate:1:pages:0:1', 'estimate:1:pages:1:2', 'estimate:1:pages:2:3', 'estimate:1:pages:3:4']);
+
+    // После перехода с прежнего плана из двух окон каждое новое окно получает ревизию версии документа.
+    Assert::notNull($emptyBasis->source);
+    $sealedPlan = (new WindowPlanner)->plan($emptyBasis, 1, new PageRange(0, 4), $emptyBasis->source->anchors);
     app(ProcessTransaction::class)->run(function () use ($emptyBasis, $sealedPlan): void {
         foreach ($sealedPlan->windows as $window) {
             app(AnalysisRepository::class)->storeWindowLocked($window);
@@ -731,10 +779,10 @@ test('LaunchCandidateAnalysisAction rejects missing basis plan before inserting 
         actorId: null,
     ));
     $workRevisions = DB::table('prc_process_work')
-        ->whereIn('analysis_window_id', fn ($q) => $q->select('id')->from('prc_analysis_windows')->where('run_id', $candidateRunId))
+        ->whereIn('analysis_window_id', DB::table('prc_analysis_windows')->select('id')->where('run_id', $candidateRunId))
         ->pluck('input_revision')
         ->all();
-    expect($workRevisions)->toBe([5, 5])
+    expect($workRevisions)->toBe([5, 5, 5, 5])
         ->and($emptyBasis->expectedDocumentHeadGeneration)->toBe(2);
 });
 

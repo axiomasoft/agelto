@@ -6,11 +6,9 @@ use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
+use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
-use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
-use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
-use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
@@ -576,7 +574,7 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
 
     $base = AiFixtures::recipe();
-    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1), analyzerVersion: AnalysisRecipe::POSITION_ANALYZER);
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
@@ -661,12 +659,12 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     $procD = Procurement::factory()->create();
     $docE1 = Document::factory()->create(['procurement_id' => $procC->id, 'platform_id' => $procC->platform_id, 'title' => 'ЛСР_1.pdf', 'extension' => 'pdf']);
     $revE1 = DocumentStorageFixtures::observe(new DocumentHead($docE1->id, 1, null), DocumentStorageFixtures::upload('identical estimate pdf', $domain));
-    $reprE = "[page:1]\nЛСР 02-01-01\n";
+    $reprE = "[page:1]\nЛСР 02-01-01\n1 Работа 125000.50\n";
     $uploadE = DocumentStorageFixtures::upload($reprE, $domain);
     $repE1Id = app(ProcessTransaction::class)->run(function () use ($domain, $revE1, $uploadE, $recipe, $covA): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
-        return app(DocumentRepresentationRepository::class)->storeLocked($revE1->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE1->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA, AiFixtures::singlePositionMeta($uploadE->hash));
     });
 
     $runE1Id = LedgerFixtures::uuid();
@@ -771,7 +769,7 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     app(ProcessTransaction::class)->run(function () use ($domain, $revE2, $uploadE, $recipe, $covA): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
-        return app(DocumentRepresentationRepository::class)->storeLocked($revE2->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE2->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA, AiFixtures::singlePositionMeta($uploadE->hash));
     });
 
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
@@ -807,7 +805,7 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
     app(ProcessTransaction::class)->run(function () use ($domain, $revE3, $uploadE, $recipe, $covA): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
-        return app(DocumentRepresentationRepository::class)->storeLocked($revE3->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE3->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA, AiFixtures::singlePositionMeta($uploadE->hash));
     });
 
     $manualRunId = ProcessUuid::random();
@@ -842,7 +840,7 @@ test('AnalysisReuseService проверяет verifier_version, закрывае
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
 
     $base = AiFixtures::recipe();
-    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1), analyzerVersion: AnalysisRecipe::POSITION_ANALYZER);
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
@@ -1134,7 +1132,7 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
 
     $base = AiFixtures::recipe();
-    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1), analyzerVersion: AnalysisRecipe::POSITION_ANALYZER);
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
@@ -1142,15 +1140,15 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
 
     $donorDoc = DocumentStorageFixtures::document();
     $donorRev = DocumentStorageFixtures::observe(new DocumentHead($donorDoc->id, 1, null), DocumentStorageFixtures::upload('windowed-donor-src', $domain));
-    $donorText = "[page:1]\nЛСР 03-01-01\n";
+    $donorText = "[page:1]\nЛСР 03-01-01\n1 Работа 1000\n";
     $donorRepr = DocumentStorageFixtures::upload($donorText, $domain);
     $donorCov = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
     $donorRepId = app(ProcessTransaction::class)->run(function () use ($domain, $donorRev, $donorRepr, $recipe, $donorCov): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
-        return app(DocumentRepresentationRepository::class)->storeLocked($donorRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+        return app(DocumentRepresentationRepository::class)->storeLocked($donorRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov, AiFixtures::singlePositionMeta($donorRepr->hash));
     });
-    $sourceManifest = (new AnalysisRepresentation)->source($donorText, $donorRepr->hash, $donorCov->json());
+    $sourceManifest = (new AnalysisRepresentation)->source($donorText, $donorRepr->hash, $donorCov->json(), AiFixtures::singlePositionMeta($donorRepr->hash));
     $donorRunId = LedgerFixtures::uuid();
     $donorSnapshot = new AnalysisRunSnapshot(
         id: $donorRunId,
@@ -1164,14 +1162,9 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
         requestedReason: 'seed',
         source: $sourceManifest,
     );
-    app(ProcessTransaction::class)->run(function () use ($donorSnapshot, $sourceManifest): void {
-        $analyses = app(AnalysisRepository::class);
-        $plans = app(AnalysisPlanRepository::class);
-        $analyses->storeRunLocked($donorSnapshot);
-        $range = new PageRange(0, 1);
-        $win = new AnalysisWindowSnapshot(ProcessUuid::derived('donor-win:'.$donorSnapshot->id->value), $donorSnapshot, 'est:1:pages:0:1', $range, 1, $sourceManifest->anchorsFor($range));
-        $analyses->storeWindowLocked($win);
-        $plans->sealLocked($donorSnapshot, [new AnalysisWindowPlan($donorSnapshot, 1, $range, [$win])]);
+    app(ProcessTransaction::class)->run(function () use ($donorSnapshot): void {
+        app(AnalysisRepository::class)->storeRunLocked($donorSnapshot);
+        app(AnalysisPlanRepository::class)->sealDiscoveryLocked($donorSnapshot, new DiscoveryCheckpoint([], [1]));
     });
     $pubDigest = ContentHash::of('donor-digest');
     $estScreeningJson = CanonicalJson::encode([
@@ -1193,7 +1186,7 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
     $targetRev = DocumentStorageFixtures::observe(new DocumentHead($targetDoc->id, 1, null), DocumentStorageFixtures::upload('windowed-donor-src', $domain));
     app(ProcessTransaction::class)->run(function () use ($domain, $targetRev, $donorRepr, $recipe, $donorCov): void {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
-        app(DocumentRepresentationRepository::class)->storeLocked($targetRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+        app(DocumentRepresentationRepository::class)->storeLocked($targetRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov, AiFixtures::singlePositionMeta($donorRepr->hash));
     });
     expect(app(AnalysisFeeder::class)->reconcile())->toBeGreaterThanOrEqual(1);
     $reusedRunId = (string) DB::table('prc_document_versions')->where('id', $targetRev->id)->value('published_analysis_run_id');
@@ -1219,12 +1212,12 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
     $legacyReusedRepId = app(ProcessTransaction::class)->run(function () use ($domain, $legacyReusedRev, $donorRepr, $recipe, $donorCov): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
-        return app(DocumentRepresentationRepository::class)->storeLocked($legacyReusedRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+        return app(DocumentRepresentationRepository::class)->storeLocked($legacyReusedRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov, AiFixtures::singlePositionMeta($donorRepr->hash));
     });
     $legacyReusedRunId = ProcessUuid::random();
     DB::insert(
         "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,declared_coverage,declared_coverage_schema_version,run_role,input_mode,reused_from_run_id,screening_result,screening_result_schema_version,screening_disposition)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'legacy_reused','published',decode(?,'hex'),?::jsonb,2,'default','windowed_structured',?,?::jsonb,1,'extract')",
+         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'legacy_reused','published',decode(?,'hex'),?::jsonb,3,'default','windowed_structured',?,?::jsonb,1,'extract')",
         [$legacyReusedRunId->value, $legacyReusedRev->id, $legacyReusedRepId, $donorRepr->hash->hex, $recipe->json, $recipe->hash->hex, $legacyReusedRev->head->generation, $pubDigest->hex, CanonicalJson::encode(['source' => $sourceManifest->fields(), 'estimates' => null]), $donorRunId->value, $estScreeningJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation=2,current_analysis_run_id=?,published_analysis_run_id=? WHERE id=?', [$legacyReusedRunId->value, $legacyReusedRunId->value, $legacyReusedRev->id]);

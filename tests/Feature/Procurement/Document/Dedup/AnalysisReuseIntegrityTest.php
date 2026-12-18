@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Actions\Procurement\Ai\ReviewAnalysisAction;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
@@ -65,28 +66,31 @@ function publishedAnalysisReusePair(
     AnalysisInputMode $mode = AnalysisInputMode::WindowedStructured,
     bool $legacyCopy = false,
     string $disposition = 'extract',
+    string $analyzerVersion = AnalysisRecipe::POSITION_ANALYZER,
+    bool $withManifest = true,
 ): array {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
     ScreeningRuntimeFixtures::bind();
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
     $base = AiFixtures::recipe();
-    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1), analyzerVersion: $analyzerVersion);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
     app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
 
     $domain = DocumentStorageFixtures::domain();
-    $text = DocumentStorageFixtures::upload("[page:1]\nЛСР 02-01-01\n", $domain);
-    $prepare = function (string $bytes) use ($domain, $text, $recipe, $mode): AnalysisRunSnapshot {
+    $text = DocumentStorageFixtures::upload("[page:1]\nЛСР 02-01-01\n1 Работа 1000\n", $domain);
+    $prepare = function (string $bytes) use ($domain, $text, $recipe, $mode, $withManifest): AnalysisRunSnapshot {
         $procurement = Procurement::factory()->create();
         $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'title' => 'ЛСР.pdf', 'extension' => 'pdf']);
         $rev = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload($bytes, $domain));
-        $repId = app(ProcessTransaction::class)->run(function () use ($domain, $rev, $text, $recipe): int {
+        $repId = app(ProcessTransaction::class)->run(function () use ($domain, $rev, $text, $recipe, $withManifest): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
             $coverage = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
 
-            return app(DocumentRepresentationRepository::class)->storeLocked($rev->head, $text, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $coverage);
+            return app(DocumentRepresentationRepository::class)->storeLocked($rev->head, $text, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $coverage,
+                $withManifest ? AiFixtures::singlePositionMeta($text->hash) : []);
         });
 
         return new AnalysisRunSnapshot(ProcessUuid::random(), $rev->id, $repId, $text->hash, $recipe, 1, $rev->head->generation, 2, 'seed', inputMode: $mode);
@@ -134,6 +138,18 @@ function publishedAnalysisReusePair(
 
     return [$donor, $prepare($targetBytes)];
 }
+
+test('публикация PDF с прежним рецептом или без точного манифеста требует нового скрининга', function (string $version, bool $withManifest): void {
+    [, $target] = publishedAnalysisReusePair(analyzerVersion: $version, withManifest: $withManifest);
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBeNull()
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->exists())->toBeFalse()
+        ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1);
+    Http::assertNothingSent();
+})->with([
+    'прежний рецепт' => ['estimate-pages/1', true],
+    'без манифеста' => [AnalysisRecipe::POSITION_ANALYZER, false],
+]);
 
 test('ошибка чтения скрининга не превращается в запрос нового анализа', function (): void {
     [$donor, $target] = publishedAnalysisReusePair();

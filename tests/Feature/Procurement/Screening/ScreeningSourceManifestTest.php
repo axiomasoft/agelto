@@ -66,7 +66,7 @@ test('новая постраничная версия закрепляет ма
         ->and(DB::table('llm_provider_calls')->sole()->outcome)->toBe('success');
 });
 
-test('явный повтор отменённого постраничного анализа сохраняет версию и ширину окна', function (): void {
+test('явный повтор отменённого постраничного анализа переходит на позиционный рецепт и сохраняет ширину окна', function (): void {
     [, $run, , $work] = freshScreeningSourceFixture();
     FinalizeFixtures::running($work);
     expect(FinalizeFixtures::revoke($work, cancel: true))->toBeTrue();
@@ -76,7 +76,8 @@ test('явный повтор отменённого постраничного 
     $id = DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('current_analysis_run_id');
     $stored = app(AnalysisRepository::class)->getRun(new ProcessUuid($id));
     expect($stored->supersedesRunId)->toEqual($run->id)
-        ->and($stored->recipe->analyzerVersion)->toBe(AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER)
+        ->and($run->recipe->analyzerVersion)->toBe(AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER)
+        ->and($stored->recipe->analyzerVersion)->toBe(AnalysisRecipe::POSITION_ANALYZER)
         ->and($stored->recipe->coverage)->toEqual($run->recipe->coverage)
         ->and($action->runFromRun($run->id, $run->recipe->llm, $command))->toEqual($next)
         ->and(DB::table('llm_provider_calls')->count())->toBe(0);

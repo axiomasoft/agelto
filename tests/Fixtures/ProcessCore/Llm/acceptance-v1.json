@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "9a1c6328849d91159920eb61ee6cac6a729def169eba40b8c92f5d3e5b6e950c",
+            "sha256": "135dfc9a28b6a3bae830a0b7fe64f727243c69b65fd0264a5e5539506ebb1d0f",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
@@ -536,7 +536,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
-            "sha256": "35dbc2e93c1b2a1649f2686c565822d0c1c5bf9693fabffd80e2c20eb0f3fa06",
+            "sha256": "bca114c1ebe7e07a050c21cd4a15adb2811e58eef5bb425289e60550dbc64ed8",
             "original_path": "tests/Feature/ProcessCore/Llm/T22PageExtractionPublicationTest.php",
             "original_sha256": "663eb8264b341550d087ad05c8cc38eeba333f9118a3f721a9fcdf7c79a1af72",
             "before_polish_sha256": "36125e6a29ea22947578cfdf6d036538543c9ea06d584208be5f9b13b8b5bf2a"

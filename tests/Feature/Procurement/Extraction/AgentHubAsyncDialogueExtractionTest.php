@@ -17,6 +17,7 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
@@ -549,7 +550,17 @@ test('разбор вложения восстанавливает потеря�
             expect($finish($lease, $outcome)->state?->value)->toBe('succeeded');
             $publication = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->where('stage', 'publication')->soleValue('id'))));
             $pubLease = FinalizeFixtures::running($publication);
-            expect($finish($pubLease, $publish(new PublicationInput($id, $run->recipe->hash, 1), $open($pubLease)))->state?->value)->toBe('succeeded');
+            $published = $finish($pubLease, $publish(new PublicationInput($id, $run->recipe->hash, 1), $open($pubLease)));
+            if ($case !== 'item') {
+                // Подытог или общий итог 999 при сумме позиций 200 означает потерю стоимости.
+                expect($published->state?->value)->toBe('blocked')
+                    ->and(DB::table('prc_process_work')->where('id', $publication->value->value)->soleValue('reason_code'))->toBe('extraction_incomplete')
+                    ->and(Estimate::query()->where('analysis_run_id', $id->value)->exists())->toBeFalse()
+                    ->and(DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->soleValue('published_analysis_run_id'))->toBe($before->published_analysis_run_id);
+
+                return;
+            }
+            expect($published->state?->value)->toBe('succeeded');
             $flagged = Estimate::query()->where('analysis_run_id', $id->value)->sole();
             $flaggedNotes = CanonicalJson::decodeAssocObject((string) $flagged->validation_notes);
             expect($flagged->validation_status)->toBe('arithmetic_discrepancy_flagged')
@@ -3093,7 +3104,9 @@ test('чтение подтверждённого agelto_reference.txt (referenc
     config(['llm.agenthub.attach_reference_bundle' => true]);
     $wire = new WireFixture;
     try {
-        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
+        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready(
+            metadata: new SourceDocumentMetadata('fixture.txt', 'text/plain'),
+        );
         $open = app(ExecutionContextFactory::class)->open(...);
         $finish = app(WorkFinalizer::class)->finish(...);
         $publish = app(PublicationHandler::class)->execute(...);
@@ -3189,7 +3202,9 @@ test('отказ AgentHubDocumentRead (missing_read_attachment_ids) на вто�
     config(['llm.agenthub.attach_reference_bundle' => true]);
     $wire = new WireFixture;
     try {
-        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
+        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready(
+            metadata: new SourceDocumentMetadata('fixture.txt', 'text/plain'),
+        );
         $open = app(ExecutionContextFactory::class)->open(...);
         $finish = app(WorkFinalizer::class)->finish(...);
         $publish = app(PublicationHandler::class)->execute(...);

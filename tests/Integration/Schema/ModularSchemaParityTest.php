@@ -47,6 +47,9 @@ test('adopted llm_* and bh_* tables match fresh package migrations with zero sch
             }
         }
 
+        // Индекс принадлежит Agelto и добавляется поверх схемы пакета миграцией 2026_12_17_110000.
+        DB::unprepared('CREATE INDEX prc_bh_artifact_gc_idx ON bh_tasks (artifact_ref) WHERE artifact_ref IS NOT NULL');
+
         DB::unprepared("SET search_path TO {$origSearchPath}");
 
         $placeholders = implode(',', array_fill(0, count($tables), '?'));

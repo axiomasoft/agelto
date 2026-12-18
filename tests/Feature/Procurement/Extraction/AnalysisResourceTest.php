@@ -366,17 +366,6 @@ test('карточка анализа показывает кнопку скач
 
 function createAnalysisWithBlockedWork(string $blockedReason, ?string $lastErrorCode = null, ?string $attemptErrorCode = null): array
 {
-    static $authorityReady = false;
-    if (! $authorityReady) {
-        ScreeningRuntimeFixtures::bind();
-        $sync = app(ProcessAuthoritySync::class);
-        $sync->ensureBaseline();
-        $sync->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
-        $sync->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
-        $sync->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
-        $authorityReady = true;
-    }
-
     $recipe = AiFixtures::recipe();
     $representation = DocumentRepresentation::factory()->create([
         'preparation_recipe_hash' => $recipe->preparationHash->hex,
@@ -457,16 +446,6 @@ function createAnalysisWithBlockedWork(string $blockedReason, ?string $lastError
         ]);
     }
 
-    $profile = AnalysisProviderConnection::requestProfile();
-    app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection(
-        context: $run->recipe->llm,
-        origin: 'https://fixture.test',
-        pricing: FinancialFixtures::pricing(),
-        periodId: LedgerFixtures::uuid()->value,
-        profile: $profile,
-        apiKey: 'fixture-only',
-    ), preferred: true);
-
     $analysis = Analysis::factory()->create([
         'document_version_id' => $run->documentVersionId,
         'analysis_run_id' => $run->id->value,
@@ -484,9 +463,26 @@ test('список анализов показывает заблокирова�
     actingAs($operator);
 
     $healthy = screeningAnalysis();
-    [$policyBlocked, $policyWorkId] = createAnalysisWithBlockedWork(BlockedReason::PolicyReview->value, attemptErrorCode: 'timeout');
+    ScreeningRuntimeFixtures::bind();
+    $sync = app(ProcessAuthoritySync::class);
+    $sync->ensureBaseline();
+    $sync->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    $sync->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+    $sync->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
+
+    [$policyBlocked, $policyWorkId, $run] = createAnalysisWithBlockedWork(BlockedReason::PolicyReview->value, attemptErrorCode: 'timeout');
     [$ingestBlocked] = createAnalysisWithBlockedWork(BlockedReason::DocumentQuality->value, lastErrorCode: 'ingest_invalid_input', attemptErrorCode: 'ingest_invalid_input');
     [$invalidResp] = createAnalysisWithBlockedWork(BlockedReason::AiResponseInvalid->value);
+
+    $profile = AnalysisProviderConnection::requestProfile();
+    app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection(
+        context: $run->recipe->llm,
+        origin: 'https://fixture.test',
+        pricing: FinancialFixtures::pricing(),
+        periodId: LedgerFixtures::uuid()->value,
+        profile: $profile,
+        apiKey: 'fixture-only',
+    ), preferred: true);
 
     // Фильтр «Проблемные / Нераспарсенные» отображает только проблемные записи.
     Livewire::test(ListAnalyses::class)

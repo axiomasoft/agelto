@@ -78,8 +78,8 @@ final class PipelineHorizonRuntime
         $connections->register($connection, preferred: true);
         app()->instance(AnalysisProviderConnections::class, $connections);
         app()->instance(AnalysisTargetSelector::class, new DefaultEnvTargetSelector($connections));
-        app(ReceiptPolicies::class)->register('fixture-provider', new GeminiAssetReceiptPolicy);
-        app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
+        app(ReceiptPolicies::class)->register($connection->context->provider, new GeminiAssetReceiptPolicy);
+        app(ProviderCodecs::class)->register($connection->context->provider, new GeminiWireCodec);
         app()->forgetInstance(StageRegistry::class);
         app(StageRegistry::class);
         SupervisorCommandString::$command = 'exec @php tests/Support/ProcessCore/artisan.php horizon:supervisor';
