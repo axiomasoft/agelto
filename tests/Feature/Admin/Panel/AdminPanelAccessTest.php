@@ -9,7 +9,7 @@ use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
-use App\Guards\Admin\Permissions\DocumentationPermission;
+use App\Guards\Admin\Permissions\System\DocumentationPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;

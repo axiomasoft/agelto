@@ -1,5 +1,5 @@
 @php
-    use App\Filament\Support\EstimateNumber;
+    use App\Services\Procurement\Estimate\Presentation\EstimateNumber;
 @endphp
 <ul>
     @foreach ($totals->get($parent, []) as $total)

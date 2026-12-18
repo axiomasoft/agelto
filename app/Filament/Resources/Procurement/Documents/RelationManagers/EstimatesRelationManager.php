@@ -6,7 +6,7 @@ namespace App\Filament\Resources\Procurement\Documents\RelationManagers;
 
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
-use App\Guards\Admin\Permissions\EstimatePermission;
+use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use Filament\Actions\Action;

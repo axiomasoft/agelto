@@ -1004,7 +1004,7 @@ final class GgeXmlParser
             return $value !== '' ? $value : null;
         }
 
-        if ($node->children()->count() > 0) {
+        if (($node->children()?->count() ?? 0) > 0) {
             return null;
         }
 
@@ -1033,8 +1033,7 @@ final class GgeXmlParser
             }
         }
 
-        $seenKeys = [];
-        $listKeys = [];
+        $valuesByTag = [];
 
         foreach ($node->children() ?? [] as $child) {
             $tag = $child->getName();
@@ -1043,7 +1042,7 @@ final class GgeXmlParser
             }
 
             $path = $prefix === '' ? $tag : $prefix.'/'.$tag;
-            $hasChildren = $child->children()->count() > 0;
+            $hasChildren = ($child->children()?->count() ?? 0) > 0;
             $hasAttributes = ($child->attributes()?->count() ?? 0) > 0;
 
             if (! $hasChildren && ! $hasAttributes) {
@@ -1067,7 +1066,7 @@ final class GgeXmlParser
                 $value = $nested;
             } else {
                 $attrMap = [];
-                foreach ($child->attributes() ?? [] as $aName => $aVal) {
+                foreach ($child->attributes() as $aName => $aVal) {
                     $aText = trim((string) $aVal);
                     if ($aText !== '') {
                         $attrMap['@'.(string) $aName] = $aText;
@@ -1083,18 +1082,11 @@ final class GgeXmlParser
                 $value = $attrMap;
             }
 
-            if (! isset($seenKeys[$tag])) {
-                $seenKeys[$tag] = true;
-                $result[$tag] = $value;
-            } elseif (! isset($listKeys[$tag])) {
-                $listKeys[$tag] = true;
-                $result[$tag] = [$result[$tag], $value];
-            } else {
-                /** @var list<mixed> $existingList */
-                $existingList = $result[$tag];
-                $existingList[] = $value;
-                $result[$tag] = $existingList;
-            }
+            $valuesByTag[$tag][] = $value;
+        }
+
+        foreach ($valuesByTag as $tag => $values) {
+            $result[$tag] = count($values) === 1 ? $values[0] : $values;
         }
 
         return $result;

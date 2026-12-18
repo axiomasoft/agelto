@@ -10,7 +10,7 @@ use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;

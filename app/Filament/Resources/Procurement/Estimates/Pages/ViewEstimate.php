@@ -13,7 +13,7 @@ use App\Filament\Resources\Procurement\Estimates\RelationManagers\SiblingDocumen
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\AnalysisTargetFields;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
@@ -57,7 +57,7 @@ class ViewEstimate extends ViewRecord
         $this->selectionRevision = app(AnalysisPromotionRepository::class)->selectionRevision($this->getRecord()->document_version_id);
     }
 
-    public function getTitle(): string|Htmlable
+    public function getTitle(): string
     {
         return 'Просмотр сметы';
     }

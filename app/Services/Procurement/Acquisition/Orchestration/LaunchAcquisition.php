@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Acquisition\Orchestration;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\User;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;

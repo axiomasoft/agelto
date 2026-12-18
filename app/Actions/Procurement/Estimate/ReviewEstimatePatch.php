@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Estimate;
 
-use App\Guards\Admin\Permissions\EstimatePermission;
+use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Estimate\Review\EstimatePatchRepository;

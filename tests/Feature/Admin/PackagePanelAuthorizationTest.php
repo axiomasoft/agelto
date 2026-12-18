@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 use App\Filament\Pages\Dashboard;
-use App\Guards\Admin\Permissions\LlmAccountPermission;
-use App\Guards\Admin\Permissions\PromptPermission;
-use App\Guards\Admin\Permissions\ProxyPermission;
+use App\Guards\Admin\Permissions\Llm\LlmAccountPermission;
+use App\Guards\Admin\Permissions\Llm\PromptPermission;
+use App\Guards\Admin\Permissions\System\ProxyPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\User;

@@ -1,8 +1,8 @@
 @php
     use App\Enums\Procurement\Estimate\EstimateType;
     use App\Filament\Resources\Procurement\Estimates\EstimateResource;
-    use App\Filament\Support\EstimateNumber;
-    use App\Filament\Support\EstimateQuality;
+    use App\Services\Procurement\Estimate\Presentation\EstimateNumber;
+    use App\Services\Procurement\Estimate\Presentation\EstimateQuality;
 
     $sourceDownload = EstimateResource::sourceDownload($estimate);
 

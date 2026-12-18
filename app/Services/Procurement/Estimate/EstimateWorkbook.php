@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Estimate;
 
-use App\Filament\Support\EstimateQuality;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Estimate\EstimateDetailRepository;
+use App\Services\Procurement\Estimate\Presentation\EstimateQuality;
 use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;

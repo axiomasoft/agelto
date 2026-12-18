@@ -26,7 +26,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;

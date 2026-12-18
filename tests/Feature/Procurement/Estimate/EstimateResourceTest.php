@@ -10,8 +10,8 @@ use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsR
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\SiblingDocumentsRelationManager;
 use App\Filament\Widgets\WeeklyEstimates;
-use App\Guards\Admin\Permissions\EstimatePermission;
-use App\Guards\Admin\Policies\EstimatePolicy;
+use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
+use App\Guards\Admin\Policies\Procurement\EstimatePolicy;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Ai\AnalysisRun;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Guards\Admin\Permissions\ProxyPermission;
+use App\Guards\Admin\Permissions\System\ProxyPermission;
 use App\Models\User;
 use BrowseHub\Application\Sync\WorkstationSyncService;
 use BrowseHub\Database\SchemaTables;

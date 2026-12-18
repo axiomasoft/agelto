@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Proxy\SourceTargetRepository;
 use App\Repositories\Procurement\Proxy\TransactionalCatalogRepository;
+use App\Services\Procurement\Proxyma\Budget\ProxymaBudgetGuard;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Catalog\CatalogCommands;
@@ -241,7 +242,7 @@ final readonly class SourceTargetProxymaSynchronizer
 
         $desired = [];
         $isLocalProvider = $source->string('capability') === 'provider'
-            && \App\Services\Procurement\Proxyma\Budget\ProxymaBudgetGuard::isLocalHost($origin->host);
+            && ProxymaBudgetGuard::isLocalHost($origin->host);
         $egressPolicy = $policy['egress_origin_budget'] ?? $policy['route_origin_budget']
             ?? ($isLocalProvider ? ($policy['origin_budget'] ?? null) : null)
             ?? ($source->string('capability') === 'provider' ? config('outbound.egress_origin_budget') : null);

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions;
 
 use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Llm\ParsingDictionary;
 use App\Services\Procurement\ControLlm\Prompts\PromptContextGenerator;
 use Filament\Actions\Action;

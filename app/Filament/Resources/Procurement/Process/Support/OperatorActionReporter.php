@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Process\Support;
 
 use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;

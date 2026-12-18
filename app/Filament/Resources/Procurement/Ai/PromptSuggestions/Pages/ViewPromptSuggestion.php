@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\PromptSuggestions\Pages;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
-use App\Guards\Admin\Permissions\PromptSuggestionPermission;
+use App\Guards\Admin\Permissions\Procurement\PromptSuggestionPermission;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Services\Procurement\Tuning\PromptSuggestionDecider;
 use Filament\Actions\Action;

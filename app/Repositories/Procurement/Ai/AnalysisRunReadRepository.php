@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 
 /** Current execution and financial facts are derived; this reader cannot advance a run. */
@@ -220,10 +221,10 @@ final readonly class AnalysisRunReadRepository
                 ->orWhereExists(static function (QueryBuilder $sub): void {
                     $sub->selectRaw('1')
                         ->from('prc_document_versions as dv')
-                        ->join('prc_analysis_runs as r', 'r.id', '=', 'dv.current_analysis_run_id')
-                        ->join('prc_process_work as w', static function ($join): void {
+                        ->join('prc_analysis_runs', 'prc_analysis_runs.id', '=', 'dv.current_analysis_run_id')
+                        ->join('prc_process_work as w', static function (JoinClause $join): void {
                             $join->on(DB::raw('1'), '=', DB::raw('1'))
-                                ->whereRaw(str_replace('prc_analysis_runs.', 'r.', '('.self::WORK_LINK.')'));
+                                ->whereRaw('('.self::WORK_LINK.')');
                         })
                         ->whereColumn('dv.id', 'prc_documents.current_version_id')
                         ->whereIn('w.state', ['blocked', 'failed_item']);
@@ -247,10 +248,10 @@ final readonly class AnalysisRunReadRepository
         return $query->whereExists(function (QueryBuilder $sub) use ($normalized): void {
             $sub->selectRaw('1')
                 ->from('prc_document_versions as dv')
-                ->join('prc_analysis_runs as r', 'r.id', '=', 'dv.current_analysis_run_id')
-                ->join('prc_process_work as w', static function ($join): void {
+                ->join('prc_analysis_runs', 'prc_analysis_runs.id', '=', 'dv.current_analysis_run_id')
+                ->join('prc_process_work as w', static function (JoinClause $join): void {
                     $join->on(DB::raw('1'), '=', DB::raw('1'))
-                        ->whereRaw(str_replace('prc_analysis_runs.', 'r.', '('.self::WORK_LINK.')'));
+                        ->whereRaw('('.self::WORK_LINK.')');
                 })
                 ->whereColumn('dv.id', 'prc_documents.current_version_id')
                 ->whereIn('w.state', ['blocked', 'failed_item']);

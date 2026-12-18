@@ -95,20 +95,18 @@ Enum, которые Filament получает напрямую, реализу�
 
 ## Авторизация (AzGuard)
 
-`ResourceGate::check()` замыкает `Gate::before` по карте `FilamentDiscovery::subjects()`: для
-большинства ресурсов решает грубое право на ресурс из `AdminGuardPanelProvider::discoverPermissionEnums()`.
-Роли — `Analyst`, `Operator`, `SuperAdmin` (`app/Guards/Admin/Roles/`); права страниц —
-`ProcessControlPermission::*PageView`.
+AzGuard рекурсивно собирает права из `app/Guards/Admin/Permissions/<домен>/` и политики
+из `Policies/<домен>/`. Группы соответствуют владельцам моделей. В `Procurement` входят также
+площадки и реестры закупок, в `Llm` — ресурсы ControLlm и словари разбора, в `Organization` —
+организации, в `System` — управление доступом, документация и Proxyma.
 
-**Исключение — `PromptResource`.** `azguard-filament.exclude.resources` исключает его из
-каталога плагина, поэтому `Gate::before` ничего не решает, а политика
-`App\Guards\Admin\Policies\PromptPolicy` проверяет и грубое право, и условие записи: сидовые
-промты (`is_protected`) в панели только для чтения. Это образец композиции «грубое право + проверка
-записи»; роли и перечисление прав при этом не меняются. Схожие политики есть у `Analysis`,
-`Estimate` и `Fixture`.
+В группе с несколькими перечислениями каждая конкретная политика указывает своё перечисление
+через `#[PolicyFor]`. Только методы с `#[Decides]` регистрируются как решения AzGuard.
+Роли остаются в `app/Guards/Admin/Roles/`, права страниц объявлены в `Procurement/ProcessControlPermission`.
 
-Страница «Сборка инструкции» доступна только при `PromptPermission::ViewAny`, и проверка работает по
-прямому URL, а не только скрытием пункта меню.
+Для ресурсов ControLlm права проверяет `AgeltoControLlmAuthorizer`. Изменение и удаление промтов
+дополнительно проходят через Gate. Политика `Llm/PromptPolicy` защищает записи с `is_protected`.
+Для страницы «Сборка инструкции» требуется отдельное право `ProcessControlPermission::PromptCompositionPageView`.
 
 ## Контроль маршрутов
 

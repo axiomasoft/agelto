@@ -11,7 +11,7 @@ use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentActionRepository;

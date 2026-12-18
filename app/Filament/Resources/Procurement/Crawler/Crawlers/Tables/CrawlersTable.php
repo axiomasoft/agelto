@@ -10,7 +10,7 @@ use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\User;
 use App\Services\Procurement\Acquisition\Orchestration\LaunchAcquisition;

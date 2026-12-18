@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare\Strategies;
 
 use App\Actions\Procurement\Document\MarkDocumentUnprocessableAction;
-use App\Console\Commands\Procurement\ConvertXlsxToPdfCommand;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
@@ -22,6 +21,7 @@ use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PreparedRepresentationHelper;
+use App\Services\Procurement\Prepare\Tools\SpreadsheetPdfConverter;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use App\Services\Storage\FileLocationResolver;
@@ -37,7 +37,7 @@ use RuntimeException;
  * `Old/.../Strategies/ExcelStrategy.php`) — xlsx size-gate:
  * размер проверяется в воркере, а метаданные строк — внутри отдельного процесса
  * до полной загрузки книги. Конверсия выполняется в ИЗОЛИРОВАННОМ
- * PHP-процессе с явным `memory_limit` ({@see ConvertXlsxToPdfCommand}), чтобы OOM не убивал
+ * PHP-процессе с явным `memory_limit` ({@see SpreadsheetPdfConverter}), чтобы OOM не убивал
  * соседние jobs воркера.
  *
  * Превышение любого из порогов `config('ai.prepare.xlsx_*')` ЛИБО падение самой конверсии —
@@ -287,7 +287,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         $tools = $this->tools ?? new BoundedToolProcess;
         $source = $tools->inputPath($input);
         $deadline = Monotonic::seconds() + min($timeout, $remaining);
-        $script = 'require $argv[1]; exit(\App\Console\Commands\Procurement\ConvertXlsxToPdfCommand::convertFile($argv[2], $argv[3], $argv[4] === "" ? null : (int) $argv[4]) ? 0 : 1);';
+        $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\SpreadsheetPdfConverter::convertFile($argv[2], $argv[3], $argv[4] === "" ? null : (int) $argv[4]) ? 0 : 1);';
 
         try {
             $tools->inWorkspace(prefix: 'xlsx_pdf_work_', operation: function (string $workDir) use ($tools, $source, $output, $memoryLimit, $maxRows, $deadline, $script): void {

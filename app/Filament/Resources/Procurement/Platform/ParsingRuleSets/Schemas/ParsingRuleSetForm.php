@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;

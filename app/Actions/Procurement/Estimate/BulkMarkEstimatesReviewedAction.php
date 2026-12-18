@@ -10,7 +10,7 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Estimates;
 
 use App\Actions\Procurement\Estimate\ReviewEstimatePatch;
-use App\Guards\Admin\Permissions\EstimatePermission;
+use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;

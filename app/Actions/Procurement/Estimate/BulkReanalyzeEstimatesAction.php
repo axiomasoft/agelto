@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Procurement\Estimate;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;

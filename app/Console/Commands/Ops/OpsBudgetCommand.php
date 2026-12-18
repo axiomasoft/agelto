@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Ops;
 
+use App\Repositories\Llm\LlmAccountReadRepository;
 use App\Services\Procurement\Proxyma\Budget\ProxymaBudgetGuard;
+use App\Support\Database\SqlRow;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -25,27 +26,27 @@ final class OpsBudgetCommand extends Command
         {--emission-us= : emission_interval_us (микросекунды)}
         {--burst= : burst}
         {--max-inflight= : max_inflight}
-        {--preset= : пресет баланса (agenthub-local|eis-listing-safe|eis-detail-safe|eis-download-balanced)}
+        {--preset= : пресет баланса из ops:budget presets}
         {--reason= : обязательная причина изменения для аудита}
         {--dry-run : только валидация без записи в БД}';
 
     protected $description = 'Аудит и валидируемое изменение бюджетов pxm_budgets с корреляционными ограничениями';
 
-    public function handle(ProxymaBudgetGuard $guard): int
+    public function handle(ProxymaBudgetGuard $guard, LlmAccountReadRepository $accounts): int
     {
         $action = trim((string) $this->argument('action'));
 
         return match ($action) {
-            'presets' => $this->showPresets($guard),
-            'audit' => $this->audit($guard),
-            'set' => $this->setBudget($guard),
+            'presets' => $this->showPresets($guard, $accounts),
+            'audit' => $this->audit($guard, $accounts),
+            'set' => $this->setBudget($guard, $accounts),
             default => $this->invalidAction($action),
         };
     }
 
-    private function showPresets(ProxymaBudgetGuard $guard): int
+    private function showPresets(ProxymaBudgetGuard $guard, LlmAccountReadRepository $accounts): int
     {
-        $concurrency = $this->resolveAgentHubConcurrency();
+        $concurrency = $accounts->maxAgentHubConcurrency();
         $rows = [];
         foreach ($guard->presets($concurrency) as $name => $preset) {
             $rows[] = [
@@ -61,14 +62,8 @@ final class OpsBudgetCommand extends Command
         return self::SUCCESS;
     }
 
-    private function audit(ProxymaBudgetGuard $guard): int
+    private function audit(ProxymaBudgetGuard $guard, LlmAccountReadRepository $accounts): int
     {
-        if (! Schema::hasTable('pxm_budgets')) {
-            $this->error('Таблица pxm_budgets не найдена.');
-
-            return self::FAILURE;
-        }
-
         $rows = DB::table('pxm_budgets')
             ->select(['scope_key', 'emission_interval_us', 'burst', 'max_inflight'])
             ->orderBy('scope_key')
@@ -76,14 +71,11 @@ final class OpsBudgetCommand extends Command
 
         $byScope = [];
         foreach ($rows as $row) {
-            $byScope[(string) $row->scope_key] = [
-                'emission_interval_us' => (int) $row->emission_interval_us,
-                'burst' => (int) $row->burst,
-                'max_inflight' => (int) $row->max_inflight,
-            ];
+            $record = SqlRow::from($row);
+            $byScope[$record->string('scope_key')] = $this->budgetValues($record);
         }
 
-        $concurrency = $this->resolveAgentHubConcurrency();
+        $concurrency = $accounts->maxAgentHubConcurrency();
         $violations = 0;
 
         foreach ($byScope as $scopeKey => $budget) {
@@ -114,7 +106,7 @@ final class OpsBudgetCommand extends Command
         return self::FAILURE;
     }
 
-    private function setBudget(ProxymaBudgetGuard $guard): int
+    private function setBudget(ProxymaBudgetGuard $guard, LlmAccountReadRepository $accounts): int
     {
         $scopeKey = trim((string) $this->argument('scope'));
         $reason = trim((string) $this->option('reason'));
@@ -136,7 +128,8 @@ final class OpsBudgetCommand extends Command
             return self::FAILURE;
         }
 
-        $concurrency = ProxymaBudgetGuard::isLocalScope($scopeKey) ? $this->resolveAgentHubConcurrency() : null;
+        $before = $this->budgetValues(SqlRow::from($existing));
+        $concurrency = ProxymaBudgetGuard::isLocalScope($scopeKey) ? $accounts->maxAgentHubConcurrency() : null;
         $presetName = $this->option('preset');
 
         if (is_string($presetName) && trim($presetName) !== '') {
@@ -151,18 +144,14 @@ final class OpsBudgetCommand extends Command
             $burst = $preset['burst'];
             $maxInflight = $preset['max_inflight'];
         } else {
-            $emissionUs = $this->intOption('emission-us', (int) $existing->emission_interval_us);
-            $burst = $this->intOption('burst', (int) $existing->burst);
-            $maxInflight = $this->intOption('max-inflight', (int) $existing->max_inflight);
+            $emissionUs = $this->intOption('emission-us', $before['emission_interval_us']);
+            $burst = $this->intOption('burst', $before['burst']);
+            $maxInflight = $this->intOption('max-inflight', $before['max_inflight']);
         }
 
         $originKey = ProxymaBudgetGuard::originScopeKeyFor($scopeKey);
         $originRow = $originKey !== null ? DB::table('pxm_budgets')->where('scope_key', $originKey)->first() : null;
-        $originBudget = $originRow !== null ? [
-            'emission_interval_us' => (int) $originRow->emission_interval_us,
-            'burst' => (int) $originRow->burst,
-            'max_inflight' => (int) $originRow->max_inflight,
-        ] : null;
+        $originBudget = $originRow !== null ? $this->budgetValues(SqlRow::from($originRow)) : null;
 
         $errors = $guard->validate(
             scopeKey: $scopeKey,
@@ -198,11 +187,7 @@ final class OpsBudgetCommand extends Command
 
         Log::info('ops.budget.updated', [
             'scope_key' => $scopeKey,
-            'before' => [
-                'emission_interval_us' => (int) $existing->emission_interval_us,
-                'burst' => (int) $existing->burst,
-                'max_inflight' => (int) $existing->max_inflight,
-            ],
+            'before' => $before,
             'after' => [
                 'emission_interval_us' => $emissionUs,
                 'burst' => $burst,
@@ -226,17 +211,14 @@ final class OpsBudgetCommand extends Command
         return (int) $raw;
     }
 
-    private function resolveAgentHubConcurrency(): ?int
+    /** @return array{emission_interval_us: int, burst: int, max_inflight: int} */
+    private function budgetValues(SqlRow $row): array
     {
-        if (! Schema::hasTable('llm_execution_targets') || ! Schema::hasColumn('llm_execution_targets', 'max_concurrency')) {
-            return null;
-        }
-
-        $max = DB::table('llm_execution_targets')
-            ->where('is_active', true)
-            ->max('max_concurrency');
-
-        return is_numeric($max) && (int) $max > 0 ? (int) $max : null;
+        return [
+            'emission_interval_us' => $row->int('emission_interval_us'),
+            'burst' => $row->int('burst'),
+            'max_inflight' => $row->int('max_inflight'),
+        ];
     }
 
     private function invalidAction(string $action): int

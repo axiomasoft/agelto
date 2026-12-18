@@ -15,7 +15,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\Procurement\Process\ProcessRun;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;

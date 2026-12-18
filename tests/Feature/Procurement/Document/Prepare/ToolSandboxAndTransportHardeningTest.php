@@ -107,7 +107,7 @@ PY);
     }
 });
 
-test('PdfPageSlicer, TextGridRenderer и ConvertXlsxToPdfCommand выполняются внутри BoundedToolProcess', function (): void {
+test('PdfPageSlicer, TextGridRenderer и SpreadsheetPdfConverter выполняются внутри BoundedToolProcess', function (): void {
     $slicer = new PdfPageSlicer;
     $pdfInput = base_path('tests/Fixtures/Documents/sample-multi-page.pdf');
     expect($slicer->pageCount($pdfInput))->toBe(10);
@@ -131,7 +131,7 @@ test('PdfPageSlicer, TextGridRenderer и ConvertXlsxToPdfCommand выполня�
         $source = $tools->inputPath($xlsxInput);
         $tools->inWorkspace('phase3_xlsx_', function (string $workDir) use ($tools, $source, $pdfOut): void {
             $workOut = $workDir.'/output.pdf';
-            $script = 'require $argv[1]; exit(\App\Console\Commands\Procurement\ConvertXlsxToPdfCommand::convertFile($argv[2], $argv[3], 20000) ? 0 : 1);';
+            $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\SpreadsheetPdfConverter::convertFile($argv[2], $argv[3], 20000) ? 0 : 1);';
             $tools->run(
                 command: [
                     PHP_BINARY,

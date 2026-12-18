@@ -15,7 +15,7 @@ use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\AnalysisTargetFields;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Estimate\EstimateTableRepository;

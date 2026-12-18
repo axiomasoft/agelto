@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Ai;
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Support\Database\SqlRow;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Throwable;
 
@@ -38,12 +38,6 @@ final class SyncAgentHubProviderUrlCommand extends Command
             return self::FAILURE;
         }
 
-        if (! Schema::hasTable('llm_providers')) {
-            $this->error('Таблица llm_providers не найдена.');
-
-            return self::FAILURE;
-        }
-
         $provider = DB::table('llm_providers')->where('code', 'agenthub')->first();
         if ($provider === null) {
             $this->error("Провайдер 'agenthub' не найден в llm_providers.");
@@ -51,7 +45,7 @@ final class SyncAgentHubProviderUrlCommand extends Command
             return self::FAILURE;
         }
 
-        $currentUrl = rtrim((string) ($provider->base_url ?? ''), '/');
+        $currentUrl = rtrim(SqlRow::from($provider)->nullableString('base_url') ?? '', '/');
         $expectedUrl = rtrim($connection->origin, '/');
 
         if ($currentUrl === $expectedUrl) {

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Actions\Procurement\Estimate\RecordLlmAccountTopUpAction;
+use App\Actions\Llm\RecordLlmAccountTopUpAction;
 use App\Actions\Procurement\Estimate\RetryPipelineFailuresAction;
 use App\Actions\Procurement\Estimate\TogglePipelineAutomationAction;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
@@ -27,7 +27,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Filament\Pages\EstimatePipelineControlPage;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;

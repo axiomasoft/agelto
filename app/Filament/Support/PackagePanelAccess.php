@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
-use App\Guards\Admin\Permissions\ProxyPermission;
+use App\Guards\Admin\Permissions\System\ProxyPermission;
 use App\Models\User;
 use BrowseHub\Filament\Resources\Workstations\WorkstationResource;
 use BrowseHub\Filament\Widgets\WorkstationsOverviewWidget;

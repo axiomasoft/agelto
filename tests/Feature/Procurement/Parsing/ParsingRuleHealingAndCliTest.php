@@ -11,7 +11,7 @@ use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Platform\Platform;

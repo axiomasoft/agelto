@@ -9,7 +9,7 @@ use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
 use App\Support\SecretRedactor;

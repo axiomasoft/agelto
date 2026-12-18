@@ -7496,8 +7496,8 @@
             "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier."
         },
         {
-            "path": "app/Guards/Admin/Permissions/ProxyPermission.php",
-            "fqcn": "App\\Guards\\Admin\\Permissions\\ProxyPermission",
+            "path": "app/Guards/Admin/Permissions/System/ProxyPermission.php",
+            "fqcn": "App\\Guards\\Admin\\Permissions\\System\\ProxyPermission",
             "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier.",
             "before_proxyma_runtime_removal_sha256": "7a1a8c16c863862f3be859d6afee37ee4fac871c36a1ec250b02077122f38acb",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."

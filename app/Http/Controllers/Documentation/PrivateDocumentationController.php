@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Documentation;
 
-use App\Guards\Admin\Permissions\DocumentationPermission;
+use App\Guards\Admin\Permissions\System\DocumentationPermission;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Documentation\PrivateDocumentationLocator;

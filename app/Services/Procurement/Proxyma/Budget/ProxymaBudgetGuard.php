@@ -12,7 +12,7 @@ use InvalidArgumentException;
  * Гарантирует:
  * 1. Для локальных сервисов (AgentHub, loopback, RFC1918) `egress-origin` и `route-origin`
  *    не могут быть строже `origin`, а `max_inflight` не ниже `max_concurrency` аккаунтов.
- * 2. Для внешних площадок (ЕИС и др.) действуют жёсткие безопасные границы (min/max),
+ * 2. Для внешних площадок действуют жёсткие безопасные границы (min/max),
  *    исключающие как случайный бан, так и удушение прогона.
  * 3. Пресеты учитывают коэффициент ~10x (1:10): 1 карточка (`detail`) порождает ~10 документов
  *    (`download`/`prepare`/`screening`/`extraction`).
@@ -20,18 +20,29 @@ use InvalidArgumentException;
 final readonly class ProxymaBudgetGuard
 {
     public const int LOCAL_MIN_EMISSION_US = 50_000;       // 20 req/s (1200/min)
+
     public const int LOCAL_MAX_EMISSION_US = 1_000_000;    // 1 req/s (60/min)
+
     public const int LOCAL_MIN_BURST = 2;
+
     public const int LOCAL_MAX_BURST = 32;
+
     public const int LOCAL_MIN_INFLIGHT = 2;
+
     public const int LOCAL_MAX_INFLIGHT = 64;
 
     public const int EXTERNAL_MIN_EMISSION_US = 500_000;   // не чаще 2 req/s (120/min)
+
     public const int EXTERNAL_MAX_EMISSION_US = 15_000_000; // не реже 4/min
+
     public const int EXTERNAL_MIN_BURST = 1;
+
     public const int EXTERNAL_MAX_BURST = 5;
+
     public const int EXTERNAL_MIN_INFLIGHT = 1;
+
     public const int EXTERNAL_MAX_INFLIGHT = 16;
+
     public const int EXTERNAL_ROUTE_MAX_INFLIGHT = 8;
 
     public static function isLocalHost(string $host): bool
@@ -165,7 +176,7 @@ final readonly class ProxymaBudgetGuard
             return $errors;
         }
 
-        // Внешние площадки (ЕИС и др.): защита от бана и от удушения прогона.
+        // Внешние площадки: защита от бана и от удушения прогона.
         if ($emissionIntervalUs < self::EXTERNAL_MIN_EMISSION_US || $emissionIntervalUs > self::EXTERNAL_MAX_EMISSION_US) {
             $errors[] = sprintf(
                 'Внешний origin (%s): emission_interval_us=%d вне безопасных границ [%d..%d] мкс.',
@@ -222,25 +233,32 @@ final readonly class ProxymaBudgetGuard
                 'max_inflight' => $localInflight,
                 'description' => 'Локальный AgentHub (конвейер документов ~10x к detail, без локальных rate_limit)',
             ],
-            'eis-listing-safe' => [
-                'emission_interval_us' => 3_000_000, // 20 req/min
-                'burst' => 1,
-                'max_inflight' => 1,
-                'description' => 'ЕИС listing: консервативный сбор списка закупок',
-            ],
-            'eis-detail-safe' => [
-                'emission_interval_us' => 2_000_000, // 30 req/min
-                'burst' => 2,
-                'max_inflight' => 2,
-                'description' => 'ЕИС detail: умеренный сбор карточек (~10 документов на 1 карточку)',
-            ],
-            'eis-download-balanced' => [
-                'emission_interval_us' => 1_000_000, // 60 req/min
-                'burst' => 4,
-                'max_inflight' => 6,
-                'description' => 'ЕИС download: повышенная пропускная способность под ~10x поток документов',
-            ],
+            ...$this->platformPresets(),
         ];
+    }
+
+    /** @return array<string, array{emission_interval_us: int, burst: int, max_inflight: int, description: string}> */
+    private function platformPresets(): array
+    {
+        $presets = [];
+        foreach (config()->array('platforms.budget_presets') as $name => $values) {
+            if (! is_string($name) || $name === 'agenthub-local' || ! is_array($values)
+                || ! is_int($values['emission_interval_us'] ?? null)
+                || ! is_int($values['burst'] ?? null)
+                || ! is_int($values['max_inflight'] ?? null)
+                || ! is_string($values['description'] ?? null)) {
+                throw new InvalidArgumentException("Некорректный пресет platforms.budget_presets.{$name}");
+            }
+
+            $presets[$name] = [
+                'emission_interval_us' => $values['emission_interval_us'],
+                'burst' => $values['burst'],
+                'max_inflight' => $values['max_inflight'],
+                'description' => $values['description'],
+            ];
+        }
+
+        return $presets;
     }
 
     /**

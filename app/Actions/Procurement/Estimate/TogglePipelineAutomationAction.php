@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Estimate;
 
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\PipelineConcurrencySettings;

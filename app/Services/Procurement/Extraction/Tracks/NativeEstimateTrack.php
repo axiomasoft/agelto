@@ -49,6 +49,7 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  * @phpstan-import-type AttachedResource from AttachedEstimateContract
  * @phpstan-import-type AttachedModifier from AttachedEstimateContract
  * @phpstan-import-type AttachedPassport from AttachedEstimateContract
+ *
  * @phpstan-type NativeSource array{
  *     parser_tool: string,
  *     schema_family: ?string,

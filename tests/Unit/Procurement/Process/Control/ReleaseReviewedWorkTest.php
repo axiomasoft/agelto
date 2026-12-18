@@ -6,7 +6,7 @@ use App\Actions\Procurement\Process\ReleaseReviewedWork;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Illuminate\Auth\Access\AuthorizationException;

@@ -10,6 +10,18 @@ use Illuminate\Pagination\LengthAwarePaginator;
 
 final readonly class LlmAccountReadRepository
 {
+    public function maxAgentHubConcurrency(): ?int
+    {
+        $max = LlmAccount::query()
+            ->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
+            ->where('locally_enabled', true)
+            ->where('is_available_remote', true)
+            ->where('status', 'active')
+            ->max('max_concurrency');
+
+        return is_numeric($max) ? (int) $max : null;
+    }
+
     /** @return LengthAwarePaginator<int, LlmAccount> */
     public function llmAccounts(int $page, int $perPage): LengthAwarePaginator
     {

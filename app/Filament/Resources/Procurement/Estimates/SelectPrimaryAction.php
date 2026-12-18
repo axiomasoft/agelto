@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Estimates;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Exceptions\Procurement\Ai\PrimarySelectionConflict;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Estimate\EstimateTableRepository;

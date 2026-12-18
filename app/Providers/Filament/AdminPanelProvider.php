@@ -7,7 +7,7 @@ namespace App\Providers\Filament;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Filament\Support\PackagePanelAccess;
-use App\Guards\Admin\Permissions\DocumentationPermission;
+use App\Guards\Admin\Permissions\System\DocumentationPermission;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
 use App\Http\Controllers\Procurement\DownloadEstimateController;
 use App\Services\Procurement\ControLlm\Filament\GoldenEvalGateFilamentExtension;

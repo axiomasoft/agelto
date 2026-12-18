@@ -16,7 +16,7 @@ use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ViewParsingDictionary;
-use App\Guards\Admin\Permissions\PromptPermission;
+use App\Guards\Admin\Permissions\Llm\PromptPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;

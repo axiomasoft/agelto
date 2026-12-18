@@ -1,6 +1,6 @@
 @php
-    use App\Filament\Support\EstimateNumber;
-    use App\Filament\Support\EstimateQuality;
+    use App\Services\Procurement\Estimate\Presentation\EstimateNumber;
+    use App\Services\Procurement\Estimate\Presentation\EstimateQuality;
 @endphp
 @foreach ($items->get($parent, []) as $item)
     @php

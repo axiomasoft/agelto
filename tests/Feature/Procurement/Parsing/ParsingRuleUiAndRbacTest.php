@@ -9,7 +9,7 @@ use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\CreatePars
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\ViewParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers\VersionsRelationManager;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;

@@ -9,7 +9,7 @@ use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
+use App\Guards\Admin\Permissions\Procurement\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Services\Procurement\Parsing\ParsingRuleManager;

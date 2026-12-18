@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\Actions;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Procurement\Ai\EvalRun;

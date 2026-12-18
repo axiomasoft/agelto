@@ -1,5 +1,5 @@
 @php
-    use App\Filament\Support\EstimateNumber;
+    use App\Services\Procurement\Estimate\Presentation\EstimateNumber;
 @endphp
 @if ($notes !== [])
     <ul class="estimate-notes">@foreach ($notes as $note)<li>{{ $note }}</li>@endforeach</ul>

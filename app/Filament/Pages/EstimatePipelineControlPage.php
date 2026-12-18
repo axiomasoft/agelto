@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages;
 
-use App\Actions\Procurement\Estimate\RecordLlmAccountTopUpAction;
+use App\Actions\Llm\RecordLlmAccountTopUpAction;
 use App\Actions\Procurement\Estimate\RetryPipelineFailuresAction;
 use App\Actions\Procurement\Estimate\TogglePipelineAutomationAction;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
-use App\Guards\Admin\Permissions\ProviderPermission;
+use App\Guards\Admin\Permissions\Llm\ProviderPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
 use App\Services\Procurement\ControLlm\AgentHub\SyncAgentHubCatalogJob;

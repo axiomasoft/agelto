@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Guards\Admin\Permissions\DocumentationPermission;
+use App\Guards\Admin\Permissions\System\DocumentationPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;

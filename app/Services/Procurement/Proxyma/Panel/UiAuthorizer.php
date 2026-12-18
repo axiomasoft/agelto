@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Panel;
 
-use App\Guards\Admin\Permissions\ProxyPermission;
+use App\Guards\Admin\Permissions\System\ProxyPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Proxy\PanelTargetRepository;
 use Illuminate\Support\Facades\Auth;

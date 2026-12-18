@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Security;
 
-use App\Guards\Admin\Permissions\ExecutionTargetPermission;
-use App\Guards\Admin\Permissions\LlmAccountPermission;
-use App\Guards\Admin\Permissions\LlmModelPermission;
-use App\Guards\Admin\Permissions\LlmRoutingPolicyPermission;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
-use App\Guards\Admin\Permissions\PromptPermission;
-use App\Guards\Admin\Permissions\ProviderPermission;
+use App\Guards\Admin\Permissions\Llm\ExecutionTargetPermission;
+use App\Guards\Admin\Permissions\Llm\LlmAccountPermission;
+use App\Guards\Admin\Permissions\Llm\LlmModelPermission;
+use App\Guards\Admin\Permissions\Llm\LlmRoutingPolicyPermission;
+use App\Guards\Admin\Permissions\Llm\PromptPermission;
+use App\Guards\Admin\Permissions\Llm\ProviderPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use BackedEnum;
 use ControLlm\Contracts\Authorization\Authorizer;

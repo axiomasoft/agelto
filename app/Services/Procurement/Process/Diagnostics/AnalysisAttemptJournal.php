@@ -275,9 +275,19 @@ final class AnalysisAttemptJournal
         $entries = [];
         foreach ($lines as $line) {
             $decoded = json_decode($line, true);
-            if (is_array($decoded)) {
-                $entries[] = $decoded;
+            if (! is_array($decoded)) {
+                continue;
             }
+
+            $entry = [];
+            foreach ($decoded as $key => $value) {
+                if (! is_string($key)) {
+                    continue 2;
+                }
+                $entry[$key] = $value;
+            }
+
+            $entries[] = $entry;
         }
 
         return $entries;
@@ -421,12 +431,18 @@ final class AnalysisAttemptJournal
     }
 
     /**
-     * @param  array<string, mixed>  $entry
+     * @param  array{
+     *     ts: string, attempt_number: int, stage: ?string, purpose: ?string,
+     *     outcome: string, model: ?string, effort: ?string, provider: ?string,
+     *     work_id: string, attempt_id: string, remote_job_id: ?string,
+     *     started_at: ?string, finished_at: ?string, error_code: ?string,
+     *     error_summary: ?string, next_action: ?string, ...
+     * }  $entry
      */
     private function formatSummaryLine(array $entry): string
     {
         $parts = [
-            '['.(string) $entry['ts'].']',
+            '['.$entry['ts'].']',
             '#'.(string) $entry['attempt_number'],
         ];
 
@@ -436,12 +452,12 @@ final class AnalysisAttemptJournal
             $parts[] = '['.implode('/', array_values(array_filter([$stageLabel, $purposeLabel], 'is_string'))).']';
         }
 
-        $parts[] = 'outcome='.(string) $entry['outcome'];
+        $parts[] = 'outcome='.$entry['outcome'];
         $parts[] = 'model='.($entry['model'] ?? '—');
         $parts[] = 'effort='.($entry['effort'] ?? '—');
         $parts[] = 'provider='.($entry['provider'] ?? '—');
-        $parts[] = 'work='.(string) $entry['work_id'];
-        $parts[] = 'attempt='.(string) $entry['attempt_id'];
+        $parts[] = 'work='.$entry['work_id'];
+        $parts[] = 'attempt='.$entry['attempt_id'];
         $parts[] = 'job='.($entry['remote_job_id'] ?? '—');
 
         if (is_string($entry['started_at'] ?? null)) {

@@ -6,7 +6,7 @@ namespace App\Filament\Resources\Procurement\Ai\Fixtures\Pages;
 
 use App\Exceptions\Procurement\OperationFailed;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
-use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Ai\Fixture;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Document\DocumentStoreRepository;

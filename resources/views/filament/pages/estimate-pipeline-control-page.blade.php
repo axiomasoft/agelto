@@ -6,8 +6,8 @@
     {{-- 1. Automation Toggles & Lane Pools --}}
     <div class="grid gap-6 md:grid-cols-2">
         <x-filament::section heading="Автоматизация конвейера">
-            @php($canPause = auth()->user()?->hasPermission(\App\Guards\Admin\Permissions\ProcessControlPermission::PauseScope, panelId: 'admin') ?? false)
-            @php($canResume = auth()->user()?->hasPermission(\App\Guards\Admin\Permissions\ProcessControlPermission::ResumeScope, panelId: 'admin') ?? false)
+            @php($canPause = auth()->user()?->hasPermission(\App\Guards\Admin\Permissions\Procurement\ProcessControlPermission::PauseScope, panelId: 'admin') ?? false)
+            @php($canResume = auth()->user()?->hasPermission(\App\Guards\Admin\Permissions\Procurement\ProcessControlPermission::ResumeScope, panelId: 'admin') ?? false)
             <div class="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <div class="text-sm font-medium">Автоскачивание документов</div>

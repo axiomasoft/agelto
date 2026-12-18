@@ -9,6 +9,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -46,7 +47,7 @@ final readonly class EstimateTableRepository
     {
         $issueSub = DB::table('prc_document_versions as dv')
             ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_estimates.analysis_run_id)'))
-            ->join('prc_process_work as w', static function ($join): void {
+            ->join('prc_process_work as w', static function (JoinClause $join): void {
                 $join->on(DB::raw('1'), '=', DB::raw('1'))
                     ->whereRaw(self::EXECUTION_WORK_LINK);
             })
@@ -128,7 +129,7 @@ final readonly class EstimateTableRepository
                 $sub->selectRaw('1')
                     ->from('prc_document_versions as dv')
                     ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_estimates.analysis_run_id)'))
-                    ->join('prc_process_work as w', static function ($join): void {
+                    ->join('prc_process_work as w', static function (JoinClause $join): void {
                         $join->on(DB::raw('1'), '=', DB::raw('1'))
                             ->whereRaw(self::EXECUTION_WORK_LINK);
                     })
@@ -155,7 +156,7 @@ final readonly class EstimateTableRepository
             $sub->selectRaw('1')
                 ->from('prc_document_versions as dv')
                 ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_estimates.analysis_run_id)'))
-                ->join('prc_process_work as w', static function ($join): void {
+                ->join('prc_process_work as w', static function (JoinClause $join): void {
                     $join->on(DB::raw('1'), '=', DB::raw('1'))
                         ->whereRaw(self::EXECUTION_WORK_LINK);
                 })

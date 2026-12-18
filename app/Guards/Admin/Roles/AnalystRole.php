@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Roles;
 
-use App\Guards\Admin\Permissions\AnalysisPermission;
-use App\Guards\Admin\Permissions\DocumentPermission;
-use App\Guards\Admin\Permissions\EstimatePermission;
-use App\Guards\Admin\Permissions\FixturePermission;
-use App\Guards\Admin\Permissions\OrganizationPermission;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
-use App\Guards\Admin\Permissions\ProcessRunPermission;
-use App\Guards\Admin\Permissions\ProcurementPermission;
-use App\Guards\Admin\Permissions\PromptSuggestionPermission;
+use App\Guards\Admin\Permissions\Organization\OrganizationPermission;
+use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
+use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
+use App\Guards\Admin\Permissions\Procurement\FixturePermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessRunPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcurementPermission;
+use App\Guards\Admin\Permissions\Procurement\PromptSuggestionPermission;
 use AzGuard\Roles\BaseRole;
 use Override;
 use UnitEnum;

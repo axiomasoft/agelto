@@ -7,6 +7,8 @@ namespace App\Repositories\Procurement\Ai;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Analysis;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -91,7 +93,7 @@ final readonly class AnalysisReadRepository
     {
         $issueSub = DB::table('prc_document_versions as dv')
             ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
-            ->join('prc_process_work as w', static function ($join): void {
+            ->join('prc_process_work as w', static function (JoinClause $join): void {
                 $join->on(DB::raw('1'), '=', DB::raw('1'))
                     ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
             })
@@ -180,11 +182,11 @@ final readonly class AnalysisReadRepository
     {
         return $query
             ->whereNull('prc_ai_analyses.superseded_at')
-            ->whereExists(static function ($sub): void {
+            ->whereExists(static function (QueryBuilder $sub): void {
                 $sub->selectRaw('1')
                     ->from('prc_document_versions as dv')
                     ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
-                    ->join('prc_process_work as w', static function ($join): void {
+                    ->join('prc_process_work as w', static function (JoinClause $join): void {
                         $join->on(DB::raw('1'), '=', DB::raw('1'))
                             ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
                     })
@@ -208,11 +210,11 @@ final readonly class AnalysisReadRepository
 
         return $query
             ->whereNull('prc_ai_analyses.superseded_at')
-            ->whereExists(static function ($sub) use ($normalized): void {
+            ->whereExists(static function (QueryBuilder $sub) use ($normalized): void {
                 $sub->selectRaw('1')
                     ->from('prc_document_versions as dv')
                     ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
-                    ->join('prc_process_work as w', static function ($join): void {
+                    ->join('prc_process_work as w', static function (JoinClause $join): void {
                         $join->on(DB::raw('1'), '=', DB::raw('1'))
                             ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
                     })

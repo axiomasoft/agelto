@@ -6,7 +6,7 @@ namespace App\Actions\Procurement\Network;
 
 use App\Dto\Procurement\Network\AdapterValidation\AdapterContractRef;
 use App\Dto\Procurement\Network\Control\NetworkChangeResult;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;

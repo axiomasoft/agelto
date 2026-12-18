@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Actions;
 
-use App\Guards\Admin\Permissions\ExecutionTargetPermission;
+use App\Guards\Admin\Permissions\Llm\ExecutionTargetPermission;
 use App\Models\User;
 use App\Services\Procurement\ControLlm\AgentHub\SyncAgentHubCatalogJob;
 use ControLlm\Filament\Resources\ExecutionTargets\ExecutionTargetResource;

@@ -10,7 +10,7 @@ use App\Filament\Resources\Procurement\Process\Incidents\IncidentResource;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionReporter;
 use App\Filament\Support\AdminPresentation;
-use App\Guards\Admin\Permissions\ProcessControlPermission;
+use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\Procurement\Process\Incident;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Filament\Actions\Action;
