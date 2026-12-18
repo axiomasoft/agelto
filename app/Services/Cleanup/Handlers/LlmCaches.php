@@ -21,6 +21,11 @@ final readonly class LlmCaches implements CleanupHandler
         }
 
         $assets = $this->assets->pruneExpired();
+        if (($stop = $context->budget?->stopReason()) !== null) {
+            $count = $assets['files'] + $assets['caches'];
+
+            return new CleanupResult($count, $count, reason: $stop);
+        }
         $scopes = $this->scopes->pruneExpired($context->now->modify("-{$context->ttlHours} hours"), $context->limit);
 
         return CleanupResult::counted($assets['files'] + $assets['caches'] + $scopes, false);

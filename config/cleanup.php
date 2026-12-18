@@ -17,8 +17,11 @@ $handler = static fn (string $class, string $label, int $hours, int $interval = 
 
 return [
     'budget_seconds' => 50,
+    // Unix timestamp. Без свежих измерений ускорение запрещено (OutboxCatchUp).
+    'outbox_catch_up_until' => (int) env('CLEANUP_OUTBOX_CATCH_UP_UNTIL', 0),
+    'outbox_pressure_file' => storage_path('app/private/outbox-pressure.json'),
     'handlers' => [
-        'process.outbox' => $handler(Handlers\PublishedOutbox::class, 'Опубликованные сообщения', 168),
+        'process.outbox' => $handler(Handlers\PublishedOutbox::class, 'Опубликованные сообщения', 168, 1, 500),
         'analysis.states' => $handler(Handlers\RuntimeStates::class, 'Состояния анализа и работ', 72, hint: 'Только завершённые владельцы. Действует нижняя граница expires_at.'),
         'analysis.drift' => ['enabled' => false] + $handler(Handlers\DriftSignals::class, 'Сигналы дрейфа парсинга', 720, hint: 'Только после expires_at.'),
         'documents.blobs' => $handler(Handlers\DocumentBlobs::class, 'Оригиналы и бесхозные блобы', 24, 1, 100, 'Срок после обработки. Для бесхозных объектов минимум 1 час, для необработанных действует задержка из documents.php. Требуется BLOB_RETENTION_ENABLED.'),

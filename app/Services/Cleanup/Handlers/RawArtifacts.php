@@ -15,8 +15,11 @@ final readonly class RawArtifacts implements CleanupHandler
 
     public function run(CleanupContext $context): CleanupResult
     {
-        $count = $this->service->prune(min(100, $context->limit), $context->ttlHours, $context->dryRun);
+        $limit = min(100, $context->limit);
+        if ($context->dryRun) {
+            return new CleanupResult($this->service->prune($limit, $context->ttlHours, true));
+        }
 
-        return CleanupResult::counted($count, $context->dryRun);
+        return $context->removeIndividually($limit, fn (): int => $this->service->prune(1, $context->ttlHours));
     }
 }

@@ -6,10 +6,13 @@ namespace App\Services\Cleanup;
 
 use App\Repositories\Cleanup\CleanupHistory;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
+use App\Repositories\Cleanup\CleanupSignals;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use Proxyma\Application\Authorization\AuthorizationDenied;
 use Throwable;
 
 final readonly class CleanupPipeline
@@ -19,6 +22,8 @@ final readonly class CleanupPipeline
         private CleanupPolicyRepository $policies,
         private CleanupHistory $history,
         private ProcessClock $clock,
+        private OutboxCatchUp $catchUp,
+        private CleanupSignals $signals,
     ) {}
 
     /**
@@ -32,26 +37,42 @@ final readonly class CleanupPipeline
             throw new InvalidArgumentException('Проверьте обработчик и лимит.');
         }
         $keys = $only === [] ? $keys : array_values(array_unique($only));
-        $lock = $dryRun ? null : Cache::lock('cleanup.pipeline', 1800);
-        if ($lock !== null && ! $lock->get()) {
-            return array_fill_keys($keys, new CleanupResult(reason: 'busy'));
+        $groups = [];
+        foreach ($keys as $key) {
+            $groups[$key === 'process.outbox' ? 'cleanup.pipeline.process.outbox' : 'cleanup.pipeline'][] = $key;
         }
 
-        try {
-            return $this->dispatch($keys, $dryRun, $due, $limit);
-        } finally {
-            $lock?->release();
+        $results = [];
+        foreach ($groups as $name => $group) {
+            $lock = $dryRun ? null : Cache::lock($name, 180);
+            if ($lock !== null && ! $lock->get()) {
+                Log::notice('cleanup.busy', ['handlers' => $group]);
+                foreach ($group as $key) {
+                    $this->signals->deferred($key, 'busy');
+                }
+                $results += array_fill_keys($group, new CleanupResult(reason: 'busy'));
+
+                continue;
+            }
+
+            try {
+                $budget = new CleanupBudget($this->clock, Config::integer('cleanup.budget_seconds'), $lock);
+                $results += $this->dispatch($group, $dryRun, $due, $limit, $budget);
+            } finally {
+                $lock?->release();
+            }
         }
+
+        return $results;
     }
 
     /**
      * @param  list<string>  $keys
      * @return array<string,CleanupResult>
      */
-    private function dispatch(array $keys, bool $dryRun, bool $due, ?int $limit): array
+    private function dispatch(array $keys, bool $dryRun, bool $due, ?int $limit, CleanupBudget $budget): array
     {
-        $deadline = $this->clock->monotonicNs() + Config::integer('cleanup.budget_seconds') * 1_000_000_000;
-        $last = $due ? $this->history->lastAttempts() : [];
+        $last = $due ? $this->history->lastAttempts($keys) : [];
         if ($due) {
             usort($keys, static fn (string $a, string $b): int => ($last[$a] ?? 0) <=> ($last[$b] ?? 0));
         }
@@ -62,8 +83,11 @@ final readonly class CleanupPipeline
         $failed = false;
         foreach ($keys as $key) {
             $started = $this->clock->monotonicNs();
-            if ($started >= $deadline) {
-                $results[$key] = new CleanupResult(reason: 'time_budget');
+            if (($stop = $budget->stopReason()) !== null) {
+                $results[$key] = new CleanupResult(reason: $stop);
+                if (! $dryRun) {
+                    $this->signals->deferred($key, $stop);
+                }
 
                 continue;
             }
@@ -73,10 +97,14 @@ final readonly class CleanupPipeline
                 $policy = $this->policies->get($key, $overrides);
                 if (! $policy->active()) {
                     $results[$key] = new CleanupResult(reason: 'disabled');
+                    if (! $dryRun) {
+                        $this->signals->observe($key, $policy, $now->getTimestamp(), $results[$key]);
+                    }
 
                     continue;
                 }
-                if (isset($last[$key]) && $now->getTimestamp() < $last[$key] + $policy->interval_minutes * 60) {
+                // Расписание привязано к минутам. Дрейф секунд старта не должен пропускать каждый второй такт.
+                if (isset($last[$key]) && intdiv($now->getTimestamp(), 60) < intdiv($last[$key], 60) + $policy->interval_minutes) {
                     $results[$key] = new CleanupResult(reason: 'not_due');
 
                     continue;
@@ -84,17 +112,24 @@ final readonly class CleanupPipeline
                 if (! $dryRun) {
                     $run ??= $this->history->start($now);
                 }
-                $context = new CleanupContext($now, $policy->hours(), min($limit ?? PHP_INT_MAX, $policy->batch_limit), $dryRun);
-                $result = $this->registry->resolve($key)->run($context);
+                if ($key === 'process.outbox') {
+                    $policy = $this->catchUp->effective($policy, $now, $dryRun);
+                }
+                $context = new CleanupContext($now, $policy->hours(), min($limit ?? PHP_INT_MAX, $policy->batch_limit), $dryRun, $budget, $policy->interval_minutes);
+                $handler = $this->registry->resolve($key);
+                $result = ($stop = $budget->stopReason()) === null ? $handler->run($context) : new CleanupResult(reason: $stop);
             } catch (Throwable $error) {
-                // SQL, URL и содержимое файлов не попадают в журнал.
-                $result = new CleanupResult(failed: 1, reason: $error::class);
+                CleanupFailureReport::record($key, $error);
+                $result = new CleanupResult(failed: 1, reason: $error instanceof AuthorizationDenied ? 'denied' : $error::class);
             }
             $results[$key] = $result;
             $failed = $failed || $result->failed > 0;
             if (! $dryRun) {
                 $run ??= $this->history->start($now);
                 $this->history->record($run, $key, $policy, $now, intdiv($this->clock->monotonicNs() - $started, 1_000_000), $result);
+                if ($policy !== null) {
+                    $this->signals->observe($key, $policy, $now->getTimestamp(), $result);
+                }
             }
         }
         if ($run !== null) {

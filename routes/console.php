@@ -96,11 +96,19 @@ Schedule::command('process:schedule-acquisition')
     ->when(static fn (): bool => $hasTable('prc_acquisition_schedules'));
 
 // Delivery, recovery and document due production belong to durable daemons.
-Schedule::command('cleanup:run --due --apply')
+$cleanupReady = static fn (): bool => $hasTable('cleanup_handler_runs') && $hasTable('prc_settings');
+Schedule::command('cleanup:run --handler=process.outbox --due --apply')
     ->everyMinute()
     ->onOneServer()
-    ->withoutOverlapping(30)
-    ->when(static fn (): bool => $hasTable('cleanup_handler_runs') && $hasTable('prc_settings'));
+    ->withoutOverlapping(3)
+    ->runInBackground()
+    ->when($cleanupReady);
+Schedule::command('cleanup:run --due --apply --except-outbox')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(3)
+    ->runInBackground()
+    ->when($cleanupReady);
 Schedule::command('process:health-report')
     ->everyFiveMinutes()
     ->withoutOverlapping(5)

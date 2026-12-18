@@ -13,8 +13,12 @@ final readonly class TemporaryFiles implements CleanupHandler
 {
     public function run(CleanupContext $context): CleanupResult
     {
-        $count = PipelineTemporaryFile::purgeOlderThan(max(1, $context->ttlHours) * 3600, $context->limit, $context->dryRun, $context->now->getTimestamp());
+        $age = max(1, $context->ttlHours) * 3600;
+        $now = $context->now->getTimestamp();
+        if ($context->dryRun) {
+            return new CleanupResult(PipelineTemporaryFile::purgeOlderThan($age, $context->limit, true, $now));
+        }
 
-        return CleanupResult::counted($count, $context->dryRun);
+        return $context->removeIndividually($context->limit, fn (): int => PipelineTemporaryFile::purgeOlderThan($age, 1, false, $now));
     }
 }

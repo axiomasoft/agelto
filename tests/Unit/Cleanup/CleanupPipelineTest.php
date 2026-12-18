@@ -6,20 +6,32 @@ use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Filament\Pages\CleanupPage;
 use App\Repositories\Cleanup\CleanupHistory;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
+use App\Repositories\Cleanup\CleanupSignals;
+use App\Services\Cleanup\CleanupBudget;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupHandler;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Cleanup\CleanupPolicy;
 use App\Services\Cleanup\CleanupRegistry;
 use App\Services\Cleanup\CleanupResult;
+use App\Services\Cleanup\Handlers\ProxymaRetention;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Proxyma\Catalog\ProxymaMaintenanceContext;
 use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Foundation\MaintenanceMode;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Packman\Filament\Contracts\FilamentSurfaceGate;
+use Proxyma\Application\Authorization\AuthorizationDenied;
+use Proxyma\Application\Recovery\RetentionPruner;
+use Proxyma\Domain\Policy\TenantKey;
+use Proxyma\Infrastructure\Database\ConnectionScope;
 
 final class CleanupProbe implements CleanupHandler
 {
@@ -168,7 +180,7 @@ test('защитный интервал и TTL обработчика приме
         ->and(is_dir($workspace))->toBeTrue();
 });
 
-test('периодические чистильщики имеют одно расписание', function (): void {
+test('общая группа имеет одно расписание без старых команд', function (): void {
     $events = collect(app(Schedule::class)->events());
     $cleanup = $events->sole(fn ($event) => str_contains($event->command ?? '', 'cleanup:run --due --apply'));
     expect($cleanup->expression)->toBe('* * * * *')
@@ -192,4 +204,186 @@ test('форма Filament отображает историю и сохраня�
         ->set('data.batch_limit', 42)->call('save')->assertHasNoErrors();
 
     expect(app(CleanupPolicyRepository::class)->get('process.outbox')->batch_limit)->toBe(42);
+});
+
+test('outbox получает собственную минутную строку расписания, лимит и блокировку', function (): void {
+    $policy = app(CleanupPolicyRepository::class)->get('process.outbox');
+    expect([$policy->hours(), $policy->interval_minutes, $policy->batch_limit])->toBe([168, 1, 500]);
+
+    $events = collect(app(Schedule::class)->events())->filter(fn ($e) => str_contains($e->command ?? '', 'cleanup:run'));
+    expect($events)->toHaveCount(2);
+    foreach ($events as $event) {
+        expect($event->expression)->toBe('* * * * *')
+            ->and($event->expiresAt)->toBe(3)
+            ->and($event->onOneServer && $event->withoutOverlapping && $event->runInBackground)->toBeTrue();
+    }
+    expect($events->first()->command)->toContain('--handler=process.outbox')
+        ->and($events->last()->command)->toContain('--except-outbox');
+
+    $handlers = config('cleanup.handlers');
+    $handlers['process.outbox']['class'] = CleanupProbe::class;
+    config(['cleanup.handlers' => array_intersect_key($handlers, array_flip(['process.outbox', 'test.probe']))]);
+    $pipeline = app(CleanupPipeline::class);
+    Cache::lock('cleanup.pipeline', 180)->get(function () use ($pipeline): void {
+        $results = $pipeline->run(dryRun: false);
+        expect($results['process.outbox']->deleted)->toBe(500)->and($results['test.probe']->reason)->toBe('busy');
+    });
+    Cache::lock('cleanup.pipeline.process.outbox', 180)->get(function () use ($pipeline): void {
+        $results = $pipeline->run(dryRun: false);
+        expect($results['process.outbox']->reason)->toBe('busy')->and($results['test.probe']->status())->toBe('success');
+    });
+    $this->artisan('cleanup:run --due --apply --except-outbox')->doesntExpectOutputToContain('process.outbox')->assertSuccessful();
+    $this->artisan('cleanup:run --handler=process.outbox --except-outbox')->assertExitCode(2);
+});
+
+test('потерянный токен и истекший бюджет запрещают следующую порцию', function (): void {
+    $clock = app(ProcessClock::class);
+    $lock = Cache::lock('cleanup.pipeline', 180);
+    $lock->get();
+    $budget = new CleanupBudget($clock, 50, $lock);
+    expect($budget->stopReason())->toBeNull();
+    $lock->release();
+    $successor = Cache::lock('cleanup.pipeline', 180);
+    $successor->get();
+    expect($budget->stopReason())->toBe('busy');
+    $lock->release();
+    expect(Cache::lock('cleanup.pipeline', 180)->get())->toBeFalse();
+    $successor->release();
+
+    config(['cleanup.budget_seconds' => 0]);
+    $results = app(CleanupPipeline::class)->run(['test.probe'], dryRun: false);
+    expect($results['test.probe']->reason)->toBe('partial_budget')
+        ->and(DB::table('cleanup_runs')->count())->toBe(0);
+});
+
+test('dry-run Proxyma проверяет право, восстанавливает внешнюю область и отклоняет транзакцию', function (): void {
+    $maintenance = app(ProxymaMaintenanceContext::class);
+    $handler = app(ProxymaRetention::class);
+    $context = new CleanupContext(new DateTimeImmutable, 720, 32, true);
+    expect($handler->run($context)->reason)->toBe('preview_unavailable')
+        ->and($maintenance->context())->toBeNull();
+    $maintenance->run($maintenance::RECONCILE, function () use ($maintenance, $handler, $context): void {
+        expect(fn () => $handler->run($context))->toThrow(AuthorizationDenied::class)
+            ->and($maintenance->isActive($maintenance::RECONCILE))->toBeTrue();
+    });
+    DB::transaction(function () use ($handler, $context, $maintenance): void {
+        expect(fn () => $handler->run($context))->toThrow(DomainException::class)
+            ->and($maintenance->context())->toBeNull();
+    });
+    $maintenance->run($maintenance::PRUNE, function () use ($maintenance): void {
+        expect(fn () => $maintenance->run($maintenance::RECONCILE, fn () => null))->toThrow(AuthorizationDenied::class);
+        expect(fn () => $maintenance->run($maintenance::PRUNE, fn () => throw new LogicException))->toThrow(LogicException::class);
+        expect($maintenance->isActive($maintenance::PRUNE))->toBeTrue();
+    });
+    expect($maintenance->context())->toBeNull();
+    $mode = Mockery::mock(MaintenanceMode::class);
+    $mode->expects('active')->andReturnTrue();
+    app()->instance(MaintenanceMode::class, $mode);
+    expect($handler->run($context)->reason)->toBe('maintenance')->and($maintenance->context())->toBeNull();
+});
+
+test('одиннадцать отказов Proxyma не скрываются успехом соседнего обработчика', function (): void {
+    $maintenance = app(ProxymaMaintenanceContext::class);
+    $pipeline = app(CleanupPipeline::class);
+    $signals = app(CleanupSignals::class);
+    $key = 'proxyma.retention';
+    $policy = app(CleanupPolicyRepository::class)->get($key);
+    $now = app(ProcessClock::class)->dbNow()->value->getTimestamp();
+    for ($i = 0; $i < 11; $i++) {
+        $results = $maintenance->run($maintenance::RECONCILE, fn () => $pipeline->run([$key, 'test.probe'], dryRun: false));
+        expect($results[$key]->reason)->toBe('denied')->and($results['test.probe']->status())->toBe('success')
+            ->and($maintenance->context())->toBeNull();
+    }
+    $signal = $signals->read($key, $policy, $now + 15000);
+    expect($signal['state'])->toBe('denied')->and($signal['alarm'])->toBeTrue()
+        ->and($signal['last_success'])->toBeNull()->and($signal['lag_seconds'])->toBe(11400);
+
+    $handlers = config('cleanup.handlers');
+    $handlers[$key]['class'] = CleanupProbe::class;
+    config(['cleanup.handlers' => $handlers]);
+    foreach ([true, false] as $expected) {
+        $pipeline->run([$key], dryRun: false);
+        expect($signals->read($key, $policy, $now)['alarm'])->toBe($expected);
+    }
+});
+
+test('три полные порции отличаются от трёх ошибок и отставания после успеха', function (): void {
+    $pipeline = app(CleanupPipeline::class);
+    $signals = app(CleanupSignals::class);
+    $policy = app(CleanupPolicyRepository::class)->get('test.probe');
+    $now = app(ProcessClock::class)->dbNow()->value->getTimestamp();
+    for ($i = 0; $i < 3; $i++) {
+        $pipeline->run(['test.probe', 'test.failure'], dryRun: false);
+    }
+    expect($signals->read('test.failure', $policy, $now)['state'])->toBe('failing')
+        ->and($signals->read('test.probe', $policy, $now + 241)['alarm'])->toBeTrue();
+    $handlers = config('cleanup.handlers');
+    $handlers['test.probe']['batch_limit'] = 168;
+    config(['cleanup.handlers' => $handlers]);
+    for ($i = 0; $i < 3; $i++) {
+        $pipeline->run(['test.probe'], dryRun: false);
+    }
+    expect($signals->read('test.probe', $policy, $now)['state'])->toBe('saturated');
+});
+
+test('вложенная команда proxyma:prune и исключение внутри PRUNE не передают права заданию', function (): void {
+    $maintenance = app(ProxymaMaintenanceContext::class);
+    $maintenance->run($maintenance::PRUNE, function () use ($maintenance): void {
+        // Некорректный limit проверяется после resolve, до SQL.
+        $this->artisan('proxyma:prune --limit=0')->assertExitCode(2);
+        expect($maintenance->isActive($maintenance::PRUNE))->toBeTrue();
+        $job = new SyncJob(app(), '{"job":"cleanup-test","data":[]}', 'sync', 'default');
+        expect(fn () => event(new JobProcessing('sync', $job)))
+            ->toThrow(AuthorizationDenied::class);
+    });
+    expect($maintenance->context())->toBeNull();
+    $this->artisan('proxyma:prune --limit=0')->assertExitCode(2);
+    expect($maintenance->context())->toBeNull();
+});
+
+test('сбой SQL в реальном pruner оставляет только безопасный отпечаток и закрывает доступ', function (): void {
+    $maintenance = app(ProxymaMaintenanceContext::class);
+    $this->artisan('cleanup:run --handler=proxyma.retention --dry-run')->expectsOutputToContain('preview_unavailable')->assertSuccessful();
+    expect($maintenance->context())->toBeNull();
+
+    // Изолированный PDO позволяет пройти проверку outside transaction. Обрываем до выполнения SQL.
+    $connection = app(ConnectionScope::class)->connection;
+    $connection->setPdo(new PDO('sqlite::memory:'));
+    $connection->beforeExecuting(static function (): never {
+        throw new RuntimeException('private payload');
+    });
+    Log::spy();
+    $results = app(CleanupPipeline::class)->run(['proxyma.retention', 'test.probe'], dryRun: false);
+    expect($results['proxyma.retention']->reason)->toBe(RuntimeException::class)
+        ->and($results['test.probe']->status())->toBe('success')
+        ->and($maintenance->context())->toBeNull()
+        ->and(fn () => app(RetentionPruner::class)->prune(TenantKey::system()))
+        ->toThrow(AuthorizationDenied::class);
+    Log::shouldHaveReceived('error')->once()->withArgs(
+        fn (string $message, array $data) => $message === 'cleanup.handler_failed'
+            && $data['exception_class'] === RuntimeException::class
+            && str_contains($data['frame'], 'ProxymaRetention.php')
+            && strlen($data['fingerprint']) === 64
+            && ! str_contains(json_encode($data), 'private payload'),
+    );
+});
+
+test('проверка бюджета между объектами сохраняет число уже завершённых удалений', function (): void {
+    $clock = Mockery::mock(ProcessClock::class);
+    $clock->allows('monotonicNs')->andReturn(0, 0, 1_000_000_000);
+    $context = new CleanupContext(new DateTimeImmutable, 1, 10, false, new CleanupBudget($clock, 1));
+    $result = $context->removeIndividually(10, fn () => 1);
+    expect($result->deleted)->toBe(1)->and($result->reason)->toBe('partial_budget');
+});
+
+test('пропуск из-за чужого lock виден до успешной попытки и не меняет интервал', function (): void {
+    $pipeline = app(CleanupPipeline::class);
+    $signals = app(CleanupSignals::class);
+    $key = 'test.probe';
+    $policy = app(CleanupPolicyRepository::class)->get($key);
+    $now = app(ProcessClock::class)->dbNow()->value->getTimestamp();
+    Cache::lock('cleanup.pipeline', 180)->get(fn () => $pipeline->run([$key], dryRun: false, due: true));
+    expect($signals->read($key, $policy, $now))->toMatchArray(['state' => 'busy', 'last_attempt' => null]);
+    $pipeline->run([$key], dryRun: false, due: true);
+    expect($signals->read($key, $policy, $now))->toMatchArray(['state' => 'ok', 'last_attempt' => $now]);
 });

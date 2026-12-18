@@ -11,7 +11,7 @@ use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'cleanup:run', description: 'Проверить или применить политики очистки')]
-#[Signature('cleanup:run {--handler=* : Ключ обработчика} {--dry-run : Предпросмотр по умолчанию} {--apply : Применить изменения} {--due : Соблюдать интервал} {--limit= : Уменьшить размер партии}')]
+#[Signature('cleanup:run {--handler=* : Ключ обработчика} {--except-outbox : Общая группа без process.outbox} {--dry-run : Предпросмотр по умолчанию} {--apply : Применить изменения} {--due : Соблюдать интервал} {--limit= : Уменьшить размер партии}')]
 final class RunCleanupCommand extends Command
 {
     public function handle(CleanupPipeline $pipeline, CleanupRegistry $registry): int
@@ -23,6 +23,16 @@ final class RunCleanupCommand extends Command
             $this->error('Проверьте --handler, --limit и совместимость --apply с --dry-run.');
 
             return self::INVALID;
+        }
+
+        if ($this->option('except-outbox')) {
+            if ($only !== []) {
+                return self::INVALID;
+            }
+            $only = array_diff(array_keys($registry->all()), ['process.outbox']);
+            if ($only === []) {
+                return self::SUCCESS;
+            }
         }
 
         $exit = self::SUCCESS;

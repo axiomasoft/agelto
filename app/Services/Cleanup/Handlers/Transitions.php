@@ -24,10 +24,16 @@ final readonly class Transitions implements CleanupHandler
         $cursor = null;
         $eligible = $deleted = 0;
         for ($i = 0; $i < 20; $i++) {
+            if ($context->budget !== null && ($stop = $context->budget->stopReason()) !== null) {
+                return new CleanupResult($eligible, $deleted, reason: $stop);
+            }
             $ids = $this->retention->candidates($now, min($limit, $context->limit - $deleted), $cursor);
             $eligible += count($ids);
             if ($context->dryRun || $ids === []) {
                 break;
+            }
+            if ($context->budget !== null && ($stop = $context->budget->stopReason()) !== null) {
+                return new CleanupResult($eligible, $deleted, reason: $stop);
             }
             $result = $this->pruner->prune($ids);
             $deleted += $result->pruned;

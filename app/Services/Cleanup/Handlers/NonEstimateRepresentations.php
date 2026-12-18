@@ -6,6 +6,7 @@ namespace App\Services\Cleanup\Handlers;
 
 use App\Repositories\Procurement\Document\EvictedDocumentRepository;
 use App\Services\Cleanup\CleanupContext;
+use App\Services\Cleanup\CleanupFailureReport;
 use App\Services\Cleanup\CleanupHandler;
 use App\Services\Cleanup\CleanupResult;
 use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
@@ -25,9 +26,19 @@ final readonly class NonEstimateRepresentations implements CleanupHandler
         $limit = min(100, $context->limit);
         $cursor = RetentionCursor::evictedRepresentations();
         $rows = $this->repository->representations($limit, $cursor->position(), hours: $context->ttlHours);
-        $failed = $evicted = $eligible = $bytes = 0;
+        $skipped = $failed = $evicted = $eligible = $bytes = 0;
+        $last = $stop = null;
         foreach ($rows as $id => $row) {
+            if (($stop = $context->budget?->stopReason()) !== null) {
+                break;
+            }
+            $last = $id;
             if ($row === null) {
+                continue;
+            }
+            if ($row->int('deletion_generation') > 0) {
+                $skipped++;
+
                 continue;
             }
             $eligible++;
@@ -35,15 +46,16 @@ final readonly class NonEstimateRepresentations implements CleanupHandler
             if ($apply) {
                 try {
                     $evicted += (int) $this->eviction->evictRepresentation($row, $context->ttlHours);
-                } catch (\Throwable) {
+                } catch (\Throwable $error) {
+                    CleanupFailureReport::record('documents.non_estimates', $error);
                     $failed++;
                 }
             }
         }
-        if ($apply && $rows !== []) {
-            $cursor->advance(array_key_last($rows));
+        if ($apply && $last !== null) {
+            $cursor->advance($last);
         }
 
-        return new CleanupResult($eligible, $evicted, failed: $failed, bytes: $bytes);
+        return new CleanupResult($eligible, $evicted, failed: $failed, reason: $stop, bytes: $bytes, skipped: $skipped);
     }
 }

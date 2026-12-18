@@ -7,9 +7,13 @@ use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\User;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
+use App\Repositories\Cleanup\OutboxCleanup;
+use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeoutRepository;
+use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Cleanup\CleanupPolicy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\Procurement\Process\Projection\ProjectionFixtures;
 
@@ -55,4 +59,43 @@ test('оператор меняет политику в Filament, аналити
 
     $policy = app(CleanupPolicyRepository::class)->get('analysis.states');
     expect($policy->hours())->toBe(0)->and($policy->interval_minutes)->toBe(7);
+});
+
+test('outbox измеряет просрочку отдельно от pending, сохраняет границу TTL и возвращает таймауты', function (): void {
+    $now = new DateTimeImmutable('2026-12-18T12:00:00Z');
+    $cutoff = $now->modify('-168 hours');
+    $outbox = app(OutboxCleanup::class);
+    expect($outbox->pressure($now, 168, 1)['lag_seconds'])->toBe(0);
+
+    foreach ([-120, -60, 0, 59, 60, null] as $i => $seconds) {
+        DB::table('prc_process_outbox')->insert([
+            'message_id' => (string) Str::uuid(), 'dedup_key' => 'cleanup:'.$i,
+            'payload' => '{}', 'kind' => 'projection', 'payload_schema_version' => 1,
+            'available_at' => $now->modify('-300 seconds')->format('c'),
+            'published_at' => $seconds === null ? null : $cutoff->modify("{$seconds} seconds")->format('c'),
+        ]);
+    }
+
+    $timeouts = app(ProcessTransactionTimeoutRepository::class);
+    $before = $timeouts->readLocalTimeouts();
+    $pressure = $outbox->pressure($now, 168, 1);
+    expect($pressure)->toMatchArray(['lag_seconds' => 120, 'backlog' => 2, 'capped' => false, 'pending_age_seconds' => 300, 'incoming' => 2])
+        ->and($outbox->incomingDay($now, 168))->toBe(3);
+    $context = new CleanupContext($now, 168, 500, false);
+    expect($outbox->batch($context, 200)->deleted)->toBe(2)
+        ->and($timeouts->readLocalTimeouts())->toBe($before)
+        ->and($outbox->pressure($now, 168, 1)['lag_seconds'])->toBe(0)
+        ->and(DB::table('prc_process_outbox')->whereNull('published_at')->count())->toBe(1)
+        ->and(DB::table('prc_process_outbox')->whereNotNull('published_at')->count())->toBe(3);
+    $this->artisan('cleanup:status')->expectsOutputToContain('pending_age_seconds')->assertSuccessful();
+});
+
+test('autovacuum outbox возвращает исходный коэффициент при откате и сохраняет остальные параметры', function (): void {
+    $migration = require database_path('migrations/2026_12_18_180000_tune_process_outbox_autovacuum.php');
+    $options = fn () => DB::scalar("SELECT reloptions::text FROM pg_class WHERE oid='prc_process_outbox'::regclass");
+    expect($options())->toContain('autovacuum_vacuum_scale_factor=0.01');
+    $migration->down();
+    expect($options())->toContain('autovacuum_vacuum_scale_factor=0.005');
+    $migration->up();
+    expect($options())->toContain('autovacuum_vacuum_cost_limit=2000', 'fillfactor=75');
 });

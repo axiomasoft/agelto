@@ -17,6 +17,9 @@ final readonly class StagedOutbound implements CleanupHandler
         $cutoff = $context->now->getTimestamp() - max(2, $context->ttlHours) * 3600;
         $count = 0;
         foreach ($disk->files('outbound/staged') as $path) {
+            if (($stop = $context->budget?->stopReason()) !== null) {
+                return new CleanupResult($count, $context->dryRun ? 0 : $count, reason: $stop);
+            }
             if ($disk->lastModified($path) >= $cutoff) {
                 continue;
             }

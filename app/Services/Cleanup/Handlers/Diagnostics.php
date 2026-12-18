@@ -21,9 +21,10 @@ final readonly class Diagnostics implements CleanupHandler
             maxDeletes: $context->limit,
             nowUnix: $context->now->getTimestamp(),
             dryRun: $context->dryRun,
-            canPurge: $this->states->canPurgeDiagnostics(...),
+            canPurge: fn (string $entry): bool => $context->budget?->stopReason() === null
+                && $this->states->canPurgeDiagnostics($entry),
         );
 
-        return CleanupResult::counted($count, $context->dryRun);
+        return new CleanupResult($count, $context->dryRun ? 0 : $count, reason: $context->budget?->stopReason());
     }
 }
