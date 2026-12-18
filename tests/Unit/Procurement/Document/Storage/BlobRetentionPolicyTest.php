@@ -6,30 +6,27 @@ use App\Enums\Procurement\Document\RetentionMode;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use Carbon\CarbonImmutable;
 
-it('protects unfinished analyses and never evicts estimates under any policy', function (RetentionMode $mode): void {
+it('protects unfinished analyses under every policy', function (RetentionMode $mode): void {
     $policy = new BlobRetentionPolicy($mode);
     $then = CarbonImmutable::parse('2026-01-31 13:15:00Z');
     $now = $then->addMonths(3);
-    expect($policy->allows(true, false, 'completed', $then, $now))->toBeTrue()
-        ->and($policy->allows(true, true, 'completed', $then, $now))->toBeFalse()
-        ->and($policy->allows(true, true, 'cancelled', $then, $then->addWeek()))->toBeFalse()
-        ->and($policy->allows(false, true, 'cancelled', $then, $now))->toBeFalse()
-        ->and($policy->allows(false, false, 'cancelled', $then, $now))->toBeFalse();
+    expect($policy->due('prepared', RetentionMode::AfterProcessing, 'completed', $then, $then, 24, $now))->toBeTrue()
+        ->and($policy->due('prepared', null, 'cancelled', $then, $then, 24, $now))->toBeFalse();
 })->with(RetentionMode::cases());
 
 it('measures a strict calendar month from a confirmed closure without overflowing February', function (string $status): void {
     $policy = new BlobRetentionPolicy(RetentionMode::AfterClosure);
     $then = CarbonImmutable::parse('2026-01-31 13:15:00Z');
     $boundary = CarbonImmutable::parse('2026-02-28 13:15:00Z');
-    expect($policy->allows(true, false, $status, $then, $boundary))->toBeFalse()
-        ->and($policy->allows(true, false, $status, $then, $boundary->addMicrosecond()))->toBeTrue()
-        ->and($policy->allows(true, false, $status, null, $boundary))->toBeFalse()
-        ->and($policy->allows(true, false, 'active', $then, $then->addYear()))->toBeFalse();
+    expect($policy->due('expanded', null, $status, $then, null, 24, $boundary))->toBeFalse()
+        ->and($policy->due('expanded', null, $status, $then, null, 24, $boundary->addMicrosecond()))->toBeTrue()
+        ->and($policy->due('expanded', null, $status, null, null, 24, $boundary))->toBeFalse()
+        ->and($policy->due('expanded', null, 'active', $then, null, 24, $then->addYear()))->toBeFalse();
 })->with(['completed', 'cancelled']);
 
 it('can discard a finished non-estimate before the procurement closes', function (): void {
     expect((new BlobRetentionPolicy(RetentionMode::AfterProcessing))
-        ->allows(true, false, 'active', null, CarbonImmutable::parse('2026-01-01Z')))->toBeTrue();
+        ->due('prepared', RetentionMode::AfterProcessing, 'active', null, null, 24, CarbonImmutable::parse('2026-01-01Z')))->toBeTrue();
 });
 
 it('берёт только согласованные скрининги без сметных сигналов, включая V1 без нового флага', function (): void {
@@ -42,6 +39,13 @@ it('берёт только согласованные скрининги без
             'decision' => ['disposition' => 'ignore', 'reason' => 'ignore_rule', 'extraction_dispatched' => false]],
     ];
     $valid = json_encode([$row], JSON_THROW_ON_ERROR);
+    expect($policy->classification('Протокол', $valid))->toBe(RetentionMode::AfterProcessing)
+        ->and($policy->classification('ЛСР', $valid))->toBe(RetentionMode::AfterClosure);
+    foreach (['{', '[]', json_encode([$row, $row], JSON_THROW_ON_ERROR),
+        json_encode([$row, [...$row, 'id' => 'another']], JSON_THROW_ON_ERROR)] as $invalid) {
+        expect($policy->classification('Протокол', $invalid))->toBeNull()
+            ->and($policy->classification('ЛСР', $invalid))->toBeNull();
+    }
     expect($policy->confirmedNonEstimate('Протокол заседания.pdf', $valid))->toBeTrue()
         ->and($policy->confirmedNonEstimate('Оферта_2026.pdf', $valid))->toBeTrue()
         ->and($policy->releasesArchiveMember('prepared', true, 'Протокол', $valid))->toBeTrue()

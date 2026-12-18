@@ -13,7 +13,6 @@ final readonly class Slot
         public string $environment,
         public Checker $checker,
         public CarbonImmutable $asOf,
-        public CarbonImmutable $scheduledFor,
         public Policy $policy,
         public array $previous,
         public ?string $token,

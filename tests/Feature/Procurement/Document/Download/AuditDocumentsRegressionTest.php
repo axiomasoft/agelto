@@ -190,7 +190,7 @@ test('DocumentStorageReconciler удаляет unreferenced blobs старше g
     $blob = auditDocAcquireBlob($domain, 'unreferenced-bytes', '70 minutes');
     $fresh = auditDocAcquireBlob($domain, 'recent-bytes', '59 minutes');
 
-    expect(app(ArtifactGcRepository::class)->unreferencedCandidates())->toHaveCount(1);
+    expect(app(ArtifactGcRepository::class)->unreferencedBatch())->toHaveCount(1);
     app(DocumentStorageReconciler::class)->reconcile();
 
     expect(DB::table('prc_document_blobs')->where('id', $blob->id->value)->exists())->toBeFalse()
@@ -382,23 +382,23 @@ test('StoredDocumentWriter удаляет неиспользуемый дубл�
         ->and(Storage::disk('local')->exists('imports/dup-repr.txt'))->toBeFalse();
 });
 
-test('ArtifactGcRepository::unreferencedCandidates и DocumentStorageReconciler пропускают блобы с активными резервациями без голодания очереди GC', function (): void {
+test('ArtifactGcRepository::unreferencedBatch и DocumentStorageReconciler пропускают блобы с активными резервациями без голодания очереди GC', function (): void {
     $domain = DocumentStorageFixtures::domain(capacity: 500_000);
     $pinnedIds = [];
 
     // Создаём 25 старых unreferenced блобов, удерживаемых in-flight writing резервацией на repair.
     for ($i = 0; $i < 25; $i++) {
         $blob = auditDocAcquireBlob($domain, 'pinned-blob-'.$i, '90 minutes');
-        expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
+        expect(app(ArtifactRepairRepository::class)->beginLocalRepair($blob, takeoverStopped: false))->toBeString();
         $pinnedIds[] = $blob->id->value;
     }
 
     // 26-й блоб моложе всех 25 удерживаемых, но старше grace-окна и не удерживается резервациями.
     $eligibleBlob = auditDocAcquireBlob($domain, 'eligible-blob-26', '70 minutes');
 
-    $candidates = app(ArtifactGcRepository::class)->unreferencedCandidates();
+    $candidates = app(ArtifactGcRepository::class)->unreferencedBatch();
     expect($candidates)->toHaveCount(1)
-        ->and($candidates[0]->id->value)->toBe($eligibleBlob->id->value);
+        ->and($candidates[0]->blob->id->value)->toBe($eligibleBlob->id->value);
 
     app(DocumentStorageReconciler::class)->reconcile();
     expect(DB::table('prc_document_blobs')->where('id', $eligibleBlob->id->value)->exists())->toBeFalse()
@@ -459,7 +459,7 @@ test('DocumentStorageReconciler восстанавливает и очищает
 
     // 2. Прерванный repair канонического блоба с валидными байтами на диске и отпущенным flock переводится в transferred без удаления блоба.
     $canonicalBlob = auditDocAcquireBlob($domain, 'canonical-repair-bytes');
-    expect(app(ArtifactRepairRepository::class)->beginRepair($canonicalBlob))->toBeTrue();
+    expect(app(ArtifactRepairRepository::class)->beginLocalRepair($canonicalBlob, takeoverStopped: false))->toBeString();
     app(PrepareWorkspace::class)->recordRepairWriter($canonicalBlob);
 
     // 3. Staged-резервация, привязанная к закрытой outbound-операции (work_id IS NULL, operation_id IS NOT NULL), освобождается.
@@ -514,7 +514,7 @@ test('невосстановимые repair и ошибка первого об�
 
             return $artifacts->acquireLocked($artifact);
         });
-        expect($repairsRepo->beginRepair($blob))->toBeTrue();
+        expect($repairsRepo->beginLocalRepair($blob, takeoverStopped: false))->toBeString();
         // Odd candidates have no writer-stop proof; even candidates have corrupt stopped writes.
         // The first candidate reaches object I/O to exercise the recoverable error policy.
         if ($i === 1 || $i % 2 === 0) {

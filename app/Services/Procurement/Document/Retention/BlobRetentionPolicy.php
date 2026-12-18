@@ -12,17 +12,30 @@ final readonly class BlobRetentionPolicy
 {
     public function __construct(public RetentionMode $mode, public ?int $ttlHours = null) {}
 
+    public function confirmedNonEstimate(string $names, string $screenings): bool
+    {
+        $rows = $this->screeningRows($screenings);
+
+        return $rows !== null && ! RepresentationEstimateSignals::estimateMarker($names) && $this->agreeOnNonEstimate($rows);
+    }
+
+    /** @return list<mixed>|null */
+    private function screeningRows(string $screenings): ?array
+    {
+        $rows = json_decode($screenings, true, 32);
+
+        return is_array($rows) && array_is_list($rows) ? $rows : null;
+    }
+
     /**
      * Recalculating the same version is allowed only if every prior screening agrees.
      * The V1 canonical payload predates is_estimate_candidate. Historical stored projections
      * have a separate schema and must match the accepted projection exactly.
+     *
+     * @param  list<mixed>  $rows
      */
-    public function confirmedNonEstimate(string $names, string $screenings): bool
+    private function agreeOnNonEstimate(array $rows): bool
     {
-        $rows = json_decode($screenings, true, 32);
-        if (! is_array($rows) || ! array_is_list($rows) || RepresentationEstimateSignals::estimateMarker($names)) {
-            return false;
-        }
         $type = null;
         $current = 0;
         $seen = [];
@@ -124,23 +137,20 @@ final readonly class BlobRetentionPolicy
 
     /**
      * A missing, conflicting or unfinished decision is never an instruction to delete.
-     * Only candidates without an estimate may use the closure clock.
+     * BlobRetentionRepository excludes versions with estimates both at selection and under lock.
      */
-    public function classification(string $names, string $screenings, bool $hasEstimate): ?RetentionMode
+    public function classification(string $names, string $screenings): ?RetentionMode
     {
-        if ($hasEstimate) {
+        $rows = $this->screeningRows($screenings);
+        if ($rows === null) {
             return null;
         }
-        if ($this->confirmedNonEstimate($names, $screenings)) {
+        $candidate = RepresentationEstimateSignals::estimateMarker($names);
+        if (! $candidate && $this->agreeOnNonEstimate($rows)) {
             return RetentionMode::AfterProcessing;
-        }
-        $rows = json_decode($screenings, true, 32);
-        if (! is_array($rows) || ! array_is_list($rows)) {
-            return null;
         }
         $seen = [];
         $current = 0;
-        $candidate = RepresentationEstimateSignals::estimateMarker($names);
         foreach ($rows as $row) {
             if (! is_array($row) || ! is_string($row['id'] ?? null) || isset($seen[$row['id']])
                 || ! is_bool($row['current'] ?? null) || $row['current'] !== ($row['active'] ?? null)
@@ -201,7 +211,7 @@ final readonly class BlobRetentionPolicy
             'expanded', 'unprocessable' => true,
             default => false,
         };
-        if (! $this->allows($processed, false, $procurementStatus, $closedAt, $now)) {
+        if (! $processed || ($this->mode === RetentionMode::AfterClosure && ! $this->afterClosure($procurementStatus, $closedAt, $now))) {
             return false;
         }
 
@@ -218,20 +228,6 @@ final readonly class BlobRetentionPolicy
         }
 
         return $delay >= 0 && $processedAt !== null && $processedAt->diffInHours($now, false) >= $delay;
-    }
-
-    public function allows(
-        bool $processed,
-        bool $hasEstimate,
-        string $procurementStatus,
-        ?CarbonImmutable $closedAt,
-        CarbonImmutable $now,
-    ): bool {
-        if (! $processed || $hasEstimate) {
-            return false;
-        }
-
-        return $this->mode !== RetentionMode::AfterClosure || $this->afterClosure($procurementStatus, $closedAt, $now);
     }
 
     public function afterClosure(string $procurementStatus, ?CarbonImmutable $closedAt, CarbonImmutable $now): bool

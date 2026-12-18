@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Projection\PruneResult;
-use App\Repositories\Procurement\Process\Work\OutboxRepository;
+use App\Services\Cleanup\CleanupContext;
+use App\Services\Cleanup\Handlers\PublishedOutbox;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
 use App\Services\Procurement\Process\Projection\MetricProjector;
@@ -37,7 +38,9 @@ test('очистка outbox удаляет старые подтверждённ
         'published_at' => DB::raw('clock_timestamp()'),
     ]);
 
-    expect(app(OutboxRepository::class)->prunePublished(retentionDays: 30, limit: 1))->toBe(1)
+    $handler = app(PublishedOutbox::class);
+    $context = new CleanupContext(new DateTimeImmutable, ttlHours: 720, limit: 1, dryRun: false);
+    expect($handler->run($context)->deleted)->toBe(1)
         ->and(retentionOutbox($oldest)->exists())->toBeFalse()
         ->and(retentionOutbox($old)->exists())->toBeTrue();
 
@@ -48,7 +51,7 @@ test('очистка outbox удаляет старые подтверждённ
     expect(retentionOutbox($old)->exists())->toBeFalse()
         ->and(retentionOutbox($unpublished)->exists())->toBeTrue()
         ->and(retentionOutbox($recent)->exists())->toBeTrue()
-        ->and(app(OutboxRepository::class)->prunePublished(retentionDays: 30, limit: 1))->toBe(0);
+        ->and($handler->run($context)->deleted)->toBe(0);
 });
 
 test('пакетная очистка использует четыре SQL-запроса и сохраняет события без receipt или без подтверждения fanout', function (): void {

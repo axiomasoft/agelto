@@ -72,10 +72,9 @@ test('PipelineRunStateRepository хранит состояние прогона 
         'llm_doc_routing_inputs',
     ])->count())->toBe(0);
 
-    // Просроченные записи удаляются pruneExpired(), актуальные сохраняются.
     $repo->putRunState($runId, 'expired_ns', '{"old":true}', at: now()->subDays(10), ttlDays: 5);
     $repo->putRunState($runId, 'locked_ns', '{}', locked: true, at: now()->subDays(10), ttlDays: 5);
-    expect($repo->pruneExpired(now()))->toBe(0)
+    expect($repo->runtimeBatch(now()->toImmutable(), 0, 500, false))->toBe(0)
         ->and($repo->getRunState($runId, 'expired_ns'))->not->toBeNull();
 
     DB::table('prc_analysis_runs')->where('id', $runId)->update([
@@ -84,7 +83,7 @@ test('PipelineRunStateRepository хранит состояние прогона 
     ]);
     expect($repo->runtimeBatch(now()->toImmutable(), 0, 1, true))->toBe(1)
         ->and($repo->getRunState($runId, 'expired_ns'))->not->toBeNull();
-    $deleted = $repo->pruneExpired(now());
+    $deleted = $repo->runtimeBatch(now()->toImmutable(), 0, 500, false);
     expect($repo->getRunState($runId, 'locked_ns'))->not->toBeNull();
     expect($deleted)->toBeGreaterThanOrEqual(1)
         ->and($repo->getRunState($runId, 'expired_ns'))->toBeNull()
@@ -96,7 +95,7 @@ test('PipelineRunStateRepository хранит состояние прогона 
         ->toThrow(QueryException::class);
 });
 
-test('PipelineRunStateRepository::pruneExpired удаляет просроченные scope-less записи llm_call_scopes и сохраняет scoped записи', function (): void {
+test('Очистка состояний не трогает области вызовов, отдельная очистка удаляет просроченные scope-less записи llm_call_scopes и сохраняет scoped записи', function (): void {
     $repo = app(PipelineRunStateRepository::class);
     $callScopes = app(CallScopeRepository::class);
 
@@ -134,7 +133,10 @@ test('PipelineRunStateRepository::pruneExpired удаляет просрочен
     DB::transaction(fn () => $callScopes->recordScopeLocked($scopedCallId, 'doc_ver:999'));
     $repo->putCallInteraction($freshScopelessCallId, '{"ephemeral":"fresh"}', at: now(), ttlDays: 10);
 
-    $affected = $repo->pruneExpired(now());
+    $repo->runtimeBatch(now()->toImmutable(), 0, 500, false);
+    expect($repo->getCallInteraction($scopelessCallId))->not->toBeNull()
+        ->and($repo->getCallInteraction($scopedCallId))->not->toBeNull();
+    $affected = $callScopes->pruneExpired(now()->toImmutable());
 
     expect($affected)->toBeGreaterThanOrEqual(2)
         ->and(DB::table('llm_call_scopes')->where('physical_call_id', $scopelessCallId)->exists())->toBeFalse()

@@ -152,17 +152,6 @@ final readonly class ArtifactGcRepository
     }
 
     /**
-     * @return list<BlobReference>
-     */
-    public function unreferencedCandidates(int $graceSeconds = self::ORPHAN_GRACE_SECONDS, int $limit = 25, ?string $afterVerifiedAt = null, ?ProcessUuid $afterId = null): array
-    {
-        return array_map(
-            static fn (UnreferencedBlobCandidate $item): BlobReference => $item->blob,
-            $this->unreferencedBatch($graceSeconds, $limit, $afterVerifiedAt, $afterId),
-        );
-    }
-
-    /**
      * @return list<UnreferencedBlobCandidate>
      */
     public function unreferencedBatch(int $graceSeconds = self::ORPHAN_GRACE_SECONDS, int $limit = 25, ?string $afterVerifiedAt = null, ?ProcessUuid $afterId = null): array

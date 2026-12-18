@@ -1325,7 +1325,7 @@ test('DocumentStorageReconciler пробрасывает heartbeat в BlobStore:
         };
 
         // 1. Direct reconcile() verifies heartbeat callback fires per 8KB chunk during hashing.
-        expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
+        expect(app(ArtifactRepairRepository::class)->beginLocalRepair($blob, takeoverStopped: false))->toBeString();
         $writeStoppedOwner();
 
         $reconciler = app(DocumentStorageReconciler::class);
@@ -1339,7 +1339,7 @@ test('DocumentStorageReconciler пробрасывает heartbeat в BlobStore:
             ->and(is_file(Storage::disk($blob->disk)->path($blob->objectKey).'.repair-owner'))->toBeFalse();
 
         // 2. DaemonLoop + ReconcileDaemon with slow clock advancing across chunk hashing triggers multiple DB heartbeats.
-        expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
+        expect(app(ArtifactRepairRepository::class)->beginLocalRepair($blob, takeoverStopped: false))->toBeString();
         $writeStoppedOwner();
 
         $policy = new DaemonPolicy(app('config'), maxTicks: 1);

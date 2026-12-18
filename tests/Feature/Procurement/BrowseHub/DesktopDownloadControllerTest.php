@@ -468,7 +468,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->and(DB::table('prc_process_outbox')->where('kind', 'feeder_wake')->exists())->toBeTrue();
 
     // GC не должен считать загруженный блоб неиспользуемым до финализации.
-    expect(app(ArtifactGcRepository::class)->unreferencedCandidates(0, 25))->toBe([]);
+    expect(app(ArtifactGcRepository::class)->unreferencedBatch(0, 25))->toBe([]);
 
     // 4. Пробуждённый DownloadHandler потребляет preCataloguedBlob БЕЗ повторного S3 PUT.
     $lease2 = FinalizeFixtures::rerun($work);
@@ -1202,11 +1202,11 @@ test('несовпадение хеша/размера в DownloadHandler пер
     // Отклонённый блоб становится GC-кандидатом и полностью удаляется из S3 и prc_document_blobs.
     DB::update("UPDATE prc_document_blobs SET verified_at = clock_timestamp() - interval '1 hour' WHERE id = ?", [$rejectedBlobId]);
     $gcRepo = app(ArtifactGcRepository::class);
-    $candidates = $gcRepo->unreferencedCandidates(900, 25);
+    $candidates = $gcRepo->unreferencedBatch(900, 25);
     expect($candidates)->toHaveCount(1)
-        ->and($candidates[0]->id->value)->toBe($rejectedBlobId);
+        ->and($candidates[0]->blob->id->value)->toBe($rejectedBlobId);
 
-    $mark = $gcRepo->markDeletion($candidates[0], 900);
+    $mark = $gcRepo->markDeletion($candidates[0]->blob, 900);
     expect($mark)->not->toBeNull()
         ->and(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue()
         ->and(DB::table('prc_document_blobs')->where('id', $rejectedBlobId)->exists())->toBeFalse()
@@ -1445,11 +1445,11 @@ test('GC после удаления версии документа безоп�
 
     DB::update("UPDATE prc_document_blobs SET verified_at = clock_timestamp() - interval '1 hour' WHERE id = ?", [$blobId]);
     $gcRepo = app(ArtifactGcRepository::class);
-    $candidates = $gcRepo->unreferencedCandidates(900, 25);
+    $candidates = $gcRepo->unreferencedBatch(900, 25);
     expect($candidates)->toHaveCount(1)
-        ->and($candidates[0]->id->value)->toBe($blobId);
+        ->and($candidates[0]->blob->id->value)->toBe($blobId);
 
-    $mark = $gcRepo->markDeletion($candidates[0], 900);
+    $mark = $gcRepo->markDeletion($candidates[0]->blob, 900);
     expect($mark)->not->toBeNull()
         ->and(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue()
         ->and(Storage::disk('s3')->allFiles())->toBe([])

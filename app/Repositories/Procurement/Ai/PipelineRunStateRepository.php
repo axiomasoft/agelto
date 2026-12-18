@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
-use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use ControLlm\Database\SchemaTables;
-use ControLlm\Infrastructure\Repositories\Request\CallScopeRepository;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,10 +32,6 @@ final readonly class PipelineRunStateRepository
               AND (w.state NOT IN ('succeeded','superseded','cancelled') OR w.provider_recovery_due_at IS NOT NULL
                 OR EXISTS (SELECT FROM prc_process_attempts t WHERE t.work_id=w.id AND t.finished_at IS NULL))
             SQL;
-
-    public function __construct(
-        private CallScopeRepository $callScopes = new CallScopeRepository,
-    ) {}
 
     public function getRunState(string $runId, string $namespace, string $stateKey = ''): ?string
     {
@@ -234,18 +228,6 @@ final readonly class PipelineRunStateRepository
                  updated_at = EXCLUDED.updated_at",
             [$physicalCallId, $payloadJson, $expiresAt, $now, $now],
         );
-    }
-
-    public function pruneExpired(?CarbonInterface $now = null): int
-    {
-        $cutoff = $now ?? now();
-        $deleted = $this->runtimeBatch(CarbonImmutable::instance($cutoff), 0, 500, false);
-
-        // Делегируем очистку llm_call_scopes в CallScopeRepository: scope-less строки удаляются,
-        // у scoped строк очищаются только provider_state и expires_at батчами FOR UPDATE SKIP LOCKED.
-        $deleted += $this->callScopes->pruneExpired(CarbonImmutable::instance($cutoff));
-
-        return $deleted;
     }
 
     public function canPurgeDiagnostics(string $runId): bool

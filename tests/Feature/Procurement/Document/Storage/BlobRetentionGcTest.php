@@ -381,14 +381,15 @@ test('захват отклоняет старый снимок во время 
     $f = new BlobRetentionFixture;
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = $repo->candidates($policy)->current();
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
     expect($candidate)->not->toBeNull();
     $repairs = app(ArtifactRepairRepository::class);
-    $target = $original ? $candidate->blob : $candidate->representation;
-    expect($repairs->beginRepair($target))->toBeTrue();
-    expect($repo->claim($candidate, $policy))->toBeNull()->and($repo->candidates($policy)->current())->toBeNull();
-    $repairs->finishRepair($target);
-    $fresh = $repo->candidates($policy)->current();
+    $target = $original ? $candidate->blob : $candidate->representation ?? throw new LogicException('Missing representation.');
+    $claim = $repairs->beginLocalRepair($target, takeoverStopped: false) ?? throw new LogicException('Missing repair claim.');
+    expect($claim)->not->toBe('');
+    expect($repo->claim($candidate, $policy))->toBeNull()->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
+    $repairs->finishVerifiedRepair($target, $claim);
+    $fresh = collect($repo->scan($policy, 0))->filter()->sole();
     expect($fresh->blob)->toEqual($candidate->blob)
         ->and($fresh->representation)->toEqual($candidate->representation)
         ->and($fresh->snapshotHash)->not->toBe($candidate->snapshotHash)
@@ -416,7 +417,7 @@ test('закрепление после выборки повторно пров
     $f = new BlobRetentionFixture;
     $repository = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = $repository->candidates($policy)->current();
+    $candidate = collect($repository->scan($policy, 0))->filter()->sole();
     expect($candidate)->not->toBeNull();
     DB::table('prc_documents')->where('id', $f->document->id)->update(['retention_pinned_at' => now()]);
     expect($repository->claim($candidate, $policy))->toBeNull();
@@ -429,7 +430,7 @@ test('после остановки обработчика сверка не п�
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
     config()->set('documents.retention.enabled', true);
-    $ticket = $repo->claim($repo->candidates($policy)->current(), $policy);
+    $ticket = $repo->claim(collect($repo->scan($policy, 0))->filter()->sole(), $policy);
     $blob = $ticket->blob;
     if ($alreadyDeleted) {
         Storage::disk($blob->disk)->delete($blob->objectKey);
@@ -459,7 +460,7 @@ test('срок кандидата действует только в месяч�
     $fixture->event('completed', Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
     $repo = app(BlobRetentionRepository::class);
     foreach (RetentionMode::cases() as $mode) {
-        $candidate = $repo->candidates(new BlobRetentionPolicy($mode))->current();
+        $candidate = collect($repo->scan(new BlobRetentionPolicy($mode), 0))->filter()->first();
         if ($reason === 'candidate' && $mode !== RetentionMode::AfterProcessing) {
             expect($candidate?->versionId)->toBe($fixture->version->id);
         } else {
@@ -473,7 +474,7 @@ test('при захвате разрешения повторно проверя
     $fixture = new BlobRetentionFixture('canonical');
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = $repo->candidates($policy)->current();
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
     expect($candidate)->not->toBeNull();
     $targets = DB::table('prc_source_targets')->where('platform_id', $fixture->document->platform_id)->where('capability', 'download');
     match ($reason) {
@@ -492,7 +493,7 @@ test('при захвате разрешения повторно проверя
             FROM prc_analysis_runs WHERE id=?", [LedgerFixtures::uuid()->value, $fixture->run->id->value]),
     };
     expect($repo->claim($candidate, $policy))->toBeNull()
-        ->and($repo->candidates($policy)->current())->toBeNull();
+        ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
     $fixture->assertRetained();
 })->with(['other_run', 'retired', 'schema', 'missing_profile', 'profile_limit', 'download_limit']);
 
@@ -500,7 +501,7 @@ test('захват отклоняет изменения поколений, п�
     $fixture = new BlobRetentionFixture('canonical');
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = $repo->candidates($policy)->current();
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
     expect($candidate)->not->toBeNull();
     $document = DB::table('prc_documents')->where('id', $fixture->document->id);
     $intent = DB::table('prc_operation_intents')->where('stage', 'download')->where('subject_id', (string) $fixture->document->id);
@@ -523,7 +524,7 @@ test('захват отклоняет изменения поколений, п�
         }),
     };
     expect($repo->claim($candidate, $policy))->toBeNull()
-        ->and($repo->candidates($policy)->current())->toBeNull();
+        ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
     $fixture->assertRetained();
 })->with(['title', 'cycle', 'intent_generation', 'head', 'analysis', 'pending', 'review', 'same_hash_other_domain', 'failed_download']);
 
@@ -543,7 +544,7 @@ test('переиспользование представления и анал�
     $target = new BlobRetentionFixture('canonical');
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    expect(iterator_to_array($repo->candidates($policy)))->toHaveCount(2);
+    expect(collect($repo->scan($policy, 0))->filter())->toHaveCount(2);
     if ($kind === 'representation') {
         $domain = $target->version->blob->domainId;
         $extra = DocumentStorageFixtures::upload('copied representation', $domain);
@@ -572,7 +573,7 @@ test('переиспользование представления и анал�
                 new ScreeningDecision(ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule, false)))->toArray(),
         ]);
     }
-    expect($repo->candidates($policy)->current())->toBeNull();
+    expect(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
     $source->assertRetained();
     $target->assertRetained();
 })->with(['representation', 'analysis']);
@@ -581,7 +582,7 @@ test('повторная загрузка тех же байтов и согла
     $fixture = new BlobRetentionFixture('v1');
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $first = $repo->candidates($policy)->current();
+    $first = collect($repo->scan($policy, 0))->filter()->sole();
     expect($first)->not->toBeNull();
     $revision = DocumentStorageFixtures::observe($fixture->version->head,
         DocumentStorageFixtures::upload($fixture->original, $fixture->version->blob->domainId));
@@ -593,7 +594,7 @@ test('повторная загрузка тех же байтов и согла
         2, $revision->head->generation, IntentState::Terminal,
     ));
     expect($repo->claim($first, $policy))->toBeNull()
-        ->and($repo->candidates($policy)->current())->not->toBeNull();
+        ->and(collect($repo->scan($policy, 0))->filter())->not->toBeEmpty();
     $next = AiFixtures::pinScreening($fixture->run->representationId);
     DB::table('prc_ai_analyses')->where('analysis_run_id', $fixture->run->id->value)->update(['superseded_at' => now()]);
     DB::table('prc_analysis_runs')->where('id', $next->id->value)->update([
@@ -606,8 +607,8 @@ test('повторная загрузка тех же байтов и согла
         'result' => (new StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1,
             new ScreeningDecision(ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule, false)))->toArray(),
     ]);
-    $candidate = $repo->candidates($policy)->current();
-    expect($candidate?->runId)->toBe($next->id->value);
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
+    expect($candidate->runId)->toBe($next->id->value);
     $fixture->assertRetained();
 });
 
@@ -747,14 +748,14 @@ test('смета, созданная после отбора, отменяет �
     $f->event('completed', $then);
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy($mode);
-    $candidate = $repo->candidates($policy)->current();
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
     expect($candidate)->not->toBeNull();
     Estimate::factory()->create([
         'analysis_id' => null, 'analysis_run_id' => $f->run->id->value, 'document_version_id' => $f->version->id,
         'procurement_id' => $f->document->procurement_id, 'platform_id' => $f->document->platform_id,
     ]);
     expect($repo->claim($candidate, $policy))->toBeNull()
-        ->and($repo->candidates($policy)->current())->toBeNull();
+        ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
     $f->assertRetained();
 })->with(RetentionMode::cases());
 

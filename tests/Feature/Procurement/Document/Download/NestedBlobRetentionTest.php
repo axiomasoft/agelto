@@ -198,10 +198,10 @@ test('очистка удаляет только разобранное влож
         $f->assertRetained();
         $policy = new BlobRetentionPolicy(RetentionMode::Combined);
         $repo = app(BlobRetentionRepository::class);
-        expect($repo->candidates($policy, $f->parent->id)->current())->toBeNull();
+        expect(collect($repo->scan($policy, $f->parent->id))->filter())->toBeEmpty();
         $f->close(Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
-        $item = $repo->candidates($policy, $f->parent->id)->current();
-        expect($item?->archive)->toEqual($f->archive->blob)
+        $item = collect($repo->scan($policy, $f->parent->id))->filter()->sole();
+        expect($item->archive)->toEqual($f->archive->blob)
             ->and($service->evict($item, $policy))->toBeTrue();
     }
     Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
@@ -255,8 +255,9 @@ test('завершившийся ремонт архива требует нов
     $item = $repo->forScreening($f->version->id, $policy);
     expect($item?->archive)->toEqual($f->archive->blob);
     $repairs = app(ArtifactRepairRepository::class);
-    expect($repairs->beginRepair($f->archive->blob))->toBeTrue();
-    $repairs->finishRepair($f->archive->blob);
+    $claim = $repairs->beginLocalRepair($f->archive->blob, takeoverStopped: false) ?? throw new LogicException('Missing repair claim.');
+    expect($claim)->not->toBe('');
+    $repairs->finishVerifiedRepair($f->archive->blob, $claim);
     $fresh = $repo->forScreening($f->version->id, $policy);
     expect($fresh?->archive)->toEqual($f->archive->blob)
         ->and($fresh->snapshotHash)->not->toBe($item->snapshotHash)
@@ -339,14 +340,14 @@ test('незавершённое удаление, неразобранное в
     $policy = new BlobRetentionPolicy(RetentionMode::Combined);
     $repo = app(BlobRetentionRepository::class);
     if ($state === 'pending') {
-        expect($repo->claim($repo->candidates($policy)->current(), $policy))->not->toBeNull();
+        expect($repo->claim(collect($repo->scan($policy, 0))->filter()->sole(), $policy))->not->toBeNull();
     } elseif ($state === 'candidate') {
         $f->close(Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
-        expect(app(DocumentBlobEviction::class)->evict($repo->candidates($policy)->current(), $policy))->toBeTrue();
+        expect(app(DocumentBlobEviction::class)->evict(collect($repo->scan($policy, 0))->filter()->sole(), $policy))->toBeTrue();
     } else {
         DB::table('prc_documents')->where('id', $f->document->id)->update(['status' => 'downloaded']);
     }
-    expect($repo->candidates($policy)->current())->toBeNull();
+    expect(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
     Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
 })->with(['pending', 'candidate', 'downloaded']);
 
@@ -356,8 +357,8 @@ test('после отбора архив защищают закрепление
     app(DocumentBlobEviction::class)->afterScreening($f->version->id);
     $repo = app(BlobRetentionRepository::class);
     $policy = new BlobRetentionPolicy(RetentionMode::Combined);
-    $candidate = $repo->candidates($policy)->current();
-    expect($candidate?->blob)->toEqual($f->archive->blob);
+    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
+    expect($candidate->blob)->toEqual($f->archive->blob);
     match ($change) {
         'pinned' => DB::table('prc_documents')->where('id', $f->parent->id)->update(['retention_pinned_at' => now()]),
         'child_pin' => DB::table('prc_documents')->where('id', $f->document->id)->update(['retention_pinned_at' => now()]),

@@ -158,10 +158,12 @@ test('устаревшее поколение, ремонт и сниженно�
     $repo = app(RepresentationRetentionRepository::class);
     $candidates = $repo->candidates(7, 5);
     expect($candidates)->toHaveCount(1)->and($candidates[0]->id)->toBe($f->old);
-    expect(app(ArtifactRepairRepository::class)->beginRepair($f->live))->toBeTrue();
+    $repairs = app(ArtifactRepairRepository::class);
+    $claim = $repairs->beginLocalRepair($f->live, takeoverStopped: false) ?? throw new LogicException('Missing repair claim.');
+    expect($claim)->not->toBe('');
     expect(app(DocumentRepresentationEviction::class)->retire($candidates[0], 7))->toBeFalse()
         ->and($repo->candidates(7, 5))->toBe([]);
-    app(ArtifactRepairRepository::class)->finishRepair($f->live);
+    $repairs->finishVerifiedRepair($f->live, $claim);
     expect($repo->candidates(7, 5))->toHaveCount(1);
     DB::table('prc_document_versions')->where('id', $f->version->id)->increment('analysis_generation');
     expect(app(DocumentRepresentationEviction::class)->retire($candidates[0], 7))->toBeFalse()
@@ -175,9 +177,10 @@ test('завершившийся ремонт с неполной записью
     $repo = app(RepresentationRetentionRepository::class);
     $candidate = $repo->candidates(7, 1)[0];
     $repairs = app(ArtifactRepairRepository::class);
-    expect($repairs->beginRepair($f->live))->toBeTrue();
+    $claim = $repairs->beginLocalRepair($f->live, takeoverStopped: false) ?? throw new LogicException('Missing repair claim.');
+    expect($claim)->not->toBe('');
     Storage::disk($f->live->disk)->put($f->live->objectKey, 'n');
-    $repairs->finishRepair($f->live);
+    expect($repairs->finishRemoteRepair($f->live, $claim))->toBeTrue();
 
     $fresh = $repo->candidates(7, 1)[0];
     expect($fresh->replacementGeneration)->toBe($candidate->replacementGeneration)
@@ -219,7 +222,7 @@ test('физическая очистка повторно проверяет с
         DB::table('prc_estimates')->where('analysis_run_id', $f->run->id->value)
             ->update(['raw_result_disk' => null, 'raw_result_ref' => $f->blob->objectKey]);
     }
-    expect($repo->unreferencedCandidates())->toBe([])
+    expect($repo->unreferencedBatch())->toBe([])
         ->and($repo->markDeletion($f->blob, 900))->toBeNull()
         ->and(app(ArtifactGarbageCollector::class)->deleteMarked($ticket))->toBeFalse();
     Storage::disk($f->blob->disk)->assertExists($f->blob->objectKey);

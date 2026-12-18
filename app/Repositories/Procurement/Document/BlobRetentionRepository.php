@@ -33,16 +33,6 @@ final readonly class BlobRetentionRepository
 
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions, private CatalogDocumentAccess $access, private EvictedDocumentRepository $evicted) {}
 
-    /** @return \Generator<int, BlobRetentionCandidate> */
-    public function candidates(BlobRetentionPolicy $policy, int $afterDocument = 0): \Generator
-    {
-        foreach ($this->scan($policy, $afterDocument) as $candidate) {
-            if ($candidate !== null) {
-                yield $candidate;
-            }
-        }
-    }
-
     /**
      * Верхняя граница фиксируется один раз, чтобы обход завершался и при непрерывной загрузке.
      * Строки, отклонённые политикой в PHP, тоже расходуют лимит и сдвигают курсор.
@@ -211,7 +201,7 @@ final readonly class BlobRetentionRepository
         }
         $screenings = $row->nullableString('screenings');
         $classification = $status === 'prepared' && $screenings !== null
-            ? $policy->classification($row->string('names'), $screenings, false)
+            ? $policy->classification($row->string('names'), $screenings)
             : null;
         $finished = $row->nullableString('processed_at');
         $procurementStatus = $row->string('procurement_status');

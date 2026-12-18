@@ -307,7 +307,7 @@ test('durable repair pin запрещает concurrent GC и повторный 
             $result = ConcurrentTransactions::execute('$blob=unserialize(base64_decode('.var_export($payload, true).'));'
                 .'$repairs=app(\\App\\Repositories\\Procurement\\Document\\ArtifactRepairRepository::class);'
                 .'$gc=app(\\App\\Repositories\\Procurement\\Document\\ArtifactGcRepository::class);'
-                .'try {$repairs->beginRepair($blob);$busy=false;} catch (\\App\\Exceptions\\Procurement\\Document\\ArtifactUnavailable) {$busy=true;}'
+                .'try {$repairs->beginLocalRepair($blob, takeoverStopped: false);$busy=false;} catch (\\App\\Exceptions\\Procurement\\Document\\ArtifactUnavailable) {$busy=true;}'
                 .'return ["pinned"=>$gc->markDeletion($blob,900)===null,"busy"=>$busy,'
                 .'"pid"=>\\Illuminate\\Support\\Facades\\DB::selectOne("SELECT pg_backend_pid() AS id")->id];');
             expect($result['pinned'])->toBeTrue()->and($result['busy'])->toBeTrue()
@@ -454,7 +454,7 @@ test('repair записывает .repair-owner до DB writing и новый so
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
 });
 
-test('finishRepair() коммитится при удержанном repair flock() и .repair-owner удаляется только после коммита', function (): void {
+test('finishVerifiedRepair() коммитится при удержанном repair flock() и .repair-owner удаляется только после коммита', function (): void {
     $domain = Fx::domain(capacity: 100_000, prefix: 'r2-6');
     $disk = Storage::disk('local');
     $first = Fx::upload('canonical repair payload', $domain);
@@ -471,13 +471,13 @@ test('finishRepair() коммитится при удержанном repair flo
 
     $duplicate = Fx::upload('canonical repair payload', $domain);
 
-    // Inject DB failure when finishRepair() attempts to transition status='transferred' during verifyExisting():
-    // .repair-owner MUST STILL BE PRESENT because clearRepairWriter() only runs AFTER finishRepair() commits!
+    // Inject DB failure when finishVerifiedRepair() attempts to transition status='transferred' during verifyExisting():
+    // .repair-owner MUST STILL BE PRESENT because clearRepairWriter() only runs AFTER finishVerifiedRepair() commits!
     DB::unprepared(
         "CREATE OR REPLACE FUNCTION p35_reject_repair_finish() RETURNS trigger LANGUAGE plpgsql AS \$\$
          BEGIN
              IF OLD.status = 'writing' AND NEW.status = 'transferred' THEN
-                 RAISE EXCEPTION 'simulated finishRepair commit failure';
+                 RAISE EXCEPTION 'simulated finishVerifiedRepair commit failure';
              END IF;
              RETURN NEW;
          END \$\$;
@@ -486,15 +486,15 @@ test('finishRepair() коммитится при удержанном repair flo
 
     try {
         expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))
-            ->toThrow(QueryException::class, 'simulated finishRepair commit failure');
+            ->toThrow(QueryException::class, 'simulated finishVerifiedRepair commit failure');
 
         expect(is_file($ownerPath))->toBeTrue()
             ->and(WorkspaceLockHandle::isLocked($lockPath))->toBeFalse()
             ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
 
-        // Similarly, recoverStoppedRepair() failing finishRepair() MUST retain .repair-owner!
+        // Similarly, recoverStoppedRepair() failing finishVerifiedRepair() MUST retain .repair-owner!
         expect(fn () => app(BlobStore::class)->recoverStoppedRepair($blob))
-            ->toThrow(QueryException::class, 'simulated finishRepair commit failure');
+            ->toThrow(QueryException::class, 'simulated finishVerifiedRepair commit failure');
 
         expect(is_file($ownerPath))->toBeTrue()
             ->and(WorkspaceLockHandle::isLocked($lockPath))->toBeFalse()
@@ -503,7 +503,7 @@ test('finishRepair() коммитится при удержанном repair flo
         DB::unprepared('DROP TRIGGER IF EXISTS p35_reject_repair_finish ON prc_storage_reservations; DROP FUNCTION IF EXISTS p35_reject_repair_finish()');
     }
 
-    // Once DB commits cleanly, recoverStoppedRepair() succeeds and removes .repair-owner ONLY AFTER finishRepair()!
+    // Once DB commits cleanly, recoverStoppedRepair() succeeds and removes .repair-owner ONLY AFTER finishVerifiedRepair()!
     expect(app(BlobStore::class)->recoverStoppedRepair($blob))->toBeTrue()
         ->and(is_file($ownerPath))->toBeFalse()
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');

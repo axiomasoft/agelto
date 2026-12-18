@@ -18,9 +18,9 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Единственный writer prc_process_outbox. Producers (enqueue*) требуют транзакцию вызывающего;
- * consumers (relay, feeder, projector) claim-ят только свой kind по token CAS в короткой tx и
- * выполняют side effects вне неё.
+ * Постановка и доставка сообщений prc_process_outbox. Очисткой занимается OutboxCleanup.
+ * Постановка требует транзакции вызывающего кода. Потребители захватывают свой kind
+ * по токену в короткой транзакции и выполняют внешние действия за её пределами.
  */
 final readonly class OutboxRepository
 {
@@ -28,36 +28,6 @@ final readonly class OutboxRepository
     private const int MAX_ENVELOPE_BYTES = 65_536;
 
     public function __construct(private ProcessPayloadCodec $codec) {}
-
-    public function prunePublished(int $retentionDays, int $limit): int
-    {
-        if ($retentionDays < 1 || $limit < 1) {
-            throw new \InvalidArgumentException('Outbox retention needs a positive age and batch limit.');
-        }
-
-        return $this->publishedBatch($retentionDays * 24, $limit, false);
-    }
-
-    public function publishedBatch(int $hours, int $limit, bool $dryRun): int
-    {
-        if ($hours < 0 || $limit < 1) {
-            throw new \InvalidArgumentException('Invalid outbox retention.');
-        }
-
-        $picked = <<<'SQL'
-            SELECT message_id FROM prc_process_outbox
-            WHERE published_at IS NOT NULL
-              AND published_at < (SELECT clock_timestamp() - make_interval(hours => ?::int))
-            ORDER BY published_at, message_id LIMIT ?
-            SQL;
-        if ($dryRun) {
-            return count(DB::select($picked, [$hours, $limit]));
-        }
-
-        return DB::delete("WITH picked AS ({$picked} FOR UPDATE SKIP LOCKED)
-            DELETE FROM prc_process_outbox o USING picked WHERE o.message_id = picked.message_id
-            AND o.published_at IS NOT NULL", [$hours, $limit]);
-    }
 
     /**
      * Wake одной delivery generation: dedup `wake:<work>:<dispatch_generation>`; конфликт — ошибка,

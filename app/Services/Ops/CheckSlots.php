@@ -53,7 +53,7 @@ final readonly class CheckSlots
             $history = $gap ? [] : ($previous->results ?? []);
 
             if ($dryRun) {
-                return new Slot($environment, $checker, $at, $scheduled, $policy, $history, null);
+                return new Slot(environment: $environment, checker: $checker, asOf: $at, policy: $policy, previous: $history, token: null);
             }
 
             $latest = $checks->latest('scheduled_for')->lockForUpdate()->first();
@@ -77,7 +77,7 @@ final readonly class CheckSlots
             $row->gap = $gap;
             $row->saveOrFail();
 
-            return new Slot($environment, $checker, $at, $scheduled, $policy, $history, $row->token);
+            return new Slot(environment: $environment, checker: $checker, asOf: $at, policy: $policy, previous: $history, token: $row->token);
         });
     }
 

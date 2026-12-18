@@ -88,7 +88,7 @@ test('пометка без подтверждения удаления не д�
     DB::table('prc_document_blobs')->where('id', $blob->id->value)->update(['deletion_marked_at' => now()]);
     $duplicate = Fx::upload('same', $domain);
     expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))->toThrow(ArtifactUnavailable::class)
-        ->and(fn () => app(ArtifactRepairRepository::class)->beginRepair($blob))->toThrow(ArtifactUnavailable::class)
+        ->and(fn () => app(ArtifactRepairRepository::class)->beginLocalRepair($blob, takeoverStopped: false))->toThrow(ArtifactUnavailable::class)
         ->and(DB::table('prc_document_blobs')->soleValue('deletion_marked_at'))->not->toBeNull();
 });
 

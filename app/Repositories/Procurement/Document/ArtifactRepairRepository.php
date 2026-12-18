@@ -95,11 +95,6 @@ final readonly class ArtifactRepairRepository
     }
 
     /** Durable repair ownership survives connection loss; an uncertain writer never loses its pin. */
-    public function beginRepair(BlobReference $blob, bool $takeoverStopped = false): bool
-    {
-        return $this->claimRepair($blob, takeoverStopped: $takeoverStopped) !== null;
-    }
-
     public function beginLocalRepair(BlobReference $blob, bool $takeoverStopped, ?RestoreAuthorization $restore = null): ?string
     {
         return $this->claimRepair($blob, takeoverStopped: $takeoverStopped, restore: $restore);
@@ -119,13 +114,6 @@ final readonly class ArtifactRepairRepository
     }
 
     /** A confirmed completed write can release its extra charge even if read-back is unavailable. */
-    public function finishRepair(BlobReference $blob): void
-    {
-        if (! $this->completeRepair($blob)) {
-            throw new ArtifactUnavailable('Canonical repair ownership changed.');
-        }
-    }
-
     public function finishRemoteRepair(BlobReference $blob, string $claim): bool
     {
         return $this->completeRepair($blob, claim: $claim);
