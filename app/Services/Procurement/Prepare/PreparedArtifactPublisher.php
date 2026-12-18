@@ -64,6 +64,18 @@ final readonly class PreparedArtifactPublisher
         array $expandedChildDocumentIds = [],
         array $pages = [],
     ): StageOutcome {
+        $isPagedText = $kind === RepresentationKind::Text && $coverageUnit === CoverageUnit::Page;
+        if ($isPagedText) {
+            if ($pages === [] || count($pages) !== $coverageTotal || ($pageCount !== null && $pageCount !== $coverageTotal)) {
+                return new StageBlocked(BlockedReason::DocumentQuality);
+            }
+            foreach ($pages as $index => $page) {
+                if ($page->page !== $index + 1 || ! $page->status->covered()) {
+                    return new StageBlocked(BlockedReason::DocumentQuality);
+                }
+            }
+        }
+
         if (strlen($content) > min($this->artifactMaxBytes(), $reservations->output->byteUpperBound)) {
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
@@ -92,10 +104,7 @@ final readonly class PreparedArtifactPublisher
             fclose($stream);
         }
 
-        $isPagedText = $kind === RepresentationKind::Text && $coverageUnit === CoverageUnit::Page;
-        $effectivePages = $isPagedText
-            ? ($pages !== [] ? $pages : [new PreparePage(1, PageTextStatus::NativeText)])
-            : [new PreparePage(1, PageTextStatus::NativeText)];
+        $effectivePages = $isPagedText ? $pages : [new PreparePage(1, PageTextStatus::NativeText)];
         $manifestPagesCount = count($effectivePages);
 
         $checkpoint = new PrepareOcrCheckpoint(
