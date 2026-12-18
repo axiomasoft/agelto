@@ -1360,7 +1360,9 @@ test('CompareEstimateRunsPage paginates totals independently from item page chan
     );
 
     $windowId = DB::table('prc_analysis_windows')->where('run_id', $runBId)->soleValue('id');
-    $candWindow = app(AnalysisRepository::class)->getWindow(new ProcessUuid($windowId));
+    assert(is_string($windowId));
+    $analyses = app(AnalysisRepository::class);
+    $candWindow = $analyses->windowsForRun($analyses->getRun(new ProcessUuid($runBId)))[$windowId];
     $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_window_id', $windowId)->soleValue('id')));
     $candLease = FinalizeFixtures::running($work);
     ExtractionRuntimeFixtures::capture($candLease, $candWindow, $period, str_replace('9007199254740993.01', '112.34', AiFixtures::raw()));

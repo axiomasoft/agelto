@@ -324,9 +324,7 @@ function pcSeedConcurrentExtractionWorks(int $windowCount, string $tag): array
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR NO KEY UPDATE', [$document->id]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR NO KEY UPDATE', [$run->documentVersionId]);
         app(AnalysisRepository::class)->storeRunLocked($run);
-        foreach ($windows as $window) {
-            app(AnalysisRepository::class)->storeWindowLocked($window);
-        }
+        app(AnalysisRepository::class)->storeWindowsLocked($run, $windows);
         app(AnalysisPlanRepository::class)->sealLocked($run, [new AnalysisWindowPlan($run, 1, new RowRange(0, $windowCount + 1), $windows)]);
     });
 

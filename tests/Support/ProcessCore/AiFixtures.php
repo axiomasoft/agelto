@@ -177,7 +177,7 @@ final class AiFixtures
             DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$document->id]);
             DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$run->documentVersionId]);
             app(AnalysisRepository::class)->storeRunLocked($run);
-            app(AnalysisRepository::class)->storeWindowLocked($window);
+            app(AnalysisRepository::class)->storeWindowsLocked($window->run, [$window]);
             if ($sealPlan) {
                 app(AnalysisPlanRepository::class)->sealLocked($run, [new AnalysisWindowPlan($run, 1, $window->range, [$window])]);
             }

@@ -29,7 +29,7 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
  */
 final readonly class PrepareStageDispatcher
 {
-    /** @var list<StagePrepareStrategy> */
+    /** @var list<ArchivePrepareStrategy|PdfPrepareStrategy|SpreadsheetPrepareStrategy|StagePrepareStrategy> */
     private array $strategies;
 
     public function __construct(
@@ -63,7 +63,7 @@ final readonly class PrepareStageDispatcher
         return $this->inspector->inspect($version, $localPath);
     }
 
-    public function resolve(?DocumentFormat $format): StagePrepareStrategy
+    public function resolve(?DocumentFormat $format): ArchivePrepareStrategy|PdfPrepareStrategy|SpreadsheetPrepareStrategy|StagePrepareStrategy
     {
         if ($format === null) {
             return $this->unsupportedStrategy;

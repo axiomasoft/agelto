@@ -138,7 +138,7 @@ return [
     | Извлечение смет
     |--------------------------------------------------------------------------
     |
-    | Offline corpus/eval settings retained for deterministic tooling. Runtime extraction uses
+    | Semantic validation tolerances. Runtime extraction uses
     | config/llm.php at provisioning, then only its sealed coverage strategy and task manifest.
     | Split checkpoints and continuations belong to WorkFinalizer, never self-dispatched jobs.
     |
@@ -146,15 +146,6 @@ return [
     'extraction' => [
         'rounding_tolerance' => env('AI_EXTRACTION_ROUNDING_TOLERANCE', '0.00'),
         'coefficient_tolerance' => env('AI_EXTRACTION_COEFFICIENT_TOLERANCE', '0.01'),
-        'windowed_enabled' => (bool) env('AI_EXTRACTION_WINDOWED_ENABLED', true),
-        'row_range_size' => (int) env('AI_EXTRACTION_ROW_RANGE_SIZE', 30),
-        'min_row_range_size' => (int) env('AI_EXTRACTION_MIN_ROW_RANGE_SIZE', 5),
-        'checkpoint_ranges' => (int) env('AI_EXTRACTION_CHECKPOINT_RANGES', 20),
-        'checkpoint_seconds' => (int) env('AI_EXTRACTION_CHECKPOINT_SECONDS', 120),
-        'max_estimates_per_document' => (int) env('AI_EXTRACTION_MAX_ESTIMATES_PER_DOCUMENT', 20),
-        'window_pages' => (int) env('AI_EXTRACTION_WINDOW_PAGES', 3),
-        'window_overlap_pages' => (int) env('AI_EXTRACTION_WINDOW_OVERLAP_PAGES', 1),
-        'totals_tail_pages' => (int) env('AI_EXTRACTION_TOTALS_TAIL_PAGES', 2),
     ],
 
     /*

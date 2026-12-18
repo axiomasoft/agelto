@@ -79,7 +79,9 @@ function launchEstimateCandidate(AnalysisRunSnapshot $basis): string
 function captureEstimateCandidate(string $id, string $period, ?string $raw = null): array
 {
     $windowId = DB::table('prc_analysis_windows')->where('run_id', $id)->soleValue('id');
-    $window = app(AnalysisRepository::class)->getWindow(new ProcessUuid($windowId));
+    assert(is_string($windowId));
+    $analyses = app(AnalysisRepository::class);
+    $window = $analyses->windowsForRun($analyses->getRun(new ProcessUuid($id)))[$windowId];
     $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_window_id', $windowId)->soleValue('id')));
     $lease = FinalizeFixtures::running($work);
     ExtractionRuntimeFixtures::capture($lease, $window, $period, $raw ?? AiFixtures::raw());

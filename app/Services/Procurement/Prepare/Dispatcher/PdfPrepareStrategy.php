@@ -13,7 +13,6 @@ use App\Dto\Procurement\Document\Prepare\PrepareRange;
 use App\Dto\Procurement\Document\Prepare\PrepareReservations;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
-use App\Dto\Procurement\Prepare\DocumentFormatEvidence;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
@@ -32,13 +31,12 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
-use App\Services\Procurement\Prepare\StagePrepareStrategy;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
-final readonly class PdfPrepareStrategy implements StagePrepareStrategy
+final readonly class PdfPrepareStrategy
 {
     private const int MAX_RESOURCE_FAILURES = 3;
 
@@ -54,47 +52,13 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 
     public function __construct(
         private PreparePolicy $policy,
-        private PdfPreparationTools $tools,
         private BlobStore $blobs,
-        private ProcessClock $clock,
         private PreparedArtifactPublisher $publisher,
     ) {}
 
     public function supports(DocumentFormat $format): bool
     {
         return $format === DocumentFormat::Pdf;
-    }
-
-    public function execute(
-        PrepareSource $source,
-        DocumentFormatEvidence $evidence,
-        PrepareReservations $reservations,
-        string $workspaceDir,
-        ExecutionContext $execution,
-        float $deadline,
-    ): StageOutcome {
-        $progress = $execution->lease()->checkpoint->stageProgress ?? new PrepareOcrCheckpoint;
-        if ($progress instanceof StalledOcrCheckpoint) {
-            $progress = $progress->manifest;
-        }
-        if (! $progress instanceof PrepareOcrCheckpoint) {
-            throw new \InvalidArgumentException('Wrong preparation checkpoint.');
-        }
-
-        $setupDeadline = $this->clock->monotonicNs() / 1e9 + $this->policy->setupSeconds;
-
-        return $this->executePdf(
-            source: $source,
-            progress: $progress,
-            recipeHash: $this->policy->hash,
-            reservations: $reservations,
-            workspaceDir: $workspaceDir,
-            execution: $execution,
-            deadline: $deadline,
-            setupDeadline: $setupDeadline,
-            tools: $this->tools,
-            clock: $this->clock,
-        );
     }
 
     public function executePdf(

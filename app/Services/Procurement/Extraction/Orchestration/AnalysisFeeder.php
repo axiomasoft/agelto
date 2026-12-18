@@ -224,14 +224,6 @@ final class AnalysisFeeder implements ReconcileCategory
         }
     }
 
-    public function launchPrepared(int $versionId, PinnedLlmContext $context, int $actorId, ProcessUuid $requestId, bool $forceFresh = false): void
-    {
-        $candidate = $this->analyses->preparedCandidate($versionId)
-            ?? throw new \InvalidArgumentException('Текущая версия ещё не подготовлена или анализ уже запланирован.');
-
-        $this->launchPreparedCandidate($candidate, $context, $actorId, $requestId, $forceFresh);
-    }
-
     /** Ручная заявка уже прочитала представление. Перед записью повторно проверяются версия и поколение. */
     public function launchPreparedCandidate(
         PreparedAnalysisCandidate $candidate,

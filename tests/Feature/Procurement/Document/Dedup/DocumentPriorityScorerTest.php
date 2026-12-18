@@ -134,7 +134,7 @@ test('репозиторий и планировщик выбирают structur
         app(DocumentRepresentationRepository::class)->storeLocked($revGsfx->head, $repGsfxXml, $recipe->preparationHash, RepresentationKind::StructuredXml, 'complete', 'f', 'application/xml', $cov);
     });
 
-    $backlog = app(AnalysisRepository::class)->preparedBacklog();
+    $backlog = app(AnalysisRepository::class)->preparedPages(1)->current();
     expect($backlog)->toHaveCount(3)
         ->and($backlog[0]->documentId)->toBe($docGsfx->id)
         ->and($backlog[0]->representationKind)->toBe('structured_xml')
@@ -150,7 +150,7 @@ test('репозиторий и планировщик выбирают structur
         ->and(DB::table('prc_process_work')->where('document_version_id', $revContract->id)->value('priority'))->toBe(80);
 });
 
-test('AnalysisRepository::preparedBacklog() оценивает приоритет в SQL ДО LIMIT 50 и не замариновывает сметный PDF за 55 старыми документами', function (): void {
+test('AnalysisRepository::preparedPages() оценивает приоритет в SQL ДО LIMIT 50 и не замариновывает сметный PDF за 55 старыми документами', function (): void {
     $procurement = Procurement::factory()->create();
     $domain = DocumentStorageFixtures::domain();
     $recipe = (new AnalysisRecipeFactory)->make(
@@ -200,7 +200,7 @@ test('AnalysisRepository::preparedBacklog() оценивает приорите�
         app(DocumentRepresentationRepository::class)->storeLocked($highRev->head, $highRep, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'f', 'text/plain', $cov, ['ocr_page_ratio' => 0.0]);
     });
 
-    $backlog = app(AnalysisRepository::class)->preparedBacklog();
+    $backlog = app(AnalysisRepository::class)->preparedPages(1)->current();
     expect($backlog)->toHaveCount(50)
         ->and($backlog[0]->documentId)->toBe($highDoc->id)
         ->and($backlog[0]->documentTitle)->toBe('ЛСР_02-01-01_главная.pdf');
@@ -241,9 +241,13 @@ test('снимок всех классов приоритета совпадае
     }
 
     $repository = app(AnalysisRepository::class);
-    $candidates = $repository->preparedBacklog();
-    expect(array_column($candidates, 'priority', 'documentVersionId'))->toBe($expected)
-        ->and(array_column($repository->preparedBacklog([array_key_first($expected)], 3), 'priority'))->toBe([20, 20, 24]);
+    $candidates = $repository->preparedPages(1)->current();
+    expect(array_column($candidates, 'priority', 'documentVersionId'))->toBe($expected);
+
+    Document::query()->whereKey($candidates[0]->documentId)->update(['removed_at' => now()]);
+    $remaining = $repository->preparedPages(1)->current();
+    expect(array_column($remaining, 'documentVersionId'))->toBe(array_slice(array_keys($expected), 1))
+        ->and(array_column(array_slice($remaining, 0, 3), 'priority'))->toBe([20, 20, 24]);
 });
 
 test('словарь фиксируется до конца прохода и его произвольные значения ищутся буквально', function (): void {
@@ -265,7 +269,7 @@ test('словарь фиксируется до конца прохода и е
 
         $entry->update(['aliases' => ['Приложение']]);
         $pages->next();
-        $next = $repository->preparedBacklog(limit: 1)[0];
+        $next = $repository->preparedPages(1)->current()[0];
         expect(array_column($pages->current(), 'priority'))->toBe([54])
             ->and($next->priority)->toBe(24)
             ->and($next->documentTitle)->toBe('Приложение.pdf');
@@ -285,6 +289,6 @@ test('повреждённое значение доли OCR не прерыва
     DocumentRepresentation::factory()->create([
         'document_version_id' => $other->id, 'kind' => RepresentationKind::StructuredXml, 'coverage_manifest' => '{"complete":true}',
     ]);
-    expect(array_column(app(AnalysisRepository::class)->preparedBacklog(), 'priority', 'documentVersionId'))
+    expect(array_column(app(AnalysisRepository::class)->preparedPages(1)->current(), 'priority', 'documentVersionId'))
         ->toBe([$other->id => 10, $version->id => 54]);
 });

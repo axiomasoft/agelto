@@ -28,9 +28,9 @@ final readonly class EstimatePublicationHandler implements StageHandler
         }
         $execution->tick();
         try {
-            $result = $this->publisher->result($input);
+            [$result, $documents] = $this->publisher->preview($input);
 
-            return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $this->publisher));
+            return new StageSucceeded(app(AssembledRepairPlanner::class)->review($input, $result, $documents));
         } catch (PublicationBlocked $blocked) {
             if ($blocked->reason === BlockedReason::ExtractionIncomplete) {
                 // Журнал живёт вне транзакции публикации. Исходные чанки и квитанции

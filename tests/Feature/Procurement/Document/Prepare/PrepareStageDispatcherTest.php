@@ -82,6 +82,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xls as XlsWriter;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
+use PHPUnit\Framework\Assert;
 use Symfony\Component\Process\Process;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\EstimateSamples;
@@ -456,7 +457,7 @@ test('все 4 стратегии пробрасывают LeaseLost, ToolUnavai
         $source = app(PrepareSourceRepository::class)->get($f->input->documentVersionId);
         $baseLease = FinalizeFixtures::running($f->work);
         $reservations = app(PrepareStorageRepository::class)->reserve($baseLease);
-        expect($reservations)->toBeInstanceOf(PrepareReservations::class);
+        Assert::assertInstanceOf(PrepareReservations::class, $reservations);
 
         $lostKeeper = new class implements LeaseKeeper
         {
@@ -558,7 +559,8 @@ test('все 4 стратегии пробрасывают LeaseLost, ToolUnavai
             $evidence = new DocumentFormatEvidence(DocumentFormat::Gsfx, 'gsfx', 'application/octet-stream', NativeEstimatePrepareStrategy::class, null, null);
         }
 
-        expect(fn () => $strategy->execute($source, $evidence, $reservations, $dir, $ctx, $deadline))
+        $execute = $strategy instanceof SpreadsheetPrepareStrategy ? $strategy->executeSpreadsheet(...) : $strategy->execute(...);
+        expect(fn () => $execute($source, $evidence, $reservations, $dir, $ctx, $deadline))
             ->toThrow($exceptionClass);
     } finally {
         File::deleteDirectory($dir);
@@ -1094,7 +1096,7 @@ test('AnalysisRepository фильтрует candidate representations по compl
 
     $repo = app(AnalysisRepository::class);
     $candidate = $repo->preparedCandidate($version->id);
-    $backlog = $repo->preparedBacklog();
+    $backlog = $repo->preparedPages(1)->current();
 
     expect($candidate)->not->toBeNull()
         ->and($candidate->representationId)->toBe((int) $preparedGrid->id)
@@ -1338,7 +1340,9 @@ test('OcrConverter, LibreOfficeConverter, TextGridRenderer и NativeEstimatePars
         }
 
         $started = hrtime(true);
-        expect(fn () => $strategy->execute($source, $evidence, $reservations, $dir, $ctx, hrtime(true) / 1e9 + 200))
+        Assert::assertInstanceOf(PrepareReservations::class, $reservations);
+        $execute = $strategy instanceof SpreadsheetPrepareStrategy ? $strategy->executeSpreadsheet(...) : $strategy->execute(...);
+        expect(fn () => $execute($source, $evidence, $reservations, $dir, $ctx, hrtime(true) / 1e9 + 200))
             ->toThrow(LeaseLost::class);
         expect((hrtime(true) - $started) / 1e9)->toBeLessThan(2.5);
     } finally {

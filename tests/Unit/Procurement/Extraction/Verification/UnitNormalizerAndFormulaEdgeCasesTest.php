@@ -23,6 +23,7 @@ use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Extraction\Verification\QuantityFormulaEvaluator;
+use App\Services\Procurement\Extraction\Verification\Tax\UsnCalculator;
 use App\Support\Numbers\EstimateBcMath;
 use App\Support\Numbers\UnitNormalizer;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -215,7 +216,7 @@ test('EstimateArithmeticVerifier::verifyAttached проверяет канони
     expect($verifier->verify($wrongFotUsn)->hasCode('usn_compensation_mismatch'))->toBeTrue();
 
     // RIM USN compensation base: EM is already EM_без_ЗПМ, so ZPM MUST NOT be subtracted from EM!
-    $bCompRim = $verifier->computeUsnCompensationBase(
+    $bCompRim = UsnCalculator::computeUsnCompensationBase(
         materials: '2000000.00',
         machines: '350000.00', // ЭМ без ЗПМ в РИМ
         machinistSalary: '150000.00',
@@ -223,6 +224,8 @@ test('EstimateArithmeticVerifier::verifyAttached проверяет канони
         overhead: '800000.00',
         profit: '400000.00',
         calcMethod: CalcMethod::ResourceIndex,
+        nrShareOverride: '0.1712',
+        spShareOverride: '0.15',
     );
     expect($bCompRim)->toBe('2846960.00');
 

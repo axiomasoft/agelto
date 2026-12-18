@@ -73,7 +73,7 @@ test('чужое окно или повтор идентификатора не 
         ->and(DB::table('prc_analysis_windows')->where('run_id', $run->id->value)->count())->toBe(1);
 
     // Количество ссылок совпадает с количеством окон, но один идентификатор неверен.
-    DB::transaction(fn () => $analyses->storeWindowLocked($second));
+    DB::transaction(fn () => $analyses->storeWindowsLocked($second->run, [$second]));
     $declaration = ['estimates' => [[
         'estimate_ordinal' => 1,
         'required' => (new RowRange(0, 3))->fields(),

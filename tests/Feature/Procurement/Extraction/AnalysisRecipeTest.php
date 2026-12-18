@@ -117,7 +117,7 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     $window = AiFixtures::window();
     $stored = app(AnalysisRepository::class)->getRun($window->run->id);
     expect($stored)->toEqual($window->run)
-        ->and(app(AnalysisRepository::class)->getWindow($window->id))->toEqual($window)
+        ->and(app(AnalysisRepository::class)->windowsForRun($stored)[$window->id->value])->toEqual($window)
         ->and((new AnalysisRun)->getTable())->toBe('prc_analysis_runs')
         ->and(app(StageRegistry::class)->handlerVersion(StageCode::Extraction))->toBeNull()
         ->and(app(StageRegistry::class)->handlerVersion(StageCode::Publication))->toBeNull();

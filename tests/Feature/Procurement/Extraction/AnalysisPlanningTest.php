@@ -42,7 +42,7 @@ test('prepared backlog создаёт один pinned analysis без acquisitio
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection($candidate->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
     $selector = app(AnalysisTargetSelector::class);
-    $prepared = app(AnalysisRepository::class)->preparedBacklog()[0];
+    $prepared = app(AnalysisRepository::class)->preparedPages(1)->current()[0];
     expect($selector)->toBeInstanceOf(SmartAnalysisTargetSelector::class);
     $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
     $selector = app(AnalysisTargetSelector::class);

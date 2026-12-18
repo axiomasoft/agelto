@@ -1895,7 +1895,7 @@ test('фрагмент только с итогами ждёт остальны�
     app(ProcessTransaction::class)->run(function () use ($pageRun, $pageWindow): void {
         DB::select('SELECT id FROM prc_documents WHERE id=(SELECT document_id FROM prc_document_versions WHERE id=?) FOR UPDATE', [$pageRun->documentVersionId]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$pageRun->documentVersionId]);
-        app(AnalysisRepository::class)->storeWindowLocked($pageWindow);
+        app(AnalysisRepository::class)->storeWindowsLocked($pageWindow->run, [$pageWindow]);
         app(AnalysisPlanRepository::class)->sealLocked($pageRun, [
             new AnalysisWindowPlan($pageRun, 1, $pageWindow->range, [$pageWindow]),
         ]);

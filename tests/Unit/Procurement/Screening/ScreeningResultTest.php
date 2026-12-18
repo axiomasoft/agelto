@@ -2,20 +2,36 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningSemanticValidator;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Requests\PromptSnapshot;
 use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use ControLlm\Domain\Enums\StructuredDisposition;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Assert;
+use Tests\Support\ProcessCore\AiFixtures;
+
+/** @return StructuredTask<ScreeningResult|ScreeningOutputV2|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> */
+function screeningV1Task(string $prompt): StructuredTask
+{
+    $snapshot = new TaskSnapshot(TaskPurpose::Screening, new PromptSnapshot($prompt, 1), AiFixtures::schema(ScreeningResult::class));
+
+    return (new ScreeningContract)->taskForSnapshot($snapshot) ?? throw new LogicException('Missing v1 screening task.');
+}
 
 /** @return array<string, mixed> */
 function validScreeningResultPayload(array $overrides = []): array
@@ -42,11 +58,11 @@ function validScreeningResultPayload(array $overrides = []): array
 
 /**
  * @param  array<string, mixed>  $payload
- * @return StructuredResult<ScreeningResult>
+ * @return StructuredResult<ScreeningResult|ScreeningOutputV2|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>
  */
 function screeningValidationOutcome(array $payload): StructuredResult
 {
-    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Screening validation.', 1));
+    $task = screeningV1Task('Screening validation.');
 
     return (new StructuredTaskValidator(new CanonicalSchemaValidator))
         ->validate($task, json_encode($payload, JSON_THROW_ON_ERROR), 'STOP');
@@ -131,17 +147,17 @@ test('structured-валидация принимает ВОР (estimate/vor) с 
         'tags' => ['ВОР', 'П11.1'],
     ]);
 
-    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Classify document.', 1));
+    $task = screeningV1Task('Classify document.');
     $taskValidator = app(StructuredTaskValidator::class);
 
     $accepted = $taskValidator->validate($task, json_encode($vorPayload, JSON_THROW_ON_ERROR), 'STOP');
+    Assert::assertInstanceOf(ScreeningResult::class, $accepted->data);
     expect($accepted->disposition)->toBe(StructuredDisposition::Accepted)
-        ->and($accepted->data)->toBeInstanceOf(ScreeningResult::class)
         ->and($accepted->data->estimate_subtype)->toBe(EstimateSubtype::Vor)
         ->and($accepted->data->complexity_tier)->toBe(ScreeningComplexityTier::Low)
-        ->and($accepted->data->complexity_signals?->has_multi_row_headers)->toBeTrue()
-        ->and($accepted->data->complexity_signals?->requires_raw_pdf_vision)->toBeFalse()
-        ->and($accepted->data->complexity_signals?->estimated_positions_bucket)->toBe(EstimatedPositionsBucket::Medium);
+        ->and($accepted->data->complexity_signals->has_multi_row_headers)->toBeTrue()
+        ->and($accepted->data->complexity_signals->requires_raw_pdf_vision)->toBeFalse()
+        ->and($accepted->data->complexity_signals->estimated_positions_bucket)->toBe(EstimatedPositionsBucket::Medium);
 
     expect(screeningValidationOutcome($vorPayload)->disposition)->toBe(StructuredDisposition::Accepted);
 
@@ -173,7 +189,7 @@ test('structured-валидация принимает ВОР (estimate/vor) с 
 });
 
 test('complexity_tier и complexity_signals обязательны и не-null в JSON-схеме, а estimate_subtype обязателен для сметовых документов', function (): void {
-    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Classify document.', 1));
+    $task = screeningV1Task('Classify document.');
     $schemaValidator = app(CanonicalSchemaValidator::class);
     $semanticValidator = new ScreeningSemanticValidator;
     $taskValidator = app(StructuredTaskValidator::class);

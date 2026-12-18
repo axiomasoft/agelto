@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare;
 
 use App\Enums\Procurement\Document\DocumentFormat;
-use App\Enums\Procurement\Document\PreparationResult;
 use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Prepare\Strategies\GsfxStrategy;
 use App\Services\Procurement\Prepare\Strategies\ImageStrategy;
@@ -17,7 +16,7 @@ use App\Services\Procurement\Prepare\Strategies\WordStrategy;
 
 final class DocumentFormatRegistry
 {
-    /** @return array{format: DocumentFormat, mimes: list<string>, strategy: class-string<PreparationStrategy>, result: PreparationResult}|null */
+    /** @return array{format: DocumentFormat, mimes: list<string>, strategy: class-string<PreparationStrategy>}|null */
     public function forExtension(string $extension): ?array
     {
         return match ($extension) {
@@ -39,9 +38,9 @@ final class DocumentFormatRegistry
             'gge' => $this->entry(DocumentFormat::Gge, ['application/xml', 'text/xml', 'text/plain', 'application/octet-stream'], NativeEstimateStrategy::class),
             'xml' => $this->entry(DocumentFormat::Xml, ['application/xml', 'text/xml', 'text/plain', 'application/octet-stream'], NativeEstimateStrategy::class),
             'arps' => $this->entry(DocumentFormat::Arps, ['text/plain', 'application/octet-stream'], NativeEstimateStrategy::class),
-            'zip' => $this->entry(DocumentFormat::Zip, ['application/zip'], ArchiveStrategy::class, PreparationResult::ExpandedContainer),
-            '7z' => $this->entry(DocumentFormat::SevenZip, ['application/x-7z-compressed'], ArchiveStrategy::class, PreparationResult::ExpandedContainer),
-            'rar' => $this->entry(DocumentFormat::Rar, ['application/vnd.rar', 'application/x-rar', 'application/x-rar-compressed'], ArchiveStrategy::class, PreparationResult::ExpandedContainer),
+            'zip' => $this->entry(DocumentFormat::Zip, ['application/zip'], ArchiveStrategy::class),
+            '7z' => $this->entry(DocumentFormat::SevenZip, ['application/x-7z-compressed'], ArchiveStrategy::class),
+            'rar' => $this->entry(DocumentFormat::Rar, ['application/vnd.rar', 'application/x-rar', 'application/x-rar-compressed'], ArchiveStrategy::class),
             default => null,
         };
     }
@@ -49,15 +48,14 @@ final class DocumentFormatRegistry
     /**
      * @param  list<string>  $mimes
      * @param  class-string<PreparationStrategy>  $strategy
-     * @return array{format: DocumentFormat, mimes: list<string>, strategy: class-string<PreparationStrategy>, result: PreparationResult}
+     * @return array{format: DocumentFormat, mimes: list<string>, strategy: class-string<PreparationStrategy>}
      */
-    private function entry(DocumentFormat $format, array $mimes, string $strategy, PreparationResult $result = PreparationResult::ReadyForScreening): array
+    private function entry(DocumentFormat $format, array $mimes, string $strategy): array
     {
         return [
             'format' => $format,
             'mimes' => $mimes,
             'strategy' => $strategy,
-            'result' => $result,
         ];
     }
 }

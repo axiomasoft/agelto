@@ -635,8 +635,10 @@ test('NativeParseException -> LLM estimate-positive fallback сохраняет 
 
     // Extraction window
     $extWork = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('stage', 'extraction')->soleValue('id')));
-    $extWindowId = DB::table('prc_analysis_windows')->where('run_id', $run->id->value)->soleValue('id');
-    $extWindow = app(AnalysisRepository::class)->getWindow(new ProcessUuid($extWindowId));
+    $windowKey = DB::table('prc_analysis_windows')->where('run_id', $run->id->value)->soleValue('window_key');
+    assert(is_string($windowKey));
+    $extInput = new ExtractionWindowInput($run->id, $windowKey, $run->recipe->hash);
+    $extWindow = app(AnalysisRepository::class)->windowFor($extInput);
     $extLease = FinalizeFixtures::running($extWork);
     $templateRow = json_decode(AiFixtures::raw(), true, flags: JSON_THROW_ON_ERROR)['rows'][0];
     $templateRow['estimate_ordinal'] = 1;
@@ -645,7 +647,6 @@ test('NativeParseException -> LLM estimate-positive fallback сохраняет 
     $templateRow['row']['row_index'] = 0;
     $chunkRaw = json_encode(['rows' => [$templateRow], 'totals' => [], 'covered_pages' => [0]], JSON_THROW_ON_ERROR);
     ExtractionRuntimeFixtures::capture($extLease, $extWindow, $period, $chunkRaw, range: new PageRange(0, 1));
-    $extInput = new ExtractionWindowInput($run->id, $extWindow->windowKey, $run->recipe->hash);
     $extHandler = app(ExtractionHandler::class);
     $finalizer->finish($extLease, $extHandler->execute($extInput, $contexts->open($extLease)));
     $extLease2 = FinalizeFixtures::running($extWork);

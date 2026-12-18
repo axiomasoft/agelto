@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisTrack;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Services\Procurement\Screening\ScreeningContract;
@@ -18,8 +21,10 @@ use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use ControLlm\Domain\Enums\StructuredDisposition;
+use Tests\Support\ProcessCore\AiFixtures;
 
 test('ScreeningOutputV2 гидрирует, нормализует, конвертируется в ScreeningResult и совместим с strict JSON-схемой и OpenAI strict', function (string $docType, string $cardinality, ?string $subtype, ?string $formVariant, ?string $taxRegime, ?string $recommendedTrack): void {
     $isEstimate = $docType === 'estimate';
@@ -132,7 +137,7 @@ test('ScreeningOutputV2 отклоняет противоречия между d
     expect($badNonEst->disposition)->toBe(StructuredDisposition::InvalidSemantics)
         ->and($badNonEst->errors)->toContain('screening_v2_metadata_conflict');
 
-    // Legacy v1 ScreeningResult task still works via v1Task() & ScreeningContract::restore()
+    // Хеш схемы до перехода на V2.
     $v1Payload = [
         'document_type' => 'estimate',
         'confidence' => 0.90,
@@ -144,7 +149,37 @@ test('ScreeningOutputV2 отклоняет противоречия между d
         'estimate_subtype' => 'lsr_bim',
         'classification_note' => null,
     ];
-    $v1Task = (new ScreeningContract)->v1Task(new PromptSnapshot('Classify v1.', 1));
-    $restored = (new ScreeningContract)->restore(json_encode($v1Payload, JSON_THROW_ON_ERROR), $v1Task->schema->hash);
+    $restored = (new ScreeningContract)->restore(json_encode($v1Payload, JSON_THROW_ON_ERROR), 'd5a87c20dd7a6a3ae893d3b9d704d91b8ac4eaba9c8b093c10e569dc64faa40b');
     expect($restored)->toBeInstanceOf(ScreeningResult::class);
+});
+
+test('скрининг восстанавливает все сохранённые схемы и сохраняет prompt снимка', function (): void {
+    $contract = new ScreeningContract;
+    foreach ([
+        ScreeningOutputV2::class => 'decb1de0fde1e6b3e54aa5d2b2506cba02770cf0bf0b557b5bae644fee0b17aa',
+        ScreeningResult::class => 'd5a87c20dd7a6a3ae893d3b9d704d91b8ac4eaba9c8b093c10e569dc64faa40b',
+        LegacyScreeningResult::class => '9a7c9e3f5c0c0e1e1f31a0910cb366efe813eb8a209027ac360695c10acf3d07',
+        LegacyOptionalFieldsScreeningResult::class => 'cc524210c52191b4343b72ea88e9664e75191bddd7ad70c731d5da8a0c1047b6',
+    ] as $type => $hash) {
+        $snapshot = new TaskSnapshot(TaskPurpose::Screening, new PromptSnapshot($type, 1), AiFixtures::schema($type));
+        $task = $contract->taskForSnapshot($snapshot);
+        expect($task?->schema->hash)->toBe($hash)->and($task?->prompt)->toBe($snapshot->prompt);
+    }
+});
+
+test('явная схема скрининга запрещает перебор других версий', function (): void {
+    $contract = new ScreeningContract;
+    $prompt = new PromptSnapshot('Classify.', 1);
+    $unknown = new TaskSnapshot(TaskPurpose::Screening, $prompt, new CanonicalSchema(['type' => 'object', 'properties' => (object) [], 'additionalProperties' => false]));
+    $json = json_encode([
+        'document_type' => 'protocol', 'confidence' => 0.9, 'summary' => 'Протокол', 'tags' => [],
+        'estimate_cardinality' => 'none', 'classification_note' => null, 'estimate_subtype' => null,
+        'complexity_tier' => null, 'complexity_signals' => null,
+    ], JSON_THROW_ON_ERROR);
+
+    expect($contract->taskForSnapshot($unknown))->toBeNull()
+        ->and(fn () => $contract->restore($json, $unknown->schema->hash))->toThrow(InvalidArgumentException::class, 'Invalid pinned screening schema hash.')
+        ->and(fn () => $contract->restore($json, $contract->task($prompt)->schema->hash))->toThrow(InvalidArgumentException::class, 'Invalid stored screening result.')
+        ->and(fn () => $contract->restore('{'))->toThrow(InvalidArgumentException::class)
+        ->and($contract->restore($json))->toBeInstanceOf(LegacyOptionalFieldsScreeningResult::class);
 });

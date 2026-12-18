@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Publication;
 
+use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
@@ -37,10 +38,9 @@ final readonly class AssembledRepairPlanner
         private ChunkRepository $chunks,
     ) {}
 
-    public function review(PublicationInput $input, PublicationCompleted $result, EstimatePublisher $publisher): PublicationCompleted
+    /** @param list<CanonicalEstimateDocument> $documents */
+    public function review(PublicationInput $input, PublicationCompleted $result, array $documents): PublicationCompleted
     {
-        // Неполное извлечение не устраняется арифметическим переспросом.
-        $documents = $publisher->materialization($input, null, null);
         if ($input->repairKey !== null) {
             return $result;
         }

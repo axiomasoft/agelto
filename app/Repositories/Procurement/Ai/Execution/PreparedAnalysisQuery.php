@@ -111,24 +111,11 @@ final readonly class PreparedAnalysisQuery
         }
     }
 
-    /**
-     * @param  list<int>  $excludeVersionIds
-     * @return list<PreparedAnalysisCandidate>
-     */
-    public function fetch(
-        ?int $versionId = null,
-        bool $includeAnalyzed = false,
-        array $excludeVersionIds = [],
-        int $limit = self::PAGE_SIZE,
-        ?PreparedAnalysisCandidate $after = null,
-    ): array {
-        return array_map(self::candidate(...), $this->rows(
-            limit: max(1, min($limit, self::PAGE_SIZE)),
-            versionId: $versionId,
-            includeAnalyzed: $includeAnalyzed,
-            excludeVersionIds: $excludeVersionIds,
-            after: $after,
-        ));
+    public function fetch(int $versionId, bool $includeAnalyzed = false): ?PreparedAnalysisCandidate
+    {
+        $rows = $this->rows(limit: 1, versionId: $versionId, includeAnalyzed: $includeAnalyzed);
+
+        return isset($rows[0]) ? self::candidate($rows[0]) : null;
     }
 
     /**

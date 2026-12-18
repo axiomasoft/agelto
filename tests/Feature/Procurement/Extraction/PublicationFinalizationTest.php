@@ -66,7 +66,17 @@ test('MAX_TOKENS checkpoints the split and both exact halves produce one complet
 
 test('complete accepted chunks publish normalized estimates and all depth five flat totals with immutable provenance once', function (): void {
     [$work, $lease, $input, $window] = PublicationRuntimeFixtures::ready();
-    $outcome = app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $outcome = app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
+        $reads = array_filter(DB::getQueryLog(), static fn (array $entry): bool => str_contains($entry['query'], 'FROM prc_analysis_chunks')
+            && str_contains($entry['query'], 'ORDER BY subrange_key,output_ordinal'));
+        expect($reads)->toHaveCount(1);
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
     $codec = new PublicationStageCodec;
     expect($codec->decodeResult($codec->encodeResult($outcome->result)))->toEqual($outcome->result);
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('succeeded')
@@ -179,8 +189,8 @@ test('complete model rows cannot publish an incomplete source representation or 
     $coverage = $defect === 'source' ? new RepresentationCoverage(CoverageUnit::Page, 2, [new DocumentRange(0, 1)], [new DocumentRange(1, 2)]) : null;
     [$work, $lease, $input, $window] = PublicationRuntimeFixtures::ready(coverage: $coverage);
     if ($defect === 'window') {
-        DB::transaction(fn () => app(AnalysisRepository::class)->storeWindowLocked(new AnalysisWindowSnapshot(LedgerFixtures::uuid(), $window->run,
-            'undeclared-window', new RowRange(2, 4), 1, ['p0:r2' => 0, 'p0:r3' => 0])));
+        DB::transaction(fn () => app(AnalysisRepository::class)->storeWindowsLocked($window->run, [new AnalysisWindowSnapshot(LedgerFixtures::uuid(), $window->run,
+            'undeclared-window', new RowRange(2, 4), 1, ['p0:r2' => 0, 'p0:r3' => 0])]));
     }
     $outcome = app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
     app(WorkFinalizer::class)->finish($lease, $outcome);

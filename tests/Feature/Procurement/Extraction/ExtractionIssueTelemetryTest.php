@@ -42,9 +42,7 @@ test('оператор видит последнюю остановку теку
 
     $plan = (new WindowPlanner)->plan($run, 1, new PageRange(0, 4), $run->source->anchors);
     $extraction = $transactions->run(function () use ($analysis, $run, $plan) {
-        foreach ($plan->windows as $window) {
-            $analysis->storeWindowLocked($window);
-        }
+        $analysis->storeWindowsLocked($run, $plan->windows);
 
         return LedgerFixtures::storeWork(new ExtractionWindowInput($run->id, $plan->windows[1]->windowKey, $run->recipe->hash));
     });

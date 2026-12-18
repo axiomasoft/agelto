@@ -33,7 +33,7 @@ test('при двух последних контрольных точках т�
     $last = new AnalysisWindowSnapshot(LedgerFixtures::uuid(), $first->run, 'rows:1:3', new RowRange(1, 3), 1, ChunkAssemblyFixtures::anchors(3));
     DB::transaction(function () use ($first, $last): void {
         $repo = app(AnalysisRepository::class);
-        $repo->storeWindowLocked($last);
+        $repo->storeWindowsLocked($last->run, [$last]);
         app(AnalysisPlanRepository::class)->sealLocked($first->run, [
             new AnalysisWindowPlan($first->run, 1, new RowRange(0, 3), [$first, $last]),
         ]);
@@ -47,7 +47,8 @@ test('при двух последних контрольных точках т�
         DB::transaction(fn () => app(AnalysisRepository::class)->storeWindowProgressLocked($window, new ExtractionCheckpoint([], [$reference])));
     }
     $complete = static fn (AnalysisWindowSnapshot $window): string => '$repo = app('.AnalysisRepository::class.'::class);'
-        .'$window = $repo->getWindow(new '.ProcessUuid::class.'('.var_export($window->id->value, true).'));'
+        .'$run = $repo->getRun(new '.ProcessUuid::class.'('.var_export($window->run->id->value, true).'));'
+        .'$window = $repo->windowsForRun($run)['.var_export($window->id->value, true).'];'
         .'return ["publish" => $repo->completeWindowLocked($window)];';
     $results = ConcurrentTransactions::concurrently([
         'first' => 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::holdUntilWaiter(function () { '.$complete($reverse ? $last : $first).' });',

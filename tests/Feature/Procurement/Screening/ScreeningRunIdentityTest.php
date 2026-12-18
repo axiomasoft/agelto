@@ -38,7 +38,7 @@ test('replacement analysis with identical recipe cannot consume the previous scr
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$replacement->documentVersionId]);
         DB::select('SELECT id FROM prc_documents WHERE current_version_id=? FOR UPDATE', [$replacement->documentVersionId]);
         app(AnalysisRepository::class)->storeRunLocked($replacement);
-        app(AnalysisRepository::class)->storeWindowLocked($replacementWindow);
+        app(AnalysisRepository::class)->storeWindowsLocked($replacementWindow->run, [$replacementWindow]);
         app(AnalysisPlanRepository::class)->sealLocked($replacement, [new AnalysisWindowPlan($replacement, 1, $replacementWindow->range, [$replacementWindow])]);
     });
 

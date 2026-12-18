@@ -23,9 +23,14 @@ use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateValidator;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer as AnalyzerUnitNormalizer;
+use App\Services\Procurement\Extraction\Verification\Arithmetic\NrSpVerifier;
+use App\Services\Procurement\Extraction\Verification\Arithmetic\RoundingPolicy;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Extraction\Verification\QuantityFormulaEvaluator;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
+use App\Services\Procurement\Extraction\Verification\Regulations\NmckVerifier;
+use App\Services\Procurement\Extraction\Verification\Tax\UsnCalculator;
+use App\Services\Procurement\Extraction\Verification\Tax\VatVerifier;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\EstimateBcMath;
 use App\Support\Numbers\UnitNormalizer;
@@ -181,7 +186,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
     // K_НДС (22%) = 626 331.20
     // B = 5 000 000.00 + 626 331.20 = 5 626 331.20
     // V_УСН (5%) = 281 316.56 (вкл. +31 316.56 на саму компенсацию!) -> T = 5 907 647.76
-    $bComp = $verifier->computeUsnCompensationBase(
+    $bComp = UsnCalculator::computeUsnCompensationBase(
         materials: '2000000.00',
         machines: '500000.00',
         machinistSalary: '150000.00',
@@ -189,10 +194,12 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
         overhead: '800000.00',
         profit: '400000.00',
         calcMethod: CalcMethod::BaseIndex,
+        nrShareOverride: '0.1712',
+        spShareOverride: '0.15',
     );
     expect($bComp)->toBe('2846960.00');
 
-    $cascade5 = $verifier->computeUsnTaxCascade('5000000.00', '626331.20', TaxRegime::UsnVat5);
+    $cascade5 = UsnCalculator::computeUsnTaxCascade('5000000.00', '626331.20', TaxRegime::UsnVat5);
     expect($cascade5)->toBe([
         'base_with_compensation' => '5626331.20',
         'output_vat' => '281316.56',
@@ -229,14 +236,14 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
         ->and($resUsn5->computedGrandTotal)->toBe('5907647.76');
 
     // УСН 7% каскад: 5 626 331.20 * 0.07 = 393 843.184 -> 393 843.18; T = 6 020 174.38
-    $cascade7 = $verifier->computeUsnTaxCascade('5000000.00', '626331.20', TaxRegime::UsnVat7);
+    $cascade7 = UsnCalculator::computeUsnTaxCascade('5000000.00', '626331.20', TaxRegime::UsnVat7);
     expect($cascade7)->toBe([
         'base_with_compensation' => '5626331.20',
         'output_vat' => '393843.18',
         'grand_total' => '6020174.38',
     ]);
-    expect($verifier->extractVatFromGross('5907647.76', TaxRegime::UsnVat5))->toBe('281316.56')
-        ->and($verifier->extractVatFromGross('6020174.38', TaxRegime::UsnVat7))->toBe('393843.18');
+    expect(VatVerifier::extractVatFromGross('5907647.76', TaxRegime::UsnVat5))->toBe('281316.56')
+        ->and(VatVerifier::extractVatFromGross('6020174.38', TaxRegime::UsnVat7))->toBe('393843.18');
 
     // Забыли каскад в УСН 5% (начислили 5% только на S = 250000.00 вместо B = 281316.56) -> usn_cascade_vat_mismatch!
     $brokenCascade = new VerifiableEstimate(
@@ -298,7 +305,7 @@ test('все 5 налоговых режимов 425-ФЗ 2026, каскад У�
         ->and($inertiaRes->repairTargets)->toBe([]);
 
     // 4. Переходный 20% и прямой пересчёт 20% → 22% (строго S * 1.22, НЕ T_2025 * 1.01667!)
-    expect($verifier->recalculateTransitionalVat20To22('1000000.00'))->toBe([
+    expect(VatVerifier::recalculateTransitionalVat20To22('1000000.00'))->toBe([
         'vat' => '220000.00',
         'total' => '1220000.00',
     ]);
@@ -349,7 +356,7 @@ test('3 гипотезы НР/СП, запрет K=1.03/1.15 по 209/пр (пп
     // (a) integer: 56% -> 5600.00
     // (b) two_decimals: 55.61% -> 5561.00
     // (c) unrounded (7-digit K): 55.6075% -> 5560.75
-    $hyps = $verifier->evaluateNrSpHypotheses('10000.00', '65', '0.8555');
+    $hyps = NrSpVerifier::evaluateNrSpHypotheses('10000.00', '65', '0.8555');
     expect($hyps)->toBe([
         'integer' => '5600.00',
         'two_decimals' => '5561.00',
@@ -388,7 +395,7 @@ test('3 гипотезы НР/СП, запрет K=1.03/1.15 по 209/пр (пп
                         fotCurr: '10000.00',
                         nrRateBase: '80',
                         nrCoeff: $bannedK,
-                        nrAmount: $verifier->evaluateNrSpHypotheses('10000.00', '80', $bannedK)['two_decimals'],
+                        nrAmount: NrSpVerifier::evaluateNrSpHypotheses('10000.00', '80', $bannedK)['two_decimals'],
                         nrTableItem: $bannedItem,
                         spRateBase: '25', // вне диапазона 36..140% -> аудит 210/пр
                     ),
@@ -533,7 +540,7 @@ test('UnitNormalizer (1 000 шт), unit_multiplier_mismatch, 7 знаков 421/
         static fn (int $i): VerifiableRow => new VerifiableRow($i, RowType::Item, "Поз {$i}", totalPriceCurr: (string) ($i * 100).'.00'),
         range(1, 5),
     );
-    expect($verifier->detectWholeRubleMode($wholeRows))->toBeTrue();
+    expect(RoundingPolicy::detectWholeRubleMode($wholeRows))->toBeTrue();
 
     // Scale ×1000 autodetection (ОС / ССРСС, п. 42 421/пр): items sum = 125450.00 ₽, footer = 125.45 тыс. руб.
     $scaleEst = new VerifiableEstimate(
@@ -792,7 +799,7 @@ test('все 6 классов исключений и инварианты Ур�
         ->and($ks3Fail->repairTargets[0]->reason)->toBe('ks3_invariant_break');
 
     // NMCK cross-check: sums ONLY primary non-deduplicated LSRs (excludes duplicates, VOR, and reference KS-3!)
-    $nmckPct = $verifier->computeNmckVariance('1000000.00', [
+    $nmckPct = NmckVerifier::computeNmckVariance('1000000.00', [
         ['estimate_type' => EstimateType::LocalEstimate, 'total_amount' => '600000.00', 'is_duplicate' => false],
         ['estimate_type' => EstimateType::LocalEstimate, 'total_amount' => '450000.00', 'is_duplicate' => false],
         ['estimate_type' => EstimateType::LocalEstimate, 'total_amount' => '450000.00', 'is_duplicate' => true], // excluded duplicate

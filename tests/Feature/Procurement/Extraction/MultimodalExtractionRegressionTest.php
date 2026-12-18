@@ -764,9 +764,7 @@ test('LaunchCandidateAnalysisAction восстанавливает план из
     Assert::notNull($emptyBasis->source);
     $sealedPlan = (new WindowPlanner)->plan($emptyBasis, 1, new PageRange(0, 4), $emptyBasis->source->anchors);
     app(ProcessTransaction::class)->run(function () use ($emptyBasis, $sealedPlan): void {
-        foreach ($sealedPlan->windows as $window) {
-            app(AnalysisRepository::class)->storeWindowLocked($window);
-        }
+        app(AnalysisRepository::class)->storeWindowsLocked($emptyBasis, $sealedPlan->windows);
         app(AnalysisPlanRepository::class)->sealLocked($emptyBasis, [$sealedPlan]);
     });
     DB::table('prc_document_versions')->where('id', $emptyBasis->documentVersionId)->update(['analysis_generation' => 5]);
@@ -824,8 +822,7 @@ test('EstimatePublisher multi-window stitching and ParseEstimateCommand live res
         DB::select('SELECT id FROM prc_documents WHERE id=(SELECT document_id FROM prc_document_versions WHERE id=?) FOR UPDATE', [$run->documentVersionId]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$run->documentVersionId]);
         app(AnalysisRepository::class)->storeRunLocked($run);
-        app(AnalysisRepository::class)->storeWindowLocked($w1);
-        app(AnalysisRepository::class)->storeWindowLocked($w2);
+        app(AnalysisRepository::class)->storeWindowsLocked($plan->run, [$w1, $w2]);
         app(AnalysisPlanRepository::class)->sealLocked($run, [$plan]);
         $chunks = app(ChunkRepository::class);
         $ref1 = new ArtifactRef($art1->reservation->disk, $art1->reservation->objectKey(), $art1->hash);
@@ -1626,9 +1623,7 @@ test('кандидат AgentHub по старому PDF получает изо�
     $sealedPlan = (new WindowPlanner)->plan($basisRun, 1, new PageRange(0, 37), $basisRun->source?->anchors ?? []);
     app(ProcessTransaction::class)->run(function () use ($basisRun, $sealedPlan): void {
         app(AnalysisRepository::class)->storeRunLocked($basisRun);
-        foreach ($sealedPlan->windows as $window) {
-            app(AnalysisRepository::class)->storeWindowLocked($window);
-        }
+        app(AnalysisRepository::class)->storeWindowsLocked($sealedPlan->run, $sealedPlan->windows);
         app(AnalysisPlanRepository::class)->sealLocked($basisRun, [$sealedPlan]);
     });
     DB::table('prc_document_versions')->where('id', $basisRun->documentVersionId)->update([

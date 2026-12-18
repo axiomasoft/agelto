@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Document\DocumentFormat;
 use App\Services\Procurement\Prepare\DocumentFormatRegistry;
+use PHPUnit\Framework\Assert;
 use Symfony\Component\Finder\Finder;
 use Tests\Support\Documents\DocumentFormatContract;
 
@@ -17,10 +18,10 @@ test('закрытый registry покрывает каждый DocumentFormat �
         foreach ($case['extensions'] as $extension) {
             $entry = $registry->forExtension($extension);
 
-            expect($entry)->not->toBeNull()
-                ->and($entry['format']->value)->toBe($format)
+            Assert::assertNotNull($entry);
+            expect($entry['format']->value)->toBe($format)
                 ->and($entry['strategy'])->toBe($case['strategy'])
-                ->and($entry['result'])->toBe($case['result'])
+                ->and(array_keys($entry))->toBe(['format', 'mimes', 'strategy'])
                 ->and($entry['mimes'])->toEqualCanonicalizing($case['mimes'])
                 ->and($entry['mimes'])->not->toContain($case['mismatch']);
         }

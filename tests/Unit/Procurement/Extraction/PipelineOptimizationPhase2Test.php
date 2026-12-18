@@ -6,20 +6,20 @@ namespace Tests\Unit\Procurement\Extraction;
 
 use App\Dto\Procurement\Ai\Extraction\CarryOverContext;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Estimate\DiscrepancyTriageClass;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
-use App\Services\Procurement\Extraction\Eval\EstimateBenchmarkEvaluator;
 use App\Services\Procurement\Extraction\Overlay\EstimatePatchOverlayService;
 use App\Services\Procurement\Extraction\Prompts\SubtypePromptPack;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
-use App\Services\Procurement\Screening\DeterministicPreScreener;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use InvalidArgumentException;
 
@@ -83,19 +83,16 @@ XML;
     self::assertGreaterThanOrEqual(3, count($est['totals']));
 });
 
-test('deterministic pre screener enforces recall guardrail', function (): void {
-    $screener = new DeterministicPreScreener;
+test('screening retains protocols and requests a second opinion for uncertain documents', function (): void {
+    $policy = new ScreeningPolicy;
+    $snapshot = new ScreeningPolicySnapshot(0.4, 0.75, false);
+    $protocol = new LegacyScreeningResult(AiDocumentType::Protocol, 0.95, 'Протокол подведения итогов', EstimateCardinality::None, []);
+    $scan = new LegacyScreeningResult(AiDocumentType::Protocol, 0.35, 'Нечитаемый скан', EstimateCardinality::None, []);
 
-    $protocol = $screener->evaluate('Протокол_итогов.pdf', 'Протокол подведения итогов электронного аукциона № 123');
-    self::assertTrue($protocol['skip_llm']);
-    self::assertSame(AiDocumentType::Protocol, $protocol['document_type']);
-
-    $vor = $screener->evaluate('Приложение_3.xlsx', 'Ведомость объемов работ QuantityTakeoff-3_01 без цен');
-    self::assertFalse($vor['skip_llm']);
-    self::assertSame('estimate_guardrail_hit', $vor['reason']);
-
-    $scan = $screener->evaluate('Протокол_скан.pdf', 'Протокол подведения итогов', isLikelyScan: true);
-    self::assertFalse($scan['skip_llm']);
+    expect($policy->decide($protocol, $snapshot)->disposition)->toBe(ScreeningDisposition::Retain)
+        ->and($policy->requiresSecondOpinion($protocol, $snapshot))->toBeFalse()
+        ->and($policy->decide($scan, $snapshot)->disposition)->toBe(ScreeningDisposition::Review)
+        ->and($policy->requiresSecondOpinion($scan, $snapshot))->toBeTrue();
 });
 
 test('screening policy supports configurable tech spec analyzer', function (): void {
@@ -193,20 +190,11 @@ test('rfc 6902 overlay applies atomically without mutating raw layer', function 
     ]);
 });
 
-test('subtype packs carry over and benchmark evaluator', function (): void {
+test('subtype packs and carry over context', function (): void {
     self::assertStringContainsString('Прил. 3', SubtypePromptPack::forSubtype('lsr_rim'));
     self::assertStringContainsString('QuantityTakeoff-3_01', SubtypePromptPack::forSubtype('vor'));
     self::assertCount(6, SubtypePromptPack::availablePacks());
 
     $carry = new CarryOverContext(activeSection: 'Раздел 3', columnsHint: ['№', 'Шифр'], previousLastPositionNumber: '47');
     self::assertStringContainsString('"prev_last_pos":"47"', $carry->toCompactJson());
-
-    $eval = (new EstimateBenchmarkEvaluator)->compare(
-        reference: ['rows_count' => 2, 'total_amount' => '300.00', 'item_totals' => ['100.00', '200.00']],
-        candidate: ['rows_count' => 2, 'total_amount' => '300.01', 'item_totals' => ['200.00', '100.00'], 'total_tokens' => 4000, 'validation_status' => 'valid'],
-    );
-    self::assertSame(1.0, $eval['row_recall']);
-    self::assertSame(1.0, $eval['numeric_exact_match_rate']);
-    self::assertTrue($eval['grand_total_match']);
-    self::assertSame(2000.0, $eval['tokens_per_row']);
 });

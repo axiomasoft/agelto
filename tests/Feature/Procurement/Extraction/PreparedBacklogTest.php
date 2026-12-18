@@ -106,7 +106,7 @@ test('ручной запуск использует один снимок пр�
     DB::table('prc_documents')->where('id', $documentId)->update(['title' => 'Объект (ТЗ).pdf', 'extension' => 'pdf']);
     $manual = app(ManualDocumentAnalysis::class);
     $manual->request($documentId, ProcessUuid::random(), $run->recipe->llm, User::factory()->create()->id, forceFresh: true);
-    expect(app(AnalysisRepository::class)->preparedBacklog())->toBeEmpty();
+    expect(app(AnalysisRepository::class)->preparedPages(1)->valid())->toBeFalse();
     $queries = [];
     DB::listen(static function ($query) use (&$queries): void {
         if (str_contains($query->sql, 'priority_score') || str_contains($query->sql, 'AS ocr_page_ratio')
@@ -135,7 +135,7 @@ test('ручной запрос после чтения страницы пол�
 
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(0)
         ->and(DB::table('prc_analysis_runs')->count())->toBe(0)
-        ->and(app(AnalysisRepository::class)->preparedBacklog())->toBeEmpty()
+        ->and(app(AnalysisRepository::class)->preparedPages(1)->valid())->toBeFalse()
         ->and($manual->reconcile())->toBe(1)
         ->and(DB::table('prc_analysis_runs')->soleValue('document_version_id'))->toBe($run->documentVersionId)
         ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(1);

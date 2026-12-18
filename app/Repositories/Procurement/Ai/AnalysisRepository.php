@@ -54,15 +54,6 @@ final class AnalysisRepository
         private readonly ?DocumentPriorityScorer $priorityScorer = null,
     ) {}
 
-    /**
-     * @param  list<int>  $excludeVersionIds
-     * @return list<PreparedAnalysisCandidate>
-     */
-    public function preparedBacklog(array $excludeVersionIds = [], int $limit = PreparedAnalysisQuery::PAGE_SIZE): array
-    {
-        return $this->preparedQuery()->fetch(excludeVersionIds: $excludeVersionIds, limit: $limit);
-    }
-
     /** @return \Generator<int,non-empty-list<PreparedAnalysisCandidate>> */
     public function preparedPages(int $maxPages): \Generator
     {
@@ -71,13 +62,13 @@ final class AnalysisRepository
 
     public function preparedCandidate(int $versionId): ?PreparedAnalysisCandidate
     {
-        return $this->preparedQuery()->fetch(versionId: $versionId)[0] ?? null;
+        return $this->preparedQuery()->fetch(versionId: $versionId);
     }
 
     /** Same snapshot as preparedCandidate(), but also for a version that already has an analysis run. */
     public function rerunCandidate(int $versionId): ?PreparedAnalysisCandidate
     {
-        return $this->preparedQuery()->fetch(versionId: $versionId, includeAnalyzed: true)[0] ?? null;
+        return $this->preparedQuery()->fetch(versionId: $versionId, includeAnalyzed: true);
     }
 
     private function preparedQuery(): PreparedAnalysisQuery
@@ -525,11 +516,6 @@ final class AnalysisRepository
             ($basis = $row->nullableString('basis_run_id')) === null ? null : new ProcessUuid($basis));
     }
 
-    public function storeWindowLocked(AnalysisWindowSnapshot $window): void
-    {
-        $this->storeWindowsLocked($window->run, [$window]);
-    }
-
     /** @param list<AnalysisWindowSnapshot> $windows */
     public function storeWindowsLocked(AnalysisRunSnapshot $run, array $windows): void
     {
@@ -582,14 +568,6 @@ final class AnalysisRepository
         );
 
         return $missing?->int('count') === 0;
-    }
-
-    public function getWindow(ProcessUuid $id): AnalysisWindowSnapshot
-    {
-        $row = LedgerRow::one(self::WINDOW_SELECT.' WHERE id=?', [$id->value])
-            ?? throw new \InvalidArgumentException('Unknown analysis window.');
-
-        return $this->restoreWindow($row, $this->getRun(new ProcessUuid($row->string('run_id'))));
     }
 
     public function windowFor(ExtractionWindowInput $input): AnalysisWindowSnapshot

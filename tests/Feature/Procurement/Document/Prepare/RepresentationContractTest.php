@@ -10,6 +10,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
 use App\Services\Procurement\Document\StoredDocumentWriter;
 use App\Services\Procurement\Prepare\DocumentFormatRegistry;
+use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Prepare\Strategies\ScanStrategy;
 use App\Services\Storage\FileLocationResolver;
 use Illuminate\Database\QueryException;
@@ -83,8 +84,8 @@ test('разные kind одной версии живут рядом, allFor в
 test('registry закрывает known extensions и не даёт catch-all для неизвестного формата', function () {
     $registry = app(DocumentFormatRegistry::class);
 
-    expect($registry->forExtension('pdf')['strategy'])->toBe(ScanStrategy::class)
-        ->and($registry->forExtension('zip')['result']->value)->toBe('expanded_container')
+    expect($registry->forExtension('pdf')['strategy'] ?? null)->toBe(ScanStrategy::class)
+        ->and($registry->forExtension('zip')['strategy'] ?? null)->toBe(ArchiveStrategy::class)
         ->and($registry->forExtension('unknown'))->toBeNull();
 });
 

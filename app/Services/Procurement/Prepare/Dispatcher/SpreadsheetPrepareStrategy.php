@@ -29,7 +29,6 @@ use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
-use App\Services\Procurement\Prepare\StagePrepareStrategy;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
@@ -38,7 +37,7 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Support\Config\TypedConfig;
 use RuntimeException;
 
-final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
+final readonly class SpreadsheetPrepareStrategy
 {
     public function __construct(
         private XlsxResourceGuard $xlsxResourceGuard,
@@ -52,17 +51,6 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
     public function supports(DocumentFormat $format): bool
     {
         return in_array($format, [DocumentFormat::Xlsx, DocumentFormat::Xls, DocumentFormat::Xlsb, DocumentFormat::Ods], true);
-    }
-
-    public function execute(
-        PrepareSource $source,
-        DocumentFormatEvidence $evidence,
-        PrepareReservations $reservations,
-        string $workspaceDir,
-        ExecutionContext $execution,
-        float $deadline,
-    ): StageOutcome {
-        return $this->executeSpreadsheet($source, $evidence, $reservations, $workspaceDir, $execution, $deadline);
     }
 
     public function executeSpreadsheet(

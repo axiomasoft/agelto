@@ -1703,7 +1703,7 @@ test('Пустой каталог в production НЕ обходит SmartTargetR
     $connections->register(new AnalysisProviderConnection($preparedRun->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), DB::table('llm_budget_periods')->soleValue('id'), $profile, 'fixture-secret'), preferred: true);
 
     // Empty catalog MUST throw llm_all_routes_exhausted (NOT fall back to DefaultEnvTargetSelector!)
-    $prepared = app(AnalysisRepository::class)->preparedBacklog()[0];
+    $prepared = app(AnalysisRepository::class)->preparedPages(1)->current()[0];
     expect(fn () => app(AnalysisTargetSelector::class)->selectForDocument($prepared))
         ->toThrow(OperationDenied::class, 'llm_all_routes_exhausted');
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(0);

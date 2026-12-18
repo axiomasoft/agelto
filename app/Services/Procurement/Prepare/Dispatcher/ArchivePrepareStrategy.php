@@ -6,7 +6,6 @@ namespace App\Services\Procurement\Prepare\Dispatcher;
 
 use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
-use App\Dto\Procurement\Document\Prepare\PrepareReservations;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Prepare\DocumentFormatEvidence;
@@ -31,11 +30,10 @@ use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
-use App\Services\Procurement\Prepare\StagePrepareStrategy;
 use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 
-final readonly class ArchivePrepareStrategy implements StagePrepareStrategy
+final readonly class ArchivePrepareStrategy
 {
     public function __construct(
         private ArchiveStrategy $archiveStrategy,
@@ -45,31 +43,6 @@ final readonly class ArchivePrepareStrategy implements StagePrepareStrategy
     public function supports(DocumentFormat $format): bool
     {
         return in_array($format, [DocumentFormat::Zip, DocumentFormat::SevenZip, DocumentFormat::Rar], true);
-    }
-
-    public function execute(
-        PrepareSource $source,
-        DocumentFormatEvidence $evidence,
-        PrepareReservations $reservations,
-        string $workspaceDir,
-        ExecutionContext $execution,
-        float $deadline,
-    ): StageOutcome {
-        $progress = $execution->lease()->checkpoint->stageProgress ?? new PrepareOcrCheckpoint;
-        if (! $progress instanceof PrepareOcrCheckpoint) {
-            throw new \InvalidArgumentException('Wrong preparation checkpoint.');
-        }
-
-        return $this->executeArchive(
-            source: $source,
-            evidence: $evidence,
-            workspaceDir: $workspaceDir,
-            execution: $execution,
-            deadline: $deadline,
-            progress: $progress,
-            recipeHash: $progress->recipeHash,
-            clock: $this->clock,
-        );
     }
 
     public function executeArchive(

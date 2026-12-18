@@ -90,6 +90,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PHPUnit\Framework\Assert;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -823,7 +824,9 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
         );
     });
 
-    app(AnalysisFeeder::class)->launchPrepared($revE3->id, $recipe->llm, $actor->id, $manualRunId, forceFresh: true);
+    $candidate = app(AnalysisRepository::class)->preparedCandidate($revE3->id);
+    Assert::assertNotNull($candidate);
+    app(AnalysisFeeder::class)->launchPreparedCandidate($candidate, $recipe->llm, $actor->id, $manualRunId, forceFresh: true);
     $freshRun = DB::table('prc_analysis_runs')->where('document_version_id', $revE3->id)->sole();
     expect($freshRun->reused_from_run_id)->toBeNull()
         ->and(DB::table('prc_process_work')->where('stage', 'screening')->where('document_version_id', $revE3->id)->count())->toBe(1);

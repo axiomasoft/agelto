@@ -117,7 +117,15 @@ final readonly class EstimatePublisher
     /** @return list<CanonicalEstimateDocument> */
     public function materialization(PublicationInput $input, ?int $procurement, ?int $platform): array
     {
-        $run = $this->run($input);
+        return $this->checkedDocuments($this->run($input), $input, $procurement, $platform, null);
+    }
+
+    /**
+     * @param  non-empty-list<StitchedEstimate>|null  $estimates
+     * @return list<CanonicalEstimateDocument>
+     */
+    private function checkedDocuments(AnalysisRunSnapshot $run, PublicationInput $input, ?int $procurement, ?int $platform, ?array $estimates): array
+    {
         $meta = $this->inputs->extractionMetadata($run->representationId);
         $manifest = PositionManifest::fromMeta($meta, $run->representationHash->hex);
         if (isset($meta['position_manifest']) && $manifest === null) {
@@ -126,7 +134,7 @@ final readonly class EstimatePublisher
         // У старых TextGrid в метаданных нет координат технических страниц.
         // Они вычислены и запечатаны до первого вызова вместе с источником.
         $manifest = $run->source->positions ?? $manifest;
-        $documents = iterator_to_array($this->canonicalDocuments($run, $input, $procurement, $platform, $meta), false);
+        $documents = iterator_to_array($this->canonicalDocuments($run, $input, $procurement, $platform, $meta, $estimates), false);
         // Проверяем всю партию до первого вызова EstimateWriter. Иначе пропуск
         // на последнем листе обнаружится уже после записи предыдущих смет.
         self::assertComplete($documents, $manifest);
@@ -210,9 +218,10 @@ final readonly class EstimatePublisher
 
     /**
      * @param  array<array-key,mixed>  $meta
+     * @param  non-empty-list<StitchedEstimate>|null  $estimates
      * @return iterable<CanonicalEstimateDocument>
      */
-    private function canonicalDocuments(AnalysisRunSnapshot $run, PublicationInput $input, ?int $procurement, ?int $platform, array $meta): iterable
+    private function canonicalDocuments(AnalysisRunSnapshot $run, PublicationInput $input, ?int $procurement, ?int $platform, array $meta, ?array $estimates): iterable
     {
         if ($this->isTrack1Native($run)) {
             $staged = $this->readStagedNative($run);
@@ -249,7 +258,7 @@ final readonly class EstimatePublisher
         $verificationContextCache = [];
         if ($this->documents->effectiveInputMode($run) !== AnalysisInputMode::AttachedDocumentDialogue) {
             [$reaskAttempts, $reaskReason] = $this->stitchedRepairMetadata($run);
-            foreach ($this->estimates($input) as $estimate) {
+            foreach ($estimates ?? $this->estimates($input) as $estimate) {
                 $passport = $estimate->passport ?? [];
                 $subtype = is_string($passport['estimate_subtype'] ?? null) ? $passport['estimate_subtype'] : null;
                 $estType = is_string($passport['estimate_type'] ?? null)
@@ -331,9 +340,27 @@ final readonly class EstimatePublisher
         }
     }
 
-    public function result(PublicationInput $input): PublicationCompleted
+    /** @return array{PublicationCompleted, list<CanonicalEstimateDocument>} */
+    public function preview(PublicationInput $input): array
     {
         $run = $this->run($input);
+        $result = $this->nonWindowResult($run, $input);
+        $estimates = null;
+        if ($result === null) {
+            $estimates = $this->estimates($input);
+            $result = self::windowResult($input, $estimates);
+        }
+
+        return [$result, $this->checkedDocuments($run, $input, null, null, $estimates)];
+    }
+
+    public function result(PublicationInput $input): PublicationCompleted
+    {
+        return $this->nonWindowResult($this->run($input), $input) ?? self::windowResult($input, $this->estimates($input));
+    }
+
+    private function nonWindowResult(AnalysisRunSnapshot $run, PublicationInput $input): ?PublicationCompleted
+    {
         if ($this->isTrack1Native($run)) {
             $staged = $this->readStagedNative($run);
             if ($staged === null) {
@@ -380,7 +407,13 @@ final readonly class EstimatePublisher
 
             return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, $digest);
         }
-        $estimates = $this->estimates($input);
+
+        return null;
+    }
+
+    /** @param non-empty-list<StitchedEstimate> $estimates */
+    private static function windowResult(PublicationInput $input, array $estimates): PublicationCompleted
+    {
         $fields = [];
         foreach ($estimates as $estimate) {
             $fields[] = $estimate->payload();

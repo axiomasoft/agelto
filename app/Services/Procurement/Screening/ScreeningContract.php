@@ -35,16 +35,6 @@ final class ScreeningContract
     }
 
     /**
-     * Explicit v1 contract retained for unit tests and compatibility checks of runs sealed before ScreeningOutputV2.
-     *
-     * @return StructuredTask<AnyScreeningOutput>
-     */
-    public function v1Task(PromptSnapshot $prompt): StructuredTask
-    {
-        return $this->buildCandidateTask(ScreeningResult::class, $prompt);
-    }
-
-    /**
      * Resolves the current v2 screening contract or a compatible v1/legacy contract for
      * runs sealed before v2 or mandatory complexity/subtype fields were introduced.
      *
@@ -52,10 +42,8 @@ final class ScreeningContract
      */
     public function taskForSnapshot(TaskSnapshot $snapshot): ?StructuredTask
     {
-        foreach ($this->candidateTasks($snapshot->prompt) as $candidate) {
-            if ($candidate->schema->hash === $snapshot->schema->hash) {
-                return $candidate;
-            }
+        foreach ($this->candidateTasks($snapshot->prompt, $snapshot->schema->hash) as $candidate) {
+            return $candidate;
         }
 
         return null;
@@ -65,19 +53,7 @@ final class ScreeningContract
     public function restore(string $json, ?string $pinnedSchemaHash = null): ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
     {
         $prompt = new PromptSnapshot('Local screening result validation.', 1);
-        $candidates = $this->candidateTasks($prompt);
-
-        if ($pinnedSchemaHash !== null) {
-            foreach ($candidates as $candidate) {
-                if ($candidate->schema->hash === $pinnedSchemaHash) {
-                    return $this->validateRestored($candidate, $json);
-                }
-            }
-
-            throw new \InvalidArgumentException('Invalid pinned screening schema hash.');
-        }
-
-        foreach ($candidates as $candidate) {
+        foreach ($this->candidateTasks($prompt, $pinnedSchemaHash) as $candidate) {
             $result = self::sharedValidator()->validate($candidate, $json, 'STOP');
             if ($result->disposition === StructuredDisposition::Accepted
                 && ($result->data instanceof ScreeningOutputV2
@@ -86,22 +62,32 @@ final class ScreeningContract
                     || $result->data instanceof LegacyOptionalFieldsScreeningResult)) {
                 return $result->data;
             }
+            if ($pinnedSchemaHash !== null) {
+                throw new \InvalidArgumentException('Invalid stored screening result.');
+            }
         }
 
-        throw new \InvalidArgumentException('Invalid stored screening result.');
+        throw new \InvalidArgumentException($pinnedSchemaHash === null
+            ? 'Invalid stored screening result.'
+            : 'Invalid pinned screening schema hash.');
     }
 
-    /**
-     * @return list<StructuredTask<AnyScreeningOutput>>
-     */
-    private function candidateTasks(PromptSnapshot $prompt): array
+    /** @return \Generator<int, StructuredTask<AnyScreeningOutput>> */
+    private function candidateTasks(PromptSnapshot $prompt, ?string $hash): \Generator
     {
-        return [
-            $this->buildCandidateTask(ScreeningOutputV2::class, $prompt),
-            $this->buildCandidateTask(ScreeningResult::class, $prompt),
-            $this->buildCandidateTask(LegacyScreeningResult::class, $prompt),
-            $this->buildCandidateTask(LegacyOptionalFieldsScreeningResult::class, $prompt),
-        ];
+        foreach ([ScreeningOutputV2::class, ScreeningResult::class, LegacyScreeningResult::class, LegacyOptionalFieldsScreeningResult::class] as $type) {
+            if ($hash === null || self::schema($type)->hash === $hash) {
+                yield $this->buildCandidateTask($type, $prompt);
+            }
+        }
+    }
+
+    /** @param class-string<AnyScreeningOutput> $responseType */
+    private static function schema(string $responseType): CanonicalSchema
+    {
+        return self::$schemaCache[$responseType] ??= new CanonicalSchema(
+            (new JsonSchemaGenerator)->generate($responseType, canonical: true),
+        );
     }
 
     /**
@@ -110,34 +96,13 @@ final class ScreeningContract
      */
     private function buildCandidateTask(string $responseType, PromptSnapshot $prompt): StructuredTask
     {
-        $schema = self::$schemaCache[$responseType] ??= new CanonicalSchema(
-            (new JsonSchemaGenerator)->generate($responseType, canonical: true),
-        );
-
         return new StructuredTask(
             $responseType,
             $prompt,
             TaskPurpose::Screening,
             new ScreeningSemanticValidator,
-            $schema,
+            self::schema($responseType),
         );
-    }
-
-    /**
-     * @param  StructuredTask<AnyScreeningOutput>  $task
-     */
-    private function validateRestored(StructuredTask $task, string $json): ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
-    {
-        $result = self::sharedValidator()->validate($task, $json, 'STOP');
-        if ($result->disposition !== StructuredDisposition::Accepted
-            || ! ($result->data instanceof ScreeningOutputV2
-                || $result->data instanceof ScreeningResult
-                || $result->data instanceof LegacyScreeningResult
-                || $result->data instanceof LegacyOptionalFieldsScreeningResult)) {
-            throw new \InvalidArgumentException('Invalid stored screening result.');
-        }
-
-        return $result->data;
     }
 
     private static function sharedValidator(): StructuredTaskValidator

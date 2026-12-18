@@ -178,9 +178,7 @@ function pcCreateDocumentExtractionWindows(int $windowCount, string $cohort = 'p
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR NO KEY UPDATE', [$document->id]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR NO KEY UPDATE', [$run->documentVersionId]);
         app(AnalysisRepository::class)->storeRunLocked($run);
-        foreach ($windows as $window) {
-            app(AnalysisRepository::class)->storeWindowLocked($window);
-        }
+        app(AnalysisRepository::class)->storeWindowsLocked($run, $windows);
         $lastRange = new RowRange(0, count($windows) + 1);
         app(AnalysisPlanRepository::class)->sealLocked($run, [new AnalysisWindowPlan($run, 1, $lastRange, $windows)]);
     });
