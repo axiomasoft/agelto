@@ -60,8 +60,8 @@ final class ProxymaOwnershipRules
                 && preg_match('/stream_socket_client\s*\(\s*[\'"]udg:\/\//i', $code) === 1
                 && preg_match('/stream_socket_client\s*\(\s*(?![\'"]udg:\/\/)/i', $code) !== 1;
             $directNetworkPattern = $isUnixSocketNotifier
-                ? '/(?:Facades\\\\Http|PendingRequest|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|fsockopen)\s*\()/i'
-                : '/(?:Facades\\\\Http|PendingRequest|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|stream_socket_client|fsockopen)\s*\()/i';
+                ? '/(?:Facades\\\\Http|\bPendingRequest\b|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|fsockopen)\s*\()/i'
+                : '/(?:Facades\\\\Http|\bPendingRequest\b|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|stream_socket_client|fsockopen)\s*\()/i';
             $hasCurlCalls = preg_match('/\bcurl_[a-z_]+\s*\(/i', $code) === 1;
             $curlPermitted = $hasCurlCalls && self::isVerifiedSealedPhysicalTransport($path, $nodes, $dependencies, $code);
 

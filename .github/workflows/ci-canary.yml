@@ -1,0 +1,49 @@
+name: CI skip canary
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ci*.yml
+      - .github/actions/**
+      - docker/scripts/ci/**
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    if: github.event_name == 'release'  # Never triggered in this workflow.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+
+  check:
+    if: always()
+    needs: e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Gate must reject exactly the skipped producer
+        env:
+          RESULT: ${{ needs.e2e.result }}
+        run: |
+          PYTHONPATH=docker/scripts/ci python3 -B - <<'PY'
+          import json, os, subprocess, sys
+          import plan
+
+          required = plan.route("push", "", None)["jobs"]
+          inputs = {job: {"result": "success"} for job in required}
+          inputs["e2e"]["result"] = os.environ["RESULT"]
+          env = dict(os.environ, GITHUB_EVENT_NAME="push", REQUIRED=json.dumps(required), RESULTS=json.dumps(inputs))
+          verdict = subprocess.run([sys.executable, "-B", "docker/scripts/ci/plan.py", "gate"],
+                                   env=env, text=True, stderr=subprocess.PIPE)
+          if verdict.returncode != 1 or verdict.stderr.strip() != "CI gate failed: e2e" or os.environ["RESULT"] != "skipped":
+              sys.exit(f"Unexpected canary verdict: {verdict.returncode} {verdict.stderr}")
+          PY

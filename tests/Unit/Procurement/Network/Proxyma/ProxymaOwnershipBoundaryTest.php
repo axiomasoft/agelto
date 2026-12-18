@@ -48,7 +48,9 @@ test('consumer tree не имеет исключений для raw cURL и пр
     $path = 'app/Services/Procurement/Proxyma/Transport/CustomTransport.php';
     $streamingPath = 'app/Services/Procurement/Proxyma/Transport/StreamingCurlPhysicalTransport.php';
     $streamingSource = file_get_contents(base_path($streamingPath));
-    expect(Rules::violations($path, '<?php curl_init();'))->toContain('direct_transport')
+    expect(Rules::violations($path, '<?php $pendingRequests = 1;'))->toBe([])
+        ->and(Rules::violations($path, '<?php new PendingRequest();'))->toContain('direct_transport')
+        ->and(Rules::violations($path, '<?php curl_init();'))->toContain('direct_transport')
         ->and(Rules::violations('app/Services/Procurement/Proxyma/OtherTransport.php', '<?php curl_init();'))->toContain('direct_transport')
         ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport')
         ->and(Rules::violations($streamingPath, '<?php curl_init();'))->toContain('direct_transport')

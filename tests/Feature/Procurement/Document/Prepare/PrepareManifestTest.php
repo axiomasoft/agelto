@@ -17,6 +17,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -28,14 +29,17 @@ use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -268,6 +272,91 @@ test('исчезнувший workspace без stop proof не освобожда
     Storage::disk($r->disk)->deleteDirectory($r->objectKey());
     expect($workspace->cleanup($r))->toBeFalse()
         ->and(DB::table('prc_storage_reservations')->where('id', $r->id->value)->value('status'))->toBe('writing');
+});
+
+test('finally освобождает оба временных резерва при исчезновении каталога во время prepare', function (string $exit): void {
+    $f = new PrepareFixtures;
+    $ctx = $f->context();
+    $tools = new StubPdfTools(1, afterSetup: static function () use ($f, $exit): void {
+        $row = DB::table('prc_storage_reservations')->where('work_id', $f->work->value->value)->where('status', 'writing')->sole();
+        expect(Storage::disk($row->disk)->deleteDirectory($row->object_key))->toBeTrue();
+        throw match ($exit) {
+            'blocked' => new PreparePayloadLimitExceeded,
+            'deferred' => new ToolUnavailable,
+            default => new RuntimeException('unexpected prepare failure'),
+        };
+    });
+    $run = fn () => $f->handler($tools)->execute($f->input, $ctx);
+    if ($exit === 'error') {
+        expect($run)->toThrow(RuntimeException::class, 'unexpected prepare failure');
+    } else {
+        expect($run())->toBeInstanceOf($exit === 'blocked' ? StageBlocked::class : StageDeferred::class);
+    }
+
+    $temporary = DB::table('prc_storage_reservations as s')->join('prc_storage_domains as d', 'd.id', '=', 's.domain_id')
+        ->where('s.work_id', $f->work->value->value)->where('d.domain_key', config('documents.prepare.temporary_domain'));
+    expect($temporary->count())->toBe(2)
+        ->and($temporary->where('s.status', 'cleaned')->whereNotNull('s.cleanup_verified_at')->count())->toBe(2);
+})->with(['blocked', 'deferred', 'error']);
+
+test('reconcile возвращает ёмкость исчезнувшего каталога только после выхода из running', function (WorkState $state): void {
+    $f = new PrepareFixtures;
+    $ctx = $f->context();
+    $finalizer = app(WorkFinalizer::class);
+    if ($state === WorkState::Succeeded) {
+        $tools = new StubPdfTools(1);
+        $partial = $f->handler($tools)->execute($f->input, $ctx);
+        expect($partial)->toBeInstanceOf(StagePartial::class);
+        $finalizer->finish($ctx->lease(), $partial);
+        $ctx = $f->context();
+        $success = $f->handler($tools)->execute($f->input, $ctx);
+        expect($success)->toBeInstanceOf(StageSucceeded::class);
+    }
+    $reservation = app(PrepareStorageRepository::class)->reserve($ctx->lease())->workspace;
+    $capacity = app(StorageCapacityRepository::class);
+    $workspace = app(PrepareWorkspace::class);
+    $workspace->open($reservation);
+    $disk = Storage::disk($reservation->disk);
+    expect($disk->deleteDirectory($reservation->objectKey()))->toBeTrue();
+    $recovery = app(RecoveryReconciler::class);
+    expect($recovery->recoverPrepareWrites())->toBe(0);
+
+    if ($state === WorkState::Cancelled) {
+        expect(FinalizeFixtures::revoke($f->work, cancel: true))->toBeTrue();
+    } else {
+        $outcome = match ($state) {
+            WorkState::Succeeded => $success,
+            WorkState::Blocked => new StageBlocked(BlockedReason::DocumentQuality),
+            WorkState::Deferred => new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt(app(ProcessClock::class)->dbNow()->value->modify('+30 seconds'))),
+        };
+        expect($finalizer->finish($ctx->lease(), $outcome)->state)->toBe($state);
+    }
+    expect($recovery->recoverPrepareWrites())->toBe(0)
+        ->and($capacity->reservationStatus($reservation))->toBe('writing');
+    unset($workspace); // Worker exit releases the kernel lock.
+    app(DocumentStorageReconciler::class)->reconcile();
+    expect($capacity->reservationStatus($reservation))->toBe('writing')
+        ->and($recovery->recoverPrepareWrites())->toBe(1)
+        ->and($capacity->reservationStatus($reservation))->toBe('cleaned')
+        ->and($disk->exists($reservation->objectKey().'.lock'))->toBeFalse()
+        ->and($recovery->recoverPrepareWrites())->toBe(0);
+})->with([WorkState::Blocked, WorkState::Deferred, WorkState::Cancelled, WorkState::Succeeded]);
+
+test('reconcile сохраняет каталог остановленной работы до подтверждения остановки конвертера', function (): void {
+    $f = new PrepareFixtures;
+    $ctx = $f->context();
+    $request = app(PrepareStorageRepository::class)->reserve($ctx->lease())->workspace;
+    $workspace = app(PrepareWorkspace::class);
+    $dir = $workspace->open($request);
+    file_put_contents($dir.'/tool-test.active', 'supervised');
+    expect($workspace->finish($request))->toBeFalse();
+    expect(FinalizeFixtures::revoke($f->work, cancel: true))->toBeTrue();
+    $recovery = app(RecoveryReconciler::class);
+    expect($recovery->recoverPrepareWrites())->toBe(0)
+        ->and(is_dir($dir))->toBeTrue();
+    file_put_contents($dir.'/tool-test.stopped', '{"stopped":true}');
+    expect($recovery->recoverPrepareWrites())->toBe(1)
+        ->and(is_dir($dir))->toBeFalse();
 });
 
 test('смена document head между prepare result и finalize запрещает старую complete publication', function (): void {

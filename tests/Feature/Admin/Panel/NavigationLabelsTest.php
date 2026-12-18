@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
+use App\Filament\Resources\Procurement\Discovery\DocumentDiscoveryResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\PlatformCheckResource;
@@ -49,6 +50,7 @@ test('назначает всем обнаруженным ресурсам ос
 
     $expected = [
         ProcurementResource::class => ['Закупки', 'Список закупок', 10],
+        DocumentDiscoveryResource::class => ['Закупки', 'Находки Документов', 16],
         DocumentResource::class => ['Закупки', 'Документы закупок', 15],
         EstimateResource::class => ['Закупки', 'Сметы', 20],
         OrganizationResource::class => ['Закупки', 'Организации', 25],

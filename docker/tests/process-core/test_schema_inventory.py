@@ -54,7 +54,7 @@ class SchemaInventoryTest(unittest.TestCase):
         tables = self.original["baseline"]["tables"]
         # A controlled catalog fixture for negative guard cases, not a real PostgreSQL pass.
         return copy.deepcopy({"schema": "\n".join(t["definition"] for t in tables.values()),
-                "catalog": {"partitions": [],
+                "catalog": {**self.original["baseline"]["installation"], "partitions": [],
                             "enums": self.original["baseline"]["enums"],
                             "columns": [c for t in tables.values() for c in t["columns"]],
                             "constraints": [c for t in tables.values() for c in t["constraints"]],
@@ -135,10 +135,11 @@ class SchemaInventoryTest(unittest.TestCase):
     def test_complete_inventory_and_full_document_pass(self):
         # Приложение загружает также таблицы пакета Proxyma.
         self.assertEqual(self.inventory["current_item"], "P3.17")
-        self.assertEqual(len(self.inventory["migrations"]), 96)
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 173)
+        self.assertEqual([m["path"] for m in self.inventory["migrations"]],
+                         sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 190)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2219)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2411)
         for table, field, kind, nullable in (
             ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
             ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),
@@ -146,6 +147,8 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_storage_reservations", "repair_restore_work_id", "uuid", "YES"),
             ("prc_storage_reservations", "repair_restore_generation", "int8", "YES"),
             ("prc_process_outbox", "apply_failures", "int4", "NO"),
+            ("prc_ops_events", "incident_id", "uuid", "NO"),
+            ("discovery.calls", "job_id", "uuid", "NO"),
             ("cleanup_runs", "finished_at", "timestamptz", "YES"),
             ("cleanup_handler_runs", "cleanup_run_id", "int8", "NO"),
         ):
@@ -163,6 +166,20 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)
         self.assertEqual(self.violations(document=document), [])
         self.assertEqual(self.violations(actual=self.baseline_actual()), [])
+
+    def test_installation_metadata_cannot_drift(self):
+        for field in ("ops_settings", "discovery_domain", "discovery_view", "migration_order"):
+            with self.subTest(field=field):
+                actual = self.baseline_actual()
+                actual["catalog"][field] = {}
+                self.assertRejected("installation differs: " + field, actual=actual)
+
+    def test_migration_timestamp_and_provenance(self):
+        self.inventory["migrations"].append(dict(self.inventory["migrations"][-1], path="database/migrations/2026_12_18_180000_another.php"))
+        self.assertRejected("duplicate migration timestamp")
+        self.inventory = copy.deepcopy(self.original)
+        self.inventory["provenance"]["current"]["ddl_sha256"] = "0" * 64
+        self.assertRejected("schema provenance mismatch")
 
     def test_missing_migration_and_hash_drift_fail(self):
         self.inventory["migrations"].pop()

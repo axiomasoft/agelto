@@ -57,6 +57,19 @@ class PestShardTimingsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no test cases'):
             timings.class_timings([empty])
 
+    def test_prepare_prefers_cache_and_reconciles_the_current_class_set(self):
+        cache = self.directory / 'cached.json'
+        output = self.directory / 'shards.json'
+        (self.directory / 'Unit').mkdir()
+        for test in ('Known', 'New'):
+            (self.directory / 'Unit' / f'{test}Test.php').touch()
+        known = 'Tests\\Unit\\KnownTest'
+        new = 'Tests\\Unit\\NewTest'
+        for source, value in ((output, 1.0), (cache, 3.0)):
+            source.write_text(timings.shards_file({known: value, 'Removed': 5.0}, datetime.now(timezone.utc)))
+            timings.prepare(cache, output, self.directory)
+            self.assertEqual(json.loads(output.read_text())['timings'], {known: value, new: (value + 5.0) / 2})
+
     def test_the_file_has_the_layout_pest_reads(self):
         content = json.loads(timings.shards_file({'Tests\\B': 1.0, 'Tests\\A': 2.0},
                                                  datetime(2026, 12, 8, tzinfo=timezone.utc)))

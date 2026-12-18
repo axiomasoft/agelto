@@ -15,8 +15,11 @@ status: living
 - Источник инвентаря — `tests/Support/ProcessCore/schema-inventory.json`. Блок между метками
   `schema-inventory:begin` и `schema-inventory:end` генерируется из него и содержит все таблицы,
   колонки, типы, nullable, значения по умолчанию, FK, CHECK, UNIQUE, индексы, владельцев и правила хранения.
-- Изменили исходник — обновите блок: `php tests/Support/ProcessCore/verify-schema.php --render`.
-  Проверка сравнивает весь блок, а не заголовки. Руками блок не правят.
+- После ревью владельцев и правил хранения выполните `php tests/Support/ProcessCore/verify-schema.php --write`.
+  Для обновления физических полей укажите после `--write` каталог отчёта с `schema.sql` и `catalog.json`.
+  Проверка `--check` сверяет файлы миграций, SHA-256 и весь блок документа.
+- Пары `2026_10_25_100000` и `2026_12_18_130000` уже вошли в main. Сохраняйте их имена и порядок
+  по имени файла. Preflight запрещает новые совпадения, удаление и переименование миграций.
 - Инвентарь описывает каталог чистой установки: `core-test-install` дважды пересоздаёт `agelto_test`
   вместе со схемой partman, а проверка сверяет корневые таблицы, колонки, типы, FK, CHECK, UNIQUE,
   индексы и отсутствие PostgreSQL ENUM-типов, а также схемы и начальные строки двух установок.
@@ -227,6 +230,18 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_17_120000_index_document_backpressure.php` | keep | Частичный индекс для проверки очередей загрузки и подготовки. |
 | `2026_12_18_100000_create_cleanup_history.php` | keep | История прогонов очистки и результаты обработчиков. |
 | `2026_12_18_110000_index_process_feeder_candidates.php` | keep | Приоритетная выдача свежих работ площадок без сортировки всей когорты. |
+| `2026_12_18_130000_create_discovery_schema.php` | keep | Схема Discovery, история выборок, вызовов и решений. |
+| `2026_12_18_130000_create_ops_supervisor.php` | keep | Проверки, инциденты и доставка уведомлений Ops. |
+| `2026_12_18_130100_create_ops_supervisor_settings.php` | keep | Начальные настройки наблюдения Ops. |
+| `2026_12_18_180000_tune_process_outbox_autovacuum.php` | keep | Порог autovacuum для очереди Process Outbox. |
+
+Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
+
+Начальные настройки Ops — `{"mode":"off","interval_minutes":5,"infrastructure_interval_minutes":1,"confirm_samples":2,"recover_samples":2,"disk_warn_pct":85,"disk_critical_pct":90,"disk_clear_pct":82,"extraction_min_ready":10,"output_window_minutes":30}`
+
+Домен `discovery.sha256` — `CHECK ((VALUE ~ '^[0-9a-f]{64}$'::text))`
+
+Представление `discovery.blacklist` — `SELECT t.id, t.kind, t.code, t.label, t.definition, n.normalized_name, n.original_name FROM (discovery.terms t LEFT JOIN discovery.names n ON ((n.term_id = t.id))) WHERE ((t.merged_into_id IS NULL) AND (t.status = 'ignored_forever'::text));`
 
 ### Legacy tables
 
@@ -7705,5 +7720,528 @@ Indexes:
 - `prc_llm_billing_confirmations_dedup_unique`: `CREATE UNIQUE INDEX prc_llm_billing_confirmations_dedup_unique ON public.prc_llm_billing_confirmations USING btree (source, provider, account_id, COALESCE(project_id, ''::text), period_start, period_end, currency, import_fingerprint)`
 - `prc_llm_billing_confirmations_lookup_idx`: `CREATE INDEX prc_llm_billing_confirmations_lookup_idx ON public.prc_llm_billing_confirmations USING btree (provider, account_id, period_start, period_end)`
 - `prc_llm_billing_confirmations_pkey`: `CREATE UNIQUE INDEX prc_llm_billing_confirmations_pkey ON public.prc_llm_billing_confirmations USING btree (id)`
+
+#### discovery.analyses
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| job_id | uuid / uuid | NO | uuid NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| input_hash | text / text | NO | discovery.sha256 NOT NULL |
+| source_snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
+| schema_version | text / text | NO | text NOT NULL |
+| clean_result | jsonb / jsonb | NO | jsonb NOT NULL |
+| summary | text / text | NO | text NOT NULL |
+| search_text | text / text | NO | text NOT NULL |
+| coverage | jsonb / jsonb | NO | jsonb NOT NULL |
+| review_state | text / text | NO | text DEFAULT 'pending'::text NOT NULL |
+| review_revision | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| accepted_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| superseded_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `analyses_clean_result_check`: `CHECK ((((jsonb_typeof((clean_result -> 'nodes'::text)) = 'array'::text) AND (jsonb_typeof((clean_result -> 'edges'::text)) = 'array'::text) AND ((clean_result ->> 'outcome'::text) = ANY (ARRAY['found'::text, 'excluded'::text]))) IS TRUE))`
+- `analyses_clean_result_check1`: `CHECK ((((clean_result ->> 'outcome'::text) <> 'excluded'::text) OR (((length((clean_result ->> 'excluded_code'::text)) > 0) AND (length((clean_result #>> '{evidence,fragment}'::text[])) > 0) AND ((clean_result #>> '{evidence,quote}'::text[]) ~ '[^[:space:]]'::text)) IS TRUE)))`
+- `analyses_job_id_document_version_id_fkey`: `FOREIGN KEY (job_id, document_version_id) REFERENCES discovery.jobs(id, document_version_id)`
+- `analyses_job_id_key`: `UNIQUE (job_id)`
+- `analyses_pkey`: `PRIMARY KEY (id)`
+- `analyses_review_state_check`: `CHECK ((review_state = ANY (ARRAY['pending'::text, 'verified'::text, 'disputed'::text])))`
+
+Indexes:
+- `analyses_history`: `CREATE INDEX analyses_history ON discovery.analyses USING btree (document_version_id, accepted_at)`
+- `analyses_job_id_key`: `CREATE UNIQUE INDEX analyses_job_id_key ON discovery.analyses USING btree (job_id)`
+- `analyses_pkey`: `CREATE UNIQUE INDEX analyses_pkey ON discovery.analyses USING btree (id)`
+- `analyses_search`: `CREATE INDEX analyses_search ON discovery.analyses USING gin (to_tsvector('russian'::regconfig, search_text))`
+- `current_full_version`: `CREATE UNIQUE INDEX current_full_version ON discovery.analyses USING btree (document_version_id) WHERE ((superseded_at IS NULL) AND ((coverage -> 'complete'::text) = 'true'::jsonb))`
+
+#### discovery.calls
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| job_id | uuid / uuid | NO | uuid NOT NULL |
+| fragment_key | text / text | NO | text NOT NULL |
+| attempt | integer / int4 | NO | integer NOT NULL |
+| request_key | text / text | NO | discovery.sha256 NOT NULL |
+| payload_hash | text / text | NO | discovery.sha256 NOT NULL |
+| target | text / text | NO | text NOT NULL |
+| provider_ref | text / text | YES | text |
+| receipt_ref | text / text | YES | text |
+| outcome | text / text | NO | text NOT NULL |
+| usage | jsonb / jsonb | NO | jsonb NOT NULL |
+| raw_ref | text / text | YES | text |
+| raw_hash | text / text | YES | discovery.sha256 |
+| masked_response | jsonb / jsonb | YES | jsonb |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `calls_attempt_check`: `CHECK (((attempt >= 1) AND (attempt <= 2)))`
+- `calls_job_id_fkey`: `FOREIGN KEY (job_id) REFERENCES discovery.jobs(id)`
+- `calls_job_id_fragment_key_attempt_key`: `UNIQUE (job_id, fragment_key, attempt)`
+- `calls_masked_response_check`: `CHECK ((octet_length((masked_response)::text) <= 131072))`
+- `calls_outcome_check`: `CHECK ((outcome = ANY (ARRAY['reserved'::text, 'submitted'::text, 'accepted'::text, 'invalid'::text, 'refused'::text, 'unknown'::text, 'failed'::text])))`
+- `calls_pkey`: `PRIMARY KEY (id)`
+- `calls_request_key_key`: `UNIQUE (request_key)`
+
+Indexes:
+- `calls_job_id_fragment_key_attempt_key`: `CREATE UNIQUE INDEX calls_job_id_fragment_key_attempt_key ON discovery.calls USING btree (job_id, fragment_key, attempt)`
+- `calls_pkey`: `CREATE UNIQUE INDEX calls_pkey ON discovery.calls USING btree (id)`
+- `calls_request_key_key`: `CREATE UNIQUE INDEX calls_request_key_key ON discovery.calls USING btree (request_key)`
+- `single_active_call`: `CREATE UNIQUE INDEX single_active_call ON discovery.calls USING btree ((true)) WHERE (outcome = ANY (ARRAY['reserved'::text, 'submitted'::text, 'unknown'::text]))`
+
+#### discovery.clusters
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| algorithm_version | text / text | NO | text NOT NULL |
+| signature | text / text | NO | discovery.sha256 NOT NULL |
+| family | text / text | NO | text NOT NULL |
+| features | jsonb / jsonb | NO | jsonb NOT NULL |
+| first_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `clusters_algorithm_version_signature_key`: `UNIQUE (algorithm_version, signature)`
+- `clusters_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `cluster_family`: `CREATE INDEX cluster_family ON discovery.clusters USING btree (family)`
+- `cluster_tokens`: `CREATE INDEX cluster_tokens ON discovery.clusters USING gin (((features -> 'tokens'::text)))`
+- `clusters_algorithm_version_signature_key`: `CREATE UNIQUE INDEX clusters_algorithm_version_signature_key ON discovery.clusters USING btree (algorithm_version, signature)`
+- `clusters_pkey`: `CREATE UNIQUE INDEX clusters_pkey ON discovery.clusters USING btree (id)`
+
+#### discovery.decisions
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| term_id | uuid / uuid | YES | uuid |
+| analysis_id | uuid / uuid | YES | uuid |
+| command_id | uuid / uuid | NO | uuid NOT NULL |
+| actor_id | bigint / int8 | NO | bigint NOT NULL |
+| reason | text / text | NO | text NOT NULL |
+| old_state | jsonb / jsonb | NO | jsonb NOT NULL |
+| new_state | jsonb / jsonb | NO | jsonb NOT NULL |
+| revision | bigint / int8 | NO | bigint NOT NULL |
+| policy_revision | bigint / int8 | NO | bigint NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `decisions_analysis_id_fkey`: `FOREIGN KEY (analysis_id) REFERENCES discovery.analyses(id)`
+- `decisions_analysis_id_revision_key`: `UNIQUE (analysis_id, revision)`
+- `decisions_check`: `CHECK ((num_nonnulls(term_id, analysis_id) = 1))`
+- `decisions_command_id_key`: `UNIQUE (command_id)`
+- `decisions_pkey`: `PRIMARY KEY (id)`
+- `decisions_term_id_fkey`: `FOREIGN KEY (term_id) REFERENCES discovery.terms(id)`
+- `decisions_term_id_revision_key`: `UNIQUE (term_id, revision)`
+
+Indexes:
+- `decisions_analysis_id_revision_key`: `CREATE UNIQUE INDEX decisions_analysis_id_revision_key ON discovery.decisions USING btree (analysis_id, revision)`
+- `decisions_command_id_key`: `CREATE UNIQUE INDEX decisions_command_id_key ON discovery.decisions USING btree (command_id)`
+- `decisions_pkey`: `CREATE UNIQUE INDEX decisions_pkey ON discovery.decisions USING btree (id)`
+- `decisions_term_id_revision_key`: `CREATE UNIQUE INDEX decisions_term_id_revision_key ON discovery.decisions USING btree (term_id, revision)`
+
+#### discovery.jobs
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| run_id | uuid / uuid | NO | uuid NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| content_hash | text / text | NO | discovery.sha256 NOT NULL |
+| size_bytes | bigint / int8 | NO | bigint NOT NULL |
+| cluster_id | uuid / uuid | YES | uuid |
+| rank | integer / int4 | YES | integer |
+| selection_reason | text / text | NO | text NOT NULL |
+| scope | jsonb / jsonb | NO | jsonb NOT NULL |
+| state | text / text | NO | text NOT NULL |
+| reason | text / text | YES | text |
+| lease_token | uuid / uuid | YES | uuid |
+| lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| next_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| checkpoint | jsonb / jsonb | NO | jsonb NOT NULL |
+| input_hash | text / text | YES | discovery.sha256 |
+| policy_revision | bigint / int8 | NO | bigint NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `jobs_check`: `CHECK (((lease_token IS NULL) = (lease_until IS NULL)))`
+- `jobs_cluster_id_fkey`: `FOREIGN KEY (cluster_id) REFERENCES discovery.clusters(id)`
+- `jobs_id_document_version_id_key`: `UNIQUE (id, document_version_id)`
+- `jobs_pkey`: `PRIMARY KEY (id)`
+- `jobs_run_id_document_version_id_key`: `UNIQUE (run_id, document_version_id)`
+- `jobs_run_id_fkey`: `FOREIGN KEY (run_id) REFERENCES discovery.runs(id)`
+- `jobs_size_bytes_check`: `CHECK ((size_bytes >= 0))`
+- `jobs_state_check`: `CHECK ((state = ANY (ARRAY['queued'::text, 'leased'::text, 'awaiting_receipt'::text, 'reconciling'::text, 'retry_wait'::text, 'validating'::text, 'succeeded'::text, 'partial'::text, 'skipped'::text, 'failed'::text])))`
+
+Indexes:
+- `jobs_busy_cluster`: `CREATE UNIQUE INDEX jobs_busy_cluster ON discovery.jobs USING btree (cluster_id) WHERE ((state <> ALL (ARRAY['succeeded'::text, 'partial'::text, 'skipped'::text, 'failed'::text])) AND (selection_reason <> 'manual'::text))`
+- `jobs_busy_hash`: `CREATE UNIQUE INDEX jobs_busy_hash ON discovery.jobs USING btree (content_hash) WHERE (state <> ALL (ARRAY['succeeded'::text, 'partial'::text, 'skipped'::text, 'failed'::text]))`
+- `jobs_busy_version`: `CREATE UNIQUE INDEX jobs_busy_version ON discovery.jobs USING btree (document_version_id) WHERE (state <> ALL (ARRAY['succeeded'::text, 'partial'::text, 'skipped'::text, 'failed'::text]))`
+- `jobs_cluster`: `CREATE INDEX jobs_cluster ON discovery.jobs USING btree (cluster_id)`
+- `jobs_hash`: `CREATE INDEX jobs_hash ON discovery.jobs USING btree (content_hash)`
+- `jobs_id_document_version_id_key`: `CREATE UNIQUE INDEX jobs_id_document_version_id_key ON discovery.jobs USING btree (id, document_version_id)`
+- `jobs_pkey`: `CREATE UNIQUE INDEX jobs_pkey ON discovery.jobs USING btree (id)`
+- `jobs_queue`: `CREATE INDEX jobs_queue ON discovery.jobs USING btree (state, next_at, id)`
+- `jobs_run_id_document_version_id_key`: `CREATE UNIQUE INDEX jobs_run_id_document_version_id_key ON discovery.jobs USING btree (run_id, document_version_id)`
+
+#### discovery.mentions
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| analysis_id | uuid / uuid | NO | uuid NOT NULL |
+| term_id | uuid / uuid | NO | uuid NOT NULL |
+| confidence | numeric / numeric | NO | numeric NOT NULL |
+| novelty | text / text | NO | text NOT NULL |
+| evidence | jsonb / jsonb | NO | jsonb NOT NULL |
+| proposed_label | character varying / varchar | NO | character varying(200) NOT NULL |
+| rationale | text / text | NO | text NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `mentions_analysis_id_fkey`: `FOREIGN KEY (analysis_id) REFERENCES discovery.analyses(id)`
+- `mentions_confidence_check`: `CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))`
+- `mentions_novelty_check`: `CHECK ((novelty = ANY (ARRAY['new'::text, 'known'::text, 'enriched'::text, 'probable_alias'::text])))`
+- `mentions_pkey`: `PRIMARY KEY (analysis_id, term_id)`
+- `mentions_term_id_fkey`: `FOREIGN KEY (term_id) REFERENCES discovery.terms(id)`
+
+Indexes:
+- `mentions_pkey`: `CREATE UNIQUE INDEX mentions_pkey ON discovery.mentions USING btree (analysis_id, term_id)`
+- `mentions_term`: `CREATE INDEX mentions_term ON discovery.mentions USING btree (term_id, analysis_id)`
+
+#### discovery.names
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| term_id | uuid / uuid | NO | uuid NOT NULL |
+| kind | text / text | NO | text NOT NULL |
+| normalized_name | character varying / varchar | NO | character varying(200) NOT NULL |
+| original_name | character varying / varchar | NO | character varying(200) NOT NULL |
+| is_primary | boolean / bool | NO | boolean NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `names_pkey`: `PRIMARY KEY (kind, normalized_name)`
+- `names_term_id_kind_fkey`: `FOREIGN KEY (term_id, kind) REFERENCES discovery.terms(id, kind)`
+
+Indexes:
+- `names_pkey`: `CREATE UNIQUE INDEX names_pkey ON discovery.names USING btree (kind, normalized_name)`
+- `names_primary`: `CREATE UNIQUE INDEX names_primary ON discovery.names USING btree (term_id) WHERE is_primary`
+- `names_term`: `CREATE INDEX names_term ON discovery.names USING btree (term_id)`
+
+#### discovery.policy
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | smallint / int2 | NO | smallint NOT NULL |
+| revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
+| blacklist_hash | text / text | NO | discovery.sha256 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `policy_id_check`: `CHECK ((id = 1))`
+- `policy_pkey`: `PRIMARY KEY (id)`
+- `policy_revision_check`: `CHECK ((revision > 0))`
+
+Indexes:
+- `policy_pkey`: `CREATE UNIQUE INDEX policy_pkey ON discovery.policy USING btree (id)`
+
+#### discovery.purge_log
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| command_id | uuid / uuid | NO | uuid NOT NULL |
+| actor_id | bigint / int8 | NO | bigint NOT NULL |
+| reason | text / text | NO | text NOT NULL |
+| manifest_hash | text / text | NO | discovery.sha256 NOT NULL |
+| target_ids | jsonb / jsonb | NO | jsonb NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| outcome | text / text | NO | text NOT NULL |
+| bytes | bigint / int8 | NO | bigint NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `purge_log_bytes_check`: `CHECK ((bytes >= 0))`
+- `purge_log_command_id_ordinal_key`: `UNIQUE (command_id, ordinal)`
+- `purge_log_ordinal_check`: `CHECK ((ordinal >= 0))`
+- `purge_log_pkey`: `PRIMARY KEY (id)`
+- `purge_log_reason_check`: `CHECK ((btrim(reason) <> ''::text))`
+
+Indexes:
+- `purge_log_command_id_ordinal_key`: `CREATE UNIQUE INDEX purge_log_command_id_ordinal_key ON discovery.purge_log USING btree (command_id, ordinal)`
+- `purge_log_pkey`: `CREATE UNIQUE INDEX purge_log_pkey ON discovery.purge_log USING btree (id)`
+
+#### discovery.runs
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| command_id | uuid / uuid | NO | uuid NOT NULL |
+| mode | text / text | NO | text NOT NULL |
+| goal | text / text | YES | text |
+| target_count | integer / int4 | YES | integer |
+| year | integer / int4 | YES | integer |
+| seed | bigint / int8 | YES | bigint |
+| selection | jsonb / jsonb | NO | jsonb NOT NULL |
+| limits | jsonb / jsonb | NO | jsonb NOT NULL |
+| progress | jsonb / jsonb | NO | jsonb NOT NULL |
+| recipe_hash | text / text | NO | discovery.sha256 NOT NULL |
+| actor_id | bigint / int8 | NO | bigint NOT NULL |
+| status | text / text | NO | text NOT NULL |
+| stop_reason | text / text | YES | text |
+| finished_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `runs_check`: `CHECK ((((mode = 'more'::text) = (goal IS NOT NULL)) AND ((goal IS NULL) = (target_count IS NULL))))`
+- `runs_check1`: `CHECK (((mode = 'manual'::text) OR ((year IS NOT NULL) AND (seed IS NOT NULL))))`
+- `runs_command_id_key`: `UNIQUE (command_id)`
+- `runs_goal_check`: `CHECK ((goal = ANY (ARRAY['types'::text, 'documents'::text])))`
+- `runs_mode_check`: `CHECK ((mode = ANY (ARRAY['sample'::text, 'more'::text, 'manual'::text])))`
+- `runs_pkey`: `PRIMARY KEY (id)`
+- `runs_status_check`: `CHECK ((status = ANY (ARRAY['planned'::text, 'running'::text, 'paused'::text, 'completed'::text, 'cancelled'::text, 'failed'::text])))`
+- `runs_target_count_check`: `CHECK ((target_count > 0))`
+- `runs_year_check`: `CHECK ((year = ANY (ARRAY[2025, 2026])))`
+
+Indexes:
+- `runs_command_id_key`: `CREATE UNIQUE INDEX runs_command_id_key ON discovery.runs USING btree (command_id)`
+- `runs_pkey`: `CREATE UNIQUE INDEX runs_pkey ON discovery.runs USING btree (id)`
+- `runs_status`: `CREATE INDEX runs_status ON discovery.runs USING btree (status, created_at)`
+
+#### discovery.terms
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid DEFAULT gen_random_uuid() NOT NULL |
+| kind | text / text | NO | text NOT NULL |
+| code | text / text | NO | text NOT NULL |
+| label | character varying / varchar | NO | character varying(200) NOT NULL |
+| definition | text / text | NO | text NOT NULL |
+| status | text / text | NO | text DEFAULT 'candidate'::text NOT NULL |
+| revision | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
+| first_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| first_analysis_id | uuid / uuid | NO | uuid NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| merged_into_id | uuid / uuid | YES | uuid |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT now() NOT NULL |
+
+Constraints:
+- `terms_check`: `CHECK ((merged_into_id <> id))`
+- `terms_code_check`: `CHECK ((code ~ '^[a-z][a-z0-9_]{0,62}$'::text))`
+- `terms_first_analysis_id_fkey`: `FOREIGN KEY (first_analysis_id) REFERENCES discovery.analyses(id)`
+- `terms_id_kind_key`: `UNIQUE (id, kind)`
+- `terms_kind_check`: `CHECK ((kind = ANY (ARRAY['type'::text, 'tag'::text])))`
+- `terms_kind_code_key`: `UNIQUE (kind, code)`
+- `terms_merged_into_id_kind_fkey`: `FOREIGN KEY (merged_into_id, kind) REFERENCES discovery.terms(id, kind)`
+- `terms_pkey`: `PRIMARY KEY (id)`
+- `terms_status_check`: `CHECK ((status = ANY (ARRAY['candidate'::text, 'approved_for_pipeline'::text, 'ignored_forever'::text])))`
+
+Indexes:
+- `terms_id_kind_key`: `CREATE UNIQUE INDEX terms_id_kind_key ON discovery.terms USING btree (id, kind)`
+- `terms_kind_code_key`: `CREATE UNIQUE INDEX terms_kind_code_key ON discovery.terms USING btree (kind, code)`
+- `terms_pkey`: `CREATE UNIQUE INDEX terms_pkey ON discovery.terms USING btree (id)`
+- `terms_status`: `CREATE INDEX terms_status ON discovery.terms USING btree (kind, status, first_seen_at, id)`
+
+#### prc_ops_checks
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| environment | text / text | NO | text NOT NULL |
+| checker | text / text | NO | text NOT NULL |
+| scheduled_for | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| as_of | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| policy_version | character / bpchar | NO | character(64) NOT NULL |
+| token | uuid / uuid | NO | uuid NOT NULL |
+| lease_until | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| status | text / text | NO | text NOT NULL |
+| gap | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| results | jsonb / jsonb | YES | jsonb |
+| duration_ms | integer / int4 | YES | integer |
+| finished_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+
+Constraints:
+- `prc_ops_checks_environment_checker_scheduled_for_key`: `UNIQUE (environment, checker, scheduled_for)`
+- `prc_ops_checks_pkey`: `PRIMARY KEY (id)`
+- `prc_ops_checks_status_check`: `CHECK ((status = ANY (ARRAY['running'::text, 'completed'::text])))`
+
+Indexes:
+- `prc_ops_checks_environment_checker_scheduled_for_key`: `CREATE UNIQUE INDEX prc_ops_checks_environment_checker_scheduled_for_key ON public.prc_ops_checks USING btree (environment, checker, scheduled_for)`
+- `prc_ops_checks_finished`: `CREATE INDEX prc_ops_checks_finished ON public.prc_ops_checks USING btree (finished_at)`
+- `prc_ops_checks_pkey`: `CREATE UNIQUE INDEX prc_ops_checks_pkey ON public.prc_ops_checks USING btree (id)`
+
+#### prc_ops_deliveries
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| event_id | uuid / uuid | NO | uuid NOT NULL |
+| environment | text / text | NO | text NOT NULL |
+| recipient_id | uuid / uuid | NO | uuid NOT NULL |
+| channel | text / text | NO | text NOT NULL |
+| delivery_key | character / bpchar | NO | character(64) NOT NULL |
+| state | text / text | NO | text DEFAULT 'pending'::text NOT NULL |
+| attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| next_attempt_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| lease_token | uuid / uuid | YES | uuid |
+| receipt | jsonb / jsonb | YES | jsonb |
+
+Constraints:
+- `prc_ops_deliveries_delivery_key_key`: `UNIQUE (delivery_key)`
+- `prc_ops_deliveries_event_id_channel_recipient_id_key`: `UNIQUE (event_id, channel, recipient_id)`
+- `prc_ops_deliveries_event_id_fkey`: `FOREIGN KEY (event_id) REFERENCES prc_ops_events(id)`
+- `prc_ops_deliveries_pkey`: `PRIMARY KEY (id)`
+- `prc_ops_deliveries_recipient_id_environment_channel_fkey`: `FOREIGN KEY (recipient_id, environment, channel) REFERENCES prc_ops_recipients(id, environment, channel)`
+- `prc_ops_deliveries_state_check`: `CHECK ((state = ANY (ARRAY['pending'::text, 'sending'::text, 'accepted'::text, 'retry_wait'::text, 'ambiguous'::text, 'failed'::text, 'cancelled'::text])))`
+
+Indexes:
+- `prc_ops_deliveries_delivery_key_key`: `CREATE UNIQUE INDEX prc_ops_deliveries_delivery_key_key ON public.prc_ops_deliveries USING btree (delivery_key)`
+- `prc_ops_deliveries_due`: `CREATE INDEX prc_ops_deliveries_due ON public.prc_ops_deliveries USING btree (next_attempt_at) WHERE (state = ANY (ARRAY['pending'::text, 'retry_wait'::text]))`
+- `prc_ops_deliveries_event_id_channel_recipient_id_key`: `CREATE UNIQUE INDEX prc_ops_deliveries_event_id_channel_recipient_id_key ON public.prc_ops_deliveries USING btree (event_id, channel, recipient_id)`
+- `prc_ops_deliveries_pkey`: `CREATE UNIQUE INDEX prc_ops_deliveries_pkey ON public.prc_ops_deliveries USING btree (id)`
+
+#### prc_ops_events
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| incident_id | uuid / uuid | NO | uuid NOT NULL |
+| incident_version | integer / int4 | NO | integer NOT NULL |
+| event_type | text / text | NO | text NOT NULL |
+| schema_version | text / text | NO | text DEFAULT 'ops.event.v1'::text NOT NULL |
+| occurred_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
+
+Constraints:
+- `prc_ops_events_incident_id_fkey`: `FOREIGN KEY (incident_id) REFERENCES prc_ops_incidents(id)`
+- `prc_ops_events_incident_id_incident_version_key`: `UNIQUE (incident_id, incident_version)`
+- `prc_ops_events_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_ops_events_incident_id_incident_version_key`: `CREATE UNIQUE INDEX prc_ops_events_incident_id_incident_version_key ON public.prc_ops_events USING btree (incident_id, incident_version)`
+- `prc_ops_events_pkey`: `CREATE UNIQUE INDEX prc_ops_events_pkey ON public.prc_ops_events USING btree (id)`
+
+#### prc_ops_incidents
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| environment | text / text | NO | text NOT NULL |
+| rule_id | text / text | NO | text NOT NULL |
+| scope | text / text | NO | text NOT NULL |
+| fingerprint | character / bpchar | NO | character(64) NOT NULL |
+| state | text / text | NO | text NOT NULL |
+| severity | text / text | NO | text NOT NULL |
+| version | integer / int4 | NO | integer NOT NULL |
+| observations | integer / int4 | NO | integer NOT NULL |
+| breaches | integer / int4 | NO | integer NOT NULL |
+| recoveries | integer / int4 | NO | integer NOT NULL |
+| first_seen | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| last_seen | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| opened_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| resolved_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| acknowledged_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+
+Constraints:
+- `prc_ops_incidents_check`: `CHECK (((state = 'resolved'::text) = (resolved_at IS NOT NULL)))`
+- `prc_ops_incidents_pkey`: `PRIMARY KEY (id)`
+- `prc_ops_incidents_severity_check`: `CHECK ((severity = ANY (ARRAY['warning'::text, 'critical'::text])))`
+- `prc_ops_incidents_state_check`: `CHECK ((state = ANY (ARRAY['pending'::text, 'open'::text, 'recovering'::text, 'resolved'::text])))`
+
+Indexes:
+- `prc_ops_incidents_active`: `CREATE UNIQUE INDEX prc_ops_incidents_active ON public.prc_ops_incidents USING btree (fingerprint) WHERE (resolved_at IS NULL)`
+- `prc_ops_incidents_pkey`: `CREATE UNIQUE INDEX prc_ops_incidents_pkey ON public.prc_ops_incidents USING btree (id)`
+
+#### prc_ops_recipients
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| environment | text / text | NO | text NOT NULL |
+| channel | text / text | NO | text NOT NULL |
+| address | text / text | NO | text NOT NULL |
+| mask | text / text | NO | text NOT NULL |
+| verified_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| revoked_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+
+Constraints:
+- `prc_ops_recipients_channel_check`: `CHECK ((channel = ANY (ARRAY['telegram'::text, 'mail'::text])))`
+- `prc_ops_recipients_id_environment_channel_key`: `UNIQUE (id, environment, channel)`
+- `prc_ops_recipients_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_ops_recipients_id_environment_channel_key`: `CREATE UNIQUE INDEX prc_ops_recipients_id_environment_channel_key ON public.prc_ops_recipients USING btree (id, environment, channel)`
+- `prc_ops_recipients_pkey`: `CREATE UNIQUE INDEX prc_ops_recipients_pkey ON public.prc_ops_recipients USING btree (id)`
+
+#### prc_ops_subscriptions
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| recipient_id | uuid / uuid | NO | uuid NOT NULL |
+| group_key | text / text | NO | text NOT NULL |
+| rule_id | text / text | NO | text NOT NULL |
+| severity | text / text | NO | text NOT NULL |
+| event_type | text / text | NO | text NOT NULL |
+| revoked_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+
+Constraints:
+- `prc_ops_subscriptions_event_type_check`: `CHECK ((event_type = ANY (ARRAY['opened'::text, 'escalated'::text, 'resolved'::text])))`
+- `prc_ops_subscriptions_pkey`: `PRIMARY KEY (id)`
+- `prc_ops_subscriptions_recipient_id_fkey`: `FOREIGN KEY (recipient_id) REFERENCES prc_ops_recipients(id)`
+- `prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key`: `UNIQUE (recipient_id, group_key, rule_id, severity, event_type)`
+- `prc_ops_subscriptions_severity_check`: `CHECK ((severity = ANY (ARRAY['warning'::text, 'critical'::text])))`
+
+Indexes:
+- `prc_ops_routes`: `CREATE INDEX prc_ops_routes ON public.prc_ops_subscriptions USING btree (rule_id, severity, event_type) WHERE (revoked_at IS NULL)`
+- `prc_ops_subscriptions_pkey`: `CREATE UNIQUE INDEX prc_ops_subscriptions_pkey ON public.prc_ops_subscriptions USING btree (id)`
+- `prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key`: `CREATE UNIQUE INDEX prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key ON public.prc_ops_subscriptions USING btree (recipient_id, group_key, rule_id, severity, event_type)`
 
 <!-- schema-inventory:end -->

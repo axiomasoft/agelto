@@ -248,20 +248,44 @@ final readonly class StorageCapacityRepository
         );
 
         return array_map(static fn (LedgerRow $row): StorageCleanupCandidate => new StorageCleanupCandidate(
-            reservation: new StorageReservationRequest(
-                id: new ProcessUuid($row->string('id')),
-                domainId: new ProcessUuid($row->string('domain_id')),
-                ownerToken: new ProcessUuid($row->string('owner_token')),
-                generation: $row->int('generation'),
-                byteUpperBound: $row->int('byte_upper_bound'),
-                phase: StoragePhase::from($row->string('phase')),
-                disk: $row->string('disk'),
-                workId: self::uuid($row->nullableString('work_id')),
-                attemptId: self::uuid($row->nullableString('attempt_id')),
-                operationId: self::uuid($row->nullableString('operation_id')),
-            ),
+            reservation: self::requestFromRow($row),
             writing: $row->string('status') === 'writing',
         ), $rows);
+    }
+
+    /** @return list<StorageReservationRequest> */
+    public function abandonedPrepareWrites(?ProcessUuid $afterId, int $limit): array
+    {
+        $rows = LedgerRow::all(
+            "SELECT s.* FROM prc_storage_reservations s
+             JOIN prc_storage_domains d ON d.id=s.domain_id
+             JOIN prc_process_work w ON w.id=s.work_id
+             WHERE s.status='writing' AND s.phase='prepare' AND s.operation_id IS NULL
+               AND d.domain_key=? AND s.disk=? AND w.stage='prepare' AND w.state<>'running'
+               AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.disk=s.disk AND b.object_key=s.object_key)
+               AND (?::uuid IS NULL OR s.id>?::uuid)
+             ORDER BY s.id LIMIT ?",
+            [config()->string('documents.prepare.temporary_domain'), config()->string('documents.prepare.temporary_disk'),
+                $afterId?->value, $afterId?->value, $limit],
+        );
+
+        return array_map(self::requestFromRow(...), $rows);
+    }
+
+    private static function requestFromRow(LedgerRow $row): StorageReservationRequest
+    {
+        return new StorageReservationRequest(
+            id: new ProcessUuid($row->string('id')),
+            domainId: new ProcessUuid($row->string('domain_id')),
+            ownerToken: new ProcessUuid($row->string('owner_token')),
+            generation: $row->int('generation'),
+            byteUpperBound: $row->int('byte_upper_bound'),
+            phase: StoragePhase::from($row->string('phase')),
+            disk: $row->string('disk'),
+            workId: self::uuid($row->nullableString('work_id')),
+            attemptId: self::uuid($row->nullableString('attempt_id')),
+            operationId: self::uuid($row->nullableString('operation_id')),
+        );
     }
 
     private static function uuid(?string $value): ?ProcessUuid

@@ -1,7 +1,10 @@
 """Contract tests for the CI plan, gates, workflow permissions and suite ownership."""
 from pathlib import Path
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +13,7 @@ import yaml
 
 sys.path.insert(0, "docker/scripts/ci")
 sys.path.insert(0, "docker/tests/process-core")
+import history
 import plan
 import rig
 import summary
@@ -44,7 +48,8 @@ class WorkflowContract(unittest.TestCase):
             self.assertFalse(list(Path(".").glob(bot)))
         self.assertTrue(Path(".github/CODEOWNERS").is_file())
         for name, workflow in workflows.items():
-            self.assertFalse({"pull_request_target", "schedule"} & workflow["on"].keys())
+            self.assertNotIn("pull_request_target", workflow["on"])
+            self.assertEqual("schedule" in workflow["on"], name == "ci-canary")
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             for job_id, job in workflow["jobs"].items():
                 self.assertGreater(int(job["timeout-minutes"]), 0)
@@ -81,15 +86,58 @@ class WorkflowContract(unittest.TestCase):
                       "workflow_run.path == '.github/workflows/ci.yml'",
                       "workflow_run.head_repository.full_name == github.repository"):
             self.assertIn(guard, resolve["if"])
-        self.assertIn("ci.yml/runs?branch=main&head_sha=$sha&status=success", str(resolve))
+        self.assertNotIn("status=success", str(resolve))
         self.assertEqual(needs(publish), {"resolve"})
         self.assertEqual(needs(deploy), {"resolve", "publish"})
         self.assertEqual(deploy["environment"], "production")
         self.assertIn("StrictHostKeyChecking=yes", str(deploy))
         self.assertNotIn("actions/checkout", str(cd))
         self.assertNotIn("secrets.", str(publish))
-        self.assertIn('gh run download "$RUN_ID"', str(publish))
+        self.assertIn("sha256sum --strict --check", str(publish))
         self.assertIn("production-${{ github.sha }}", str(jobs["build-security"]))
+
+    def test_deploy_resolver_uses_latest_attempt_and_matching_artifact(self):
+        script = workflows["deploy"]["jobs"]["resolve"]["steps"][0]["run"]
+        sha, repo = "a" * 40, "test/project"
+        run = dict(id=11, run_attempt=2, head_repository={"full_name": repo}, head_branch="main",
+                   head_sha=sha, event="push", path=".github/workflows/ci.yml",
+                   created_at="2026-12-18T10:00:00Z", status="completed", conclusion="success")
+        gate = dict(name="CI gate", head_sha=sha, conclusion="success")
+        artifact = dict(name="production-" + sha, expired=False, id=22, workflow_run={"head_sha": sha},
+                        digest="sha256:" + "b" * 64)
+        stub = """
+        gh() {
+          case "$*" in
+            *commits/*) echo "$AUTO_SHA" ;;
+            *ci.yml/runs*) echo "$RUNS" ;;
+            *runs/11/attempts/2/jobs*) echo "$JOBS" ;;
+            *runs/11/artifacts*) echo "$ARTIFACTS" ;;
+            *) exit 99 ;;
+          esac
+        }
+        """
+        for event in ("workflow_dispatch", "workflow_run"):
+            def resolve(runs, jobs=(gate,), artifacts=(artifact,)):
+                with tempfile.TemporaryDirectory() as folder:
+                    output = Path(folder, "output")
+                    env = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_EVENT_NAME=event, AUTO_SHA=sha, REF="main",
+                               AUTO_RUN="11", AUTO_ATTEMPT="2", GITHUB_OUTPUT=str(output),
+                               RUNS=json.dumps([{"workflow_runs": runs}]), JOBS=json.dumps([{"jobs": jobs}]),
+                               ARTIFACTS=json.dumps({"artifacts": artifacts}))
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", stub + script], env=env, capture_output=True)
+                    return result.returncode == 0 and output.exists() and "digest=" + artifact["digest"] in output.read_text()
+
+            self.assertTrue(resolve([run]))
+            for conclusion in ("failure", "cancelled", None):
+                self.assertFalse(resolve([run, dict(run, id=12, conclusion=conclusion, created_at="2026-12-18T11:00:00Z")]))
+            for change in ({"head_sha": "b" * 40}, {"head_branch": "other"}, {"status": "in_progress"},
+                           {"head_repository": {"full_name": "other/project"}}, {"event": "pull_request"}):
+                self.assertFalse(resolve([dict(run, **change)]))
+            self.assertFalse(resolve([run], jobs=[]))
+            self.assertFalse(resolve([run], jobs=[dict(gate, conclusion="skipped")]))
+            self.assertFalse(resolve([run], artifacts=[]))
+            for change in ({"expired": True}, {"digest": None}, {"workflow_run": {"head_sha": "b" * 40}}):
+                self.assertFalse(resolve([run], artifacts=[dict(artifact, **change)]))
 
     def test_gate_checks_every_selected_result(self):
         self.assertEqual(needs(jobs["ci-gate"]), set(jobs) - {"ci-gate"})
@@ -128,19 +176,163 @@ class WorkflowContract(unittest.TestCase):
             self.assertIn("changes", needs(jobs[name]))
             self.assertIn(f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')", jobs[name]["if"])
 
+    def test_graph_executes_all_planned_jobs_despite_skipped_ancestors(self):
+        # Parse only the exact conjunction supported by the workflow. Implicit success()
+        # also tests transitive dependencies and would skip jobs downstream of fast-gate.
+        for name, job in jobs.items():
+            if not needs(job) or name in {"fast-gate", "ci-gate"}:
+                continue
+            terms = re.split(r"\s*&&\s*", job["if"].strip())
+            self.assertCountEqual(terms, ["!cancelled()", f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')",
+                                         *(f"needs.{dep}.result == 'success'" for dep in needs(job))], name)
+        for event, scope, paths in [
+            ("pull_request", "", {"docs/dev/ci.md"}), ("pull_request", "", {"app/Example.php"}),
+            ("pull_request", "", {"app/Filament/Pages/Example.php"}),
+            ("pull_request", "", {"database/migrations/new.php"}),
+            ("pull_request", "", {"tools/estimates-kit/src/main.rs"}),
+            ("pull_request", "", {".github/workflows/ci.yml"}), ("pull_request", "", None),
+            ("pull_request", "", {"unknown"}), ("merge_group", "", {"README.md"}),
+            ("workflow_dispatch", "routine", None), ("release", "", None),
+            ("push", "", {"app/Services/Procurement/Document/ProcurementSiblingDeduplicator.php"}),
+        ]:
+            selected = set(plan.route(event, scope, paths)["jobs"])
+            states = {}
+            pending = set(jobs) - {"ci-gate"}
+            while pending:
+                ready = {name for name in pending if needs(jobs[name]) <= states.keys()}
+                self.assertTrue(ready, pending)
+                for name in ready:
+                    inputs = {dep: states[dep] for dep in needs(jobs[name])}
+                    if name == "fast-gate":
+                        ok = not plan.failed(selected, inputs, fast=True)
+                    else:
+                        ok = name in selected and all(result == "success" for result in inputs.values())
+                    states[name] = "success" if ok else "skipped"
+                pending -= ready
+            self.assertEqual({name for name, result in states.items() if result == "success"}, selected)
+            self.assertFalse(plan.failed(selected, states))
+        # Historical run 50285178233. A selective rerun may reuse successful inputs only.
+        self.assertEqual(plan.failed(selected, {**states, "timings": "skipped", "e2e": "skipped"}), {"e2e", "timings"})
+        for result in ("skipped", "cancelled", "failure", None):
+            self.assertEqual(plan.failed(selected, {**states, "e2e": result}), {"e2e"})
+        with self.assertRaises(ValueError):
+            plan.failed(selected - {"timings"}, states)
+        self.assertNotIn("unit", plan.FAST)
+        self.assertNotIn("phpstan", plan.FAST)
+        self.assertIn("sha256sum --strict --check", str(jobs["e2e"]))
+
+    def test_migrations_and_sql_cannot_be_rebaselined_away(self):
+        old = {"file": {"owner": "Ops", "expires": "2027-03-31", "sites": {"read": {"hash": 2}}}}
+        history.check(old, {}, set())
+        for removed in ({"old.php"}, {"renamed.php"}):
+            with self.assertRaises(ValueError):
+                history.check(old, old, removed)
+        for changes in ({"hash": 3}, {"edited": 1}, {"hash": 1, "new": 1}):
+            with self.assertRaises(ValueError):
+                history.check(old, {"file": {**old["file"], "sites": {"read": changes}}}, set())
+
+    def test_boundary_rejects_modified_and_duplicated_sql(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copytree("app", root / "app")
+            (root / "scripts").mkdir()
+            path = "app/Services/Ops/BoundaryProbe.php"
+            source = root / path
+            statement = """DB::statement("SET LOCAL lock_timeout = '200ms'");"""
+            original = "<?php function probe() { " + statement + " }"
+            source.write_text(original)
+            baseline = json.loads(history.BASELINE.read_text())
+            (root / history.BASELINE).write_text(json.dumps(baseline))
+            command = ["php", "scripts/check-domain-boundaries.php", folder]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            match = re.search(r"BoundaryProbe\.php:1 probe:statement new SQL fragment ([a-f0-9]{64})", result.stderr)
+            self.assertIsNotNone(match, result.stderr)
+            baseline[path] = {"owner": "Test", "expires": "2099-12-31", "sites": {"probe:statement": {match[1]: 1}}}
+            (root / history.BASELINE).write_text(json.dumps(baseline))
+            subprocess.run(command, capture_output=True, check=True)
+            for mutation in (statement * 2, statement.replace("200ms", "999ms"), ""):
+                source.write_text(original.replace(statement, mutation))
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("SQL baseline count changed", result.stderr)
+
+    def test_gate_requires_artifact_evidence_and_permits_reuse_in_same_run(self):
+        required = plan.route("push", "", None)["jobs"]
+        inputs = {name: {"result": "success"} for name in required}
+        for name in ("build-security", "timings"):
+            inputs[name]["outputs"] = {"attempt": "1", "digest": "a" * 64}
+
+        def verdict():
+            env = dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="2", GITHUB_STEP_SUMMARY="",
+                       REQUIRED=json.dumps(required), RESULTS=json.dumps(inputs))
+            return subprocess.run([sys.executable, "-B", "docker/scripts/ci/plan.py", "gate"],
+                                  env=env, capture_output=True, text=True)
+
+        self.assertEqual(verdict().returncode, 0)
+        inputs["timings"]["outputs"]["attempt"] = "3"
+        self.assertIn("invalid artifact evidence: timings", verdict().stderr)
+        inputs["timings"]["outputs"]["attempt"] = "2"
+        del inputs["build-security"]["outputs"]["digest"]
+        self.assertIn("invalid artifact evidence: build-security", verdict().stderr)
+
+    def test_timings_consumes_exactly_this_revision_of_each_shard(self):
+        sha = "a" * 40
+        script = next(step["run"] for step in jobs["timings"]["steps"] if step.get("id") == "weights")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "docker/scripts").mkdir(parents=True)
+            shutil.copy("docker/scripts/pest-shard-timings.py", root / "docker/scripts")
+            (root / "tests/Unit").mkdir(parents=True)
+            env = dict(os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(root / "output"))
+            for job in needs(jobs["timings"]) - {"changes"}:
+                template, = [step["with"]["name"] for step in jobs[job]["steps"]
+                             if step.get("uses", "").startswith("actions/upload-artifact@")
+                             and step["with"]["name"].startswith(("junit-", "faults-"))]
+                for shard in jobs[job].get("strategy", {}).get("matrix", {}).get("shard", [""]):
+                    name = template.replace("${{ matrix.shard }}", shard).replace("${{ github.sha }}", sha)
+                    report = root / "ci-artifacts/reports" / name
+                    if shard:
+                        report /= "suite"
+                    report.mkdir(parents=True)
+                    cls = job.replace("-", "") + shard + "Test"
+                    (root / "tests/Unit" / (cls + ".php")).touch()
+                    (report / "junit.xml").write_text(f'<testsuite><testcase classname="Tests.Unit.{cls}"/></testsuite>')
+
+            def rebuild():
+                return subprocess.run(["bash", "-ec", script], cwd=root, env=env, capture_output=True, text=True)
+
+            result = rebuild()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex((root / "output").read_text(), r"^digest=[a-f0-9]{64}$")
+            reports = root / "ci-artifacts/reports"
+            (reports / f"faults-2-{sha}").rename(reports / ("faults-2-" + "b" * 40))
+            self.assertIn("Missing JUnit report for faults-2", rebuild().stderr)
+
+    def test_skip_canary_runs_the_actual_gate(self):
+        canary = workflows["ci-canary"]["jobs"]["check"]
+        self.assertEqual(canary["if"], "always()")
+        for status in ("skipped", "success", "failure"):
+            env = dict(os.environ, RESULT=status, GITHUB_STEP_SUMMARY="")
+            outcome = subprocess.run(["bash", "-ec", canary["steps"][-1]["run"]], env=env, capture_output=True)
+            self.assertEqual(outcome.returncode == 0, status == "skipped", outcome.stderr)
+
     def test_paths_and_modes(self):
         self.assertTrue({"release", "push", "pull_request", "merge_group", "workflow_dispatch"} <= workflows["ci"]["on"].keys())
-        for event in ("pull_request", "push", "merge_group"):
-            docs = plan.route(event, "", {"docs/dev/ci.md"})
-            self.assertTrue(docs["build_docs"])
-            self.assertIn("docs", docs["jobs"])
-            self.assertFalse(set(docs["jobs"]) & {"build-security", "e2e", "tests", "quality", "kit-build"})
+        docs = plan.route("pull_request", "", {"docs/dev/ci.md"})
+        self.assertTrue(docs["build_docs"])
+        self.assertIn("docs", docs["jobs"])
+        self.assertFalse(set(docs["jobs"]) & {"build-security", "e2e", "tests", "quality", "kit-build"})
         for path in ("tools/estimates-kit/src/main.rs", "app/Services/Procurement/Prepare/A.php",
                      "app/Services/Procurement/Extraction/Verification/B.php"):
             result = plan.route("pull_request", "", {path})
             self.assertEqual(result["crates"], ["estimates-kit"])
             self.assertTrue({"kit-build", "kit-contract", "rust", "rust-supply-chain"} <= set(result["jobs"]))
-        self.assertFalse(plan.route("pull_request", "", {"tools/paddle-ocr/main.py"})["crates"])
+        full = plan.route("workflow_dispatch", "routine", None)
+        for event, paths in (("push", {"docs/dev/ci.md"}), ("merge_group", {"README.md"}),
+                             ("pull_request", {"tools/paddle-ocr/main.py", "docs/dev/ci.md"}),
+                             ("pull_request", None), ("pull_request", {".github/workflows/ci.yml"})):
+            self.assertEqual(plan.route(event, "", paths), full)
         for path, required in {"app/Guards/A.php": "e2e", "resources/views/a.blade.php": "e2e",
                                ".squawk.toml": "schema", "pint.json": "lint", "pnpm-lock.yaml": "tests",
                                "database/migrations/new.php": "schema", "docker/scripts/merge-coverage-shards.py": "coverage-merge"}.items():

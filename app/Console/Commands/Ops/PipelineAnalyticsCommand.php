@@ -11,7 +11,9 @@ use App\Services\Ops\CheckSlots;
 use App\Services\Ops\Data\Policy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\Console\Attribute\AsCommand;
 
+#[AsCommand(name: 'ops:pipeline-analytics')]
 final class PipelineAnalyticsCommand extends Command
 {
     protected $signature = 'ops:pipeline-analytics';

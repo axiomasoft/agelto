@@ -71,6 +71,7 @@ if ($root === false || ! is_dir($root.'/app')) {
     exit(2);
 }
 $problems = [];
+$observed = [];
 $accepted = 0;
 $connectionSites = 0;
 $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root.'/app', FilesystemIterator::SKIP_DOTS));
@@ -106,7 +107,7 @@ foreach ($files as $file) {
             $isConnectionVar = in_array($receiver, ['$db', '$connection', 'connection'], true) || $isThisDb;
             if (($receiver !== '$this' && in_array($token->text, ['table', 'selectOne', 'statement', 'scalar', 'unprepared', 'affectingStatement', 'selectFromWriteConnection'], true))
                 || ($isConnectionVar && in_array($token->text, ['select', 'insert', 'update', 'delete', 'cursor'], true))) {
-                $direct[] = ['line' => $token->line, 'method' => $token->text];
+                $direct[] = ['line' => $token->line, 'method' => $token->text, 'index' => $i];
                 $connectionSites++;
             }
         }
@@ -117,14 +118,14 @@ foreach ($files as $file) {
         if (in_array($token->text, ['query', 'on', 'onWriteConnection', 'withoutGlobalScopes', 'withoutGlobalScope'], true)
             || ((isset($models[$class]) || isDomainModel($class))
                 && preg_match('/^(?:where.*|find.*|first.*|all|select|with|create|insert|upsert|updateOrCreate|destroy|count|pluck|orderBy|latest|oldest|cursor|chunk|exists|doesntExist|value|sole|update|delete|truncate|paginate|simplePaginate|lazy|lazyById|each|chunkById|max|min|sum|avg)$/i', $token->text))) {
-            $problems[] = "$path:$token->line $class::$token->text";
+            $observed[$path][$method.':'.$class.'::'.$token->text][fragmentHash($tokens, $i)][] = $token->line;
         }
     }
 
     foreach ([...QuerySites::in($source), ...$direct] as $site) {
         $key = ($methods[$site['line']] ?? '').':'.$site['method'];
         if (($exceptions[$path][2][$key] ?? 0) < 1) {
-            $problems[] = $path.':'.$site['line'].' '.$key;
+            $observed[$path][$key][fragmentHash($tokens, $site['index'])][] = $site['line'];
 
             continue;
         }
@@ -135,6 +136,27 @@ foreach ($files as $file) {
 foreach ($exceptions as $path => [$owner, $reason, $sites]) {
     foreach (array_filter($sites) as $key => $unused) {
         $problems[] = "$path $key ($owner) unused exceptions: $unused";
+    }
+}
+$baseline = json_decode(file_get_contents($root.'/scripts/sql-boundary-baseline.json'), true, flags: JSON_THROW_ON_ERROR);
+foreach ($baseline as $path => $entry) {
+    if (empty($entry['owner']) || ($entry['expires'] ?? '') < gmdate('Y-m-d') || empty($entry['sites'])) {
+        $problems[] = "$path: missing owner, expired or empty SQL baseline";
+    }
+    foreach ($entry['sites'] as $key => $hashes) {
+        foreach ($hashes as $hash => $count) {
+            if ($count !== count($observed[$path][$key][$hash] ?? []) || $count < 1) {
+                $problems[] = "$path $key $hash: SQL baseline count changed, remove resolved entries";
+            }
+            unset($observed[$path][$key][$hash]);
+        }
+    }
+}
+foreach ($observed as $path => $sites) {
+    foreach ($sites as $key => $hashes) {
+        foreach ($hashes as $hash => $lines) {
+            $problems[] = "$path:".implode(',', $lines)." $key new SQL fragment $hash";
+        }
     }
 }
 if ($problems !== []) {
@@ -155,4 +177,19 @@ function isDomainModel(string $class): bool
         || str_starts_with($class, 'BrowseHub\\Models\\')
         || str_starts_with($class, 'Proxyma\\Infrastructure\\Eloquent\\')
         || str_starts_with($class, 'Proxyma\\Models\\');
+}
+
+/** Fingerprint the statement, including chained calls and multiline SQL, independently of line numbers. */
+function fragmentHash(array $tokens, int $index): string
+{
+    $start = $index;
+    while ($start > 0 && ! in_array($tokens[$start - 1]->text, [';', '{', '}'], true)) {
+        $start--;
+    }
+    $fragment = [];
+    for ($i = $start; isset($tokens[$i]) && $tokens[$i]->text !== ';'; $i++) {
+        $fragment[] = $tokens[$i]->text;
+    }
+
+    return hash('sha256', json_encode($fragment, JSON_THROW_ON_ERROR));
 }

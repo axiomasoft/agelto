@@ -43,19 +43,21 @@ jobs:
     outputs:
       sha: ${{ steps.ci.outputs.sha }}
       run: ${{ steps.ci.outputs.run }}
+      artifact: ${{ steps.ci.outputs.artifact }}
+      digest: ${{ steps.ci.outputs.digest }}
     steps:
       - id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
           AUTO_SHA: ${{ github.event.workflow_run.head_sha }}
+          AUTO_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           AUTO_RUN: ${{ github.event.workflow_run.id }}
         shell: bash
         run: |
           api="repos/$GITHUB_REPOSITORY"
           if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
             sha=$AUTO_SHA
-            run=$AUTO_RUN
             latest=$(gh api "$api/commits/main" --jq .sha)
             if [[ $latest != "$sha" ]]; then
               echo 'Superseded main commit'
@@ -64,20 +66,31 @@ jobs:
           else
             encoded=$(jq -rn --arg ref "$REF" '$ref | @uri')
             sha=$(gh api "$api/commits/$encoded" --jq .sha)
-            runs=$(gh api "$api/actions/workflows/ci.yml/runs?branch=main&head_sha=$sha&status=success")
-            run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" '
-              [.workflow_runs[] | select(.head_repository.full_name == $repo and
-                .head_sha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].id' <<< "$runs")
           fi
-          [[ $sha =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9]+$ ]]
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          # Pick the latest applicable attempt before checking its conclusion.
+          runs=$(gh api --paginate --slurp "$api/actions/workflows/ci.yml/runs?branch=main&head_sha=$sha&per_page=100")
+          read -r run attempt < <(jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" '
+            [.[] | .workflow_runs[] | select(.head_repository.full_name == $repo and
+              .path == ".github/workflows/ci.yml" and .head_branch == "main" and
+              .head_sha == $sha and (.event == "push" or .event == "workflow_dispatch"))]
+            | max_by([(.run_started_at // .created_at), .id])
+            | select(.status == "completed" and .conclusion == "success")
+            | [.id, .run_attempt] | @tsv' <<< "$runs")
+          [[ $run =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ ]]
           if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
-            artifacts=$(gh api "$api/actions/runs/$run/artifacts?name=production-$sha")
-            if [[ $(jq -r .total_count <<< "$artifacts") == 0 ]]; then
-              echo 'CI did not select the production build'
-              exit 0
-            fi
+            [[ $AUTO_RUN == "$run" && $AUTO_ATTEMPT == "$attempt" ]]
           fi
-          printf 'sha=%s\nrun=%s\n' "$sha" "$run" >> "$GITHUB_OUTPUT"
+          jobs=$(gh api --paginate --slurp "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100")
+          jq -e --arg sha "$sha" '[.[] | .jobs[] | select(.name == "CI gate")] |
+            length == 1 and .[0].head_sha == $sha and .[0].conclusion == "success"' <<< "$jobs" >/dev/null
+          artifacts=$(gh api "$api/actions/runs/$run/artifacts?name=production-$sha")
+          read -r artifact digest < <(jq -er --arg sha "$sha" '
+            .artifacts | select(length == 1) | .[0] |
+            select(.name == ("production-" + $sha) and .expired == false and .workflow_run.head_sha == $sha)
+            | [.id, .digest] | @tsv' <<< "$artifacts")
+          [[ $artifact =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'sha=%s\nrun=%s\nartifact=%s\ndigest=%s\n' "$sha" "$run" "$artifact" "$digest" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: resolve
@@ -94,11 +107,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.resolve.outputs.sha }}
-          RUN_ID: ${{ needs.resolve.outputs.run }}
+          ARTIFACT: ${{ needs.resolve.outputs.artifact }}
+          DIGEST: ${{ needs.resolve.outputs.digest }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/agelto"
-          loaded=false
+          archive="$RUNNER_TEMP/production.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$archive"
+          echo "${DIGEST#sha256:}  $archive" | sha256sum --strict --check
+          unzip -p "$archive" images.tar.zst | zstd -dc | docker load
           for name in app worker-prepare doctor postgres; do
             target="$prefix/$name:$SHA"
             if result=$(docker manifest inspect "$target" 2>&1); then
@@ -109,11 +126,6 @@ jobs:
               *"no such manifest: $target"*|*"manifest unknown"*) ;;
               *) echo "$result" >&2; exit 1 ;;
             esac
-            if [[ $loaded == false ]]; then
-              gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "production-$SHA" -D "$RUNNER_TEMP/images"
-              zstd -dc "$RUNNER_TEMP/images/images.tar.zst" | docker load
-              loaded=true
-            fi
             source="agelto/$name:ci-$SHA"
             revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")
             [[ $revision == "$SHA" ]]

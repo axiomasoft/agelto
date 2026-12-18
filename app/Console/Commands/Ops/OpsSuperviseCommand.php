@@ -4,25 +4,25 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Ops;
 
+use App\Repositories\Ops\InstallationRepository;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Supervisor;
 use App\Settings\AlertingAndDiagnosticsSettings;
 use App\Settings\OpsSupervisorSettings;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+use Symfony\Component\Console\Attribute\AsCommand;
 
+#[AsCommand(name: 'ops:supervise')]
 final class OpsSuperviseCommand extends Command
 {
     protected $signature = 'ops:supervise {--due} {--dry-run} {--json}';
 
     protected $description = 'Проверить состояние конвейера и зафиксировать инциденты Ops';
 
-    public function handle(Supervisor $supervisor): int
+    public function handle(Supervisor $supervisor, InstallationRepository $installation): int
     {
-        if (! Schema::hasTable('prc_ops_checks') || ! Schema::hasTable('prc_settings')
-            || ! DB::table('prc_settings')->where('group', OpsSupervisorSettings::group())->where('name', 'mode')->exists()) {
+        if (! $installation->canSupervise()) {
             if ($this->option('due')) {
                 return self::SUCCESS;
             }

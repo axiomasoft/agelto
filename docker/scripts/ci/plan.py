@@ -6,8 +6,7 @@ import re
 import subprocess
 import sys
 
-FAST = {"changes", "preflight", "dependencies", "manifest", "schema", "lint", "phpstan",
-        "docs", "kit-build", "kit-contract", "unit", "rust", "rust-supply-chain"}
+FAST = {"changes", "preflight", "dependencies", "manifest", "kit-build"}
 RELEASE = {"load", "release-samples", "coverage-shards", "coverage-merge", "release-quality"}
 COVERAGE = {".github/actions/release-sample/action.yml",
             "docker/tests/process-core/rig.py", "phpunit.xml", "docker/scripts/collect-release-quality-evidence.sh",
@@ -24,16 +23,20 @@ def route(event, scope, paths):
     if event not in {"pull_request", "merge_group", "push", "workflow_dispatch", "release"}:
         raise ValueError(f"Unknown event: {event}")
     release = event == "release" or event == "workflow_dispatch" and scope != "routine"
-    full = release or event == "workflow_dispatch" or paths is None
     paths = set(paths or ())
+    known = FRONTEND | COMPOSER | {"Makefile", "artisan", "pint.json", ".squawk.toml",
+                                  "phpunit.xml", "tools/deny.toml"}
+    prefixes = ("docs/", "scripts/", "app/", "bootstrap/", "config/", "database/", "lang/",
+                "routes/", "resources/", "public/", "tests/", "phpstan", "docker/", "docker-compose",
+                ".dockerignore", ".env", "e2e/", "playwright.config.", "tools/estimates-kit/",
+                "tools/agelto-supervisor/", ".github/trivy/")
+    unknown = any(p not in known and not p.startswith(prefixes) and not p.endswith(".md") for p in paths)
+    full = event != "pull_request" or not paths or unknown
 
     def touches(*prefixes):
         return any(path.startswith(prefixes) for path in paths)
 
-    ci = full or touches(".github/workflows/ci.yml", ".github/actions/setup-core-test/",
-                         ".github/actions/setup-vendors/", ".github/actions/setup-php/",
-                         ".github/actions/prepare-runtime/", ".github/actions/restore-", ".github/actions/collect-diagnostics/",
-                         ".github/actions/release-sample/", "docker/scripts/ci/", "docker/tests/ci-contract.sh")
+    ci = full or touches("docker/scripts/ci/", "docker/tests/ci-contract.sh", "docker/tests/ci_contract.py")
     docs = ci or touches("docs/", "scripts/documentation/") or any(p.endswith(".md") for p in paths)
     docker = touches("docker/", "docker-compose", ".dockerignore", ".env")
     php = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches(
@@ -53,10 +56,8 @@ def route(event, scope, paths):
                              "app/Filament/", "app/Guards/", "app/Policies/", "resources/views/", "routes/web.php",
                              "docker/scripts/bootstrap.sh", ".github/actions/setup-node/")
     image = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches("resources/", "public/", ".github/trivy/")
-    if event != "pull_request":
-        browser |= php or image
     jobs = {"changes", "preflight", "fast-gate"}
-    if php or docs or kit:
+    if php or docs or kit or image or browser:
         jobs.add("dependencies")
     if php:
         jobs.update({"manifest", "lint", "phpstan", "quality", "faults"})
@@ -114,19 +115,31 @@ def plan():
         files = {str(p) for p in Path("database/migrations").glob("*.php")}
         migrations = files if paths is None else files & paths
     result["migrations"] = sorted(migrations)
-    print(json.dumps(result, indent=2))
+    report = {**result, "sha": os.environ["GITHUB_SHA"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "run": os.environ["GITHUB_RUN_ID"], "event": event, "base": os.getenv("BASE_SHA")}
+    Path(os.environ["RUNNER_TEMP"], "plan.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         for key, value in result.items():
             print(f"{key}={json.dumps(value, separators=(',', ':'))}", file=out)
 
 
 def failed(required, statuses, fast=False):
+    if not isinstance(required, (list, set)) or len(set(required)) != len(required):
+        raise ValueError("Invalid CI plan")
     required = set(required)
-    if not {"changes", "preflight", "fast-gate"} <= required:
+    if not {"changes", "preflight", "fast-gate"} < required:
         raise ValueError("Incomplete CI plan")
+    for job, inputs in {"e2e": {"build-security"}, "timings": {"tests", "faults", "unit", "kit-contract", "docs"},
+                        "tests": {"timings"}, "unit": {"timings"}, "build-security": {"dependencies"},
+                        "quality": {"faults", "manifest", "lint", "phpstan", "docs", "kit-build", "kit-contract"}}.items():
+        if job in required and not inputs <= required:
+            raise ValueError(f"Incomplete CI plan for {job}")
     if fast:
         required &= FAST
     bad = {name for name, status in statuses.items() if status not in {"success", "skipped"}}
+    if not fast:
+        bad.update(name for name, status in statuses.items() if status == "success" and name not in required)
     return bad | {name for name in required if statuses.get(name) != "success"}
 
 
@@ -134,9 +147,34 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["plan"]:
         plan()
     elif sys.argv[1:] in (["fast"], ["gate"]):
-        statuses = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
+        needs = json.loads(os.environ["RESULTS"])
+        statuses = {name: job.get("result") for name, job in needs.items()}
         print(json.dumps(statuses, indent=2))
-        bad = failed(json.loads(os.environ["REQUIRED"]), statuses, sys.argv[1] == "fast")
+        required = json.loads(os.environ.get("REQUIRED") or "[]")
+        fast = sys.argv[1] == "fast"
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                print(f"### {sys.argv[1]} · {os.environ['GITHUB_SHA']} · attempt {os.environ['GITHUB_RUN_ATTEMPT']}", file=summary)
+                print("| Job | Required | Result | Producer attempt | SHA-256 |\n|---|---|---|---|---|", file=summary)
+                for name in sorted(set(statuses) | (set(required) & FAST if fast else set(required))):
+                    outputs = needs.get(name, {}).get("outputs", {})
+                    status = statuses.get(name, "missing")
+                    if status == "skipped":
+                        status += " (required input or condition failed)" if name in required else " (outside plan)"
+                    print(f"| {name} | {name in required} | {status} | {outputs.get('attempt', '')} | "
+                          f"{outputs.get('digest', '')} |", file=summary)
+        bad = failed(required, statuses, fast)
+        event = os.getenv("GITHUB_EVENT_NAME")
+        if event and event != "pull_request" and required != route(event, os.getenv("SCOPE"), None)["jobs"]:
+            sys.exit("Incomplete full CI plan")
+        if not fast and not bad:
+            for consumer, producer in (("e2e", "build-security"), ("timings", "timings")):
+                if consumer in required:
+                    outputs = needs[producer].get("outputs", {})
+                    attempt = outputs.get("attempt", "")
+                    if (not re.fullmatch("[a-f0-9]{64}", outputs.get("digest", ""))
+                            or not attempt.isdecimal() or not 1 <= int(attempt) <= int(os.environ["GITHUB_RUN_ATTEMPT"])):
+                        sys.exit(f"Missing or invalid artifact evidence: {producer}")
         if bad:
             sys.exit("CI gate failed: " + ", ".join(sorted(bad)))
     else:

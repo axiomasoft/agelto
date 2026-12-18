@@ -57,6 +57,9 @@ function committedAdminRouteInventory(): array
 function declaredAdminRouteExtensions(): array
 {
     $routes = [
+        ['procurement/discovery/types', 'filament.admin.resources.procurement.discovery.types', 'App\Filament\Resources\Procurement\Discovery\Pages\ListTypes'],
+        ['procurement/discovery', 'filament.admin.resources.procurement.discovery.index', 'App\Filament\Resources\Procurement\Discovery\Pages\ListAnalyses'],
+        ['ops-incidents', 'filament.admin.pages.ops-incidents', 'App\Filament\Pages\Ops\OpsIncidents'],
         ['procurement/ai/{catalog}/{path?}', 'filament.admin.ai.legacy-catalog', 'Closure'],
         ['organization/organizations', 'filament.admin.resources.organization.organizations.index', 'App\Filament\Resources\Organization\Organizations\Pages\ListOrganizations'],
         ['organization/organizations/{record}', 'filament.admin.resources.organization.organizations.view', 'App\Filament\Resources\Organization\Organizations\Pages\ViewOrganization'],
@@ -152,7 +155,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(88)
+        ->toHaveCount(91)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Ops\Checks;
 
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Repositories\Ops\PipelineReadRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Ops\Data\CheckResult;
@@ -27,32 +28,16 @@ final readonly class PipelineBalance
         'bh_failed', 'bh_terminal',
     ];
 
-    public function __construct(private StageRegistry $registry, private DocumentBackpressure $pressure, private AutomaticDownloadPolicy $downloads) {}
+    public function __construct(private StageRegistry $registry, private DocumentBackpressure $pressure, private AutomaticDownloadPolicy $downloads, private PipelineReadRepository $pipeline) {}
 
     /** @return list<CheckResult> */
     public function collect(CarbonImmutable $at): array
     {
-        $sql = file_get_contents(__DIR__.'/pipeline.sql');
-        $rows = SqlRow::all($sql ?: throw new LogicException('Missing pipeline.sql'), [$at->toISOString()]);
+        $rows = $this->pipeline->stages($at);
         if ($rows === []) {
             return [];
         }
-        $output = SqlRow::one(<<<'SQL'
-            WITH observation AS (SELECT ?::timestamptz AS at)
-            SELECT (SELECT count(*) FROM prc_procurements WHERE created_at>=at-interval '30 min' AND created_at<at) procurements,
-                   (SELECT count(*) FROM prc_procurement_documents WHERE observed_at>=at-interval '30 min' AND observed_at<at AND removed_at IS NULL) links,
-                   (SELECT count(*) FROM bh_profile_bindings b JOIN bh_workstations w ON w.id=b.workstation_id
-                    WHERE w.enabled AND w.last_seen_at>=at-interval '5 min' AND b.apply_status='applied'
-                      AND b.namespace='eis' AND b.applied_generation=b.desired_generation) profiles,
-                   (SELECT count(*) FROM prc_operation_intents WHERE stage='download' AND state='pending') pending_download,
-                   EXISTS (SELECT FROM prc_settings WHERE "group"='pipeline_concurrency'
-                          AND name='auto_analysis_enabled' AND payload::text='true') automatic,
-                   count(*) FILTER (WHERE e.created_at>=at-interval '30 min') estimates_m30,
-                   count(*) FILTER (WHERE e.created_at>=at-interval '1 hour') estimates_h1,
-                   count(e.id) estimates_h24, count(DISTINCT e.procurement_id) procurements_h24
-            FROM observation LEFT JOIN prc_estimates e ON e.created_at>=at-interval '1 day' AND e.created_at<at
-            GROUP BY at
-            SQL, [$at->toISOString()]) ?? throw new LogicException('Missing pipeline output');
+        $output = $this->pipeline->output($at);
 
         $stages = [];
         $results = [];
@@ -62,12 +47,12 @@ final readonly class PipelineBalance
             foreach (self::COUNTERS as $name) {
                 $m[$name] = $row->nullableInt($name) ?? 0;
             }
-            if ($row->bool('eis') && ($stage === 'listing' || $stage === 'detail')) {
+            if ($row->bool('source_active') && ($stage === 'listing' || $stage === 'detail')) {
                 $m['profiles'] = $output->int('profiles');
                 $key = $stage === 'listing' ? 'procurements' : 'links';
                 $m[$key] = $output->int($key);
             }
-            if ($stage === 'download' && $row->bool('eis') && $output->bool('automatic')) {
+            if ($stage === 'download' && $row->bool('source_active') && $output->bool('automatic')) {
                 $m['pending_download'] = $output->int('pending_download');
                 $m['links_m30'] = $output->int('links');
                 $m['source_limit'] = $this->downloads->initialDemandLimit();

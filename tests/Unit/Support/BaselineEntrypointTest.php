@@ -14,6 +14,7 @@ function processCoreBaselineFixture(): string
         'tests/Support/ProcessCore/verify-baseline.php',
         'tests/Support/ProcessCore/BaselineVerifier.php',
         'tests/Support/ProcessCore/SchemaInventory.php',
+        'tests/Support/ProcessCore/catalog.sql',
         'tests/Support/ProcessCore/schema-inventory.json',
         'tests/Fixtures/ProcessCore/manifest.json',
         'tests/Fixtures/ProcessCore/runtime-inputs.json',

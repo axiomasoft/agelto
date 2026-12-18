@@ -179,7 +179,23 @@ final class SchemaInventory
         $migrations = $inventory['migrations'] ?? [];
         $paths = array_column($migrations, 'path');
         $actualPaths = array_map(static fn (string $p): string => substr($p, strlen($root) + 1), glob($root.'/database/migrations/*.php'));
-        sort($paths);
+        $require(($inventory['provenance']['current'] ?? null) === self::provenance($inventory), 'schema provenance mismatch');
+        $timestamps = [];
+        foreach ($paths as $path) {
+            $require(preg_match('/^\d{4}_\d{2}_\d{2}_\d{6}_/', basename($path)) === 1, 'invalid migration timestamp: '.$path);
+            $timestamps[substr(basename($path), 0, 17)][] = basename($path);
+        }
+        // Already journalled on main. Laravel applies ties in lexical filename order.
+        $require(array_filter($timestamps, static fn (array $files): bool => count($files) > 1) === [
+            '2026_10_25_100000' => [
+                '2026_10_25_100000_create_prc_process_ledger_tables.php',
+                '2026_10_25_100000_create_prc_process_network_tables.php',
+            ],
+            '2026_12_18_130000' => [
+                '2026_12_18_130000_create_discovery_schema.php',
+                '2026_12_18_130000_create_ops_supervisor.php',
+            ],
+        ], 'duplicate migration timestamp or historical order drift');
         sort($actualPaths);
         $require($paths === $actualPaths && count(array_unique($paths)) === count($paths), 'migration inventory differs from the complete source set');
 
@@ -304,9 +320,23 @@ final class SchemaInventory
         }
         if ($actual !== null) {
             self::checkCatalog($baseline, $enums, $actual, $require);
+            foreach (['ops_settings', 'discovery_domain', 'discovery_view', 'migration_order'] as $field) {
+                $expected = $inventory['baseline']['installation'][$field] ?? null;
+                $require($expected !== null && self::canonicalizeMaps($actual['catalog'][$field] ?? null) === self::canonicalizeMaps($expected), 'installation differs: '.$field);
+            }
         }
 
         return $errors;
+    }
+
+    public static function provenance(array $inventory): array
+    {
+        return [
+            'migration_sha256' => hash('sha256', json_encode($inventory['migrations'], JSON_THROW_ON_ERROR)),
+            'ddl_sha256' => hash('sha256', implode("\n", array_column($inventory['baseline']['tables'], 'definition'))),
+            'installation_sha256' => hash('sha256', json_encode($inventory['baseline']['installation'], JSON_THROW_ON_ERROR)),
+            'projection_sha256' => hash_file('sha256', __DIR__.'/catalog.sql'),
+        ];
     }
 
     private static function order(string $item): int
@@ -370,32 +400,43 @@ final class SchemaInventory
         $catalogEnums = $hasCatalogEnums ? $catalog['enums'] : [];
         $require($catalogEnums === [], 'real PG ENUM types must be empty');
         $require(self::canonicalizeMaps($catalogEnums) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
-        $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
-        preg_match_all('/CREATE TABLE public\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);
-        $definitions = [];
-        foreach ($matches as $match) {
-            if (! in_array($match[1], $children, strict: true)) {
-                $definitions[$match[1]] = self::withoutNotNullConstraintNames($match[0]);
-            }
-        }
-        $expectedNames = array_keys($baseline);
-        $actualNames = array_keys($definitions);
-        sort($expectedNames);
-        sort($actualNames);
-        $require($expectedNames === $actualNames, 'real catalog root table set differs from inventory');
+        $tables = self::catalogTables($actual);
+        $require(array_diff_key($tables, $baseline) === [] && array_diff_key($baseline, $tables) === [], 'real catalog root table set differs from inventory');
         foreach ($baseline as $name => $table) {
-            $require(($definitions[$name] ?? null) === $table['definition'], 'real column/type/nullability/CHECK DDL differs: '.$name);
-            $constraints = array_values(array_filter($catalog['constraints'], static fn (array $r): bool => $r['schema'] === 'public' && $r['table_name'] === $name));
-            $indexes = array_values(array_filter($catalog['indexes'], static fn (array $r): bool => $r['schemaname'] === 'public' && $r['tablename'] === $name));
-            $columns = array_values(array_filter($catalog['columns'], static fn (array $r): bool => $r['table_schema'] === 'public' && $r['table_name'] === $name));
-            $require(self::canonicalizeMaps($columns) === self::canonicalizeMaps($table['columns']), 'real column inventory differs: '.$name);
-            $require(self::canonicalizeMaps($constraints) === self::canonicalizeMaps($table['constraints']), 'real FK/CHECK/UNIQUE inventory differs: '.$name);
-            $require(self::canonicalizeMaps($indexes) === self::canonicalizeMaps($table['indexes']), 'real index inventory differs: '.$name);
+            foreach (['definition' => 'column/type/nullability/CHECK DDL', 'columns' => 'column inventory',
+                'constraints' => 'FK/CHECK/UNIQUE inventory', 'indexes' => 'index inventory'] as $key => $label) {
+                $require(self::canonicalizeMaps($tables[$name][$key] ?? null) === self::canonicalizeMaps($table[$key]), "real $label differs: ".$name);
+            }
         }
     }
 
+    /** Project the same physical fields for generation and verification. */
+    public static function catalogTables(array $actual): array
+    {
+        $catalog = $actual['catalog'];
+        $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
+        preg_match_all('/CREATE TABLE (public|discovery)\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);
+        $definitions = [];
+        foreach ($matches as $match) {
+            $name = $match[1] === 'public' ? $match[2] : 'discovery.'.$match[2];
+            if (! in_array($name, $children, strict: true)) {
+                $definitions[$name] = self::withoutNotNullConstraintNames($match[0]);
+            }
+        }
+        $tables = [];
+        foreach ($definitions as $name => $definition) {
+            [$schema, $relation] = str_contains($name, '.') ? explode('.', $name, 2) : ['public', $name];
+            $constraints = array_values(array_filter($catalog['constraints'], static fn (array $r): bool => $r['schema'] === $schema && $r['table_name'] === $relation));
+            $indexes = array_values(array_filter($catalog['indexes'], static fn (array $r): bool => $r['schemaname'] === $schema && $r['tablename'] === $relation));
+            $columns = array_values(array_filter($catalog['columns'], static fn (array $r): bool => $r['table_schema'] === $schema && $r['table_name'] === $relation));
+            $tables[$name] = compact('definition', 'columns', 'constraints', 'indexes');
+        }
+
+        return $tables;
+    }
+
     /** Ignore map insertion order while retaining strict scalar types and list order. */
-    private static function canonicalizeMaps(mixed $value): mixed
+    public static function canonicalizeMaps(mixed $value): mixed
     {
         if (! is_array($value)) {
             return $value;
@@ -448,6 +489,14 @@ final class SchemaInventory
         foreach ($inventory['migrations'] as $m) {
             $lines[] = '| `'.basename($m['path']).'` | '.$m['action'].' | '.self::cell($m['reason']).' |';
         }
+        $lines[] = '';
+        $lines[] = 'Параметры Process Outbox — `'.self::cell(strstr($inventory['baseline']['tables']['prc_process_outbox']['definition'], 'WITH (')).'`';
+        $lines[] = '';
+        $lines[] = 'Начальные настройки Ops — `'.json_encode($inventory['baseline']['installation']['ops_settings'], JSON_THROW_ON_ERROR).'`';
+        $lines[] = '';
+        $lines[] = 'Домен `discovery.sha256` — `'.self::cell($inventory['baseline']['installation']['discovery_domain']).'`';
+        $lines[] = '';
+        $lines[] = 'Представление `discovery.blacklist` — `'.self::cell($inventory['baseline']['installation']['discovery_view']).'`';
         $lines = [...$lines, '', '### Legacy tables', '', '| Table | Replacement |', '| --- | --- |'];
         foreach ($inventory['legacy'] as $name => $t) {
             $lines[] = '| '.$name.' | '.self::cell($t['replacement']).' |';

@@ -9,7 +9,7 @@ use PhpToken;
 /** Syntactic call sites only. An expression may contain several sites, e.g. table + whereRaw. */
 final class QuerySites
 {
-    /** @return list<array{line: int, category: string, method: string}> */
+    /** @return list<array{line: int, category: string, method: string, index: int}> */
     public static function in(string $php): array
     {
         $tokens = array_values(array_filter(PhpToken::tokenize($php), static fn (PhpToken $t): bool => ! $t->isIgnorable()));
@@ -49,7 +49,7 @@ final class QuerySites
             };
 
             if ($category !== null) {
-                $sites[] = ['line' => $token->line, 'category' => $category, 'method' => $name];
+                $sites[] = ['line' => $token->line, 'category' => $category, 'method' => $name, 'index' => $i];
             }
         }
 

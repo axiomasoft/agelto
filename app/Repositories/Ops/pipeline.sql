@@ -10,14 +10,14 @@ stages(stage, purpose, lane, task) AS (VALUES
 ),
 paused AS (SELECT scope_key FROM prc_control_scopes WHERE desired_mode <> 'enabled'),
 active AS (
-    SELECT s.*, NOT EXISTS (SELECT FROM paused WHERE scope_key = purpose || ':platform:eis') eis
+    SELECT s.*, NOT EXISTS (SELECT FROM paused WHERE scope_key = purpose || ':platform:' || ?::text) source_active
     FROM stages s
     WHERE NOT EXISTS (SELECT FROM paused WHERE scope_key IN ('system', purpose, purpose || ':stage:' || stage))
       AND (
-        (NOT EXISTS (SELECT FROM paused WHERE scope_key = purpose || ':platform:eis')
+        (NOT EXISTS (SELECT FROM paused WHERE scope_key = purpose || ':platform:' || ?::text)
           AND (purpose <> 'documents' OR EXISTS (SELECT FROM prc_settings WHERE "group"='pipeline_concurrency'
               AND name='auto_analysis_enabled' AND payload::text='true')))
-        OR EXISTS (SELECT FROM prc_process_work w WHERE w.stage=s.stage AND w.cohort_key<>'platform:eis'
+        OR EXISTS (SELECT FROM prc_process_work w WHERE w.stage=s.stage AND w.cohort_key<>'platform:' || ?::text
              AND w.state IN ('ready','admitted','running','deferred')
              AND NOT EXISTS (SELECT FROM paused WHERE scope_key=purpose || ':' ||
                  CASE WHEN w.cohort_key='manual' THEN 'cohort:manual' ELSE w.cohort_key END))
@@ -87,7 +87,7 @@ browser AS (
     WHERE t.updated_at>=at-interval '5 min' AND t.updated_at<at
     GROUP BY l.task_kind
 )
-SELECT s.stage, s.eis, l.max_running, l.max_outstanding, parent.max_running parent_running_limit,
+SELECT s.stage, s.source_active, l.max_running, l.max_outstanding, parent.max_running parent_running_limit,
        parent.max_outstanding parent_outstanding_limit,
        (SELECT count(*) FROM prc_process_reservations WHERE lane_id=parent.id AND state='running') parent_running,
        (SELECT count(*) FROM prc_process_reservations WHERE lane_id=parent.id) parent_outstanding,
@@ -97,4 +97,4 @@ SELECT s.stage, s.eis, l.max_running, l.max_outstanding, parent.max_running pare
 FROM active s LEFT JOIN prc_process_lanes l ON l.lane_key=s.lane
 LEFT JOIN prc_process_lanes parent ON parent.id=l.parent_lane_id
 LEFT JOIN queue q USING(stage) LEFT JOIN flow f USING(stage) LEFT JOIN attempts a USING(stage)
-LEFT JOIN browser b ON b.task_kind=s.task AND s.eis
+LEFT JOIN browser b ON b.task_kind=s.task AND s.source_active

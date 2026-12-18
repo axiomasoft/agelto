@@ -10,6 +10,7 @@ use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
  * processes authority не является: W/C считает ledger по active reservation rows.
  */
 return [
+    'balance_platform' => 'eis',
     'diagnostic_thresholds' => [
         'analysis_stuck_minutes' => (int) env('AI_PIPELINE_ANALYSIS_STUCK_MINUTES', 30),
         'checkpoint_stuck_minutes' => (int) env('AI_PIPELINE_CHECKPOINT_STUCK_MINUTES', 60),

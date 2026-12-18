@@ -47,7 +47,7 @@ it('checks estimates with extraction throughput even if the ready queue has drai
     foreach ([StageCode::Extraction, StageCode::Publication] as $stage) {
         $registry->register($stage, 'current');
     }
-    $base = ['eis' => true, 'max_running' => 2, 'max_outstanding' => 4];
+    $base = ['source_active' => true, 'max_running' => 2, 'max_outstanding' => 4];
     DB::shouldReceive('select')->once()->andReturn([
         (object) ($base + ['stage' => 'extraction', 'm30' => 12, 'versions' => 'old']),
         (object) ($base + ['stage' => 'publication']),

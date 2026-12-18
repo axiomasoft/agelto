@@ -17,17 +17,22 @@ use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\PrepareWorkspace;
+use App\Services\Procurement\Document\Workspace\WorkspaceLockHandle;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 final readonly class PrepareStorageRepository
 {
     public function __construct(private AuthorityRepository $authority, private StorageCapacityRepository $capacity,
-        private ProcessTransaction $transactions, private PreparePolicy $policy, private SubjectLockResolver $subjects) {}
+        private ProcessTransaction $transactions, private PreparePolicy $policy, private SubjectLockResolver $subjects,
+        private ArtifactGarbageCollector $gc) {}
 
     public function reserve(ExecutionLease $lease, ?int $sourceBytes = null): PrepareReservations|StageBlocked|null
     {
@@ -77,6 +82,64 @@ final readonly class PrepareStorageRepository
             // Roll back BOTH reservations if either domain cannot fit the full ceiling.
             return null;
         }
+    }
+
+    /** Only the returning handler or reconciliation of a non-running attempt may retry an abandoned workspace. */
+    public function retryTemporaryCleanup(StorageReservationRequest $request, PrepareWorkspace $workspace, bool $handlerFinished = false): bool
+    {
+        $row = $this->capacity->reservation($request);
+        $this->capacity->assertIdentity($request, $row);
+        if ($request->phase !== StoragePhase::Prepare || $request->workId === null
+            || $request->disk !== $this->policy->temporaryDisk || $request->domainId != $this->domain($this->policy->temporaryDomain)) {
+            throw new \LogicException('Expected a temporary prepare reservation.');
+        }
+
+        if (! $handlerFinished && $this->capacity->isLedgerOwnerActive($request)) {
+            return false;
+        }
+        if ($row->string('status') === 'writing' && self::stoppedWithoutOwnerFile($request)) {
+            // GC still verifies deletion and removes sidecars before returning the bytes.
+            $this->capacity->finishStoppedWrite($request);
+
+            return $this->gc->cleanup($request);
+        }
+
+        return $workspace->cleanup($request);
+    }
+
+    public static function stoppedWithoutOwnerFile(StorageReservationRequest $request): bool
+    {
+        $disk = Storage::disk($request->disk);
+        if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            return false;
+        }
+        $path = $disk->path($request->objectKey());
+        $parent = dirname($path);
+        clearstatcache(true);
+        // A failed stat on an unavailable mount or inaccessible directory is not evidence of deletion.
+        $uploads = dirname($parent);
+        if (! is_dir($uploads) || ! is_readable($uploads) || ! is_executable($uploads) || is_link($parent)) {
+            return false;
+        }
+        if (! file_exists($parent)) {
+            return true;
+        }
+        if (! is_dir($parent) || ! is_readable($parent) || ! is_executable($parent)
+            || WorkspaceLockHandle::isLocked($path.'.lock') || is_link($path)
+            || file_exists($path.'.owner') || is_link($path.'.owner')) {
+            return false;
+        }
+        if (! file_exists($path)) {
+            return true;
+        }
+
+        // Partial directory deletion can leave the handler's stop receipt without owner.json.
+        // Leave any tool evidence (including legacy receipts) to PrepareWorkspace.
+        return is_dir($path) && is_readable($path) && is_executable($path)
+            && ! file_exists($path.'/owner.json') && ! is_link($path.'/owner.json')
+            && ! is_link($path.'/php-finished') && is_file($path.'/php-finished')
+            && @file_get_contents($path.'/php-finished') === $request->id->value
+            && glob($path.'/tool-*') === [] && ! PrepareWorkspace::directoryHasActiveTools($path);
     }
 
     private function domain(string $key): ProcessUuid

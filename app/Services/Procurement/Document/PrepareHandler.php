@@ -333,18 +333,8 @@ final readonly class PrepareHandler implements StageHandler
 
             return new StageDeferred(DeferralReason::ConverterUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } finally {
-            if ($directory !== null) {
-                try {
-                    $this->workspace->finish($r->workspace);
-                } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
-                }
-            }
-            try {
-                $this->gc->cleanup($r->spool);
-            } catch (\Throwable $cleanupFailure) {
-                ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
-            }
+            $this->releaseTemporary($r->workspace, opened: $directory !== null);
+            $this->releaseTemporary($r->spool, opened: false);
             if (! $keepOutput) {
                 try {
                     $this->gc->cleanup($r->output);
@@ -352,6 +342,29 @@ final readonly class PrepareHandler implements StageHandler
                     ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
                 }
             }
+        }
+    }
+
+    private function releaseTemporary(StorageReservationRequest $request, bool $opened): void
+    {
+        try {
+            if ($opened ? $this->workspace->finish($request) : $this->gc->cleanup($request)) {
+                return;
+            }
+        } catch (\Throwable $failure) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+        }
+
+        try {
+            if ($opened) {
+                // finish() can fail writing php-finished before dropping this handler's flock.
+                $this->workspace->clearFileWriter($request);
+            }
+            if (! $this->storage->retryTemporaryCleanup($request, $this->workspace, handlerFinished: true)) {
+                ProcessLog::deliveryWarning('prepare_cleanup_pending', ['reservation_id' => $request->id->value]);
+            }
+        } catch (\Throwable $failure) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 

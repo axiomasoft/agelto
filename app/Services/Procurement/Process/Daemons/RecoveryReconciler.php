@@ -15,11 +15,14 @@ use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
+use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
 use App\Services\Procurement\Analysis\Recovery\SchedulesProviderRecovery;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
@@ -67,6 +70,8 @@ final class RecoveryReconciler
      */
     private array $expiredRunningRetries = [];
 
+    private ?ProcessUuid $prepareWriteCursor = null;
+
     /** @var array{sort: string, id: string}|null */
     private ?array $admittedCursor = null;
 
@@ -113,6 +118,7 @@ final class RecoveryReconciler
     {
         return [
             $this->category('expired_running', $this->recoverExpiredRunning(...)),
+            $this->category('prepare_temporary_cleanup', $this->recoverPrepareWrites(...)),
             $this->category('admitted', $this->recoverAdmitted(...)),
             $this->category('blocked_release', $this->releaseBlocked(...)),
             $this->category('blocked_provider', $this->recoverBlockedProvider(...)),
@@ -163,6 +169,32 @@ final class RecoveryReconciler
         }
 
         return $recovered;
+    }
+
+    /** @param (\Closure(bool=): void)|null $heartbeat */
+    public function recoverPrepareWrites(?\Closure $heartbeat = null): int
+    {
+        $writes = app(StorageCapacityRepository::class)->abandonedPrepareWrites($this->prepareWriteCursor, self::BATCH);
+        if ($writes === []) {
+            $this->prepareWriteCursor = null;
+
+            return 0;
+        }
+        $storage = app(PrepareStorageRepository::class);
+        $workspace = app(PrepareWorkspace::class);
+        $cleaned = 0;
+        foreach ($writes as $request) {
+            DaemonStopRequested::checkpoint($heartbeat);
+            $this->prepareWriteCursor = $request->id;
+            $workId = new WorkId($request->workId ?? throw new \LogicException('Prepare reservation without work.'));
+            $cleaned += $this->isolated('prepare_temporary_cleanup', $workId,
+                static fn (): int => (int) $storage->retryTemporaryCleanup($request, $workspace));
+        }
+        if (count($writes) < self::BATCH) {
+            $this->prepareWriteCursor = null;
+        }
+
+        return $cleaned;
     }
 
     private function recoverOneExpiredRunning(WorkId $workId): int

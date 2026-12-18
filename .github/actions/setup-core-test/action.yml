@@ -29,6 +29,14 @@ runs:
     - uses: ./.github/actions/restore-kit
       if: inputs.prepared == 'true'
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - id: layers
+      shell: bash
+      env:
+        PHP_KEY: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/php/Dockerfile', 'docker/php/conf.d/**', 'composer.lock', 'docker/private-vendors.lock.json') }}
+        POSTGRES_KEY: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/postgres/Dockerfile', 'docker/postgres/*.sh') }}
+      run: |
+        echo "php=core-test-php-$PHP_KEY" >> "$GITHUB_OUTPUT"
+        echo "postgres=core-test-postgres-$POSTGRES_KEY" >> "$GITHUB_OUTPUT"
     - name: Load isolated images
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       with:
@@ -39,9 +47,9 @@ runs:
         targets: app,core-postgres
         load: true
         set: |
-          app.cache-from=type=gha,scope=core-test-php
-          core-postgres.cache-from=type=gha,scope=core-test-postgres
-          ${{ inputs.write-cache == 'true' && 'app.cache-to=type=gha,scope=core-test-php,mode=max' || '' }}
-          ${{ inputs.write-cache == 'true' && 'core-postgres.cache-to=type=gha,scope=core-test-postgres,mode=max' || '' }}
+          app.cache-from=type=gha,scope=${{ steps.layers.outputs.php }}
+          core-postgres.cache-from=type=gha,scope=${{ steps.layers.outputs.postgres }}
+          ${{ inputs.write-cache == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('app.cache-to=type=gha,scope={0},mode=max', steps.layers.outputs.php) || '' }}
+          ${{ inputs.write-cache == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('core-postgres.cache-to=type=gha,scope={0},mode=max', steps.layers.outputs.postgres) || '' }}
     - shell: bash
       run: make core-test-up CORE_TEST_PREBUILT=1
