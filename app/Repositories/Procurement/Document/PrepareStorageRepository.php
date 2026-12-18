@@ -133,13 +133,20 @@ final readonly class PrepareStorageRepository
             return true;
         }
 
-        // Partial directory deletion can leave the handler's stop receipt without owner.json.
+        // Partial directory deletion can leave an empty directory or the handler's stop receipt without owner.json.
         // Leave any tool evidence (including legacy receipts) to PrepareWorkspace.
-        return is_dir($path) && is_readable($path) && is_executable($path)
-            && ! file_exists($path.'/owner.json') && ! is_link($path.'/owner.json')
-            && ! is_link($path.'/php-finished') && is_file($path.'/php-finished')
-            && @file_get_contents($path.'/php-finished') === $request->id->value
-            && glob($path.'/tool-*') === [] && ! PrepareWorkspace::directoryHasActiveTools($path);
+        if (! is_dir($path) || ! is_readable($path) || ! is_executable($path)
+            || file_exists($path.'/owner.json') || is_link($path.'/owner.json')
+            || glob($path.'/tool-*') !== [] || PrepareWorkspace::directoryHasActiveTools($path)) {
+            return false;
+        }
+        $entries = scandir($path);
+        if ($entries === ['.', '..']) {
+            return true;
+        }
+
+        return ! is_link($path.'/php-finished') && is_file($path.'/php-finished')
+            && @file_get_contents($path.'/php-finished') === $request->id->value;
     }
 
     private function domain(string $key): ProcessUuid
