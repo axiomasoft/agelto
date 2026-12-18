@@ -385,7 +385,6 @@ final readonly class AgentHubAsyncGeneration
         if ($response->status !== null && $body !== null && AgentHubReceiptPolicy::isSubmitRejection($response->status, $body)) {
             $call = $this->requests->get($operation->physicalCallId);
             $receipt = $this->putReceipt($call, $response->status, $body, $response->headers);
-            $receiptMeta = $this->extractReceiptMeta($call, $receipt, $response->status, $body);
             $isNonbillableRetry = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry;
             $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, consumeLinkage: ! $isNonbillableRetry, execution: $execution);
             $this->handleTerminalFailureReceipt(

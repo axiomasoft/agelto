@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\CreateParsingDictionary;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\EditParsingDictionary;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries;
@@ -76,8 +77,9 @@ test('ParsingDictionaryResource: список, создание, просмот�
         ->assertCanSeeTableRecords([$headers])
         ->mountTableAction('previewPromptBlock', $headers)
         ->assertSchemaComponentStateSet('rules_hash', $expectedHash)
-        ->assertSchemaComponentExists('prompt_block', checkComponentUsing: static function (TextEntry $entry): bool {
-            expect((string) $entry->getState())->toContain('estimate_column_headers:')
+        ->assertSchemaComponentExists('prompt_block', checkComponentUsing: static function (TextEntry $entry) use ($expectedBlock): bool {
+            expect($entry->getState())->toBe($expectedBlock)
+                ->toContain('estimate_column_headers:')
                 ->toContain('- position_no: «№ п/п»');
 
             return true;
@@ -172,7 +174,8 @@ test('EntriesRelationManager проверяет SafeRegex для match_mode=rege
 
     $generator = app(PromptContextGenerator::class);
     // Прогреваем кэш до правки.
-    $before = $generator->generateForCode('estimate_column_headers');
+    $step = EstimatePromptStep::ExtractionRows;
+    $before = $generator->renderForStep($step->documentTypeScope(), $step);
     expect($before)->not->toContain('АлиасЧерезFilament_P42');
 
     Livewire::test(EntriesRelationManager::class, [
@@ -188,8 +191,9 @@ test('EntriesRelationManager проверяет SafeRegex для match_mode=rege
         ])
         ->assertHasNoTableActionErrors();
 
-    expect($generator->generateForCode('estimate_column_headers'))
-        ->toContain('АлиасЧерезFilament_P42');
+    $after = $generator->renderForStep($step->documentTypeScope(), $step);
+    expect($after)->toContain('АлиасЧерезFilament_P42')
+        ->and($generator->rulesHash($after))->not->toBe($generator->rulesHash($before));
 });
 
 test('Golden Eval Gate сообщает о непройденном шлюзе при пустом датасете и подтверждает проход только при реальных метриках', function (): void {

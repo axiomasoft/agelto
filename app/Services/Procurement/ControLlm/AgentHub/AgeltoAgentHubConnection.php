@@ -86,18 +86,6 @@ final readonly class AgeltoAgentHubConnection
         return $this->token;
     }
 
-    public function toCoreConnection(): AgentHubConnection
-    {
-        return new AgentHubConnection(
-            connectionId: $this->id,
-            baseUrl: $this->origin,
-            token: $this->token,
-            webhooksEnabled: $this->webhooksEnabled,
-            pollIntervalSeconds: $this->pollInterval,
-            maxWaitSeconds: $this->maxWait,
-        );
-    }
-
     /** @return array<string, mixed> */
     public function __debugInfo(): array
     {

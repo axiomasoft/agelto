@@ -649,8 +649,6 @@ final readonly class StandaloneLlmCallRunner
         }
 
         $asyncOps = $this->asyncRepo();
-        $jobClient = $this->jobClient();
-        $codec = $this->codec();
 
         try {
             $metadata = CanonicalJson::decodeAssocObject($bodyBytes);

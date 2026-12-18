@@ -129,7 +129,8 @@ test('previewDictionary работает через репозиторий да�
     $generator = app(PromptContextGenerator::class);
     $preview = $generator->previewDictionary($headers);
 
-    expect($generator->generateForCode('estimate_column_headers'))->toBe('')
+    $step = EstimatePromptStep::ExtractionRows;
+    expect($generator->renderForStep($step->documentTypeScope(), $step))->not->toContain('estimate_column_headers:')
         ->and($preview)->toContain('estimate_column_headers:')
         ->and($preview)->toContain('- index_code: «Индексы», «Индекс», «Ин»')
         ->and($preview)->toContain('- index_value: «Индексы», «Индекс», «Ин»');

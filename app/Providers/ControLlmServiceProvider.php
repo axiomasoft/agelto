@@ -64,6 +64,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
 use Packman\Plugins\Laravel\ExtensionRegistrar;
 use Proxyma\Contracts\Execution\AttemptProofQueries;
+use Psr\Log\LoggerInterface;
 use ReflectionClass;
 
 /**
@@ -96,6 +97,7 @@ final class ControLlmServiceProvider extends ServiceProvider
             transport: $app->make(AgentHubCatalogTransport::class),
             targets: $app->make(ExecutionTargetRepository::class),
             validator: $app->make(CanonicalSchemaValidator::class),
+            logger: $app->make(LoggerInterface::class),
         ));
         $this->app->bind(AgentHubWebhookController::class, static fn (Application $app): AgentHubWebhookController => new AgentHubWebhookController(
             operations: $app->make(AsyncOperationRepository::class),

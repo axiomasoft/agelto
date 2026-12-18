@@ -45,12 +45,6 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
     ];
 
     /** @var list<string> */
-    public const array TRANSIENT_CAPACITY_OR_ROUTE_CODES = [
-        ...self::CAPACITY_WAIT_CODES,
-        ...self::ROUTE_UNAVAILABLE_CODES,
-    ];
-
-    /** @var list<string> */
     private const array TRANSIENT_SUBMIT_REJECTION_CODES = [
         'concurrent_job_limit',
         'rate_limit',
@@ -184,7 +178,7 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
                 retryAfterSeconds: self::resolvedRetryAfterSeconds($headers),
             );
         }
-        if (self::isSubmitRejection($httpStatus, $body)) {
+        if (self::isPermanentSubmitRejection($httpStatus, $body)) {
             return new ReceiptAssessment(ReceiptOutcome::BilledError, '0', 'agenthub/1:submit_rejected');
         }
         $value = json_decode($body, true);
@@ -260,9 +254,12 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
     public static function isSubmitRejection(int $httpStatus, string $body): bool
     {
-        if (self::isTransientSubmitRejection($httpStatus, $body)) {
-            return true;
-        }
+        return self::isTransientSubmitRejection($httpStatus, $body)
+            || self::isPermanentSubmitRejection($httpStatus, $body);
+    }
+
+    private static function isPermanentSubmitRejection(int $httpStatus, string $body): bool
+    {
         if ($httpStatus === 409) {
             return self::extractStructuredErrorCode($body) === 'idempotency_conflict';
         }
@@ -275,21 +272,22 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
     public static function isTransientSubmitRejection(int $httpStatus, string $body): bool
     {
+        if (! in_array($httpStatus, [429, 502, 503, 504], true)) {
+            return false;
+        }
+
         $code = self::extractStructuredErrorCode($body) ?? self::extractErrorSignal($body);
         if ($code === null) {
             return false;
         }
 
         $normalized = strtolower($code);
-        if (in_array($httpStatus, [429, 502, 503, 504], true) && self::isTransientCapacityOrRouteCode($normalized)) {
+        if (self::isTransientCapacityOrRouteCode($normalized)) {
             return true;
         }
 
-        if (! in_array($httpStatus, [429, 503], true)) {
-            return false;
-        }
-
-        return in_array($normalized, self::TRANSIENT_SUBMIT_REJECTION_CODES, true);
+        return in_array($httpStatus, [429, 503], true)
+            && in_array($normalized, self::TRANSIENT_SUBMIT_REJECTION_CODES, true);
     }
 
     private static function extractStructuredErrorCode(string $body): ?string

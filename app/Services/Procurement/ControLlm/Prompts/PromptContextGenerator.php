@@ -82,13 +82,6 @@ final readonly class PromptContextGenerator
         return $this->renderDictionaries($dictionaries);
     }
 
-    public function generateForCode(string $code): string
-    {
-        $dictionary = $this->dictionaries->findByCode($code);
-
-        return $dictionary === null ? '' : $this->renderDictionaries([$dictionary]);
-    }
-
     public function previewDictionary(ParsingDictionary $dictionary): string
     {
         $id = $dictionary->getKey();
