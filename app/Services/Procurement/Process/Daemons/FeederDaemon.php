@@ -70,6 +70,7 @@ final class FeederDaemon implements ProcessDaemon
             $this->authoritySync->ensureBaseline();
             $this->baselineEnsured = true;
             $boundary->assertClean();
+            DaemonStopRequested::checkpoint($heartbeat);
         }
         $wakes = $this->delivery->claim(OutboxKind::FeederWake);
         $now = $this->clock->monotonicNs();
@@ -120,6 +121,7 @@ final class FeederDaemon implements ProcessDaemon
                     $targets = $decodedWakes['targets'][$lane] ?? [];
                     if ($targets !== []) {
                         $granted += $this->feeder->admitTargeted($lane, array_values($targets), $heartbeat);
+                        DaemonStopRequested::checkpoint($heartbeat);
                     }
                     $granted += $this->feeder->tick($lane, $heartbeat);
                 } catch (\Throwable $failure) {

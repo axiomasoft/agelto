@@ -1160,6 +1160,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "История прогонов очистки и результаты обработчиков."
+        },
+        {
+            "path": "database/migrations/2026_12_18_110000_index_process_feeder_candidates.php",
+            "sha256": "68c6de94f7b65427a69b95b8c672f3981eb55a6ed9533786c47d4719c33da90b",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Приоритетная выдача свежих работ площадок без сортировки всей когорты."
         }
     ],
     "baseline": {
@@ -25102,6 +25109,12 @@
                     {
                         "schemaname": "public",
                         "tablename": "prc_process_work",
+                        "indexname": "prc_work_priority_idx",
+                        "indexdef": "CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
                         "indexname": "prc_work_proxy_queue_idx",
                         "indexdef": "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))"
                     },
@@ -38554,6 +38567,7 @@
                 "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)",
                 "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))",
                 "CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL",
+                "CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))",
                 "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))",
                 "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
             ],

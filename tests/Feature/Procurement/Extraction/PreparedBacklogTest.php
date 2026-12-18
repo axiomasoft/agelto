@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 
 pest()->group('document-processing', 'analysis-execution');
@@ -422,12 +423,25 @@ test('restoreStaleSuppressions обходит закупки батчами с �
     expect($deduplicator->restoreStaleSuppressions())->toBe($remainingBeforeResume)
         ->and(DB::table('prc_documents')->whereIn('procurement_id', $procurementIds)->where('status', 'deduplicated_sibling')->count())->toBe(0);
 
+    // A feed tick visits one page. A new suppression behind the cursor waits for wrap.
+    $suppress = static fn (array $ids) => DB::table('prc_documents')->whereIn('procurement_id', $ids)->update([
+        'status' => 'deduplicated_sibling', 'deduplicated_by_document_id' => $baseDocId,
+        'deduplication_reason' => 'stale_reason',
+    ]);
+    $suppress($procurementIds);
+    $pending = DB::table('prc_documents')->whereIn('procurement_id', $procurementIds)->where('status', 'deduplicated_sibling');
     $feederCheckpoints = [];
-    $feeder = app(AnalysisFeeder::class);
+    $feeder = DocumentFeederFixtures::sourceProducer();
     $feederHeartbeat = static function (bool $checkpoint = false) use (&$feederCheckpoints): void {
         $feederCheckpoints[] = $checkpoint;
     };
     $feeder->reconcile($feederHeartbeat);
     expect($feederCheckpoints)->not->toBeEmpty()
         ->and(in_array(true, $feederCheckpoints, true))->toBeTrue();
+    expect($pending->count())->toBe(5);
+    $suppress([$procurementIds[0]]);
+    $feeder->reconcile();
+    expect($pending->soleValue('procurement_id'))->toBe($procurementIds[0]);
+    $feeder->reconcile();
+    expect($pending->count())->toBe(0);
 });

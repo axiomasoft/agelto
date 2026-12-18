@@ -94,7 +94,7 @@ final class WorkFeeder
             if ($current->outstanding >= $current->maxOutstanding) {
                 break;
             }
-            $eligible = $this->eligibleCohorts($stages, $loads);
+            $eligible = $this->eligibleCohorts($stages, $loads, $heartbeat);
             if ($eligible === []) {
                 break;
             }
@@ -147,10 +147,11 @@ final class WorkFeeder
                 if ($current === null || $current->outstanding >= $current->maxOutstanding) {
                     return $granted;
                 }
-                $eligible = $this->eligibleCohorts($stages, $loads);
+                $eligible = $this->eligibleCohorts($stages, $loads, $heartbeat);
                 if ($eligible === []) {
                     return $granted;
                 }
+                DaemonStopRequested::checkpoint($heartbeat);
                 $result = $this->admissions->admit($workId, $current->cursor, count($eligible));
                 if ($result->status === AdmissionStatus::Admitted) {
                     $granted++;
@@ -309,9 +310,10 @@ final class WorkFeeder
      *
      * @param  list<StageCode>  $stages
      * @param  array<string, LaneLoad>  $loads
+     * @param  (Closure(bool=): void)|null  $heartbeat
      * @return array<string, list<StageCode>> cohort → stages, оба в byte-sorted порядке
      */
-    private function eligibleCohorts(array $stages, array $loads): array
+    private function eligibleCohorts(array $stages, array $loads, ?Closure $heartbeat): array
     {
         $pairs = $this->admissions->eligiblePairs($stages);
         if ($pairs === []) {
@@ -323,6 +325,7 @@ final class WorkFeeder
                 $definitions[$definition->key] = $definition;
             }
         }
+        DaemonStopRequested::checkpoint($heartbeat);
         $modes = $this->controls->modes(array_keys($definitions));
         if (count($modes) !== count($definitions)) {
             $this->transaction->run(fn () => $this->controls->ensureScopes(array_values($definitions)));

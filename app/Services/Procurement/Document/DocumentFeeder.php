@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Document;
 
 use App\Actions\Procurement\Process\CancelWork;
+use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 
@@ -27,31 +28,35 @@ final readonly class DocumentFeeder implements ReconcileCategory
         $created = 0;
 
         foreach ($this->works->orphanedInitialDownloads() as $orphan) {
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
             $created += (int) $this->revalidator->requeueOrphan($orphan, app(CancelWork::class));
         }
 
         // Operator demand is independent of automatic analysis and always targets one document.
+        DaemonStopRequested::checkpoint($heartbeat);
         foreach ($this->works->pendingManualDownloadDocumentIds() as $documentId) {
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
             $created += $this->works->activate(documentId: $documentId, manualOnly: true);
         }
 
         // Initial downloads are granted by AnalysisFeeder. Only existing versions can be revalidated.
         if ($this->downloads->enabled()) {
+            DaemonStopRequested::checkpoint($heartbeat);
             foreach ($this->works->dueRevalidationDocumentIds() as $documentId) {
-                $heartbeat?->__invoke();
+                DaemonStopRequested::checkpoint($heartbeat);
                 $created += (int) ($this->revalidator->allocate(documentId: $documentId) !== null);
             }
+            DaemonStopRequested::checkpoint($heartbeat);
             foreach ($this->works->pendingDownloadDocumentIds() as $documentId) {
-                $heartbeat?->__invoke();
+                DaemonStopRequested::checkpoint($heartbeat);
                 $created += $this->works->activate(documentId: $documentId);
             }
         }
 
         // Missing work only: a blocked/failed item keeps its history and cannot be reset by polling.
+        DaemonStopRequested::checkpoint($heartbeat);
         foreach ($this->works->missingPreparationDocumentIds() as $documentId) {
-            $heartbeat?->__invoke();
+            DaemonStopRequested::checkpoint($heartbeat);
             $created += $this->works->prepare(documentId: $documentId);
         }
 

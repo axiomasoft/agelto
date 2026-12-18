@@ -1,21 +1,8 @@
 name: TIA baseline
 
-# The graph only changes when PHP sources or tests change, so a push that touches neither
-# does not re-record it. No cron: after a quiet month the 30-day artifact expires and Pest
-# simply runs every test until the next recording; refresh it with workflow_dispatch.
+# Manual-only: main CI runs with --no-tia, so recording a 60-minute single-process TIA graph
+# on every push wastes runner minutes. Trigger manually via workflow_dispatch when needed.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'bootstrap/**'
-      - 'config/**'
-      - 'database/**'
-      - 'routes/**'
-      - 'resources/views/**'
-      - 'tests/**'
-      - 'composer.lock'
-      - 'phpunit.xml'
   workflow_dispatch:
 
 permissions:

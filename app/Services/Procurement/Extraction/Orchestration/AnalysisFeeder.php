@@ -54,25 +54,27 @@ use League\Flysystem\FilesystemException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Independent prepared backlog. No acquisition/source-health predicate, admission or provider call. */
-final readonly class AnalysisFeeder implements ReconcileCategory
+final class AnalysisFeeder implements ReconcileCategory
 {
     private const int MAX_ANALYSES = 50;
 
     private const int MAX_PAGES = 200;
 
+    private ?int $suppressionCursor = null;
+
     public function __construct(
-        private AnalysisTargetSelector $selector,
-        private AnalysisRecipeFactory $recipes,
-        private AnalysisRepository $analyses,
-        private DocumentWorkRepository $documents,
-        private IntentRepository $intents,
-        private WorkStoreRepository $works,
-        private RunStoreRepository $runs,
-        private ProcessTransaction $transactions,
-        private AnalysisFeederBackoff $backoff,
-        private ?AnalysisReuseService $reuse = null,
-        private ?ProcurementSiblingDeduplicator $deduplicator = null,
-        private ?RunReadRepository $runReads = null,
+        private readonly AnalysisTargetSelector $selector,
+        private readonly AnalysisRecipeFactory $recipes,
+        private readonly AnalysisRepository $analyses,
+        private readonly DocumentWorkRepository $documents,
+        private readonly IntentRepository $intents,
+        private readonly WorkStoreRepository $works,
+        private readonly RunStoreRepository $runs,
+        private readonly ProcessTransaction $transactions,
+        private readonly AnalysisFeederBackoff $backoff,
+        private readonly ?AnalysisReuseService $reuse = null,
+        private readonly ?ProcurementSiblingDeduplicator $deduplicator = null,
+        private readonly ?RunReadRepository $runReads = null,
     ) {}
 
     public function name(): string
@@ -88,7 +90,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         }
 
         $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
-        $deduplicator->restoreStaleSuppressions($heartbeat);
+        $deduplicator->restoreSuppressionBatch($this->suppressionCursor, $heartbeat);
 
         $reuse = $this->reuse ?? app(AnalysisReuseService::class);
         $created = 0;
@@ -102,7 +104,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                     $procurements[] = $candidate->procurementId;
                 }
             }
-            $duplicates = $procurements === [] ? [] : array_flip($deduplicator->deduplicatePreparedForProcurements($procurements));
+            $duplicates = $procurements === [] ? [] : array_flip($deduplicator->deduplicatePreparedForProcurements($procurements, $heartbeat));
 
             foreach ($page as $candidate) {
                 if (isset($duplicates[$candidate->documentId]) || isset($seen[$candidate->documentVersionId])) {
@@ -124,7 +126,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
         DaemonStopRequested::checkpoint($heartbeat);
 
-        return $created + $this->requestInitialSources();
+        return $created + $this->requestInitialSources($heartbeat);
     }
 
     private function planPrepared(PreparedAnalysisCandidate $candidate, AnalysisReuseService $reuse): bool
@@ -181,7 +183,8 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         return $this->activate($candidate, $run);
     }
 
-    private function requestInitialSources(): int
+    /** @param (\Closure(bool=): void)|null $heartbeat */
+    private function requestInitialSources(?\Closure $heartbeat): int
     {
         $limit = app(AutomaticDownloadPolicy::class)->initialDemandLimit();
         if (! $this->documents->hasInitialDemandCapacity($limit)) {
@@ -199,6 +202,8 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
             return 0;
         }
+
+        DaemonStopRequested::checkpoint($heartbeat);
 
         return $this->documents->grantInitialDownloads($limit);
     }

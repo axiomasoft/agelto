@@ -190,36 +190,24 @@ final readonly class AdmissionRepository
         $cutoffSql = $cursor === null
             ? 'WITH cutoff AS (SELECT clock_timestamp() - make_interval(secs => ?) AS aged_before)'
             : 'WITH cutoff AS (SELECT ?::timestamptz AS aged_before)';
-        $bindings = [$cursor === null ? $this->policy->ageSeconds : $cursor['aged_before'], $code->value, $cohort];
-
-        $cursorFilter = '';
-        if ($cursor !== null) {
-            $cursorFilter = " AND (
-                CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END,
-                CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END,
-                w.created_at,
-                w.id
-            ) > (?::int, ?::int, ?::timestamptz, ?::uuid)";
-            array_push($bindings, $cursor['bucket'], $cursor['priority'], $cursor['created_at'], $cursor['id']);
-        }
-
-        $documentFilter = $this->documentCapFilterSql([$code], 'w.stage', $bindings);
-
-        $bindings[] = $this->policy->candidateLimit;
+        // A single cutoff and snapshot for both index scans. Only the remainder of the page
+        // needs priority ordering. Sorting CASE expressions here used to read the entire cohort.
+        $bindings = [$cursor === null ? $this->policy->ageSeconds : $cursor['aged_before']];
+        $limit = $this->policy->candidateLimit;
+        $capBindings = [];
+        $capFilter = $this->documentCapFilterSql([$code], 'w.stage', $capBindings);
+        $aged = $this->candidateBucket($code, $cohort, $cursor, true, $capFilter, $bindings);
+        array_push($bindings, ...$capBindings);
+        $bindings[] = $limit;
+        $recent = $this->candidateBucket($code, $cohort, $cursor, false, $capFilter, $bindings);
+        array_push($bindings, ...$capBindings);
+        $bindings[] = $limit;
         $rows = LedgerRow::all(
-            "{$cutoffSql}
-             SELECT w.id,
-                    c.aged_before::text AS aged_before,
-                    CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END AS bucket,
-                    CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END AS effective_priority,
-                    w.created_at::text AS created_at
-             FROM prc_process_work w CROSS JOIN cutoff c
-             WHERE w.stage = ? AND w.cohort_key = ? AND ".self::ELIGIBLE_WORK."{$cursorFilter}{$documentFilter}
-             ORDER BY CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END ASC,
-                      CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END ASC,
-                      w.created_at ASC,
-                      w.id ASC
-             LIMIT ?",
+            "{$cutoffSql},
+             aged AS MATERIALIZED ({$aged} LIMIT ?),
+             recent AS ({$recent} LIMIT (? - (SELECT count(*) FROM aged)))
+             SELECT * FROM aged UNION ALL SELECT * FROM recent
+             ORDER BY bucket, effective_priority, sort_time, id",
             $bindings,
         );
 
@@ -237,6 +225,41 @@ final readonly class AdmissionRepository
         }
 
         return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), $rows);
+    }
+
+    /**
+     * @param  array{aged_before: string, bucket: int, priority: int, created_at: string, id: string}|null  $cursor
+     * @param  list<mixed>  $bindings
+     */
+    private function candidateBucket(StageCode $code, string $cohort, ?array $cursor, bool $aged, string $capFilter, array &$bindings): string
+    {
+        $bucket = $aged ? 0 : 1;
+        $byPriority = ! $aged && $cohort !== 'manual';
+        $priority = $byPriority ? 'w.priority' : ($aged ? '0' : '100');
+        $order = ($byPriority ? 'w.priority, ' : '').'w.created_at, w.id';
+        // Scalar initplan keeps the time bound in Index Cond even if no work has aged yet.
+        $comparison = $aged ? '<=' : '>';
+        $filter = "w.created_at {$comparison} (SELECT aged_before FROM cutoff)";
+        array_push($bindings, $code->value, $cohort);
+        if ($cursor !== null && $cursor['bucket'] > $bucket) {
+            $filter = 'FALSE';
+        } elseif ($cursor !== null && $cursor['bucket'] === $bucket) {
+            $keys = $byPriority ? '?::smallint, ' : '';
+            $filter .= " AND ({$order}) > ({$keys}?::timestamptz, ?::uuid)";
+            if ($byPriority) {
+                $bindings[] = $cursor['priority'];
+            }
+            array_push($bindings, $cursor['created_at'], $cursor['id']);
+        }
+        if ($byPriority) {
+            $filter .= " AND w.cohort_key <> 'manual'";
+        }
+
+        return "SELECT w.id, c.aged_before::text AS aged_before, {$bucket} AS bucket,
+                       {$priority} AS effective_priority, w.created_at AS sort_time, w.created_at::text AS created_at
+                FROM prc_process_work w CROSS JOIN cutoff c
+                WHERE w.stage = ? AND w.cohort_key = ? AND {$filter}{$capFilter} AND ".self::ELIGIBLE_WORK."
+                ORDER BY {$order}";
     }
 
     /**

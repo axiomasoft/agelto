@@ -88,6 +88,7 @@ SUITE_PATHS = {
     ],
     "execution": [
         "tests/Feature/Procurement/Process/Execution",
+        "tests/Feature/Procurement/Process/Liveness",
         "tests/Feature/Procurement/Process/Control",
         "tests/Feature/Procurement/Process/Recovery",
         "tests/Unit/Procurement/Process",

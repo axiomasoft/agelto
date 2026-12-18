@@ -185,30 +185,35 @@ final readonly class ProcurementSiblingDeduplicator
      */
     public function restoreStaleSuppressions(?\Closure $heartbeat = null): int
     {
-        $transactions = $this->transactions ?? app(ProcessTransaction::class);
+        $after = null;
         $restored = 0;
-        $afterProcurementId = null;
+        do {
+            $restored += $this->restoreSuppressionBatch($after, $heartbeat);
+        } while ($after !== null);
 
-        while (true) {
+        return $restored;
+    }
+
+    /**
+     * One page per feed tick. A valid suppression stays in the selection, so always
+     * advance past inspected procurements, including those with no changes.
+     *
+     * @param  (\Closure(bool=): void)|null  $heartbeat
+     */
+    public function restoreSuppressionBatch(?int &$after, ?\Closure $heartbeat = null): int
+    {
+        DaemonStopRequested::checkpoint($heartbeat);
+        $transactions = $this->transactions ?? app(ProcessTransaction::class);
+        $rows = $this->documents->procurementsWithSuppressions($after, self::SUPPRESSION_RECONCILE_BATCH_SIZE);
+        $restored = 0;
+        foreach ($rows as $row) {
             DaemonStopRequested::checkpoint($heartbeat);
-            $procurementRows = $this->documents->procurementsWithSuppressions(
-                $afterProcurementId,
-                self::SUPPRESSION_RECONCILE_BATCH_SIZE,
-            );
-            if ($procurementRows === []) {
-                break;
-            }
-
-            foreach ($procurementRows as $row) {
-                DaemonStopRequested::checkpoint($heartbeat);
-                $procurementId = $row->int('procurement_id');
-                $restored += $transactions->run(fn (): int => $this->restoreStaleSuppressionsForProcurementLocked($procurementId));
-                $afterProcurementId = $procurementId;
-            }
-
-            if (count($procurementRows) < self::SUPPRESSION_RECONCILE_BATCH_SIZE) {
-                break;
-            }
+            $procurementId = $row->int('procurement_id');
+            $restored += $transactions->run(fn (): int => $this->restoreStaleSuppressionsForProcurementLocked($procurementId));
+            $after = $procurementId;
+        }
+        if (count($rows) < self::SUPPRESSION_RECONCILE_BATCH_SIZE) {
+            $after = null;
         }
 
         return $restored;
@@ -219,9 +224,10 @@ final readonly class ProcurementSiblingDeduplicator
      * sharing an unambiguous or corroborated stem with an eligible native/text_grid canonical document.
      *
      * @param  list<int>  $procurementIds
+     * @param  (\Closure(bool=): void)|null  $heartbeat
      * @return list<int> Document IDs newly marked as `deduplicated_sibling`
      */
-    public function deduplicatePreparedForProcurements(array $procurementIds): array
+    public function deduplicatePreparedForProcurements(array $procurementIds, ?\Closure $heartbeat = null): array
     {
         if (! $this->isEnabled()) {
             return [];
@@ -238,8 +244,10 @@ final readonly class ProcurementSiblingDeduplicator
         $deduplicated = [];
 
         foreach ($ids as $procurementId) {
+            DaemonStopRequested::checkpoint($heartbeat);
             $rows = $this->documents->preparedCandidates($procurementId);
-            $matches = $this->matchingSiblings($rows);
+            $matches = $this->matchingSiblings($rows, $heartbeat);
+            DaemonStopRequested::checkpoint($heartbeat);
             $marked = $transactions->run(function () use ($procurementId, $intents, $rows, $matches): array {
                 $this->restoreStaleSuppressionsForProcurementLocked($procurementId);
                 // Object reads happened against a snapshot. A different head, run, link or
@@ -444,9 +452,10 @@ final readonly class ProcurementSiblingDeduplicator
 
     /**
      * @param  list<LedgerRow>  $rows
+     * @param  (\Closure(bool=): void)|null  $heartbeat
      * @return list<array{int, string, int, int}>
      */
-    private function matchingSiblings(array $rows): array
+    private function matchingSiblings(array $rows, ?\Closure $heartbeat): array
     {
         if (count($rows) < 2) {
             return [];
@@ -528,6 +537,7 @@ final readonly class ProcurementSiblingDeduplicator
                 foreach ([$best, $sibling] as $entry) {
                     $key = $entry['repr_disk']."\0".$entry['repr_path'];
                     if (! array_key_exists($key, $heads)) {
+                        DaemonStopRequested::checkpoint($heartbeat);
                         TransactionGuard::forbidActive('Representation prefix read');
                         $heads[$key] = $this->readRepresentationHead($entry['repr_disk'], $entry['repr_path'], $entry['repr_size']);
                     }

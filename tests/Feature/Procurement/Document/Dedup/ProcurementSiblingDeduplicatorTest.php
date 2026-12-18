@@ -244,6 +244,10 @@ test('Барьер 1 сохраняет PDF и ожидающий скринин
 
     expect($disk->put($path, $contents[$brokenExtension]))->toBeTrue();
     $levels = [];
+    $readsAtHeartbeat = [];
+    $heartbeat = static function () use (&$readsAtHeartbeat, &$levels): void {
+        $readsAtHeartbeat[] = count($levels);
+    };
     $reader = Mockery::mock($disk)->makePartial();
     $reader->shouldReceive('readStream')->andReturnUsing(function (string $key) use ($disk, &$levels, $pdf): mixed {
         $levels[] = DB::transactionLevel();
@@ -255,7 +259,8 @@ test('Барьер 1 сохраняет PDF и ожидающий скринин
     });
     Storage::set('local', $reader);
     try {
-        expect($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([])
+        expect($deduplicator->deduplicatePreparedForProcurements([$procurement->id], $heartbeat))->toBe([])
+            ->and($readsAtHeartbeat)->toContain(1)
             ->and($levels)->toBe([0, 0])
             ->and($intentState())->toBe(IntentState::Pending->value);
     } finally {

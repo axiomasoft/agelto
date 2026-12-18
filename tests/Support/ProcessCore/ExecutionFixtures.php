@@ -40,6 +40,8 @@ final class ExecutionFixtures
         'download' => 'fixture-download/1',
         'prepare' => 'fixture-prepare/1',
         'screening' => 'fixture-screening/1',
+        'extraction' => 'fixture-extraction/1',
+        'publication' => 'fixture-publication/1',
     ];
 
     /** Ledger tables, которые многопроцессные tests очищают TRUNCATE (только isolated agelto_test). */
