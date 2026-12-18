@@ -93,15 +93,26 @@ GROUP BY stage, state, reason_code, last_error_code
 ORDER BY works DESC, stage, state, reason_code, last_error_code;
 "
 
-echo "=== 11. CORE CONTAINERS ==="
+echo "=== 11. CORE CONTAINERS & DAEMON HEALTH ==="
 for c in agelto_dev-horizon-1 agelto_dev-horizon-prepare-1 agelto_dev-process-feeder-1 agelto_dev-process-relay-1; do
   st=$(docker inspect --format '{{.State.Status}}' "$c" 2>/dev/null || echo "missing")
-  echo "$c=$st"
-  if [ "$st" != "running" ]; then
-    echo "!!! ALARM: Container $c is $st (expected running)"
+  hl=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo "unknown")
+  echo "$c=$st (health=$hl)"
+  if [ "$st" != "running" ] || [ "$hl" = "unhealthy" ]; then
+    echo "!!! ALARM: Container $c is $st / health=$hl"
     ALARM=1
   fi
 done
+if ! docker exec agelto_dev-app-1 php artisan process:daemon feed --health >/dev/null 2>&1; then
+  echo "!!! ALARM: process:daemon feed is UNHEALTHY"
+  ALARM=1
+fi
+PREP_READY=$(docker exec -i agelto_dev-postgres-1 psql -U agelto -d agelto -tA -c "SELECT count(*) FROM prc_process_work WHERE stage='prepare' AND state='ready';" 2>/dev/null || echo 0)
+AH_30M=$(docker exec -i agenthub-agenthub-postgres-1 psql -U agenthub -d agenthub -tA -c "SELECT count(*) FROM execution_jobs WHERE created_at >= now() - interval '30 minutes';" 2>/dev/null || echo 0)
+if [ "${PREP_READY:-0}" -gt 0 ] && [ "${AH_30M:-0}" -eq 0 ]; then
+  echo "!!! ALARM: Pipeline stalled (prepare_ready=$PREP_READY, agenthub_jobs_30m=0)"
+  ALARM=1
+fi
 
 if [ "$ALARM" -ne 0 ]; then
   echo "=== RESULT: ALARM TRIGGERED ==="

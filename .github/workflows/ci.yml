@@ -279,6 +279,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/restore-runtime
       - uses: ./.github/actions/restore-kit
+      - name: Install poppler-utils for PDF manifest contract
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Rust PDF and XLSX manifests through the PHP extraction and publication contracts
         run: make ci-kit-contract
       - uses: ./.github/actions/collect-diagnostics

@@ -322,7 +322,7 @@
         },
         {
             "path": "composer.lock",
-            "sha256": "46bed743769be6422a003d7a981c9bb737c377edfa4c39aa98c9f23482b72845",
+            "sha256": "2d6a3ba522acff4af9d2582cd570d7f3d2f9f90adb75fe0d4779a1584e81ab18",
             "original_sha256": "e5981e6030590ce94182e8d364f1b6c0dfa9ed571e2642bc899a98e3435d912f",
             "before_proxyma_runtime_removal_sha256": "261267132daf469821d596ae4a0a9ddd3f2c422800f7b40aec6727d80d4d5d05"
         },
