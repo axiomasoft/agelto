@@ -68,7 +68,7 @@ test('assertValid молчит на валидном payload', function () {
 })->throwsNoExceptions();
 
 test('каждый пересобранный эталон корпуса проходит GoldValidator без ошибок', function () {
-    $paths = glob(base_path('estimates/gold/*.gold.json'));
+    $paths = glob(resource_path('corpus/estimates/gold/*.gold.json'));
 
     expect($paths)->not->toBeEmpty();
 

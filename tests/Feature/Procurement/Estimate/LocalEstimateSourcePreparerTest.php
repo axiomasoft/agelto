@@ -39,7 +39,7 @@ test('источник эталона находится по коду в кат
     Storage::fake($diskName);
     Storage::disk($diskName)->put('fixture/source.pdf', '%PDF stored');
     file_put_contents($manifestPath, json_encode(['version' => 1, 'fixtures' => [
-        ['code' => 'local', 'source_format' => 'PDF', 'source_path' => 'sample.PDF', 'gold_path' => 'estimates/gold/EST-GSFX-LSR-001.gold.json'],
+        ['code' => 'local', 'source_format' => 'PDF', 'source_path' => 'sample.PDF', 'gold_path' => 'resources/corpus/estimates/gold/EST-GSFX-LSR-001.gold.json'],
         ['code' => 'stored', 'source_format' => 'pdf', 'storage_path' => 'fixture/source.pdf'],
         ['code' => 'unsupported', 'source_format' => 'docx'],
         ['code' => 'missing', 'source_format' => 'pdf', 'storage_path' => 'absent.pdf'],
@@ -51,7 +51,7 @@ test('источник эталона находится по коду в кат
         $stored = $preparer->resolveSource('stored');
         expect($local['path'])->toBe(realpath($sourcePath))
             ->and($local['format'])->toBe('pdf')
-            ->and($local['gold_path'])->toBe(base_path('estimates/gold/EST-GSFX-LSR-001.gold.json'))
+            ->and($local['gold_path'])->toBe(resource_path('corpus/estimates/gold/EST-GSFX-LSR-001.gold.json'))
             ->and($stored['path'])->toBe(realpath(Storage::disk($diskName)->path('fixture/source.pdf')))
             ->and($preparer->resolveSource('unsupported'))->toBeNull()
             ->and($preparer->resolveSource('missing'))->toBeNull()
@@ -74,4 +74,14 @@ test('ошибочные документы отклоняются без обр
     } finally {
         unlink($path);
     }
+});
+
+test('код из корпуса даёт временный оригинал вместе с эталоном и освобождает его после оценки', function (): void {
+    $result = app(LocalEstimateSourcePreparer::class)->resolveSource('EST-XLSX-LSR-001');
+    $path = $result['path'];
+    expect($result['format'])->toBe('xlsx')
+        ->and($result['gold_path'])->toBe(resource_path('corpus/estimates/gold/EST-XLSX-LSR-001.gold.json'))
+        ->and($path)->toBeFile();
+    unset($result);
+    expect(is_file($path))->toBeFalse();
 });

@@ -84,6 +84,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xls as XlsWriter;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
 use Symfony\Component\Process\Process;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
+use Tests\Support\EstimateSamples;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -129,7 +130,7 @@ test('PrepareStageDispatcher пропускает skip_extensions (sig, dwg) б�
 
 test('PrepareStageDispatcher маршрутизирует GSFX, GGE и ARPS в structured_xml с CoverageUnit::Section и создаёт screening intent', function (string $kind): void {
     if ($kind === 'gsfx') {
-        $bytes = (string) file_get_contents(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'));
+        $bytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'));
         $filename = 'estimate.gsfx';
         $ext = 'gsfx';
     } elseif ($kind === 'gge') {
@@ -238,7 +239,7 @@ PY);
     $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
     $tools->configure(key: 'pdftotext_bin', code: 'print("Скан сметы позиция 1")');
 
-    $pngBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.png'));
+    $pngBytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png'));
     [$fImg, $docImgId] = seedDispatcherFixture($pngBytes, 'scan.png', 'png', 'image/png');
     $ctxImg = $fImg->context();
     $outImg = app(PrepareHandler::class)->execute($fImg->input, $ctxImg);
@@ -250,7 +251,7 @@ PY);
 });
 
 test('PrepareStageDispatcher отклоняет усечённое изображение (< 64B) как unreadable_format', function (): void {
-    $tinyPng = substr((string) file_get_contents(base_path('tests/Fixtures/Documents/sample.png')), 0, 33);
+    $tinyPng = substr((string) file_get_contents(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png')), 0, 33);
     [$f, $docId] = seedDispatcherFixture($tinyPng, 'tiny.png', 'png', 'image/png');
     $ctx = $f->context();
     $outcome = app(PrepareHandler::class)->execute($f->input, $ctx);
@@ -262,7 +263,7 @@ test('PrepareStageDispatcher отклоняет усечённое изобра�
 });
 
 test('PrepareStageDispatcher разворачивает архив через ArchivePrepareStrategy и планирует prepare для детей', function (): void {
-    $zipBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample-with-xlsx.zip'));
+    $zipBytes = EstimateSamples::workbookArchive();
     [$f, $docId] = seedDispatcherFixture($zipBytes, 'bundle.zip', 'zip', 'application/zip');
     $ctx = $f->context();
     $outcome = app(PrepareHandler::class)->execute($f->input, $ctx);
@@ -381,7 +382,7 @@ test('AnalysisRepresentation::source() и создание screening work раб
         $tools->configure(key: 'ocrmypdf_bin', code: "Path(args[args.index('--sidecar') + 1]).write_text('Скан сметы позиция 1\\n')\nPath(args[-1]).write_text('%PDF-1.4')");
         $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
         $tools->configure(key: 'pdftotext_bin', code: 'print("Скан сметы позиция 1")');
-        $bytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.png'));
+        $bytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png'));
         $filename = 'scan.png';
         $mime = 'image/png';
         $expectedKind = RepresentationKind::Text->value;
@@ -507,7 +508,7 @@ test('все 4 стратегии пробрасывают LeaseLost, ToolUnavai
         }
 
         if ($strategyKind === 'image') {
-            copy(base_path('tests/Fixtures/Documents/sample.png'), $dir.'/source.png');
+            copy(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png'), $dir.'/source.png');
             if ($exceptionClass === ToolUnavailable::class) {
                 config(['ai.tools.ocrmypdf_bin' => '/nonexistent/p36-missing-ocrmypdf']);
             } elseif ($exceptionClass === ToolCleanupUnconfirmed::class) {
@@ -547,7 +548,7 @@ test('все 4 стратегии пробрасывают LeaseLost, ToolUnavai
             $strategy = app(SpreadsheetPrepareStrategy::class);
             $evidence = new DocumentFormatEvidence(DocumentFormat::Xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', SpreadsheetPrepareStrategy::class, null, null);
         } else {
-            copy(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), $dir.'/source.gsfx');
+            copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $dir.'/source.gsfx');
             if ($exceptionClass === ToolUnavailable::class) {
                 config(['ai.tools.php_bin' => '/nonexistent/p36-missing-php']);
             } elseif ($exceptionClass === ToolCleanupUnconfirmed::class) {
@@ -1003,7 +1004,7 @@ test('NativeEstimatePrepareStrategy уважает archive_max_depth из Docume
     $settings = app(DocumentAcquisitionSettings::class);
     $settings->archive_max_depth = 1;
     $settings->save();
-    $gsfxBytes = (string) file_get_contents(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'));
+    $gsfxBytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'));
     [$fDepth, $docDepthId] = seedDispatcherFixture($gsfxBytes, 'nested.gsfx', 'gsfx');
     DB::table('prc_documents')->where('id', $docDepthId)->update(['archive_depth' => 1]);
     $ctxDepth = $fDepth->context();
@@ -1015,7 +1016,7 @@ test('NativeEstimatePrepareStrategy уважает archive_max_depth из Docume
 
 test('NativeEstimatePrepareStrategy вызывает execution->tick() при извлечении GSFX вложений', function (): void {
     $zipWithAttach = tempnam(sys_get_temp_dir(), 'gsfx_att_').'.gsfx';
-    copy(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), $zipWithAttach);
+    copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $zipWithAttach);
     $zip = new ZipArchive;
     $zip->open($zipWithAttach);
     $zip->addFromString('Attachments/spec.txt', 'Attachment body');
@@ -1237,7 +1238,7 @@ test('AnalysisRepresentation::source() и anchored() поддерживают 35
 
 test('NativeEstimatePrepareStrategy пробрасывает QueryException при публикации GSFX вложений вместо UnreadableFormat', function (): void {
     $zipWithAttach = tempnam(sys_get_temp_dir(), 'gsfx_qe_').'.gsfx';
-    copy(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), $zipWithAttach);
+    copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $zipWithAttach);
     $zip = new ZipArchive;
     $zip->open($zipWithAttach);
     $zip->addFromString('Attachments/spec.txt', 'Attachment body');
@@ -1253,7 +1254,7 @@ test('NativeEstimatePrepareStrategy пробрасывает QueryException пр
 
     $dir = storage_path('app/testing/gsfx-qe-'.bin2hex(random_bytes(4)));
     mkdir($dir, 0700, true);
-    copy(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), $dir.'/source.gsfx');
+    copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $dir.'/source.gsfx');
     $z2 = new ZipArchive;
     $z2->open($dir.'/source.gsfx');
     $z2->addFromString('Attachments/spec.txt', 'Attachment body');
@@ -1312,7 +1313,7 @@ test('OcrConverter, LibreOfficeConverter, TextGridRenderer и NativeEstimatePars
 
         $slowCode = "import time\ntime.sleep(5)";
         if ($strategyKind === 'image') {
-            copy(base_path('tests/Fixtures/Documents/sample.png'), $dir.'/source.png');
+            copy(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png'), $dir.'/source.png');
             $tools->configure(key: 'ocrmypdf_bin', code: $slowCode);
             $strategy = app(ImagePrepareStrategy::class);
             $evidence = new DocumentFormatEvidence(DocumentFormat::Png, 'png', 'image/png', ImagePrepareStrategy::class, null, null);
@@ -1330,7 +1331,7 @@ test('OcrConverter, LibreOfficeConverter, TextGridRenderer и NativeEstimatePars
             $strategy = app(SpreadsheetPrepareStrategy::class);
             $evidence = new DocumentFormatEvidence(DocumentFormat::Xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', SpreadsheetPrepareStrategy::class, null, null);
         } else {
-            copy(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), $dir.'/source.gsfx');
+            copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $dir.'/source.gsfx');
             $tools->configure(key: 'php_bin', code: $slowCode);
             $strategy = app(NativeEstimatePrepareStrategy::class);
             $evidence = new DocumentFormatEvidence(DocumentFormat::Gsfx, 'gsfx', 'application/octet-stream', NativeEstimatePrepareStrategy::class, null, null);

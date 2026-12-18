@@ -43,7 +43,9 @@ flowchart TD
 `expected_estimates`, `expected_rows`, `gold_source`. В панели профиль редактируется обобщённым
 JSON-редактором, поэтому второй тип документа не требует правки экрана.
 
-Реестр — проекция манифеста `estimates/manifest.json` (источник истины — git). Свежая БД
+[Структура корпуса и добавление примера](../runbooks/document-corpus.md).
+
+Реестр — проекция манифеста `resources/corpus/estimates/manifest.json` (источник истины — git). Свежая БД
 восстанавливается без платных вызовов тремя командами:
 
 1. `estimate:fixtures:import` — манифест → файлы эталонов → `prc_ai_fixtures` (идемпотентно по `sha256`);
@@ -92,7 +94,7 @@ JSON-редактором, поэтому второй тип документа
 
 ## 6. Что значит «стало лучше»
 
-Эталоны делятся на `tune` и `holdout` (`estimates/eval-splits.json`, `estimate:eval:run --write-splits`,
+Эталоны делятся на `tune` и `holdout` (`resources/corpus/estimates/eval-splits.json`, `estimate:eval:run --write-splits`,
 по оси формы). `estimate:eval:compare --base=<id> --candidate=<id> --criterion=patch|no-regression|noise-aware`
 сравнивает два прогона числом. Для критерия `patch` одновременно: рост F1 на `tune` не меньше 0,01; падение F1 на
 `holdout` не больше 0,005; падение покрытия строк на `holdout` не больше 0,005; падение по отдельному эталону не

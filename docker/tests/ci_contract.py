@@ -171,7 +171,7 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("make core-test-install", str(jobs["quality"]))
         self.assertNotIn("make core-quality", str(jobs))
         self.assertIn("AGELTO_DOC_KIT_BINARY", Path("docker/compose.core-test.yml").read_text())
-        self.assertNotIn("estimates/files/", Path("docker/compose.core-test.yml").read_text())
+        self.assertIn("../resources:/var/www/html/resources:ro", Path("docker/compose.core-test.yml").read_text())
         for name in ("unit", "tests", "faults", "quality", "release-samples", "coverage-shards", "load"):
             self.assertTrue(any("make core-test-up" in s.get("run", "") for s in steps(jobs[name])))
             self.assertTrue(any(s.get("if") == "failure()" and "collect-diagnostics" in s.get("uses", "")

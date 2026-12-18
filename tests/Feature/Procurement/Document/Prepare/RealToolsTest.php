@@ -24,7 +24,7 @@ afterEach(function (): void {
 test('реальный OCR сохраняет native и scanned текст, пустая skip страница exit0 остаётся unrecognized', function (): void {
     $tools = app(PageBatchOcr::class);
     $ctx = ToolContext::make();
-    $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $source = resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf');
     $stagedSource = $this->dir.'/input.pdf';
     copy($source, $stagedSource);
     $workspace = $this->dir.'/work';
@@ -41,7 +41,7 @@ test('реальный OCR сохраняет native и scanned текст, пу
 
 test('исчерпание бюджета OCR не исключает цифровую страницу и доказанный пробел', function (): void {
     $tools = app(PageBatchOcr::class);
-    $batch = $tools->batch(base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf'), $this->dir,
+    $batch = $tools->batch(resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'), $this->dir,
         new PrepareRange(0, 3, ocrBudget: 0), ToolContext::make(), hrtime(true) / 1e9 + 45);
     expect(array_map(fn ($p) => $p->status, $batch->pages))
         ->toBe([PageTextStatus::NativeText, PageTextStatus::NotAttempted, PageTextStatus::ProvedBlank])
@@ -103,16 +103,16 @@ test('реальный tesseract timeout при exit0 не превращает 
     config()->set('documents.prepare.tesseract_timeout_seconds', 0);
     $tools = app(PageBatchOcr::class);
     $ctx = ToolContext::make();
-    $batch = $tools->batch(base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf'), $this->dir, new PrepareRange(0, 3), $ctx, hrtime(true) / 1e9 + 45);
+    $batch = $tools->batch(resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'), $this->dir, new PrepareRange(0, 3), $ctx, hrtime(true) / 1e9 + 45);
     expect($batch->pages[0]->status)->toBe(PageTextStatus::NativeText)
         ->and($batch->pages[1]->status)->toBe(PageTextStatus::Unrecognized)
         ->and($batch->anchoredText)->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', '[page:3]');
 });
 
-test('PdfTextExtractor проверяет пустые страницы через probeBlankPage и OCR-fallback на mixed-native-scan-blank.pdf', function (): void {
+test('PdfTextExtractor проверяет пустые страницы через probeBlankPage и OCR-fallback на EST-PDF-MIXED-001.pdf', function (): void {
     $extractor = app(PdfTextExtractor::class);
     $ctx = ToolContext::make();
-    $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $source = resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf');
     $deadline = hrtime(true) / 1e9 + 45;
 
     $extracted = $extractor->extractAnchoredPages($source, $this->dir, $ctx, $deadline);

@@ -24,6 +24,7 @@ use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Fixture\CorpusSource;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
@@ -51,7 +52,7 @@ final readonly class LocalEstimateSourcePreparer
     ) {}
 
     /**
-     * @return array{path: string, format: string, gold_path: ?string}|null
+     * @return array{path: string, format: string, gold_path: ?string, source?: CorpusSource}|null
      */
     public function resolveSource(string $sourceArg): ?array
     {
@@ -88,9 +89,14 @@ final readonly class LocalEstimateSourcePreparer
 
             $sourceDir = config('ai.fixtures.source_dir');
             if (is_string($sourceDir) && is_string($entry['source_path'] ?? null)) {
-                $candidate = rtrim($sourceDir, '/').'/'.$entry['source_path'];
-                if (is_file($candidate)) {
-                    return ['path' => (string) realpath($candidate), 'format' => $format, 'gold_path' => $goldPath];
+                $source = CorpusSource::open(
+                    $sourceDir,
+                    $entry['source_path'],
+                    is_int($entry['size_bytes'] ?? null) ? $entry['size_bytes'] : null,
+                    is_string($entry['sha256'] ?? null) ? $entry['sha256'] : null,
+                );
+                if ($source !== null) {
+                    return ['path' => $source->path, 'format' => $format, 'gold_path' => $goldPath, 'source' => $source];
                 }
             }
 

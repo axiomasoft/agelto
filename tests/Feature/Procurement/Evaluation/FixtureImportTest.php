@@ -9,8 +9,7 @@ use Illuminate\Support\Str;
 
 /**
  * контракт манифеста (`FixtureManifestEntry`) и `estimate:fixtures:import`, идемпотентный по
- * sha256. Синтетические манифесты и `Storage::fake(config('ai.fixtures.disk'))`; реальный корпус
- * в тестах не участвует.
+ * sha256. Тесты используют изолированный диск эталонов.
  */
 function fixtureSourceDir(): string
 {
@@ -158,4 +157,18 @@ test('--dry-run ничего не пишет ни на диск, ни в БД', 
         ->and(Fixture::query()->exists())->toBeFalse();
 
     File::deleteDirectory($folder);
+});
+
+test('импорт по умолчанию распаковывает исходник из корпуса и сохраняет его SHA-256', function (): void {
+    $disk = Storage::fake(config('ai.fixtures.disk'));
+    $folder = fixtureSourceDir();
+    try {
+        $manifest = json_decode(file_get_contents(config('ai.fixtures.manifest_path')), true, flags: JSON_THROW_ON_ERROR);
+        $entry = array_column($manifest['fixtures'], null, 'code')['EST-XLSX-LSR-001'];
+        $this->artisan('estimate:fixtures:import', ['--manifest' => writeManifest($folder, [$entry])])->assertExitCode(0);
+        expect(hash('sha256', $disk->get($entry['storage_path'])))->toBe($entry['sha256'])
+            ->and(Fixture::query()->sole()->original_filename)->toBe($entry['original_filename']);
+    } finally {
+        File::deleteDirectory($folder);
+    }
 });

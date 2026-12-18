@@ -43,7 +43,7 @@ use UnexpectedValueException;
         {--dictionary-id= : ID кандидата ParsingDictionary для проверки}
         {--routing-policy-id= : ID кандидата LlmRoutingPolicy для проверки до активации}
         {--run-id= : предсозданный ID записи EvalRun для отслеживания запуска}
-        {--write-splits : пересобрать estimates/eval-splits.json по правилу отбора и выйти, без прогона}')]
+        {--write-splits : пересобрать resources/corpus/estimates/eval-splits.json по правилу отбора и выйти, без прогона}')]
 final class EvalRunCommand extends Command
 {
     public const int EXIT_PENDING = 2;
@@ -68,7 +68,7 @@ final class EvalRunCommand extends Command
                 return self::FAILURE;
             }
 
-            $this->info('estimates/eval-splits.json переписан: holdout=['.implode(', ', $result['holdout']).'] tune=['.implode(', ', $result['tune']).']');
+            $this->info('resources/corpus/estimates/eval-splits.json переписан: holdout=['.implode(', ', $result['holdout']).'] tune=['.implode(', ', $result['tune']).']');
 
             return self::SUCCESS;
         }

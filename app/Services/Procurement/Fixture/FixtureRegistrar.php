@@ -39,34 +39,30 @@ final readonly class FixtureRegistrar
             return ["fixtures.{$index}: {$e->getMessage()}"];
         }
 
-        $content = null;
-
-        if (Storage::disk($disk)->exists($entry->storage_path)) {
-            $existingContent = Storage::disk($disk)->get($entry->storage_path);
-
-            if (! is_string($existingContent)) {
+        $source = null;
+        $storage = Storage::disk($disk);
+        if ($storage->exists($entry->storage_path)) {
+            $existingHash = CorpusSource::storedHash($storage, $entry->storage_path);
+            if ($existingHash === null) {
                 return ["fixtures.{$index}.storage_path: существующий файл недоступен для чтения"];
             }
-
-            $existingHash = hash('sha256', $existingContent);
 
             if ($existingHash !== $entry->sha256) {
                 return ["fixtures.{$index}.sha256: файл на диске уже существует с другим содержимым (sha256 разошёлся — перезапись без ведома оператора запрещена)"];
             }
         } else {
-            $sourcePath = $sourceDir.'/'.$entry->source_path;
-
-            if ($entry->source_path === null || ! is_file($sourcePath)) {
-                return ["fixtures.{$index}.source_path: файл-источник не найден ({$sourcePath})"];
+            try {
+                $source = CorpusSource::open($sourceDir, $entry->source_path ?? '', $entry->size_bytes, $entry->sha256);
+            } catch (Throwable $e) {
+                return ["fixtures.{$index}.source_path: ".$e->getMessage()];
+            }
+            if ($source === null) {
+                return ["fixtures.{$index}.source_path: файл-источник не найден ({$sourceDir}/{$entry->source_path})"];
             }
 
-            $content = file_get_contents($sourcePath);
-
-            if ($content === false) {
-                return ["fixtures.{$index}.source_path: файл-источник недоступен для чтения ({$sourcePath})"];
-            }
-            $actualHash = hash('sha256', $content);
-            $actualSize = strlen($content);
+            $sourcePath = $source->path;
+            $actualHash = hash_file('sha256', $sourcePath);
+            $actualSize = filesize($sourcePath);
 
             if ($actualHash !== $entry->sha256) {
                 return ["fixtures.{$index}.sha256: не совпадает с файлом-источником ({$sourcePath})"];
@@ -81,16 +77,14 @@ final readonly class FixtureRegistrar
             return [];
         }
 
-        return $this->fixtures->withUploadLock(function () use ($entry, $index, $disk, $content): array {
-            $storage = Storage::disk($disk);
-
+        return $this->fixtures->withUploadLock(function () use ($entry, $index, $disk, $source, $storage): array {
             if ($storage->exists($entry->storage_path)) {
-                $existingContent = $storage->get($entry->storage_path);
-                if (! is_string($existingContent)) {
+                $existingHash = CorpusSource::storedHash($storage, $entry->storage_path);
+                if ($existingHash === null) {
                     return ["fixtures.{$index}.storage_path: существующий файл недоступен для чтения"];
                 }
 
-                if (hash('sha256', $existingContent) !== $entry->sha256) {
+                if ($existingHash !== $entry->sha256) {
                     return ["fixtures.{$index}.sha256: файл на диске уже существует с другим содержимым (sha256 разошёлся — перезапись без ведома оператора запрещена)"];
                 }
             }
@@ -103,9 +97,18 @@ final readonly class FixtureRegistrar
             $wroteFile = false;
 
             try {
-                if ($content !== null && ! $storage->exists($entry->storage_path)) {
-                    if ($storage->put($entry->storage_path, $content) !== true) {
-                        return ["fixtures.{$index}.storage_path: не удалось записать файл на диск ({$entry->storage_path})"];
+                if (! $storage->exists($entry->storage_path)) {
+                    if ($source === null || ($stream = fopen($source->path, 'rb')) === false) {
+                        return ["fixtures.{$index}.source_path: файл-источник недоступен для чтения"];
+                    }
+                    try {
+                        if (! $storage->put($entry->storage_path, $stream)) {
+                            return ["fixtures.{$index}.storage_path: не удалось записать файл на диск ({$entry->storage_path})"];
+                        }
+                    } finally {
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
                     }
                     $wroteFile = true;
                 }

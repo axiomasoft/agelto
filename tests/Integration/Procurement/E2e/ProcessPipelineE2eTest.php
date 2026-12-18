@@ -98,7 +98,7 @@ const E2E_GEMINI_MODEL = 'fixture-model';
 
 function e2eTwoPagePdfBytes(string $workDir): string
 {
-    $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $source = resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf');
     $target = $workDir.'/two-page-estimate.pdf';
     $process = new Process(['qpdf', $source, '--pages', '.', '1-2', '--', $target]);
     $process->mustRun();

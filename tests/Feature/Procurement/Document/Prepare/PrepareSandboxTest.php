@@ -71,7 +71,7 @@ test('исчерпанный срок подготовки офисного фа
     $disk = Storage::fake((string) config('documents.disk'));
     $filename = "source.{$extension}";
     $bytes = $extension === 'xlsx'
-        ? (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'))
+        ? (string) file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'))
         : '{\\rtf1\\ansi Test document}';
     $disk->put($filename, $bytes);
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
@@ -169,7 +169,7 @@ test('LibreOffice конвертирует книгу в PDF внутри пес
 
     try {
         $pdf = app(LibreOfficeConverter::class)->toPdf(
-            inputPath: base_path('tests/Fixtures/Documents/sample.xlsx'),
+            inputPath: resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'),
             outputDir: $directory,
         );
 

@@ -8,7 +8,7 @@ use App\Enums\Procurement\Estimate\ResourceType;
 use Spatie\LaravelData\Data;
 
 /**
- * Маркер группы ресурсов позиции — `estimates/gold/<CODE>.profile.json`
+ * Маркер группы ресурсов позиции — `resources/corpus/estimates/gold/<CODE>.profile.json`
  * §`row_rules.resource_groups`. Строка листа, чей текст колонки `name` совпадает С `label`
  * ТОЧНО (не префиксом), в gold не попадает — она переключает `resource_type` последующих строк
  * `SheetGoldMapper` (напечатанная сумма маркера — агрегат детей, перенос удвоил бы величину).

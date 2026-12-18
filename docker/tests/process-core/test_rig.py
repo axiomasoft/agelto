@@ -198,7 +198,7 @@ class RigGuardsTest(unittest.TestCase):
             root = Path(directory)
             manifest = root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
             manifest.parent.mkdir(parents=True)
-            local_archive = "estimates/files/developer.gsfx"
+            local_archive = "storage/app/private/developer.gsfx"
             manifest.write_text(json.dumps({"files": [{"source": local_archive, "runtime": local_archive}]}))
             with patch.object(rig, "ROOT", root), self.assertRaisesRegex(rig.GuardError, "hermetic synthetic fixture"):
                 rig.verify_fixture_inputs()
@@ -416,6 +416,7 @@ class RigGuardsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(rig, "ROOT", Path(temp)):
             root = Path(temp)
             manifest = root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
             original = root / "original.json"
             original.write_text('{"measured": 42}')
             manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(root),
@@ -1418,6 +1419,7 @@ class VendorDeliveryTest(unittest.TestCase):
 
     def test_snapshots_bind_both_source_hashes_reject_missing_stale_dirty_and_credentials(self):
         manifest = self.root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
         fixtures = [copy_synthetic_gsfx(self.root)]
         repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
                         self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
@@ -1497,6 +1499,7 @@ class VendorDeliveryTest(unittest.TestCase):
         self.assertEqual(files["packages/core/.gitattributes"], (package / ".gitattributes").read_bytes())
         self.assertEqual(files["packages/core/payload.txt"], b"$Format:%H$\n")
         manifest = self.root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
         repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
                         self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
         manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(self.root)], "repositories": repositories}))

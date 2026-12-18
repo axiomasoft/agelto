@@ -221,7 +221,7 @@ test('NativeEstimatePrepareStrategy::settings() пробрасывает PolicyU
 });
 
 test('PageBatchOcr не удаляет временные файлы при активном или неподтверждённом инструменте в workspace', function (): void {
-    $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $source = resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf');
     $workspace = $this->dir.'/ocr-unconfirmed';
     mkdir($workspace, 0700, true);
 

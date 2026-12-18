@@ -15,7 +15,7 @@ use App\Enums\Procurement\Estimate\RowType;
 use RuntimeException;
 
 /**
- * Чтение `estimates/gold/<CODE>.profile.json` (version 2) в типизированное дерево
+ * Чтение `resources/corpus/estimates/gold/<CODE>.profile.json` (version 2) в типизированное дерево
  * {@see GoldFormProfile}.
  */
 final readonly class FormProfileReader

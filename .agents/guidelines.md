@@ -33,6 +33,7 @@
 
 ### Извлечение и публикация смет
 
+- [Корпус документов](../docs/dev/runbooks/document-corpus.md) хранится в `resources/corpus/<тип>/`. Для смет используй `resources/corpus/estimates/`. Проверь уникальность примера и SHA-256, обнови манифесты и запусти `EstimateCorpusTest`.
 - В `app/` не более 25 прямых PHP-файлов на каталог. Проверяй `DirectorySizeGuardTest`.
 - [ADR 0011](../docs/dev/adr/0011-position-manifest-and-unified-windowing.md) закрепляет `PositionManifest` до генерации. Только `exact` определяет обязательные позиции. Не подставляй `candidate_rows` или `candidate_physical_rows` в `rows_expected`.
 - Для `estimate-positions/3` используй единый план и до 40 логических позиций на вызов. Полная книга и полный reference в `rows` и `repair` запрещены. Заголовки `read_only` не извлекай. Принятые интервалы не запрашивай повторно.

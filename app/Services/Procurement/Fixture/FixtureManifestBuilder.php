@@ -10,7 +10,7 @@ use App\Support\Files\MimeDetector;
 use JsonException;
 
 /**
- * Построение записей `estimates/manifest.json` из шорт-листа (`estimate:fixtures:manifest`):
+ * Построение записей `resources/corpus/estimates/manifest.json` из шорт-листа (`estimate:fixtures:manifest`):
  * `storage_path` пересчитывается построителем `Fixture::storagePathFor()`, `sha256`/`size_bytes`
  * из шорт-листа ПРОВЕРЯЮТСЯ пересчётом по файлу-источнику. Запись, чей `code` уже есть в манифесте,
  * НЕ трогается без `$force`.
@@ -48,23 +48,35 @@ final readonly class FixtureManifestBuilder
 
             $sourcePath = $this->stringValue($row['source_path'] ?? '', "{$code}.source_path");
             $extension = strtolower($this->stringValue($row['format'] ?? '', "{$code}.format"));
-            $absoluteSourcePath = "{$sourceDir}/{$sourcePath}";
-
-            if (! is_file($absoluteSourcePath)) {
-                $errors[] = "{$code}: файл-источник не найден ({$absoluteSourcePath})";
+            try {
+                $source = CorpusSource::open(
+                    $sourceDir,
+                    $sourcePath,
+                    is_int($row['size_bytes'] ?? null) ? $row['size_bytes'] : null,
+                    is_string($row['sha256'] ?? null) ? $row['sha256'] : null,
+                );
+            } catch (\RuntimeException $e) {
+                $errors[] = "{$code}: ".$e->getMessage();
 
                 continue;
             }
 
-            $content = file_get_contents($absoluteSourcePath);
+            if ($source === null) {
+                $errors[] = "{$code}: файл-источник не найден ({$sourceDir}/{$sourcePath})";
 
-            if ($content === false) {
+                continue;
+            }
+
+            $absoluteSourcePath = $source->path;
+            $head = file_get_contents($absoluteSourcePath, length: 65536);
+            $actualHash = hash_file('sha256', $absoluteSourcePath);
+            $actualSize = filesize($absoluteSourcePath);
+
+            if ($head === false || $actualHash === false || $actualSize === false) {
                 $errors[] = "{$code}: файл-источник не удалось прочитать ({$absoluteSourcePath})";
 
                 continue;
             }
-            $actualHash = hash('sha256', $content);
-            $actualSize = strlen($content);
 
             if ($actualHash !== ($row['sha256'] ?? null)) {
                 $errors[] = "{$code}: sha256 шорт-листа не совпадает с файлом-источником ({$absoluteSourcePath})";
@@ -90,10 +102,10 @@ final readonly class FixtureManifestBuilder
                 'code' => $code,
                 'storage_path' => Fixture::storagePathFor($code, $extension),
                 'source_path' => $sourcePath,
-                'original_filename' => basename($sourcePath),
+                'original_filename' => $this->stringValue($row['original_filename'] ?? basename($sourcePath), "{$code}.original_filename"),
                 'sha256' => $actualHash,
                 'size_bytes' => $actualSize,
-                'mime' => $mimeByPath[$sourcePath] ?? MimeDetector::of($content),
+                'mime' => $mimeByPath[$sourcePath] ?? MimeDetector::of($head),
                 'class' => strtolower($this->stringValue($row['class'] ?? '', "{$code}.class")),
                 'source_format' => $extension,
                 'form' => $this->stringValue($row['form'] ?? '', "{$code}.form"),

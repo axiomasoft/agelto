@@ -38,12 +38,12 @@ def route(event, scope, paths):
     docker = touches("docker/", "docker-compose", ".dockerignore", ".env")
     php = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches(
         "app/", "bootstrap/", "config/", "database/", "lang/", "routes/", "resources/", "public/",
-        "tests/", "estimates/", "phpstan") or any(
+        "tests/", "phpstan") or any(
         p.startswith("scripts/") and not p.startswith("scripts/documentation/") for p in paths) or bool(paths & {
             "Makefile", "artisan", "pint.json", ".squawk.toml", "phpunit.xml"})
     kit = ci or touches("tools/estimates-kit/", "app/Services/Procurement/Prepare/",
                          "app/Services/Procurement/Extraction/", "app/Dto/Procurement/Ai/Planning/",
-                         "tests/Fixtures/Procurement/Extraction/", ".github/actions/setup-cargo/")
+                         "tests/Fixtures/Procurement/Extraction/", "resources/corpus/estimates/", ".github/actions/setup-cargo/")
     supervisor = ci or touches("tools/agelto-supervisor/", "docker/supervisor/", ".github/actions/setup-cargo/")
     crates = [name for name, enabled in (("estimates-kit", kit), ("agelto-supervisor", supervisor)) if enabled]
     coverage = event == "pull_request" and (bool(paths & COVERAGE) or touches("docker/tests/process-core/test_merge_coverage",

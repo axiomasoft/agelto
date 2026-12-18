@@ -123,14 +123,6 @@ project_context.txt
 # but must never be committed. The checked-in example is the schema documentation.
 /docker/host/production-profile
 
-# Эталонный корпус смет: файлы живут в хранилище (диск estimates), в git — только
-# манифест и *.gold.json (план 2026.07.26-EST-TRAIN, D1). 155 МБ бинарей в историю не пускаем.
-/estimates/files/
-/estimates/*.zip
-
-# Отчёты прогонов estimate:gold:build/estimate:bench:formats (ai.fixtures.reports_dir, D111) —
-# рабочие артефакты, не храним в git.
-/estimates/reports/
 .grok/config.toml
 
 # Локальные материалы аудитов и артефакты прогонов

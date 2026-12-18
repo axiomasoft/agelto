@@ -153,7 +153,7 @@ test('WordStrategy и SpreadsheetStrategy читают исходник чере
 
     $diskName = (string) config('documents.disk');
     $rtfSource = '{\rtf1 валидный документ}';
-    $xlsxSource = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $xlsxSource = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
 
     $wordDoc = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
     $wordVersion = DocumentVersion::factory()->create([

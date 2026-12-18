@@ -14,6 +14,7 @@ use App\Services\Platforms\Eis\Card\DocumentsParser;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\EstimateSamples;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DocumentReferenceProbe;
 use Tests\Support\ProcessCore\PreparationStrategyProbe;
@@ -23,7 +24,11 @@ beforeEach(fn () => StoredDocumentFixtures::reset());
 
 function archivePipelineFixture(string $name): string
 {
-    $content = file_get_contents(base_path("tests/Fixtures/Documents/{$name}"));
+    if ($name === 'EST-ZIP-XLSX-001.zip') {
+        return EstimateSamples::workbookArchive();
+    }
+
+    $content = file_get_contents(resource_path("corpus/estimates/samples/{$name}"));
 
     if ($content === false) {
         throw new RuntimeException("Не удалось прочитать fixture {$name}");
@@ -101,7 +106,7 @@ test('format corpus: архив создаёт children, каждый прохо
     $parentVersion = archivePipelineParent(
         document: $parent,
         content: archivePipelineZip([
-            'supported/sample.pdf' => archivePipelineFixture('sample-v1.pdf'),
+            'supported/sample.pdf' => archivePipelineFixture('EST-PDF-MINIMAL-001.pdf'),
             'unsupported/payload.bin' => 'not a supported format',
             'nested/archive.zip' => $nestedArchive,
         ]),
@@ -162,8 +167,8 @@ test('format corpus: retry архива сохраняет одну logical chil
     $parent = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
     $parentVersion = archivePipelineParent(
         document: $parent,
-        content: archivePipelineFixture('sample-with-xlsx.zip'),
-        filename: 'sample-with-xlsx.zip',
+        content: archivePipelineFixture('EST-ZIP-XLSX-001.zip'),
+        filename: 'EST-ZIP-XLSX-001.zip',
     );
 
     (new PreparationStrategyProbe(documentId: $parent->id))->handle();
@@ -207,7 +212,7 @@ test('format corpus: complete platform reindex не снимает child, соз
         throw new RuntimeException('Не удалось создать файл archive child fixture');
     }
 
-    file_put_contents($path, archivePipelineFixture('sample-v1.pdf'));
+    file_put_contents($path, archivePipelineFixture('EST-PDF-MINIMAL-001.pdf'));
 
     try {
         app(ExpandArchiveEntryAction::class)->execute(
@@ -258,7 +263,7 @@ PHP);
     $root = sys_get_temp_dir().'/archive-concurrency-'.uniqid();
     $payloadPath = "{$root}/payload.pdf";
     mkdir($root, recursive: true);
-    file_put_contents($payloadPath, archivePipelineFixture('sample-v1.pdf'));
+    file_put_contents($payloadPath, archivePipelineFixture('EST-PDF-MINIMAL-001.pdf'));
 
     try {
         $workers = ConcurrentTransactions::concurrently([
@@ -358,7 +363,7 @@ PHP);
 
 dataset('hostileArchive', [
     'path traversal' => [
-        fn (): string => archivePipelineZip(['../escape.pdf' => archivePipelineFixture('sample-v1.pdf')]),
+        fn (): string => archivePipelineZip(['../escape.pdf' => archivePipelineFixture('EST-PDF-MINIMAL-001.pdf')]),
         UnprocessableReason::UnreadableFormat,
     ],
     'symbolic link' => [
@@ -366,12 +371,12 @@ dataset('hostileArchive', [
         UnprocessableReason::UnreadableFormat,
     ],
     'entry count bomb' => [
-        fn (): string => archivePipelineZip(['safe.pdf' => archivePipelineFixture('sample-v1.pdf')]),
+        fn (): string => archivePipelineZip(['safe.pdf' => archivePipelineFixture('EST-PDF-MINIMAL-001.pdf')]),
         UnprocessableReason::ZipBomb,
         ['ai.prepare.archive.max_files' => 0],
     ],
     'password protected' => [
-        fn (): string => archivePipelineZip(['secret.pdf' => archivePipelineFixture('sample-v1.pdf')], encryptedEntry: 'secret.pdf'),
+        fn (): string => archivePipelineZip(['secret.pdf' => archivePipelineFixture('EST-PDF-MINIMAL-001.pdf')], encryptedEntry: 'secret.pdf'),
         UnprocessableReason::PasswordProtected,
     ],
     'corrupt bytes' => [
@@ -407,7 +412,7 @@ test('manual archive concurrent materialization commit-ит одну child versi
     $root = sys_get_temp_dir().'/manual-archive-concurrency-'.uniqid();
     mkdir($root, 0700, true);
     $payload = $root.'/payload.pdf';
-    file_put_contents($payload, archivePipelineFixture('sample-v1.pdf'));
+    file_put_contents($payload, archivePipelineFixture('EST-PDF-MINIMAL-001.pdf'));
     try {
         $workers = ConcurrentTransactions::concurrently([
             'first' => archivePipelineConcurrentWorker($parent->id, $version->id, $payload, $root),

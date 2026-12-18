@@ -415,19 +415,19 @@ test('CP-6: failover провайдера, Telegram-алерт и доставк
     }
 });
 
-test('CP-6: закреплённые многострочный .xlsx и 10-страничный .pdf (и корпус при наличии) проходят estimate:parse --dry-run --json с нулевым остатком временных файлов и директорий', function (): void {
+test('CP-6: многострочный XLSX, десятистраничный PDF и эталон по коду проходят estimate:parse --dry-run --json с нулевым остатком временных файлов и директорий', function (): void {
     Http::preventStrayRequests();
     $this->seed(LlmCatalogSeeder::class);
     app(PromptSeeder::class)->run();
 
-    $xlsxPath = base_path('tests/Fixtures/Documents/estimate-realistic.xlsx');
+    $xlsxPath = resource_path('corpus/estimates/samples/EST-XLSX-HIDDEN-001.xlsx');
     $expectedXlsxSha = '897427678adb06c137f1ac8ebda4b9a0386057aee968682cb5c04b8a63531bd3';
-    $pdfPath = base_path('tests/Fixtures/Documents/sample-multi-page.pdf');
+    $pdfPath = resource_path('corpus/estimates/samples/EST-PDF-PAGES-001.pdf');
     $expectedPdfSha = 'e79fc483d01b9e430cc875243bcba3483f969109fd66e7183a2e738f1ff184d5';
 
-    expect(is_file($xlsxPath))->toBeTrue('Missing pinned estimate-realistic.xlsx fixture')
+    expect(is_file($xlsxPath))->toBeTrue('Missing pinned EST-XLSX-HIDDEN-001.xlsx fixture')
         ->and(hash_file('sha256', $xlsxPath))->toBe($expectedXlsxSha)
-        ->and(is_file($pdfPath))->toBeTrue('Missing pinned sample-multi-page.pdf fixture')
+        ->and(is_file($pdfPath))->toBeTrue('Missing pinned EST-PDF-PAGES-001.pdf fixture')
         ->and(hash_file('sha256', $pdfPath))->toBe($expectedPdfSha);
 
     // The pipeline temporary root is a persistent shared directory created on first use;
@@ -480,37 +480,21 @@ test('CP-6: закреплённые многострочный .xlsx и 10-ст
         ->and($renderedXlsx['text'])->not->toContain('RV_DATA', 'hidden_smeta_source')
         ->and(cp6SnapshotTempRoots())->toBe($beforeRender);
 
-    // When gitignored corpus estimates exist on host, verify a pinned corpus XLSX digest & dry-run too.
-    if (is_dir(base_path('estimates/files'))) {
-        $manifest = json_decode((string) file_get_contents(base_path('estimates/manifest.json')), true, flags: JSON_THROW_ON_ERROR);
-        foreach ($manifest['fixtures'] ?? [] as $entry) {
-            if (($entry['source_format'] ?? null) !== 'xlsx') {
-                continue;
-            }
-            $candidate = base_path('estimates/files/'.($entry['storage_path'] ?? ''));
-            if (! is_file($candidate)) {
-                continue;
-            }
-            expect(hash_file('sha256', $candidate))->toBe($entry['sha256']);
-
-            $beforeCorpus = cp6SnapshotTempRoots();
-            $corpusExit = Artisan::call('estimate:parse', [
-                'source' => $candidate,
-                '--profile' => 'openai',
-                '--dry-run' => true,
-                '--json' => true,
-            ]);
-            $corpusOutput = Artisan::output();
-            expect($corpusExit)->toBe(0, $corpusOutput);
-            $corpusDecoded = json_decode($corpusOutput, true, flags: JSON_THROW_ON_ERROR);
-            expect($corpusDecoded['mode'])->toBe('dry-run')
-                ->and($corpusDecoded['format'])->toBe('xlsx')
-                ->and($corpusDecoded['page_count'])->toBeGreaterThanOrEqual(1)
-                ->and($corpusDecoded['char_count'])->toBeGreaterThanOrEqual(100)
-                ->and(cp6SnapshotTempRoots())->toBe($beforeCorpus);
-            break;
-        }
-    }
+    $beforeCorpus = cp6SnapshotTempRoots();
+    $corpusExit = Artisan::call('estimate:parse', [
+        'source' => 'EST-XLSX-LSR-001',
+        '--profile' => 'openai',
+        '--dry-run' => true,
+        '--json' => true,
+    ]);
+    $corpusOutput = Artisan::output();
+    expect($corpusExit)->toBe(0, $corpusOutput);
+    $corpusDecoded = json_decode($corpusOutput, true, flags: JSON_THROW_ON_ERROR);
+    expect($corpusDecoded['mode'])->toBe('dry-run')
+        ->and($corpusDecoded['format'])->toBe('xlsx')
+        ->and($corpusDecoded['page_count'])->toBeGreaterThanOrEqual(1)
+        ->and($corpusDecoded['char_count'])->toBeGreaterThanOrEqual(100)
+        ->and(cp6SnapshotTempRoots())->toBe($beforeCorpus);
 });
 
 test('CP-6: ProcessProjection активна и projectionLag равен нулю после обработки переходов', function (): void {

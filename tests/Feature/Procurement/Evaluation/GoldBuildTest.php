@@ -15,10 +15,10 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /**
- * `estimate:gold:build` собирает `estimates/gold/**` по реестру `prc_ai_fixtures`, обходит
+ * `estimate:gold:build` собирает `resources/corpus/estimates/gold/**` по реестру `prc_ai_fixtures`, обходит
  * gsfx- и табличные мапперы, пишет сводный отчёт и (`--update-manifest`) РОВНО
  * четыре gold-производных поля манифеста. Синтетические gsfx/xlsx-эталоны собираются в тесте
- * ( — реальный корпус не коммитится); реальный прогон — предмет Completion Notes .
+ * из образцов корпуса и сгенерированных книг.
  */
 function buildGoldTestDir(): string
 {
@@ -192,14 +192,7 @@ test('gsfx-эталон → файл gold на месте и валиден', fu
     Storage::fake($disk);
     $folder = buildGoldTestDir();
 
-    $zip = new ZipArchive;
-    $zipPath = tempnam(sys_get_temp_dir(), 'gold_build_gsfx_').'.gsfx';
-    $zip->open($zipPath, ZipArchive::CREATE);
-    $zip->addFile(base_path('tests/Fixtures/gsfx/Properties.txt'), 'Properties.txt');
-    $zip->addFile(base_path('tests/Fixtures/gsfx/Data.xml'), 'Data.xml');
-    $zip->close();
-    $bytes = (string) file_get_contents($zipPath);
-    unlink($zipPath);
+    $bytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'));
 
     Storage::disk($disk)->put(Fixture::storagePathFor('EST-GSFX-TEST-001', 'gsfx'), $bytes);
     $fixture = Fixture::factory()->create([
@@ -326,7 +319,7 @@ test('--update-manifest меняет РОВНО четыре поля', function
         expect($after[$key])->toBe($value, "неожиданно изменено поле манифеста: {$key}");
     }
 
-    expect($after['gold_path'])->toBe('estimates/gold/EST-XLSX-MANIFEST-001.gold.json')
+    expect($after['gold_path'])->toBe('resources/corpus/estimates/gold/EST-XLSX-MANIFEST-001.gold.json')
         ->and($after['expected_estimates'])->toBe(1)
         ->and($after['expected_rows'])->toBeGreaterThan(0)
         ->and($after['gold_source'])->toBe('deterministic');

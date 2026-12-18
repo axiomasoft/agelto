@@ -256,7 +256,7 @@ PromptApply/PromptRoot могут менять файлы, host canon остаё
 
 `tests/Fixtures/ProcessCore/manifest.json` хранит историческое происхождение и текущие носители
 сценариев. Активные SHA-256 в нём относятся к неизменяемым контрактным данным.
-`make core-manifest-sync` обновляет их и хэши `estimates/gold/` в runtime-манифесте.
+`make core-manifest-sync` обновляет их и хэши `resources/corpus/estimates/gold/` в runtime-манифесте.
 `original-executed-scenarios.json` сохраняет 2014 исторических
 executed cases с dataset labels и provenance исходных reports. Этот baseline не переписывается
 при переименовании или замене теста.

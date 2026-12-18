@@ -13,7 +13,7 @@ use RuntimeException;
 
 /**
  * Критерий приёмки патча промта между двумя `EvalRun` (+ правило отбора):
- * подвыборки `tune`/`holdout` вычисляются из `estimates/eval-splits.json` по членству в `holdout`
+ * подвыборки `tune`/`holdout` вычисляются из `resources/corpus/estimates/eval-splits.json` по членству в `holdout`
  * (та же семантика, что `estimate:eval:run --split`).
  *
  * @phpstan-type PerFieldMetrics array<string, array{f1: ?float}>

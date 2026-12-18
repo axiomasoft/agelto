@@ -14,6 +14,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\EstimateSamples;
 use Tests\Support\ProcessCore\FakePrepareTools;
 use Tests\Support\ProcessCore\PreparationStrategyProbe;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
@@ -24,7 +25,11 @@ beforeEach(fn () => StoredDocumentFixtures::reset());
 
 function fixtureContent(string $name): string
 {
-    return file_get_contents(base_path("tests/Fixtures/Documents/{$name}"));
+    if ($name === 'EST-ZIP-XLSX-001.zip') {
+        return EstimateSamples::workbookArchive();
+    }
+
+    return file_get_contents(resource_path("corpus/estimates/samples/{$name}"));
 }
 
 function seedVersion(Document $document, string $fixture, string $extension): DocumentVersion
@@ -51,7 +56,7 @@ test('format corpus: подготовка PDF — PassthroughStrategy, доку�
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-v1.pdf', 'pdf');
+    seedVersion($document, 'EST-PDF-MINIMAL-001.pdf', 'pdf');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -62,7 +67,7 @@ test('format corpus: подготовка PDF — PassthroughStrategy, доку�
 test('format corpus: подготовка PNG — ImageStrategy без конвертации, документ переходит в prepared', function () {
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample.png', 'png');
+    seedVersion($document, 'EST-PNG-PIXEL-001.png', 'png');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -72,7 +77,7 @@ test('format corpus: подготовка PNG — ImageStrategy без конв�
 test('format corpus: подготовка XLSX — конвертация в PDF записана представлением kind=pdf, документ prepared', function () {
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $version = seedVersion($document, 'sample.xlsx', 'xlsx');
+    $version = seedVersion($document, 'EST-XLSX-GRID-001.xlsx', 'xlsx');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -92,7 +97,7 @@ test('format corpus: XLSX сверх лимита строк — ветка Libr
     config(['ai.prepare.xlsx_max_rows' => 1]);
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $version = seedVersion($document, 'sample.xlsx', 'xlsx');
+    $version = seedVersion($document, 'EST-XLSX-GRID-001.xlsx', 'xlsx');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -109,7 +114,7 @@ test('format corpus: XLSX сверх лимита размера — ветка 
     config(['ai.prepare.xlsx_max_mb' => 0]);
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $version = seedVersion($document, 'sample.xlsx', 'xlsx');
+    $version = seedVersion($document, 'EST-XLSX-GRID-001.xlsx', 'xlsx');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -128,7 +133,7 @@ test('format corpus: XLSX — обе ветки SpreadsheetStrategy упали �
     FakePrepareTools::instance()->soffice(succeeds: false);
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample.xlsx', 'xlsx');
+    seedVersion($document, 'EST-XLSX-GRID-001.xlsx', 'xlsx');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -141,7 +146,7 @@ test('format corpus: архив с xlsx внутри — создаёт доче
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $version = seedVersion($document, 'sample-with-xlsx.zip', 'zip');
+    $version = seedVersion($document, 'EST-ZIP-XLSX-001.zip', 'zip');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -172,7 +177,7 @@ test('format corpus: повторный прогон подготовки арх
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-with-xlsx.zip', 'zip');
+    seedVersion($document, 'EST-ZIP-XLSX-001.zip', 'zip');
 
     (new PreparationStrategyProbe($document->id))->handle();
     $document->update(['status' => DocumentStatus::Downloaded]);
@@ -187,7 +192,7 @@ test('format corpus: архив читается с recorded disk, а child пи
     Queue::fake();
 
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $content = fixtureContent('sample-with-xlsx.zip');
+    $content = fixtureContent('EST-ZIP-XLSX-001.zip');
     $storagePath = 'documents/legacy-archive.zip';
     Storage::disk('legacy-documents')->put($storagePath, $content);
 
@@ -195,7 +200,7 @@ test('format corpus: архив читается с recorded disk, а child пи
         'document_id' => $document->id,
         'content_hash' => hash('sha256', $content),
         'size_bytes' => strlen($content),
-        'filename' => 'sample-with-xlsx.zip',
+        'filename' => 'EST-ZIP-XLSX-001.zip',
         'extension' => 'zip',
         'mime' => 'application/zip',
         'storage_path' => $storagePath,
@@ -243,7 +248,7 @@ test('format corpus: осиротевший дочерний документ а
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    $version = seedVersion($document, 'sample-with-xlsx.zip', 'zip');
+    $version = seedVersion($document, 'EST-ZIP-XLSX-001.zip', 'zip');
 
     $orphanExternalId = "{$version->id}:estimates/sample.xlsx";
     $orphan = Document::factory()->create([
@@ -274,7 +279,7 @@ test('format corpus: архив сверх лимита вложенности (
     config(['ai.prepare.archive.max_depth' => 0]);
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-with-xlsx.zip', 'zip');
+    seedVersion($document, 'EST-ZIP-XLSX-001.zip', 'zip');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -289,7 +294,7 @@ test('format corpus: архив сверх лимита числа файлов 
     config(['ai.prepare.archive.max_files' => 0]);
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-with-xlsx.zip', 'zip');
+    seedVersion($document, 'EST-ZIP-XLSX-001.zip', 'zip');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -299,7 +304,7 @@ test('format corpus: архив сверх лимита числа файлов 
 test('format corpus: повторный прогон на уже prepared документе — no-op (status-guard)', function () {
     Storage::fake('s3');
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-v1.pdf', 'pdf');
+    seedVersion($document, 'EST-PDF-MINIMAL-001.pdf', 'pdf');
 
     (new PreparationStrategyProbe($document->id))->handle();
     (new PreparationStrategyProbe($document->id))->handle();
@@ -311,7 +316,7 @@ test('format corpus: format probe успешной подготовки не п�
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample-v1.pdf', 'pdf');
+    seedVersion($document, 'EST-PDF-MINIMAL-001.pdf', 'pdf');
 
     (new PreparationStrategyProbe($document->id))->handle();
 
@@ -327,7 +332,7 @@ test('format corpus: unprocessable format probe не планирует AI', fun
     Storage::fake('s3');
     Queue::fake();
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
-    seedVersion($document, 'sample.xlsx', 'xlsx');
+    seedVersion($document, 'EST-XLSX-GRID-001.xlsx', 'xlsx');
 
     (new PreparationStrategyProbe($document->id))->handle();
 

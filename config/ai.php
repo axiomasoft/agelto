@@ -202,9 +202,8 @@ return [
     | для производных представлений (единственный построитель путей —
     | `Fixture::storagePathFor()`/`derivedPathFor()`). `manifest_path` — SSOT корпуса в git
     | — единственный вход `estimate:fixtures:import`, единственный выход `estimate:fixtures:manifest`.
-    | `gold_dir` — где живут `*.gold.json`, тоже в git. `source_dir` — папка-источник
-    | НЕ в git (155 МБ реального корпуса), откуда `estimate:fixtures:import` берёт файлы, которых ещё нет
-    | в хранилище. Бакет прода создаётся оператором, этот блок его не заводит.
+    | `source_dir` содержит сжатые оригиналы. Импорт и локальная оценка распаковывают
+    | только запрошенный файл. Параметр --source-dir также принимает обычные файлы.
     |
     */
 
@@ -214,17 +213,17 @@ return [
         // упорядоченный список имён дисков от новых поколений к старым, ДАННЫЕ, не ветка кода.
         // Пустая по умолчанию: поведение не меняется байт-в-байт. Читатель — `FileLocationResolver::forFixture()`.
         'fallback_disks' => [],
-        'manifest_path' => base_path('estimates/manifest.json'),
-        'gold_dir' => base_path('estimates/gold'),
-        'source_dir' => base_path('estimates/files'),
+        'manifest_path' => resource_path('corpus/estimates/manifest.json'),
+        'gold_dir' => resource_path('corpus/estimates/gold'),
+        'source_dir' => resource_path('corpus/estimates/sources'),
         // Разбиение `tune`/`holdout` петли тюнинга промтов — в git рядом с gold,
         // манифест (`manifest_path`) не расширяется.
-        'splits_path' => base_path('estimates/eval-splits.json'),
+        'splits_path' => resource_path('corpus/estimates/eval-splits.json'),
         // Корень артефактов, пишущихся КОМАНДАМИ корпуса: отчёт корпуса
         // `estimate:gold:build` и дефолт `--out` `estimate:bench:formats`.
         // Каталог создаётся при первой записи (`File::ensureDirectoryExists()`) —
-        // `estimates/reports/` в репозитории не существует.
-        'reports_dir' => env('AI_FIXTURES_REPORTS_DIR', base_path('estimates/reports')),
+        // `storage/app/private/corpus/estimates/reports/` в репозитории не существует.
+        'reports_dir' => env('AI_FIXTURES_REPORTS_DIR', storage_path('app/private/corpus/estimates/reports')),
     ],
 
     /*

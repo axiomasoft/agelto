@@ -40,7 +40,7 @@ use Illuminate\Support\Facades\Storage;
  */
 function evalRunFixturePath(): string
 {
-    return base_path('tests/Fixtures/Documents/sample-multi-page.pdf');
+    return resource_path('corpus/estimates/samples/EST-PDF-PAGES-001.pdf');
 }
 
 function seedEvalRunDocumentVersion(Document $document, string $salt = ''): DocumentVersion
@@ -93,7 +93,7 @@ function evalRunSeedFixtureExample(string $code, string $form = 'KS2', string $s
 }
 
 /**
- * Файл разбиения `estimates/eval-splits.json` в ИЗОЛИРОВАННОМ временном пути (config-override,
+ * Файл разбиения `resources/corpus/estimates/eval-splits.json` в ИЗОЛИРОВАННОМ временном пути (config-override,
  * ) — тесты не трогают committed-файл корпуса.
  *
  * @param  list<string>  $holdout

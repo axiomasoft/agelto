@@ -20,7 +20,7 @@ beforeEach(fn () => StoredDocumentFixtures::reset());
 /**
  * `estimate:gold:import` создаёт рабочие копии `Document`/`DocumentVersion` вне закупки и
  * записи `prc_ai_dataset_examples` со ссылкой `fixture_id` и `source=deterministic` из
- * `estimates/gold/<CODE>.{gold,screening}.json`. `--prepare` не покрывается здесь глубоко —
+ * `resources/corpus/estimates/gold/<CODE>.{gold,screening}.json`. `--prepare` не покрывается здесь глубоко —
  * реальный прогон фабрики представлений по корпусу — предмет Completion Notes, не синтетики.
  */
 beforeEach(fn () => Platform::query()->firstOrCreate(['code' => Platform::TRAINING_CODE], Platform::factory()->training()->raw()));

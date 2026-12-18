@@ -6,6 +6,9 @@
 *.md diff=markdown
 *.php diff=php
 
+resources/corpus/*/samples/** binary
+resources/corpus/*/sources/** binary
+
 CHANGELOG.md export-ignore
 README.md export-ignore
 resources/ai/prompts/README.md -export-ignore

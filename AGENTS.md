@@ -7,6 +7,7 @@
 ## Карта
 
 - `app/` — домены и Process Core, `app/Filament` и `app/Guards` — панель и AzGuard. В каталоге `app/**` до 25 прямых PHP-файлов.
+- [Корпус документов](docs/dev/runbooks/document-corpus.md) — `resources/corpus/<тип>/`. В `resources/corpus/estimates/` лежат манифест, выборки, разметка, сжатые исходники и образцы тестов. Перед добавлением проверь уникальность случая и SHA-256.
 - `config/`, `routes/`, `database/`, `resources/` — настройки, API, схема, интерфейс и промпты. `tools/` — Rust, `scripts/` — утилиты.
 - `docker/`, `.github/`, `tests/` — окружение, [CI](docs/dev/ci.md) и [изолированные тесты](docs/dev/runbooks/process-test-rig.md). `docs/dev/` — [ранбуки](docs/dev/runbooks/_index.md), `backlog/` — задачи.
 

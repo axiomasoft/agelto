@@ -11,10 +11,14 @@
 ## P1 — Продакшен-готовность, документация и контрактное покрытие
 - [x] [Бесшовный Production CD (CI + SSH) и 3-уровневая документация](p1-production-cd-and-3-tier-docs.md) — реализован CD по SHA, `deploy-prod.sh` (detached `setsid`, drain `0/143`, `timeout 900` + `PGOPTIONS`, явный `ROLLBACK FAILED`, проверка `agelto-supervisor`), 7 тестов `test_deploy_prod.py`, 3-уровневая документация (`AGENTS.md` / `.agents/guidelines.md` / `docs/dev/`), пройдено ревью **Opus 5.5 High**.
 - [x] [Углубление Replay / Contract-фикстур ЕИС и AgentHub](p1-eis-agenthub-replay-fixtures.md) — расширено с 15 до 58 replay-сценариев (ЕИС/AgentHub ошибки, таймауты, 429/503, битые ответы, antibot/challenge, webhook/polling, ADR 0011), обновлена `docs/dev/ci.md`.
+- [x] [Минимальный стек MCP для экономии токенов (Read-Only PostgreSQL + Context7)](p1-mcp-stack-postgres-context7.md) — установлены `@bytebase/dbhub@2.2.0` (строго RO роль `agelto_mcp_ro` на `127.0.0.1:55435/agelto`) и `@upstash/context7-mcp@4.9.14`, подключены в Codex и Antigravity (+4 инструмента).
 
 ## P2 — Архитектурная чистота, смежные пакеты и R&D-продукт
 - [ ] [Декомпозиция оставшихся god-классов (`app/`, Пакеты B2–B4)](p2-god-classes-decomposition.md)
-- [ ] [Надёжный CI для смежных пакетов (`browsehub`, `agenthub`, `proxyma`) + окружение агентов (`codegraph`, убрать `swissknifeman`)](p2-packages-ci-and-agent-env.md)
+- [x] [Надёжный CI для смежных пакетов (`browsehub`, `agenthub`, `proxyma`) + окружение агентов (`codegraph`, убрать `swissknifeman`)](p2-packages-ci-and-agent-env.md) — усилен CI и тесты в `agenthub` (`5a858bf`), `browsehub` (`c92aeb1`), `proxyma` (`36eb0cf`); выпилен `swissknifeman` из `~/.codex/config.toml`, установлен `codegraph 1.6.7` (MCP в Codex + Antigravity, проиндексировано 3 246 файлов / 53 603 узла / 146 135 рёбер).
 - [ ] [Исследовательский агент-классификатор и экстрактор знаний из всех документов закупок](p2-document-discovery-classifier-agent.md)
-- [ ] [Ревизия, перенос из корня и структурирование эталонного корпуса смет (`estimates/`)](p2-estimates-gold-corpus-and-cleanup.md)
+- [x] [Ревизия, перенос из корня и структурирование эталонного корпуса смет (`estimates/`)](p2-estimates-gold-corpus-and-cleanup.md) — перенесено в `resources/corpus/estimates/`, корневая `estimates/` удалена, 204 → 42 уникальных документа со сжатием и SHA-256, обновлены CLI/тесты/CI/`document-corpus.md`.
 - [ ] [Автономный Production Ops-Супервизор, агенты-аналитики и система уведомлений](p2-production-ops-supervisor-and-notifications.md) *(требует проработки и утверждения)*
+
+## P3 — Финальная приёмка баланса и аналитики
+- [ ] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) *(выполняется последним этапом после остальных задач)*

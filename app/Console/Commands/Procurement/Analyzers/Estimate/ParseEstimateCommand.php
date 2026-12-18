@@ -207,14 +207,14 @@ final class ParseEstimateCommand extends Command
         }
 
         $sourceArg = $this->argument('source');
-        $resolved = $this->sourcePreparer->resolveSource($sourceArg);
-        if ($resolved === null) {
-            $this->error("Источник не найден или формат не поддерживается: {$sourceArg}");
-
-            return self::FAILURE;
-        }
-
         try {
+            $resolved = $this->sourcePreparer->resolveSource($sourceArg);
+            if ($resolved === null) {
+                $this->error("Источник не найден или формат не поддерживается: {$sourceArg}");
+
+                return self::FAILURE;
+            }
+
             $prepared = $this->sourcePreparer->prepareDocument($resolved['path'], $resolved['format']);
         } catch (\Throwable $failure) {
             $this->error('Ошибка подготовки документа: '.$failure->getMessage());

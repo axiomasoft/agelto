@@ -23,18 +23,12 @@ use Tests\Support\ProcessCore\StoredDocumentFixtures;
 // isolation contract this file checks, so do not try to speed it up further.
 beforeEach(fn () => StoredDocumentFixtures::reset());
 
-/**
- * `.gsfx` → структурная модель и текст. Синтетический контейнер собирается в тесте
- * из `tests/Fixtures/gsfx/{Properties.txt,Data.xml}` (реальный 6.2-МБ эталон в git не коммитится) —
- * те же файлы, перекодированные в cp1251, что и настоящий контейнер ГрандСметы.
- */
 function buildGsfxZip(array $extraEntries = []): string
 {
-    $zipPath = tempnam(sys_get_temp_dir(), 'gsfx_test_').'.gsfx';
+    $zipPath = sys_get_temp_dir().'/gsfx_test_'.bin2hex(random_bytes(8)).'.gsfx';
+    copy(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), $zipPath);
     $zip = new ZipArchive;
-    $zip->open($zipPath, ZipArchive::CREATE);
-    $zip->addFile(base_path('tests/Fixtures/gsfx/Properties.txt'), 'Properties.txt');
-    $zip->addFile(base_path('tests/Fixtures/gsfx/Data.xml'), 'Data.xml');
+    $zip->open($zipPath);
 
     foreach ($extraEntries as $name => $content) {
         $zip->addFromString($name, $content);
@@ -414,8 +408,8 @@ test('прочитанные теперь атрибуты исчезли из u
 });
 
 test('повторный разбор GsfxReader идемпотентен для index_code и каталога индексов', function () {
-    $properties = file_get_contents(base_path('tests/Fixtures/gsfx/Properties.txt'));
-    $data = file_get_contents(base_path('tests/Fixtures/gsfx/Data.xml'));
+    $properties = file_get_contents('zip://'.resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx').'#Properties.txt');
+    $data = file_get_contents('zip://'.resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx').'#Data.xml');
 
     $reader = app(GsfxReader::class);
 
@@ -426,10 +420,10 @@ test('повторный разбор GsfxReader идемпотентен для
 });
 
 test('битый контейнер — отсутствующий Data.xml → unprocessable(unreadable_format)', function () {
-    $zipPath = tempnam(sys_get_temp_dir(), 'gsfx_test_').'.gsfx';
+    $zipPath = buildGsfxZip();
     $zip = new ZipArchive;
-    $zip->open($zipPath, ZipArchive::CREATE);
-    $zip->addFile(base_path('tests/Fixtures/gsfx/Properties.txt'), 'Properties.txt');
+    $zip->open($zipPath);
+    $zip->deleteName('Data.xml');
     $zip->close();
 
     [$document, $version] = makeGsfxVersion($zipPath);

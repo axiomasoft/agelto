@@ -50,7 +50,7 @@ final class BenchFormatsCommand extends Command
 
         // Каталог отчётов задаётся в `config('ai.fixtures.reports_dir')`.
         // Результаты бенчмарка не зависят от расположения рабочих документов.
-        // `config('ai.fixtures.reports_dir')` уже АБСОЛЮТНЫЙ (дефолт `base_path('estimates/reports')`),
+        // `config('ai.fixtures.reports_dir')` уже АБСОЛЮТНЫЙ (дефолт `storage_path('app/private/corpus/estimates/reports')`),
         // поэтому дефолтная ветка НЕ оборачивается `base_path` второй раз — только явный
         // операторский `--out` остаётся репо-относительным, как раньше.
         $path = $outOption !== null
@@ -60,7 +60,7 @@ final class BenchFormatsCommand extends Command
         $json = json_encode($artifact, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n";
 
         // Каталог отчётов создаётся при записи:
-        // `estimates/reports/` в репозитории не существует.
+        // `storage/app/private/corpus/estimates/reports/` в репозитории не существует.
         File::ensureDirectoryExists(dirname($path));
         file_put_contents($path, $json);
 

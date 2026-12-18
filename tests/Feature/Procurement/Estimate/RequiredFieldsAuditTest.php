@@ -22,7 +22,7 @@ function requiredFieldsGoldTree(): array
 {
     $fields = ['source_position_number', 'code', 'name', 'unit', 'quantity'];
     $tree = [];
-    $paths = glob(base_path('estimates/gold/*.gold.json')) ?: [];
+    $paths = glob(resource_path('corpus/estimates/gold/*.gold.json')) ?: [];
     sort($paths);
 
     foreach ($paths as $path) {
@@ -116,7 +116,7 @@ test('исходные 214 позиций gold-корпуса не опуска�
     $directory = requiredFieldsAuditGoldDirectory();
     try {
         foreach ($codes as $code) {
-            File::copy(base_path("estimates/gold/{$code}.gold.json"), "{$directory}/{$code}.gold.json");
+            File::copy(resource_path("corpus/estimates/gold/{$code}.gold.json"), "{$directory}/{$code}.gold.json");
         }
         $actualTree = app(EstimateFieldsAuditor::class)->audit('gold')['tree'];
     } finally {
@@ -136,7 +136,7 @@ test('исходные 214 позиций gold-корпуса не опуска�
 });
 
 test('аудит учитывает все новые эталоны и реальные пропуски количества', function (): void {
-    config(['ai.fixtures.gold_dir' => base_path('estimates/gold')]);
+    config(['ai.fixtures.gold_dir' => resource_path('corpus/estimates/gold')]);
     $tree = app(EstimateFieldsAuditor::class)->audit('gold')['tree'];
     $expected = requiredFieldsGoldTree();
 

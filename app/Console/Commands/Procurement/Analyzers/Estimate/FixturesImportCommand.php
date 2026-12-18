@@ -14,7 +14,7 @@ use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Импорт `estimates/manifest.json`: читает манифест, валидирует КАЖДУЮ запись
+ * Импорт `resources/corpus/estimates/manifest.json`: читает манифест, валидирует КАЖДУЮ запись
  * контрактом `FixtureManifestEntry`, кладёт файл эталона на текущий диск эталонов
  * ({@see FileLocationResolver::currentFixturesDisk}), апсертит запись реестра `prc_ai_fixtures`.
  * Идемпотентность — по sha256: повтор не перезаливает файл и не плодит записи; битая запись

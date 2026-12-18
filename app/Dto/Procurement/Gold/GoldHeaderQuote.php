@@ -7,7 +7,7 @@ namespace App\Dto\Procurement\Gold;
 use Spatie\LaravelData\Data;
 
 /**
- * Одна часть доказательства привязки колонки профиля — `estimates/gold/<CODE>.
+ * Одна часть доказательства привязки колонки профиля — `resources/corpus/estimates/gold/<CODE>.
  * profile.json` §`header_cells`. Группа-заголовок цитируется своим якорем merge (`cell` вне
  * колонки поля), подколонка — своей ячейкой (`cell` в колонке поля); `GridRecognitionGate`
  * условие (а) сверяет `text` дословно с фактическим содержимым ячейки по адресу `cell`.

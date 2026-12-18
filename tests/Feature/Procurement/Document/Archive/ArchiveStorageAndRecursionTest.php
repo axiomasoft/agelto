@@ -122,6 +122,7 @@ use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
 use League\Flysystem\UnableToReadFile;
 use Symfony\Component\Process\Process as SymfonyProcess;
+use Tests\Support\EstimateSamples;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -475,7 +476,7 @@ test('03 §4, §5.3: inspection_max_bytes синхронизирован до 25
         ->and($xlsEvidence->strategy)->toBe(SpreadsheetStrategy::class);
 
     // 3. Spoofed .zip filename containing real .xlsx bytes -> detected as Xlsx (NOT ArchiveStrategy!).
-    $xlsxBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $xlsxBytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     $disk->put('docs/spoofed-xlsx.zip', $xlsxBytes);
     $spoofedXlsx = DocumentVersion::factory()->create([
         'filename' => 'Смета.zip', 'extension' => 'zip', 'mime' => 'application/zip',
@@ -671,7 +672,7 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
     ExecutionFixtures::authority([StageCode::Prepare]);
     app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
 
-    $xlsxBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $xlsxBytes = (string) file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     $pdfBytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF";
     $level3ZipBytes = p35BuildZipBytes(['too-deep.pdf' => $pdfBytes]);
 
@@ -1206,9 +1207,9 @@ test('ensureDomain включает active reservation bytes в минималь
         ->and(DB::table('prc_storage_domains')->where('id', $domainId->value)->value('accounted_durable_bytes'))->toBe(500);
 });
 
-test('sample-with-xlsx.zip распознаётся как zip (NOT xlsx) как под именем bundle.zip, так и bundle.xlsx на local и S3', function (string $diskName, string $filename): void {
+test('EST-ZIP-XLSX-001.zip распознаётся как zip (NOT xlsx) как под именем bundle.zip, так и bundle.xlsx на local и S3', function (string $diskName, string $filename): void {
     $disk = Storage::fake($diskName);
-    $bytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample-with-xlsx.zip'));
+    $bytes = EstimateSamples::workbookArchive();
     $storagePath = 'docs/'.$filename;
     $disk->put($storagePath, $bytes);
 
@@ -1901,12 +1902,12 @@ test('DocumentPreparer -> ArchiveStrategy::process() сохраняет managed 
     }
 });
 
-test('DownloadHandler передаёт local spool path в DocumentExtensionDetector::fromContent() и сохраняет zip для sample-with-xlsx.zip под именем bundle.xlsx', function (): void {
+test('DownloadHandler передаёт local spool path в DocumentExtensionDetector::fromContent() и сохраняет zip для EST-ZIP-XLSX-001.zip под именем bundle.xlsx', function (): void {
     PermitFixtures::clean();
     DocumentStorageFixtures::reset();
     ExecutionFixtures::authority([StageCode::Download]);
 
-    $zipBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample-with-xlsx.zip'));
+    $zipBytes = EstimateSamples::workbookArchive();
     $platform = Platform::factory()->create(['code' => 'r2_dl_'.bin2hex(random_bytes(4))]);
     $registry = Registry::factory()->create(['platform_id' => $platform->id]);
     $procurement = Procurement::factory()->create(['platform_id' => $platform->id, 'registry_id' => $registry->id]);
@@ -2020,7 +2021,7 @@ test('PrepareHandler сначала проверяет admission и резерв
     });
     Storage::set('r2-8-s3', $s3Spy);
 
-    $zipBytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample-with-xlsx.zip'));
+    $zipBytes = EstimateSamples::workbookArchive();
     $s3Key = 'documents/r2-8/bundle.xlsx';
     $s3Base->put($s3Key, $zipBytes);
 

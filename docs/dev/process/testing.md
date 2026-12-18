@@ -21,7 +21,7 @@ make core-quality
 блокирует внешний трафик и сохраняет JUnit и вывод в
 `storage/app/testing/process-core/reports/`. Остальные цели перечислены в [ранбуке стенда](../runbooks/process-test-rig.md).
 
-`make core-manifest-sync` обновляет SHA-256 контрактных фикстур и `estimates/gold/`.
+`make core-manifest-sync` обновляет SHA-256 контрактных фикстур и `resources/corpus/estimates/gold/`.
 Манифест сохраняет инвентарь сценариев и историческое происхождение исходников. При изменении
 других staged inputs обновите их записи в `tests/Fixtures/ProcessCore/runtime-inputs.json`.
 Для миграций используется собственный inventory схемы и проверка каталога PostgreSQL.

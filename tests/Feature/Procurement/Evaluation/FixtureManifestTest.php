@@ -6,8 +6,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
 /**
- * генератор `estimates/manifest.json` из шорт-листа . Синтетический шорт-лист и
- * временный `source_dir`; реальный корпус в тестах не участвует.
+ * Генератор `resources/corpus/estimates/manifest.json` проверяется на обычных и сжатых файлах.
  */
 function manifestTestDir(): string
 {
@@ -124,4 +123,26 @@ test('ручная правка существующей записи не за�
     expect($reread['fixtures'][0]['notes'])->toBe('ручная правка оператора');
 
     File::deleteDirectory($sourceDir);
+});
+
+test('генератор проверяет исходник из gzip и сохраняет оригинальное имя', function (): void {
+    $directory = manifestTestDir();
+    try {
+        $manifest = json_decode(file_get_contents(config('ai.fixtures.manifest_path')), true, flags: JSON_THROW_ON_ERROR);
+        $entry = array_column($manifest['fixtures'], null, 'code')['EST-XLSX-LSR-001'];
+        $shortlist = $directory.'/shortlist.json';
+        file_put_contents($shortlist, json_encode([[...$entry, 'format' => 'xlsx']], JSON_THROW_ON_ERROR));
+
+        $this->artisan('estimate:fixtures:manifest', [
+            '--from-shortlist' => $shortlist,
+            '--manifest' => $directory.'/manifest.json',
+        ])->assertExitCode(0);
+
+        $record = json_decode(file_get_contents($directory.'/manifest.json'), true, flags: JSON_THROW_ON_ERROR)['fixtures'][0];
+        expect($record['original_filename'])->toBe($entry['original_filename'])
+            ->and($record['source_path'])->toBe($entry['source_path'])
+            ->and($record['sha256'])->toBe($entry['sha256']);
+    } finally {
+        File::deleteDirectory($directory);
+    }
 });

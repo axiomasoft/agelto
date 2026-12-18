@@ -10,7 +10,7 @@ use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use RuntimeException;
 
 /**
- * Пересобирает `estimates/eval-splits.json` по правилу отбора (детерминированное):
+ * Пересобирает `resources/corpus/estimates/eval-splits.json` по правилу отбора (детерминированное):
  * пул — `gold_source=deterministic`, группировка по
  * `form` (возрастание), группа из одного эталона остаётся в `tune` целиком, в группе ≥2 берётся
  * ПЕРВЫЙ по возрастанию кода кандидат, чей уход в `holdout` не оставляет `tune` без единого

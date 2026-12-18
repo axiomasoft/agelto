@@ -75,12 +75,12 @@ class ManifestTest(unittest.TestCase):
 
     def test_sync_updates_gold_without_accepting_other_runtime_inputs(self):
         self.verify()
-        gold = self.root / "estimates/gold/example.gold.json"
+        gold = self.root / "resources/corpus/estimates/gold/example.gold.json"
         gold.parent.mkdir(parents=True)
         gold.write_bytes(b"new gold bytes")
         runtime = self.root / manifest.RUNTIME_MANIFEST
         runtime.write_text(json.dumps({"files": [
-            {"source": "estimates/gold/example.gold.json", "sha256": "old"},
+            {"source": "resources/corpus/estimates/gold/example.gold.json", "sha256": "old"},
             {"source": "resources/ai/prompts/example.md", "sha256": "kept"},
         ]}))
 

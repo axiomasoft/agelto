@@ -7,7 +7,7 @@ namespace App\Dto\Procurement\Gold;
 use Spatie\LaravelData\Data;
 
 /**
- * Замкнутый набор видов правил распознавания роли строки — `estimates/gold/<CODE>.
+ * Замкнутый набор видов правил распознавания роли строки — `resources/corpus/estimates/gold/<CODE>.
  * profile.json` §`estimates[].row_rules`. Профиль — ДАННЫЕ: правила параметризуют дословными
  * цитатами документа единственный порядок проверки, зашитый в `GridRecognitionGate`/
  * `SheetGoldMapper` — ни одного «умного» распознавания сверх перечисленных

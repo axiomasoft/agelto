@@ -35,7 +35,7 @@ function gsfxIndexCatalogEntry(string $code, string $caption, ?string $mt, ?stri
 /**
  * `GsfxDocument` → gold §8.2. Синтетический документ ниже собирает один раздел с двумя
  * позициями (ресурсный метод + прямая цена каталога) — тот же профиль, что реальный эталон
- * `EST-GSFX-LSR-001`, но без 155 МБ корпуса.
+ * `EST-GSFX-LSR-001`.
  */
 function buildSyntheticGsfxDocument(): GsfxDocument
 {
@@ -385,7 +385,7 @@ test('калькуляционный метод, базовый год и цит
 
 test('маппер валидирует смету из синтетического GSFX и сохраняет обе позиции', function () {
     $zip = new ZipArchive;
-    expect($zip->open(base_path('tests/Fixtures/ProcessCore/synthetic-estimate.gsfx'), ZipArchive::CHECKCONS))->toBeTrue();
+    expect($zip->open(resource_path('corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx'), ZipArchive::CHECKCONS))->toBeTrue();
     try {
         $properties = $zip->getFromName('Properties.txt');
         $dataXml = $zip->getFromName('Data.xml');

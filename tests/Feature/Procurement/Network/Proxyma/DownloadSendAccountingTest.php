@@ -64,7 +64,7 @@ test('download и один signed refresh входят в тот же package ph
     $wire = new WireFixture;
     try {
         $wire->respond('/document', 'expired', status: 403);
-        $content = file_get_contents(base_path('tests/Fixtures/Documents/sample-v1.pdf'));
+        $content = file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MINIMAL-001.pdf'));
         $wire->respond('/refreshed', $gzip ? gzencode($content) : $content,
             headers: ['Content-Type' => 'application/pdf', ...($gzip ? ['Content-Encoding' => 'gzip'] : [])]);
         $f = new DownloadFixtures($wire);
@@ -108,7 +108,7 @@ test('исчерпанный download ceiling запрещает HTTP после
 test('дочерний canary учитывается по стабильному parent attempt при отдельном operation owner', function (): void {
     $wire = new WireFixture;
     try {
-        $wire->respond('/document', file_get_contents(base_path('tests/Fixtures/Documents/sample-v1.pdf')));
+        $wire->respond('/document', file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MINIMAL-001.pdf')));
         $f = new DownloadFixtures($wire);
         [, $work, $parent] = $f->running();
         $platform = downloadAccountingOwnerPlatform($f, $work);
@@ -164,7 +164,7 @@ test('download с чужой platform в ancestry не отправляет byte
 test('download после UI добавления package route проходит через обновлённый профиль', function (bool $probe): void {
     $wire = new WireFixture;
     try {
-        $content = file_get_contents(base_path('tests/Fixtures/Documents/sample-v1.pdf'));
+        $content = file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MINIMAL-001.pdf'));
         $wire->respond('/document', $content, headers: ['Content-Type' => 'application/pdf']);
         $f = new DownloadFixtures($wire);
         [$input, $work, $context] = $f->running();

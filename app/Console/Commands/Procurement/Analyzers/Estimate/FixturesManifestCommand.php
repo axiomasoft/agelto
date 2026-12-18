@@ -13,7 +13,7 @@ use JsonException;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Генератор `estimates/manifest.json` из шорт-листа эталонов: `storage_path`
+ * Генератор `resources/corpus/estimates/manifest.json` из шорт-листа эталонов: `storage_path`
  * пересчитывается построителем `Fixture::storagePathFor`, `sha256`/`size_bytes` берутся из
  * шорт-листа и ПРОВЕРЯЮТСЯ пересчётом по файлу-источнику (расхождение — ошибка, запись не
  * добавляется), `mime` — из инвентаря  (при отсутствии — `finfo` по файлу), `gold_path` —
@@ -22,7 +22,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * `code` уже есть в манифесте, НЕ трогается без `--force` — манифест SSOT и может быть поправлен
  * руками. Построение записей вынесено в {@see FixtureManifestBuilder}.
  */
-#[Description('Собрать estimates/manifest.json из шорт-листа эталонов')]
+#[Description('Собрать resources/corpus/estimates/manifest.json из шорт-листа эталонов')]
 #[AsCommand(name: 'estimate:fixtures:manifest')]
 #[Signature('estimate:fixtures:manifest
         {--from-shortlist= : путь к fixture-shortlist.json}

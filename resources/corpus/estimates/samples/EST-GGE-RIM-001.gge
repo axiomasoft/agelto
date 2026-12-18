@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<?xml-stylesheet type="text/xsl" href="estimate.xsl"?>
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:gge="urn:minstroy:gge" xsi:noNamespaceSchemaLocation="LocalEstimateResourceIndexMethod-3_01.xsd">
+  <Object>
+    <Estimate>
+      <GUID>11111111-2222-3333-4444-555555555555</GUID>
+      <ТerritoryТype>Территория с Т в тексте не портится</ТerritoryТype>
+      <Sections>
+        <Section>
+          <Num>1</Num>
+          <Name>Раздел 1</Name>
+          <SectionPrice>
+            <Direct>10000.00</Direct>
+            <Total>12500.00</Total>
+          </SectionPrice>
+          <Items>
+            <Item>
+              <Cost>
+                <Num>1</Num>
+                <Prefix>ГЭСН</Prefix>
+                <Code>01-01-001</Code>
+                <Name>Монтаж агрегата</Name>
+                <Unit>шт</Unit>
+                <Quantity>2</Quantity>
+                <QuantityFormula>1+1</QuantityFormula>
+                <QuantityTotal>2</QuantityTotal>
+                <Totals><PriceCur>10000.00</PriceCur><PriceBase>4000.00</PriceBase></Totals>
+              </Cost>
+              <Resources>
+                <Equipment>
+                  <Code>О-1</Code>
+                  <Name>Насос</Name>
+                  <Unit>шт</Unit>
+                  <Quantity>2</Quantity>
+                  <QuantityFormula>1*2</QuantityFormula>
+                  <isReturn>true</isReturn>
+                  <PriceCur>8000.00</PriceCur>
+                  <TResourceExt>
+                    <Transport>350.00</Transport>
+                    <WarehouseCur>160.00</WarehouseCur>
+                  </TResourceExt>
+                </Equipment>
+              </Resources>
+            </Item>
+          </Items>
+        </Section>
+        <Items>
+          <Item>
+            <Cost><Num>2</Num><Name>Позиция вне раздела</Name></Cost>
+          </Item>
+        </Items>
+      </Sections>
+    </Estimate>
+  </Object>
+</Construction>

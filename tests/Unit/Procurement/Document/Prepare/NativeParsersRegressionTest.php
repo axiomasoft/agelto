@@ -214,90 +214,28 @@ XML;
 ]);
 
 test('GgeXmlParser нормализует <ТerritoryТype>, сбрасывает Section после </Section>, читает Cost/*, Equipment/TResourceExt и Windows-1251 xml-stylesheet', function (): void {
-    $rawXml = <<<'XML'
-<?xml version="1.0" encoding="windows-1251"?>
-<?xml-stylesheet type="text/xsl" href="estimate.xsl"?>
-<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:gge="urn:minstroy:gge" xsi:noNamespaceSchemaLocation="LocalEstimateResourceIndexMethod-3_01.xsd">
-  <Object>
-    <Estimate>
-      <GUID>11111111-2222-3333-4444-555555555555</GUID>
-      <ТerritoryТype>Территория с Т в тексте не портится</ТerritoryТype>
-      <Sections>
-        <Section>
-          <Num>1</Num>
-          <Name>Раздел 1</Name>
-          <SectionPrice>
-            <Direct>10000.00</Direct>
-            <Total>12500.00</Total>
-          </SectionPrice>
-          <Items>
-            <Item>
-              <Cost>
-                <Num>1</Num>
-                <Prefix>ГЭСН</Prefix>
-                <Code>01-01-001</Code>
-                <Name>Монтаж агрегата</Name>
-                <Unit>шт</Unit>
-                <Quantity>2</Quantity>
-                <QuantityFormula>1+1</QuantityFormula>
-                <QuantityTotal>2</QuantityTotal>
-                <Totals><PriceCur>10000.00</PriceCur><PriceBase>4000.00</PriceBase></Totals>
-              </Cost>
-              <Resources>
-                <Equipment>
-                  <Code>О-1</Code>
-                  <Name>Насос</Name>
-                  <Unit>шт</Unit>
-                  <Quantity>2</Quantity>
-                  <QuantityFormula>1*2</QuantityFormula>
-                  <isReturn>true</isReturn>
-                  <PriceCur>8000.00</PriceCur>
-                  <TResourceExt>
-                    <Transport>350.00</Transport>
-                    <WarehouseCur>160.00</WarehouseCur>
-                  </TResourceExt>
-                </Equipment>
-              </Resources>
-            </Item>
-          </Items>
-        </Section>
-        <Items>
-          <Item>
-            <Cost><Num>2</Num><Name>Позиция вне раздела</Name></Cost>
-          </Item>
-        </Items>
-      </Sections>
-    </Estimate>
-  </Object>
-</Construction>
-XML;
-    $win1251 = mb_convert_encoding($rawXml, 'Windows-1251', 'UTF-8');
-    $path = tempRegressionFile($win1251, 'gge');
+    $path = resource_path('corpus/estimates/samples/EST-GGE-RIM-001.gge');
 
-    try {
-        expect((new NativeEstimateFormatDetector)->detect($path))->toBe('gge_rim');
+    expect((new NativeEstimateFormatDetector)->detect($path))->toBe('gge_rim');
 
-        $parsed = (new GgeXmlParser)->parse($path);
-        expect($parsed['schema_family'])->toBe('gge_rim')
-            ->and($parsed['schema_version'])->toBe('3_01')
-            ->and($parsed['guid'])->toBe('11111111-2222-3333-4444-555555555555')
-            ->and($parsed['sections'][0]['section_price']['total'] ?? null)->toBe('12500.00')
-            ->and($parsed['items'])->toHaveCount(2)
-            ->and($parsed['items'][0]['section_num'])->toBe('1')
-            ->and($parsed['items'][0]['prefix'])->toBe('ГЭСН')
-            ->and($parsed['items'][0]['quantity_formula'])->toBe('1+1')
-            ->and($parsed['items'][0]['price_cur'])->toBe('10000.00')
-            ->and($parsed['items'][0]['resources'][0]['resource_type'])->toBe('equipment')
-            ->and($parsed['items'][0]['resources'][0]['is_deductible'])->toBeTrue()
-            ->and($parsed['items'][0]['resources'][0]['transport_cost'])->toBe('350.00')
-            ->and($parsed['items'][0]['resources'][0]['zsr_cost'])->toBe('160.00')
-            ->and($parsed['items'][0]['resources'][0]['quantity_formula'])->toBe('1*2')
-            // Item after </Section> must NOT inherit closed section 1!
-            ->and($parsed['items'][1]['section_num'])->toBeNull()
-            ->and($parsed['items'][1]['section_name'])->toBeNull();
-    } finally {
-        @unlink($path);
-    }
+    $parsed = (new GgeXmlParser)->parse($path);
+    expect($parsed['schema_family'])->toBe('gge_rim')
+        ->and($parsed['schema_version'])->toBe('3_01')
+        ->and($parsed['guid'])->toBe('11111111-2222-3333-4444-555555555555')
+        ->and($parsed['sections'][0]['section_price']['total'] ?? null)->toBe('12500.00')
+        ->and($parsed['items'])->toHaveCount(2)
+        ->and($parsed['items'][0]['section_num'])->toBe('1')
+        ->and($parsed['items'][0]['prefix'])->toBe('ГЭСН')
+        ->and($parsed['items'][0]['quantity_formula'])->toBe('1+1')
+        ->and($parsed['items'][0]['price_cur'])->toBe('10000.00')
+        ->and($parsed['items'][0]['resources'][0]['resource_type'])->toBe('equipment')
+        ->and($parsed['items'][0]['resources'][0]['is_deductible'])->toBeTrue()
+        ->and($parsed['items'][0]['resources'][0]['transport_cost'])->toBe('350.00')
+        ->and($parsed['items'][0]['resources'][0]['zsr_cost'])->toBe('160.00')
+        ->and($parsed['items'][0]['resources'][0]['quantity_formula'])->toBe('1*2')
+        // Item after </Section> must NOT inherit closed section 1!
+        ->and($parsed['items'][1]['section_num'])->toBeNull()
+        ->and($parsed['items'][1]['section_name'])->toBeNull();
 });
 
 test('2-ступенчатый фильтр Excel сохраняет скрытые листы Smeta.ru и фильтрует служебные и пустые листы', function (): void {
@@ -852,7 +790,7 @@ PY);
             expect($whiteBatch->pages[0]->status)->toBe(PageTextStatus::ProvedBlank);
 
             // OcrConverter passes --image-dpi 300 for raw image inputs
-            $png = tempRegressionFile((string) file_get_contents(base_path('tests/Fixtures/Documents/sample.png')), 'png');
+            $png = tempRegressionFile((string) file_get_contents(resource_path('corpus/estimates/samples/EST-PNG-PIXEL-001.png')), 'png');
             try {
                 app(OcrConverter::class)->run($png, $dir.'/out.pdf', $dir.'/out.txt', requirePdfChainTail: false);
                 $ocrCalls = $tools->calls('ocrmypdf_bin');

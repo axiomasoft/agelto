@@ -75,9 +75,6 @@ x-runtime: &runtime
     - ../resources:/var/www/html/resources:ro
     - ../resources/ai/prompts:/process-core-inputs/prompts/core:ro
     - ../resources/estimates/ai/prompts:/process-core-inputs/prompts/estimates:ro
-    - ../estimates/gold:/var/www/html/estimates/gold:ro
-    - ../estimates/manifest.json:/var/www/html/estimates/manifest.json:ro
-    - ../estimates/eval-splits.json:/var/www/html/estimates/eval-splits.json:ro
     - ./tests/process-core/runtime-inputs/candidate.git:/var/www/html/.git:ro
     - ./tests/process-core/runtime-inputs/azguard:/var/www/html/local/vendors/azguard:ro
     - ./tests/process-core/runtime-inputs/proxyma:/var/www/html/local/vendors/proxyma:ro

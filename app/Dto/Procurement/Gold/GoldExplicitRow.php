@@ -7,7 +7,7 @@ namespace App\Dto\Procurement\Gold;
 use Spatie\LaravelData\Data;
 
 /**
- * Точечная роль по номеру строки — `estimates/gold/<CODE>.profile.json`
+ * Точечная роль по номеру строки — `resources/corpus/estimates/gold/<CODE>.profile.json`
  * §`row_rules.explicit_rows`. Механизм для ОДИНОЧНЫХ конструкций формы, которые замкнутый набор
  * префиксных/маркерных правил не описывает (напр. заголовок подраздела без общего префикса
  * листа), не для массового «дотягивания» покрытия условия (б) — `FormProfileReader`/

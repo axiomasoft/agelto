@@ -19,7 +19,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * Рабочие копии эталонов + записи датасета: по реестру `prc_ai_fixtures` создаёт
  * `Document`/`DocumentVersion` ВНЕ закупки (`procurement_id=null`), под `--prepare` прогоняет
  * `DocumentPreparer` синхронно и записывает эталонные ОТВЕТЫ
- * `estimates/gold/<CODE>.gold.json`/`<CODE>.screening.json` в `prc_ai_dataset_examples` со
+ * `resources/corpus/estimates/gold/<CODE>.gold.json`/`<CODE>.screening.json` в `prc_ai_dataset_examples` со
  * ссылкой `fixture_id` и `source=deterministic`. Курируемый оригинал (диск эталонов) и рабочая
  * копия (`documents.disk`) — сознательно РАЗНЫЕ носители: эта команда создаёт только
  * вторую, эталон на диске эталонов не трогает. Резолв рабочей копии и импорт примера вынесены в

@@ -109,7 +109,7 @@ PY);
 
 test('PdfPageSlicer, TextGridRenderer и SpreadsheetPdfConverter выполняются внутри BoundedToolProcess', function (): void {
     $slicer = new PdfPageSlicer;
-    $pdfInput = base_path('tests/Fixtures/Documents/sample-multi-page.pdf');
+    $pdfInput = resource_path('corpus/estimates/samples/EST-PDF-PAGES-001.pdf');
     expect($slicer->pageCount($pdfInput))->toBe(10);
     $sliced = $slicer->slice($pdfInput, 2);
     try {
@@ -118,7 +118,7 @@ test('PdfPageSlicer, TextGridRenderer и SpreadsheetPdfConverter выполня�
         @unlink($sliced);
     }
 
-    $xlsxInput = base_path('tests/Fixtures/Documents/sample.xlsx');
+    $xlsxInput = resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx');
     $rendered = app(TextGridRenderer::class)->render($xlsxInput, 'xlsx');
     expect($rendered)->toBeArray()
         ->and($rendered['sheets'])->toBeGreaterThanOrEqual(1);

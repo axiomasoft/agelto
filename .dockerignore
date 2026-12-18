@@ -21,7 +21,8 @@ skills-lock.json
 vendor/
 node_modules/
 .pnpm-store/
-estimates/
+resources/corpus/*/sources/
+resources/corpus/*/samples/
 .playwright-mcp/
 storage/
 bootstrap/cache/

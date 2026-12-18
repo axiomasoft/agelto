@@ -18,16 +18,16 @@ use Illuminate\Support\Facades\File;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Сборка `estimates/gold/**` по реестру `prc_ai_fixtures`: для каждого эталона с
+ * Сборка `resources/corpus/estimates/gold/**` по реестру `prc_ai_fixtures`: для каждого эталона с
  * `gold_source=deterministic` вызывает {@see GoldCorpusBuilder} для `.gsfx` или книги, пишет `<CODE>.gold.json`, собирает сводный отчёт и, под `--update-manifest`, дописывает в
- * `estimates/manifest.json` РОВНО четыре gold-производных поля. Команда — сборщик, а не редактор
+ * `resources/corpus/estimates/manifest.json` РОВНО четыре gold-производных поля. Команда — сборщик, а не редактор
  * истины: манифест остаётся SSOT корпуса.
  *
  * Ветка `--screening` (§8.5) — ОТДЕЛЬНЫЙ проход по ВСЕМ эталонам корпуса (не только
  * `gold_source=deterministic`) через {@see ScreeningGoldBuilder}: пишет `<CODE>.screening.json`
  * РЯДОМ с extraction-gold, манифест НЕ трогает (screening-gold в манифест не заводится, §8.5).
  */
-#[Description('Собрать estimates/gold/** по реестру prc_ai_fixtures и обновить gold-факты манифеста')]
+#[Description('Собрать resources/corpus/estimates/gold/** по реестру prc_ai_fixtures и обновить gold-факты манифеста')]
 #[AsCommand(name: 'estimate:gold:build')]
 #[Signature('estimate:gold:build
         {--code=* : ограничить эталоны кодами}
@@ -100,7 +100,7 @@ final class GoldBuildCommand extends Command
 
         if (! $dryRun) {
             // Каталог отчётов создаётся при записи:
-            // `estimates/reports/` в репозитории не существует.
+            // `storage/app/private/corpus/estimates/reports/` в репозитории не существует.
             $reportPath = $this->configString('ai.fixtures.reports_dir').'/gold-corpus-report.md';
             File::ensureDirectoryExists(dirname($reportPath));
             file_put_contents($reportPath, $corpusBuilder->renderReport($result['rows']));

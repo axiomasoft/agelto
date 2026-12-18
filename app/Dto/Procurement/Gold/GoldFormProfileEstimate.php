@@ -7,7 +7,7 @@ namespace App\Dto\Procurement\Gold;
 use Spatie\LaravelData\Data;
 
 /**
- * Профиль одной сметы книги в `estimates/gold/<CODE>.profile.json`, объект `estimates[]`.
+ * Профиль одной сметы книги в `resources/corpus/estimates/gold/<CODE>.profile.json`, объект `estimates[]`.
  * ordinal: номер сметы в книге, 1-based без пропусков.
  * sheet: имя листа сметы.
  * header_rows: включительные границы блока шапки `[первая, последняя]`.

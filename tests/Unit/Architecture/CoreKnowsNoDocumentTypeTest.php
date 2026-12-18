@@ -52,7 +52,7 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     $names = array_column($classes, 'class');
-    expect($classes)->toHaveCount(157)
+    expect($classes)->toHaveCount(214)
         ->and($names)->toContain(
             'App\Models\Llm\ParsingDictionary',
             'App\Repositories\Llm\AgentHubProviderRepository',
@@ -60,6 +60,10 @@ test('периметр ядра собран правилом вычитания
             'App\Support\Files\PipelineTemporaryFile',
             'App\Services\Procurement\Screening\ExtractionRoutePolicy',
             'App\Services\Procurement\Extraction\Tracks\HybridPositionRows',
+            'App\Services\Procurement\Extraction\Tracks\Hybrid\WorkbookEvaluator',
+            'App\Services\Procurement\Extraction\Tracks\Native\GsfxEstimateMapper',
+            'App\Services\Procurement\Extraction\Tracks\Native\GgeEstimateMapper',
+            'App\Services\Procurement\Extraction\Tracks\Native\ArpsEstimateMapper',
             'App\Services\Procurement\Extraction\Pipeline\PositionBatch',
             'App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard',
             'App\Services\Procurement\Contracts\SupportsAnalysisPipeline',
@@ -84,6 +88,7 @@ test('периметр ядра собран правилом вычитания
             'App\Services\Procurement\Extraction\Orchestration\Repair\WindowRepairPlanner',
             'App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget',
             'App\Services\Procurement\Extraction\Legacy\AttachedWorkRecovery',
+            'App\Services\Procurement\Extraction\Legacy\AuthorizedRepairMerger',
             'App\Services\Procurement\Extraction\Legacy\StoredDocumentSlices',
             'App\Services\Procurement\Extraction\Pipeline\SourceLocation',
             'App\Services\Procurement\Extraction\Provider\LegacyAttachmentTransport',

@@ -7,7 +7,7 @@ namespace App\Dto\Procurement\Gold;
 use Spatie\LaravelData\Data;
 
 /**
- * Соответствие полей gold буквам колонок в `estimates/gold/<CODE>.profile.json`,
+ * Соответствие полей gold буквам колонок в `resources/corpus/estimates/gold/<CODE>.profile.json`,
  * объект `estimates[].columns`. Значение — буква колонки либо `null`, если поле не печатается.
  * `name` обязателен; остальные поля опциональны. `SheetGoldMapper` переносит значения
  * из указанных ячеек дословно, без агрегации. `FIELDS` задаёт допустимые ключи;

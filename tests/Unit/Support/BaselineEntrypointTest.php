@@ -40,7 +40,7 @@ test('проверка фикстур принимает правки тесто
     $root = processCoreBaselineFixture();
     $manifest = json_decode(file_get_contents($root.'/tests/Fixtures/ProcessCore/manifest.json'), true, flags: JSON_THROW_ON_ERROR);
     $runtime = json_decode(file_get_contents($root.'/tests/Fixtures/ProcessCore/runtime-inputs.json'), true, flags: JSON_THROW_ON_ERROR);
-    $gold = collect($runtime['files'])->first(fn (array $entry): bool => str_starts_with($entry['source'], 'estimates/gold/'));
+    $gold = collect($runtime['files'])->first(fn (array $entry): bool => str_starts_with($entry['source'], 'resources/corpus/estimates/gold/'));
 
     $verify = function (int $exit, array $violations) use ($root): void {
         $process = new Process([PHP_BINARY, $root.'/tests/Support/ProcessCore/verify-baseline.php']);

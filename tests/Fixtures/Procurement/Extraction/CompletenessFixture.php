@@ -13,7 +13,7 @@ final class CompletenessFixture
     /** @return array<string,mixed> */
     public static function prepare(int $case): array
     {
-        $command = $case === 599 ? ['pdf-manifest', __DIR__.'/vor-599.pdf'] : ['excel-prepare', __DIR__."/rim-{$case}.xlsx", '--include-raw-cells', 'false'];
+        $command = $case === 599 ? ['pdf-manifest', resource_path('corpus/estimates/samples/EST-PDF-VOR-599.pdf')] : ['excel-prepare', resource_path("corpus/estimates/samples/EST-XLSX-RIM-{$case}.xlsx"), '--include-raw-cells', 'false'];
         $binary = (new DocKitRunner)->binary() ?? throw new RuntimeException('Соберите tools/estimates-kit через cargo build --release --offline.');
         $process = new Process([$binary, ...$command]);
         $result = json_decode($process->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);

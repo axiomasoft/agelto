@@ -208,7 +208,7 @@ test('ошибка object storage после Word-конверсии остаё�
 // --- SpreadsheetStrategy (xls/xlsx → pdf, вторая ветка — LibreOffice-фолбэк) ---
 
 test('xlsx в пределах лимитов — представление через PhpSpreadsheet+Mpdf', function () {
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     $result = app(SpreadsheetStrategy::class)->process($document, $version);
@@ -228,7 +228,7 @@ test('xlsx в пределах лимитов — представление ч�
 test('xlsx сверх лимита строк — ветка LibreOffice, представление создано, документ не unprocessable', function () {
     config(['ai.prepare.xlsx_max_rows' => 1]);
     fakeSoffice(conversionSucceeds: true);
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     $result = app(SpreadsheetStrategy::class)->process($document, $version);
@@ -248,7 +248,7 @@ test('xlsx сверх лимита строк — ветка LibreOffice, пре
 test('xlsx сверх лимита размера — ветка LibreOffice, представление создано, документ не unprocessable', function () {
     config(['ai.prepare.xlsx_max_mb' => 0]);
     fakeSoffice(conversionSucceeds: true);
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     $result = app(SpreadsheetStrategy::class)->process($document, $version);
@@ -267,7 +267,7 @@ test('xlsx сверх лимита размера — ветка LibreOffice, п
 test('пустой вывод конвертера таблицы не сохраняется как pdf и даёт unprocessable', function () {
     config(['ai.prepare.xlsx_max_mb' => 0]);
     fakeSoffice(conversionSucceeds: true, pdfContent: '');
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     $result = app(SpreadsheetStrategy::class)->process($document, $version);
@@ -286,7 +286,7 @@ test('пустой вывод конвертера таблицы не сохр�
 test('обе ветки упали — unprocessable(conversion_failed)', function () {
     config(['ai.prepare.xlsx_max_mb' => 0]);
     fakeSoffice(conversionSucceeds: false);
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     $result = app(SpreadsheetStrategy::class)->process($document, $version);
@@ -301,7 +301,7 @@ test('обе ветки упали — unprocessable(conversion_failed)', functi
 test('повторный прогон SpreadsheetStrategy идемпотентен — представление не пересоздаётся', function () {
     config(['ai.prepare.xlsx_max_mb' => 0]);
     fakeSoffice(conversionSucceeds: true);
-    $content = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $content = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     [$document, $version] = makeDocumentVersion('xlsx', $content);
 
     app(SpreadsheetStrategy::class)->process($document, $version);
@@ -317,7 +317,7 @@ test('ошибка object storage после LibreOffice-фолбэка табл
     fakeSoffice(conversionSucceeds: true);
     $diskName = (string) config('documents.disk');
     $sourcePath = 'documents/transient.xlsx';
-    $source = file_get_contents(base_path('tests/Fixtures/Documents/sample.xlsx'));
+    $source = file_get_contents(resource_path('corpus/estimates/samples/EST-XLSX-GRID-001.xlsx'));
     $sourceHash = hash('sha256', $source);
     $document = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
     $version = DocumentVersion::factory()->create([

@@ -13,11 +13,13 @@ Golden Eval Gate (`GoldenEvalGateService`) прогоняет кандидата
 
 ## Данные
 
+[Подготовка корпуса и локальная проверка](../runbooks/document-corpus.md).
+
 | Что | Где |
 |:--|:--|
-| Реестр эталонных файлов | таблица `prc_ai_fixtures`, манифест `estimates/manifest.json` |
-| Эталонные ответы (`gold`) | `estimates/gold/<КОД>.gold.json` в git; примеры датасета — `prc_ai_dataset_examples` |
-| Разбиение на `tune` и `holdout` | `estimates/eval-splits.json` (`ai.fixtures.splits_path`) |
+| Реестр эталонных файлов | таблица `prc_ai_fixtures`, манифест `resources/corpus/estimates/manifest.json` |
+| Эталонные ответы (`gold`) | `resources/corpus/estimates/gold/<КОД>.gold.json` в git; примеры датасета — `prc_ai_dataset_examples` |
+| Разбиение на `tune` и `holdout` | `resources/corpus/estimates/eval-splits.json` (`ai.fixtures.splits_path`) |
 | Результаты прогонов | `prc_ai_eval_runs` и результаты по примерам |
 
 `holdout` — контрольная выборка: на ней нельзя подбирать правки. Разбиение пересобирается

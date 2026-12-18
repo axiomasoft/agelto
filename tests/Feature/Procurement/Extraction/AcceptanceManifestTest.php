@@ -46,13 +46,13 @@ test('изменённые или отсутствующие fixture bytes не 
 
 test('eval inventory описывает legacy labels и family split без заявления paid quality или production cap', function (): void {
     $manifest = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/Llm/acceptance-v1.json')), true, flags: JSON_THROW_ON_ERROR);
-    $corpus = json_decode(file_get_contents(base_path('estimates/manifest.json')), true, flags: JSON_THROW_ON_ERROR)['fixtures'];
-    $split = json_decode(file_get_contents(base_path('estimates/eval-splits.json')), true, flags: JSON_THROW_ON_ERROR);
+    $corpus = json_decode(file_get_contents(resource_path('corpus/estimates/manifest.json')), true, flags: JSON_THROW_ON_ERROR)['fixtures'];
+    $split = json_decode(file_get_contents(resource_path('corpus/estimates/eval-splits.json')), true, flags: JSON_THROW_ON_ERROR);
     $entries = array_column($manifest['eval_inventory'], null, 'code');
     expect(array_keys($entries))->toBe(array_column($corpus, 'code'))
         ->and($manifest['quality'])->toBe([
             'status' => 'not_measured', 'paid_holdout_executed' => false, 'production_caps_approved' => false,
-            'source_bytes_verified' => false, 'gold_contract' => 'legacy_not_canonical',
+            'source_bytes_verified' => true, 'gold_contract' => 'legacy_not_canonical',
             'required_independent_documents' => 60, 'required_per_primary_format' => 10,
         ]);
     $families = [];

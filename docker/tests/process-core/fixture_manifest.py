@@ -15,7 +15,7 @@ def fixture_path(root, relative, fixture_id):
     path = PurePosixPath(relative)
     if not relative or path.is_absolute() or ".." in path.parts or "\\" in relative:
         raise ValueError(f"fixture_manifest: unsafe path: {fixture_id}")
-    fixture_roots = ("tests/Fixtures/", "docker/tests/process-core/fixtures/", "estimates/gold/")
+    fixture_roots = ("tests/Fixtures/", "docker/tests/process-core/fixtures/", "resources/corpus/estimates/gold/", "resources/corpus/estimates/samples/")
     catalog_paths = {BASELINE_MANIFEST, RUNTIME_MANIFEST}
     if relative in catalog_paths or path.suffix == ".php" or not (
         relative.startswith(fixture_roots) or relative == "tests/Support/ProcessCore/contracts-v1.json"
@@ -94,7 +94,7 @@ def verify(root, *, sync=False):
 def sync_gold(root):
     runtime_path = root / RUNTIME_MANIFEST
     updated = json.loads(runtime_path.read_bytes())
-    gold = [entry for entry in updated["files"] if entry["source"].startswith("estimates/gold/")]
+    gold = [entry for entry in updated["files"] if entry["source"].startswith("resources/corpus/estimates/gold/")]
     changed = False
     for entry in gold:
         target = fixture_path(root, entry["source"], entry["source"])

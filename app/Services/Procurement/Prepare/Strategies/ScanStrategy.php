@@ -80,9 +80,7 @@ final readonly class ScanStrategy implements PreparationStrategy
         $localSidecar = $workDir.'/ocr.txt';
 
         try {
-            // Скан-эталон корпуса весит 132 МБ (`EST-PDF-SCAN-001`) — оригинал и результат OCR
-            // ходят между диском и временным файлом ПОТОКОМ, целиком в память не читаются
-            // В памяти живёт только sidecar-текст.
+            // Копируем оригинал и результат OCR потоково, чтобы держать в памяти только sidecar-текст.
             ArchiveWorkspaceHelper::copyToLocal($sourceDisk, $version->storage_path, $localInput, deadlineAt: $deadlineAt);
 
             if ($isPdf && ! $this->needsOcr(localPdf: $localInput, deadlineAt: $deadlineAt)) {

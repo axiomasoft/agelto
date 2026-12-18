@@ -6,14 +6,14 @@ use App\Services\Procurement\Screening\PdfPageSlicer;
 
 function screeningFixturePath(string $name): string
 {
-    return base_path("tests/Fixtures/Documents/{$name}");
+    return resource_path("corpus/estimates/samples/{$name}");
 }
 
 test('slice() режет 10-стр. PDF на первые 4 страницы', function (): void {
     $slicer = new PdfPageSlicer;
-    $output = $slicer->slice(screeningFixturePath('sample-multi-page.pdf'), 4);
+    $output = $slicer->slice(screeningFixturePath('EST-PDF-PAGES-001.pdf'), 4);
 
-    expect($output)->not->toBe(screeningFixturePath('sample-multi-page.pdf'))
+    expect($output)->not->toBe(screeningFixturePath('EST-PDF-PAGES-001.pdf'))
         ->and($slicer->pageCount($output))->toBe(4);
 
     @unlink($output);
@@ -21,7 +21,7 @@ test('slice() режет 10-стр. PDF на первые 4 страницы', f
 
 test('slice() PDF 1.7 с compressed cross-reference stream режется без ошибки (регресс на FPDI-ограничение)', function (): void {
     $slicer = new PdfPageSlicer;
-    $output = $slicer->slice(screeningFixturePath('sample-pdf17-compressed-xref.pdf'), 4);
+    $output = $slicer->slice(screeningFixturePath('EST-PDF-XREF-001.pdf'), 4);
 
     expect($slicer->pageCount($output))->toBe(4);
 
@@ -30,7 +30,7 @@ test('slice() PDF 1.7 с compressed cross-reference stream режется без
 
 test('slice() документа короче N страниц возвращает исходный путь без реза', function (): void {
     $slicer = new PdfPageSlicer;
-    $input = screeningFixturePath('sample-multi-page.pdf');
+    $input = screeningFixturePath('EST-PDF-PAGES-001.pdf');
 
     $output = $slicer->slice($input, 20);
 
@@ -40,7 +40,7 @@ test('slice() документа короче N страниц возвраща�
 test('pageCount() читает число страниц через qpdf --show-npages', function (): void {
     $slicer = new PdfPageSlicer;
 
-    expect($slicer->pageCount(screeningFixturePath('sample-multi-page.pdf')))->toBe(10);
+    expect($slicer->pageCount(screeningFixturePath('EST-PDF-PAGES-001.pdf')))->toBe(10);
 });
 
 test('slice() на несуществующем файле бросает RuntimeException с сырым stderr qpdf', function (): void {

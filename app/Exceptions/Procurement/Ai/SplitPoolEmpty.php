@@ -9,6 +9,6 @@ use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
 
 /**
  * Пул `gold_source=deterministic` пуст — {@see EvalSplitPlanner}
- * не может пересобрать `estimates/eval-splits.json`.
+ * не может пересобрать `resources/corpus/estimates/eval-splits.json`.
  */
 final class SplitPoolEmpty extends OperationFailed {}

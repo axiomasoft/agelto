@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Fixture;
 
 /**
- * Записывает estimates/manifest.json для estimate:gold:build --update-manifest
+ * Записывает resources/corpus/estimates/manifest.json для estimate:gold:build --update-manifest
  * и estimate:fixtures:manifest. Манифест остаётся источником корпуса; содержимое
  * определяет caller, writer только сохраняет файл.
  */

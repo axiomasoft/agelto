@@ -11,7 +11,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Сборка estimates/gold/** по prc_ai_fixtures: deterministic эталоны обрабатывает
+ * Сборка resources/corpus/estimates/gold/** по prc_ai_fixtures: deterministic эталоны обрабатывает
  * GoldBuilder. Сервис собирает сводный отчёт и факты для обновления манифеста;
  * console command отвечает за представление результата.
  */
@@ -220,7 +220,7 @@ final readonly class GoldCorpusBuilder
         $goldPath = "{$goldDir}/{$fixture->code}.gold.json";
         // `estimate:fixtures:verify` резолвит `gold_path` через `base_path()` буквально — путь
         // обязан быть репозиторно-корневым, а не относительным к `gold_dir`.
-        $relativeGoldPath = "estimates/gold/{$fixture->code}.gold.json";
+        $relativeGoldPath = "resources/corpus/estimates/gold/{$fixture->code}.gold.json";
 
         if (! $dryRun) {
             file_put_contents(

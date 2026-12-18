@@ -70,10 +70,9 @@ final readonly class FixtureVerifier
         }
 
         $storage = Storage::disk($disk);
-        $contents = $storage->exists($entry->storage_path) ? $storage->get($entry->storage_path) : null;
-        $diskOk = is_string($contents)
+        $diskOk = $storage->exists($entry->storage_path)
             && $storage->size($entry->storage_path) === $entry->size_bytes
-            && hash('sha256', $contents) === $entry->sha256;
+            && CorpusSource::storedHash($storage, $entry->storage_path) === $entry->sha256;
 
         $registryFixture = $this->fixtures->findByCode($entry->code);
         $registryOk = $registryFixture !== null

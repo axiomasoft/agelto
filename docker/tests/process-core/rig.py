@@ -46,7 +46,7 @@ REGRESSION_TESTSUITES = "--testsuite=Unit,Feature,Integration,Load"
 # Unit and Feature tests are isolated per Laravel parallel worker database; Integration tests open
 # their own connections and OS processes against the serial database and stay serial.
 FAST_TESTSUITES = "--testsuite=Unit,Feature"
-GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
+GSFX_FIXTURE = "resources/corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx"
 # Domain suites execute their owning assertions; concurrency tests use separate processes and
 # database connections. Transport, platform adapters and reconciliation have their own suites.
 # Suites that run one time-balanced slice of their tests: the shard suite always, the faults
@@ -407,8 +407,11 @@ def new_report(command):
     prepare_reports()
     folder = REPORTS / run_id
     folder.mkdir()
+    # Git can emit non-UTF-8 text hunks, e.g. for a removed Windows-1251 document.
+    diff = subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=ROOT, env=child_env())
     candidate = {"head": run(["git", "rev-parse", "HEAD"]).stdout.strip(),
-                 "dirty_digest": hashlib.sha256(run(["git", "diff", "--binary", "HEAD"]).stdout.encode()).hexdigest()}
+                 "dirty_digest": hashlib.sha256(diff).hexdigest()}
+    del diff
     # Include untracked product inputs; git diff alone is not a candidate fingerprint.
     inputs = {}
     for name in run(["git", "ls-files", "--cached", "--others", "--exclude-standard"]).stdout.splitlines():

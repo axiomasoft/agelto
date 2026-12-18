@@ -12,7 +12,7 @@ use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Support\Validation\ValidationContext;
 
 /**
- * Запись `estimates/manifest.json`. Обязательные поля: `code`, `storage_path`, `sha256`,
+ * Запись `resources/corpus/estimates/manifest.json`. Обязательные поля: `code`, `storage_path`, `sha256`,
  * `size_bytes`, `class`, `source_format`, `form`, `gold_source`, `document_type`,
  * `owner_document_type`, `title`; остальные nullable или имеют default.
  * `code` соответствует `Fixture::CODE_PATTERN`, а `storage_path` — `Fixture::storagePathFor()`.

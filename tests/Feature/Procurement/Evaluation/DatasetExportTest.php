@@ -55,7 +55,7 @@ function putTextRepresentation(DocumentVersion $version, string $text, Represent
 }
 
 /**
- * Файл разбиения `estimates/eval-splits.json` в ИЗОЛИРОВАННОМ временном пути (config-override,
+ * Файл разбиения `resources/corpus/estimates/eval-splits.json` в ИЗОЛИРОВАННОМ временном пути (config-override,
  * тот же приём, что `tests/Feature/Procurement/Evaluation/EvalRunTest.php`).
  *
  * @param  list<string>  $holdout
