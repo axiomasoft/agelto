@@ -11,6 +11,7 @@ use App\Models\Ops\Recipient;
 use App\Services\Ops\Data\Channel;
 use App\Services\Ops\Data\Policy;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class PlanOpsDeliveries
 {
@@ -34,8 +35,14 @@ final class PlanOpsDeliveries
         if ($event->event_type === 'resolved') {
             $previous = Delivery::query()->whereIn('event_id', Event::query()
                 ->select('id')->where('incident_id', $incident->id)->whereIn('event_type', ['opened', 'escalated']));
-            (clone $previous)->whereIn('state', ['pending', 'retry_wait'])->update(['state' => 'cancelled']);
-            $targets->whereIn('id', $previous->select('recipient_id')->where('state', 'accepted'));
+            (clone $previous)->whereIn('state', ['pending', 'retry_wait'])->update([
+                'state' => 'cancelled',
+                'receipt' => DB::raw(<<<'SQL'
+                    coalesce(receipt, '{}'::jsonb) || '{"outcome":"suppressed","reason":"already_resolved"}'::jsonb
+                    SQL),
+            ]);
+            // An in-flight alert may still be accepted. The sender waits for it and rechecks the receipt.
+            $targets->whereIn('id', $previous->select('recipient_id')->whereIn('state', ['accepted', 'sending']));
         }
 
         foreach ($targets->get(['id', 'channel']) as $recipient) {

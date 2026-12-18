@@ -31,7 +31,11 @@ final readonly class Rules
 
         return new CheckResult('T03', 'storage', $this->at,
             $severity !== null ? Status::Breach : ($hold ? Status::Suppressed : Status::Ok),
-            $severity, ['used_pct' => $used, 'free_bytes' => (int) $free],
+            $severity, ['used_pct' => $used, 'free_bytes' => (int) $free, 'threshold_pct' => match ($severity) {
+                Severity::Critical => $this->policy->diskCritical,
+                Severity::Warning => $this->policy->diskWarn,
+                null => $this->policy->diskClear,
+            }],
             $hold ? 'hysteresis' : null);
     }
 

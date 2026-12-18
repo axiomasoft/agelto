@@ -16,7 +16,11 @@ use Throwable;
 
 final readonly class Supervisor
 {
-    public function __construct(private CheckSlots $slots, private Measurements $measurements) {}
+    public function __construct(
+        private CheckSlots $slots,
+        private Measurements $measurements,
+        private DeadManSwitch $heartbeat,
+    ) {}
 
     /** @return array<string, list<CheckResult>> */
     public function run(string $environment, Policy $policy, bool $dryRun): array
@@ -49,6 +53,11 @@ final readonly class Supervisor
             DB::purge('ops_observer');
         }
 
+        if (! $dryRun && $report !== []) {
+            $completed = array_keys($report);
+            DB::afterCommit(fn () => $this->heartbeat->supervisor($completed));
+        }
+
         return $report;
     }
 
@@ -66,7 +75,8 @@ final readonly class Supervisor
             if (! is_array($config)) {
                 throw new \LogicException('Database configuration is missing.');
             }
-            unset($config['read'], $config['write']);
+            // Purging the observer must not discard the writer's after-commit callbacks.
+            unset($config['read'], $config['write'], $config['name']);
             $connection = DB::connectUsing('ops_observer', $config);
             try {
                 $connection->statement('SET default_transaction_read_only = on');

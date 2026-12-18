@@ -7,7 +7,6 @@ use App\Models\Ops\CheckSlot;
 use App\Models\Ops\Delivery;
 use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
-use App\Models\Ops\Recipient;
 use App\Models\Ops\Subscription;
 use App\Services\Ops\Checks\Measurements;
 use App\Services\Ops\Checks\Rules;
@@ -18,7 +17,6 @@ use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Severity;
-use App\Services\Ops\Data\Slot;
 use App\Services\Ops\Data\State;
 use App\Services\Ops\Data\Status;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -26,46 +24,18 @@ use App\Settings\OpsSupervisorSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 use Laravel\Horizon\Contracts\SupervisorRepository;
+
+require_once __DIR__.'/Fixtures.php';
 
 beforeEach(function (): void {
     foreach ([MasterSupervisorRepository::class, SupervisorRepository::class] as $contract) {
         app()->bind($contract, static fn () => throw new RuntimeException('Horizon unavailable'));
     }
 });
-
-function opsRecipient(Channel $channel, string $environment = 'testing'): Recipient
-{
-    $recipient = Recipient::query()->forceCreate([
-        'environment' => $environment, 'channel' => $channel, 'verified_at' => now(),
-        'address' => $channel === Channel::Mail ? 'ops@example.test' : '1234', 'mask' => '***',
-    ]);
-    foreach (['primary', 'secondary'] as $group) {
-        foreach (['opened', 'escalated', 'resolved'] as $phase) {
-            Subscription::query()->forceCreate([
-                'recipient_id' => $recipient->id, 'group_key' => $group, 'rule_id' => 'T03',
-                'severity' => 'critical', 'event_type' => $phase,
-            ]);
-        }
-    }
-
-    return $recipient;
-}
-
-function opsClaim(CarbonImmutable $at, Policy $policy, Checker $checker = Checker::Disk): Slot
-{
-    return app(CheckSlots::class)->claim('testing', $checker, $at, $policy)
-        ?? throw new LogicException('Expected an available slot');
-}
-
-function opsDiskTick(CarbonImmutable $at, int|false $free, Policy $policy): void
-{
-    $slot = opsClaim($at, $policy);
-    $result = (new Rules($at, $policy))->disk(100, $free);
-    expect(app(CheckSlots::class)->complete($slot, [$result], 1))->toBeTrue();
-}
 
 it('records transitions, deduplicates deliveries, and opens a new episode after recovery', function (): void {
     $policy = new Policy(Mode::Live, telegramEnabled: true);
@@ -234,4 +204,30 @@ it('does not deliver on a disabled channel or revoked subscription', function ()
     opsDiskTick(CarbonImmutable::now(), 1, new Policy(Mode::Live));
     expect(Incident::query()->sole()->state)->toBe(State::Open)
         ->and(Delivery::query()->count())->toBe(0);
+});
+
+it('pings only after commit of completed slots, excluding dry runs and duplicate ticks', function (): void {
+    config(['ops.dead_man_url' => 'https://monitor.test/complete']);
+    Http::fake(['monitor.test/*' => Http::response()]);
+    $settings = new OpsSupervisorSettings;
+    $settings->mode = 'shadow';
+    $settings->save();
+    Artisan::call('ops:supervise --dry-run');
+    Http::assertNothingSent();
+
+    DB::beginTransaction();
+    try {
+        Artisan::call('ops:supervise --due');
+        Http::assertNothingSent();
+    } finally {
+        DB::rollBack();
+    }
+    Http::assertNothingSent();
+
+    Artisan::call('ops:supervise --due');
+    Http::assertSentCount(1);
+    expect(CheckSlot::query()->where('status', 'completed')->count())->toBe(count(Checker::cases()));
+    Artisan::call('ops:supervise --due');
+    // The database clock can cross a minute boundary between the two commands.
+    Http::assertSentCount(CheckSlot::query()->where('status', 'completed')->count() > count(Checker::cases()) ? 2 : 1);
 });
