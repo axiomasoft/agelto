@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "analysis_id", "incident_id", "incident_version", "role",
+               "verdict", "cause", "confidence", "summary", "evidence", "recommendation"],
+  "properties": {
+    "schema": {"const": "ops.report.v1"},
+    "analysis_id": {"$ref": "#/$defs/id"},
+    "incident_id": {"$ref": "#/$defs/id"},
+    "incident_version": {"type": "integer", "minimum": 1},
+    "role": {"const": "pipeline"},
+    "verdict": {"enum": ["probable_cause", "expected", "insufficient_data"]},
+    "cause": {"enum": ["consumer", "hold", "storage", "publication", "transport",
+                       "planned_pause", "unknown"]},
+    "confidence": {"enum": ["low", "medium", "high"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\x00-\\x1F<>]+$"},
+    "evidence": {
+      "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 8,
+      "items": {"type": "string", "pattern": "^F[1-9][0-9]?$"}
+    },
+    "recommendation": {"enum": ["inspect_queue", "inspect_controls", "inspect_route",
+                                "request_more_data"]}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+  },
+  "if": {"properties": {"verdict": {"const": "insufficient_data"}}},
+  "then": {"properties": {"cause": {"const": "unknown"}, "confidence": {"const": "low"},
+                          "recommendation": {"const": "request_more_data"}}},
+  "else": {"properties": {"cause": {"not": {"const": "unknown"}}}}
+}

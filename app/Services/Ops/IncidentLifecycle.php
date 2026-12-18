@@ -6,18 +6,79 @@ namespace App\Services\Ops;
 
 use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
+use App\Models\User;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Mode;
+use App\Services\Ops\Data\OperatorAction;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Severity;
 use App\Services\Ops\Data\State;
 use App\Services\Ops\Data\Status;
+use App\Settings\AlertingAndDiagnosticsSettings;
+use App\Settings\OpsSupervisorSettings;
+use App\Support\SecretRedactor;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use LogicException;
 
 final readonly class IncidentLifecycle
 {
     public function __construct(private PlanOpsDeliveries $deliveries) {}
+
+    public function act(User $actor, OperatorAction $action, string $id, int $expectedVersion, string $reason): bool
+    {
+        if (! $action->allowed($actor)) {
+            throw new AuthorizationException;
+        }
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 200 || preg_match('/\p{C}/u', $reason) !== 0) {
+            throw new InvalidArgumentException('Укажите причину в одной строке до 200 символов.');
+        }
+
+        return DB::transaction(function () use ($actor, $action, $id, $expectedVersion, $reason): bool {
+            $environment = app()->environment();
+            $incident = Incident::query()->whereIn('environment', [$environment, 'shadow:'.$environment])
+                ->lockForUpdate()->findOrFail($id);
+            if ($incident->version !== $expectedVersion || ! $action->applicable($incident)) {
+                return false;
+            }
+
+            $now = CheckSlots::now();
+            $previous = $incident->state;
+            if ($action === OperatorAction::Ack) {
+                $incident->acknowledged_at = $now;
+            } else {
+                $incident->state = State::Resolved;
+                $incident->resolved_at = $now;
+            }
+            $incident->version++;
+            $incident->saveOrFail();
+
+            $event = Event::query()->forceCreate([
+                'incident_id' => $incident->id,
+                'incident_version' => $incident->version,
+                'event_type' => $action === OperatorAction::Ack ? 'acknowledged' : 'resolved',
+                'occurred_at' => $now,
+                'snapshot' => [
+                    'source' => 'operator', 'actor_id' => $actor->id, 'reason' => SecretRedactor::text($reason),
+                    'previous_state' => $previous->value, 'state' => $incident->state->value,
+                    'environment' => $incident->environment, 'severity' => $incident->severity->value,
+                    'fingerprint' => $incident->fingerprint, 'first_seen' => $incident->first_seen->toISOString(),
+                    'observation' => ['check_id' => $incident->rule_id, 'scope' => $incident->scope],
+                ],
+            ]);
+            if ($action === OperatorAction::Resolve && $incident->environment === $environment) {
+                $settings = new OpsSupervisorSettings;
+                $settings->refresh();
+                $policy = Policy::fromSettings($settings, $settings->mode === Mode::Live->value
+                    && (new AlertingAndDiagnosticsSettings)->telegram_alerts_enabled);
+                $this->deliveries->plan($event, $incident, $policy);
+            }
+
+            return true;
+        });
+    }
 
     /** Called under the checker slot lock. */
     public function record(string $environment, CheckResult $result, Policy $policy, bool $continuous): void

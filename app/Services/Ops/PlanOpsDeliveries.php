@@ -9,6 +9,7 @@ use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
 use App\Models\Ops\Recipient;
 use App\Services\Ops\Data\Channel;
+use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\Policy;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -43,6 +44,10 @@ final class PlanOpsDeliveries
             ]);
             // An in-flight alert may still be accepted. The sender waits for it and rechecks the receipt.
             $targets->whereIn('id', $previous->select('recipient_id')->whereIn('state', ['accepted', 'sending']));
+        }
+
+        if ($policy->mode !== Mode::Live) {
+            return;
         }
 
         foreach ($targets->get(['id', 'channel']) as $recipient) {

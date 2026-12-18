@@ -26,7 +26,7 @@ final readonly class Supervisor
     public function run(string $environment, Policy $policy, bool $dryRun): array
     {
         $started = Monotonic::seconds();
-        $at = $this->slots->now();
+        $at = CheckSlots::now();
         $report = [];
 
         try {

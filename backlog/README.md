@@ -18,7 +18,7 @@
 - [x] [Надёжный CI для смежных пакетов (`browsehub`, `agenthub`, `proxyma`) + окружение агентов (`codegraph`, убрать `swissknifeman`)](p2-packages-ci-and-agent-env.md) — усилен CI и тесты в `agenthub` (`5a858bf`), `browsehub` (`c92aeb1`), `proxyma` (`36eb0cf`); выпилен `swissknifeman` из `~/.codex/config.toml`, установлен `codegraph 1.6.7` (MCP в Codex + Antigravity, проиндексировано 3 246 файлов / 53 603 узла / 146 135 рёбер).
 - [ ] [Исследовательский агент-классификатор и экстрактор знаний из всех документов закупок](p2-document-discovery-classifier-agent.md)
 - [x] [Ревизия, перенос из корня и структурирование эталонного корпуса смет (`estimates/`)](p2-estimates-gold-corpus-and-cleanup.md) — перенесено в `resources/corpus/estimates/`, корневая `estimates/` удалена, 204 → 42 уникальных документа со сжатием и SHA-256, обновлены CLI/тесты/CI/`document-corpus.md`.
-- [ ] [Автономный Production Ops-Супервизор, агенты-аналитики и система уведомлений](p2-production-ops-supervisor-and-notifications.md) *(требует проработки и утверждения)*
+- [x] [Автономный Production Ops-Супервизор, агенты-аналитики и система уведомлений](p2-production-ops-supervisor-and-notifications.md) — реализован v1 (Этапы 1, 3, 4–5): таблицы `prc_ops_*`, единый outbox, 14 чекеров, `ops:supervise` + `ops:deliver` (прямой critical Telegram + Email fallback + dead-man switch), Scheduler, Filament `/admin/ops-incidents`, 1 базовый read-only аналитик (`.agents/ops/pipeline-incident-analyst.md`, `ops.report.v1`).
 
 ## P3 — Финальная приёмка баланса и аналитики
 - [ ] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) *(выполняется последним этапом после остальных задач)*

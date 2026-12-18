@@ -21,7 +21,7 @@ final readonly class CheckSlots
 {
     public function __construct(private IncidentLifecycle $incidents) {}
 
-    public function now(): CarbonImmutable
+    public static function now(): CarbonImmutable
     {
         $time = SqlRow::one('SELECT clock_timestamp() AS current_time_utc')?->string('current_time_utc');
 
@@ -56,7 +56,7 @@ final readonly class CheckSlots
             }
 
             $latest = $checks->latest('scheduled_for')->lockForUpdate()->first();
-            $now = $this->now();
+            $now = self::now();
             if ($latest !== null && $latest->scheduled_for->gte($scheduled)) {
                 if ($latest->scheduled_for->gt($scheduled) || $latest->status === 'completed' || $latest->lease_until->gt($now)) {
                     return null;
@@ -92,7 +92,7 @@ final readonly class CheckSlots
             $row = CheckSlot::query()->where('environment', $slot->environment)
                 ->where('checker', $slot->checker->value)->latest('scheduled_for')->lockForUpdate()->first();
             if ($row === null || $row->token !== $slot->token || $row->status !== 'running'
-                || $row->policy_version !== $slot->policy->version() || $row->lease_until->lte($this->now())) {
+                || $row->policy_version !== $slot->policy->version() || $row->lease_until->lte(self::now())) {
                 return false;
             }
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Enums\Telemetry\LogChannel;
 use App\Notifications\PipelineAlert;
 use App\Services\Health\ApplicationReadiness;
+use App\Services\Ops\Data\Mode;
+use App\Settings\OpsSupervisorSettings;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +57,38 @@ $hasTable = (static function (): Closure {
         }
     };
 })();
+
+$opsEnabled = static function () use ($hasTable): bool {
+    if (! $hasTable('prc_settings') || ! $hasTable('prc_ops_checks') || ! $hasTable('prc_ops_deliveries')) {
+        return false;
+    }
+
+    try {
+        $settings = new OpsSupervisorSettings;
+        $settings->refresh();
+
+        return in_array($settings->mode, [Mode::Shadow->value, Mode::Live->value], true);
+    } catch (Throwable $exception) {
+        LogChannel::Alerts->warning('Планировщик пропустил Ops из-за недоступных настроек.', [
+            'exception_class' => $exception::class,
+        ]);
+
+        return false;
+    }
+};
+
+Schedule::command('ops:supervise --due')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(2)
+    ->runInBackground()
+    ->when($opsEnabled);
+Schedule::command('ops:deliver')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(2)
+    ->runInBackground()
+    ->when($opsEnabled);
 
 Schedule::command('process:schedule-acquisition')
     ->everyMinute()

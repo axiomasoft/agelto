@@ -44,7 +44,9 @@ final class OpsIncidentNotification extends Notification
             $firstSeen = strtotime($snapshot['first_seen']);
             if ($firstSeen !== false) {
                 $seconds = max(0, $event->occurred_at->getTimestamp() - $firstSeen);
-                $lines[] = "Проверки снова в норме. Длительность инцидента {$seconds} с.";
+                $resolution = ($snapshot['source'] ?? null) === 'operator'
+                    ? 'Инцидент закрыт оператором.' : 'Проверки снова в норме.';
+                $lines[] = $resolution." Длительность инцидента {$seconds} с.";
             }
         }
         if (is_string($observation['window_start'] ?? null)) {
