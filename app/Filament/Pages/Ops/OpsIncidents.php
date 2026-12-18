@@ -16,6 +16,7 @@ use App\Services\Ops\Data\State;
 use App\Services\Ops\IncidentLifecycle;
 use App\Support\Database\SqlRow;
 use App\Support\SecretRedactor;
+use AzGuard\Filament\Concerns\AuthorizesPage;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
@@ -34,7 +35,10 @@ use UnitEnum;
 
 final class OpsIncidents extends Page implements HasTable
 {
+    use AuthorizesPage;
     use InteractsWithTable;
+
+    protected static ?string $azguardKey = 'process_control';
 
     protected static string|UnitEnum|null $navigationGroup = AdminNavigationGroup::System;
 
@@ -44,11 +48,6 @@ final class OpsIncidents extends Page implements HasTable
         'pending' => 'Ожидает проверки', 'open' => 'Открыт',
         'recovering' => 'Восстановление', 'resolved' => 'Закрыт',
     ];
-
-    public static function canAccess(): bool
-    {
-        return OperatorActionReporter::canPerform(ProcessControlPermission::ViewAny);
-    }
 
     public function content(Schema $schema): Schema
     {
