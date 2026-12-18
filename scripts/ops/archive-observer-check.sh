@@ -93,6 +93,16 @@ GROUP BY stage, state, reason_code, last_error_code
 ORDER BY works DESC, stage, state, reason_code, last_error_code;
 "
 
+echo "=== 11. CORE CONTAINERS ==="
+for c in agelto_dev-horizon-1 agelto_dev-horizon-prepare-1 agelto_dev-process-feeder-1 agelto_dev-process-relay-1; do
+  st=$(docker inspect --format '{{.State.Status}}' "$c" 2>/dev/null || echo "missing")
+  echo "$c=$st"
+  if [ "$st" != "running" ]; then
+    echo "!!! ALARM: Container $c is $st (expected running)"
+    ALARM=1
+  fi
+done
+
 if [ "$ALARM" -ne 0 ]; then
   echo "=== RESULT: ALARM TRIGGERED ==="
   exit 2

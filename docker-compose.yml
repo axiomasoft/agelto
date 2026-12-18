@@ -184,7 +184,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
       target: development-prepare
-    restart: "no"
+    restart: unless-stopped
     stop_signal: SIGTERM
     stop_grace_period: 450s
     working_dir: /var/www/html
