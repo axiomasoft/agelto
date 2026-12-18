@@ -121,26 +121,24 @@ final readonly class DocumentWorkRepository
         ));
     }
 
-    /** Only downloads we granted consume a slot, from first claim through screening. */
+    /** A grant holds a slot only while the download or its current version has active work. */
     private function outstandingSources(int $limit): int
     {
         return count(LedgerRow::all(
             "SELECT w.id FROM prc_process_work w
              JOIN prc_process_runs r ON r.id=w.origin_run_id
              JOIN prc_documents d ON d.id=w.document_id
-             LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
              WHERE w.stage='download' AND r.configuration_snapshot->>'analysis_demand'='true'
                AND d.removed_at IS NULL AND d.failed_permanently=false
-               AND (w.state IN ('ready','admitted','running','deferred','blocked')
+               AND (w.state IN ('ready','admitted','running','deferred')
                  OR (w.state='succeeded' AND d.head_generation=w.input_revision+1
-                     AND (d.status='prepared' OR (d.status='downloaded' AND COALESCE((
-                         SELECT p.state FROM prc_process_work p WHERE p.stage='prepare' AND p.document_version_id=v.id
-                         ORDER BY p.created_at DESC,p.id DESC LIMIT 1
-                     ),'ready') NOT IN ('failed_item','cancelled','superseded','blocked')))
-                     AND (v.current_analysis_run_id IS NULL OR EXISTS (
-                         SELECT 1 FROM prc_process_work s WHERE s.stage='screening'
-                           AND s.document_version_id=v.id AND s.state IN ('ready','admitted','running','deferred','blocked')
-                     ))))
+                     AND EXISTS (
+                         SELECT 1 FROM prc_process_work next_work
+                         WHERE next_work.document_version_id=d.current_version_id
+                           AND next_work.state IN ('ready','admitted','running','deferred')
+                           AND ((d.status='downloaded' AND next_work.stage='prepare')
+                             OR (d.status='prepared' AND next_work.stage='screening'))
+                     )))
              LIMIT ?", [$limit],
         ));
     }

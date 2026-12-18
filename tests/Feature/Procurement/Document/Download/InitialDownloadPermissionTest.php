@@ -5,9 +5,12 @@ declare(strict_types=1);
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
@@ -18,9 +21,11 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Settings\PipelineConcurrencySettings;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
 
 pest()->group('document-processing', 'document-storage-and-references');
 
@@ -91,12 +96,45 @@ test('снятая с карточки ссылка закрывает перв�
     expect($reads->permitsDownload($work, $id, true))->toBeFalse();
 })->with([true, false]);
 
-test('заблокированная загрузка сохраняет место до возобновления', function (): void {
-    initialDownloadReference('blocked');
-    expect(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
-    DB::table('prc_process_work')->where('stage', 'download')->update(['state' => 'blocked', 'reason_code' => 'document_quality']);
-    initialDownloadReference('waiting');
+test('четыре заблокированные работы освобождают места для новых первичных загрузок', function (string $stage): void {
     $works = app(DocumentWorkRepository::class);
-    expect($works->hasInitialDemandCapacity(1))->toBeFalse()
-        ->and($works->hasInitialDemandCapacity(2))->toBeTrue();
-});
+    $documents = array_map(fn (int $i) => initialDownloadReference("source-$i"), range(1, 4));
+    expect($works->grantInitialDownloads(4))->toBe(4);
+    $waiting = initialDownloadReference('waiting');
+    $intent = DB::table('prc_operation_intents')->where('stage', 'download')->where('subject_id', (string) $waiting);
+    expect($intent->soleValue('state'))->toBe('pending');
+
+    if ($stage === 'screening') {
+        DB::table('prc_process_work')->where('stage', 'download')->whereIn('document_id', $documents)->update(['state' => 'succeeded']);
+        DB::table('prc_operation_intents')->where('stage', 'download')->whereIn('subject_id', array_map('strval', $documents))
+            ->update(['state' => 'terminal']);
+        foreach ($documents as $document) {
+            $version = DocumentVersion::factory()->create(['document_id' => $document]);
+            DB::table('prc_documents')->where('id', $document)->increment('head_generation', 1, ['status' => 'prepared']);
+            $representation = DocumentRepresentation::factory()->create(['document_version_id' => $version->id]);
+            $analysis = AiFixtures::pinScreening($representation->id);
+            DB::transaction(fn () => LedgerFixtures::storeWork(new ScreeningInput(
+                $version->id, $analysis->representationHash, $analysis->recipe->hash,
+            )));
+        }
+    }
+
+    expect($works->hasInitialDemandCapacity(4))->toBeFalse()
+        ->and($works->grantInitialDownloads(4))->toBe(0);
+    $batch = DB::table('prc_process_work')->where('stage', $stage)->where('state', 'ready');
+    expect($batch->update(['state' => 'blocked', 'reason_code' => 'document_quality']))->toBe(4);
+
+    if ($stage === 'screening') {
+        // Заблокированные документы по-прежнему входят в лимит подготовленных документов.
+        config(['documents.backpressure.max_prepared' => 4]);
+        expect($works->hasInitialDemandCapacity(4))->toBeFalse()
+            ->and($works->grantInitialDownloads(4))->toBe(0);
+        config(['documents.backpressure.max_prepared' => 5]);
+    }
+
+    expect($works->hasInitialDemandCapacity(1))->toBeTrue()
+        ->and($works->grantInitialDownloads(4))->toBe(1)
+        ->and($intent->soleValue('state'))->toBe('active')
+        ->and(DB::table('prc_process_work')->where('intent_id', $intent->soleValue('id'))->soleValue('state'))->toBe('ready')
+        ->and(DB::table('prc_process_work')->where('stage', $stage)->where('state', 'blocked')->count())->toBe(4);
+})->with(['download', 'screening']);

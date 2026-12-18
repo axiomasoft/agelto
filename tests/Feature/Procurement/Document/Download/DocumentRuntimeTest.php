@@ -157,7 +157,7 @@ test('registered runtime проводит reference download prepare через 
         expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
         (new ExecuteWorkJob($work->id, 1, LedgerFixtures::uuid()->value))->handle(app(WorkRunner::class));
         expect(DB::table('prc_process_work')->where('id', $work->id)->value('state'))->toBe('succeeded');
-        // A completed transfer still occupies its slot while preparation and screening are pending.
+        // The ready preparation still occupies the transfer's slot.
         $next = new DocumentReference($ref->procurement, 'next', 'next.pdf', $wire->url('/next'), new SourceDocumentKey('fixture:next', 1));
         DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $next, ContentHash::of('access')));
         $demand = app(DocumentWorkRepository::class);
@@ -179,7 +179,8 @@ test('registered runtime проводит reference download prepare через 
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
             ->and(DB::table('prc_outbound_operations')->where('kind', 'standalone')->count())->toBe(0);
 
-        expect($demand->hasInitialDemandCapacity(1))->toBeFalse();
+        // A prepared version alone cannot hold a slot while screening has no work.
+        expect($demand->hasInitialDemandCapacity(1))->toBeTrue();
 
         // Extend the actual reference→HTTP→prepare chain into a test-only transactional sink.
         // The real screening intent is deliberately not activated or consumed by this fixture.
