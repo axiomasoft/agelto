@@ -28,11 +28,18 @@ final class Acceptance
             DB::update("UPDATE discovery.analyses SET superseded_at=clock_timestamp(),updated_at=clock_timestamp()
                 WHERE document_version_id=? AND superseded_at IS NULL AND coverage->'complete'='true'::jsonb", [$version]);
         }
+        $search = [];
+        $clean = $result->clean;
+        array_walk_recursive($clean, static function (mixed $value, string|int $key) use (&$search): void {
+            if (is_string($value) && in_array($key, ['summary', 'label', 'quote'], true)) {
+                $search[] = $value;
+            }
+        });
         $id = (string) Str::uuid();
         DB::table('discovery.analyses')->insert([
             'id' => $id, 'job_id' => $job, 'document_version_id' => $version, 'input_hash' => $inputHash,
             'source_snapshot' => Text::json($snapshot), 'schema_version' => 'document-discovery/1',
-            'clean_result' => Text::json($result->clean), 'summary' => $result->summary, 'search_text' => $result->summary,
+            'clean_result' => Text::json($result->clean), 'summary' => $result->summary, 'search_text' => implode("\n", array_unique($search)),
             'coverage' => Text::json(['complete' => $complete, 'fragments' => ['f1'], 'visual' => false]),
         ]);
         $new = $mentions = [];

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Execution;
 
+use App\Services\Procurement\Discovery\AgentHub\AgentHubTransport;
+use App\Services\Procurement\Discovery\AgentHub\DiscoveryTask;
+use App\Services\Procurement\Discovery\Operator\Access;
+use App\Services\Procurement\Discovery\Operator\ManualQueue;
 use App\Services\Procurement\Discovery\Sampling\Catalog;
 use App\Services\Procurement\Discovery\Sampling\NoveltySampler;
 use App\Services\Procurement\Discovery\Sampling\Profile;
@@ -13,6 +17,7 @@ use App\Services\Procurement\Discovery\Validation\DiscoveryValidator;
 use App\Services\Procurement\Discovery\Validation\Outcome;
 use App\Support\Database\SqlRow;
 use DomainException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use JsonException;
@@ -25,18 +30,36 @@ use JsonException;
  */
 final readonly class Runner
 {
-    private const array LIMITS = ['calls' => 40, 'seconds' => 1800, 'bytes' => 5242880, 'response' => 65536, 'input' => 65536];
+    public const int RESERVE_BYTES = 262144;
+
+    private Transport $transport;
+
+    public const array LIMITS = ['calls' => 40, 'seconds' => 1800, 'bytes' => 5242880, 'response' => 65536, 'input' => 65536];
 
     public function __construct(
-        private Admission $admission, private Catalog $catalog, private FixtureTransport $transport,
-        private DiscoveryValidator $validator, private Acceptance $acceptance,
-    ) {}
+        private Admission $admission, private Catalog $catalog,
+        private DiscoveryValidator $validator, private Acceptance $acceptance, ?Transport $transport = null,
+    ) {
+        $this->transport = $transport ?? (app()->runningUnitTests() ? new FixtureTransport : new AgentHubTransport);
+    }
+
+    public function contract(): string
+    {
+        return Text::hash([Profile::VERSION, $this->transport->target(), DiscoveryTask::PROMPT, self::LIMITS,
+            hash_file('sha256', dirname(__DIR__).'/Validation/document-discovery.v1.schema.json')]);
+    }
+
+    /** @param Pick $pick */
+    private function check(array $pick, ?Builder $visible): ?string
+    {
+        return $visible ? ManualQueue::check($pick, $visible) : $this->catalog->check($pick);
+    }
 
     /** @return ($dryRun is true ? array{dry_run:true,limits:array<string,int>,candidates:list<array{version:int,reason:string,rank:int}>,skipped:array<string,int>} : Report) */
     public function start(RunRequest $request, bool $dryRun): array
     {
         $actor = $this->admission->actor();
-        $recipe = Text::hash([$request, Profile::VERSION, 'fixture/1', self::LIMITS, hash_file('sha256', dirname(__DIR__).'/Validation/document-discovery.v1.schema.json')]);
+        $recipe = $dryRun ? '' : Text::hash([$request, $this->contract()]);
         $row = $dryRun ? null : SqlRow::one('SELECT id,recipe_hash FROM discovery.runs WHERE command_id=? AND actor_id=?', [$request->commandId, $actor]);
         if (! $row) {
             $selection = $this->catalog->sample($request->year, $request->seed, $request->limit, $request->goal === 'documents');
@@ -48,7 +71,7 @@ final readonly class Runner
             }
             DB::table('discovery.runs')->insertOrIgnore([
                 'command_id' => $request->commandId, 'mode' => $request->mode, 'goal' => $request->goal, 'target_count' => $request->count,
-                'year' => $request->year, 'seed' => $request->seed, 'selection' => Text::json($selection), 'limits' => Text::json($limits),
+                'year' => $request->year, 'seed' => $request->seed, 'selection' => Text::json($selection + ['contract' => $this->contract()]), 'limits' => Text::json($limits),
                 'progress' => Text::json(['cursor' => 0, 'calls' => 0, 'bytes' => 0, 'types' => [], 'documents' => [], 'skipped' => $selection['skipped']]),
                 'recipe_hash' => $recipe, 'actor_id' => $actor, 'status' => 'planned',
             ]);
@@ -67,12 +90,18 @@ final readonly class Runner
         if (! Str::isUuid($id)) {
             throw new DomainException('invalid_run');
         }
+        $this->admission->check();
+        $manual = DB::table('discovery.runs')->where('id', $id)->value('mode') === 'manual';
         while (true) {
-            $actor = $this->admission->actor();
+            $this->admission->check();
+            $actor = $manual ? Access::actor('submit') : $this->admission->actor();
             $run = $this->run($id, $actor);
             $progress = $this->progress($run);
             if (in_array($run->string('status'), ['completed', 'failed', 'cancelled'], true)) {
                 return ['run' => $id, 'requested' => $run->nullableInt('target_count'), 'stop_reason' => $run->nullableString('stop_reason'), 'progress' => $progress];
+            }
+            if ($run->nullableString('contract') !== $this->contract()) {
+                throw new DomainException('recipe_changed');
             }
             $picks = $this->picks($run);
             $pick = $picks[$progress['cursor']] ?? null;
@@ -91,20 +120,40 @@ final readonly class Runner
             if ($run->string('status') === 'paused') {
                 throw new DomainException('run_paused');
             }
-            $fragment = $this->catalog->check($pick) === null
+            $visible = $manual ? ManualQueue::visibility($pick) : null;
+            $fragment = $this->check($pick, $visible) === null
                 ? $this->catalog->fragment($pick['version'], $pick['representation']) : null;
-            $work = DB::transaction(fn () => $this->reserve($id, $actor, $progress, $pick, $fragment));
+            $work = DB::transaction(fn () => $this->reserve($id, $actor, $progress, $pick, $fragment, $visible));
             if (! $work) {
                 continue;
             }
-            $receipt = $this->transport->receipt($work->key, $work->text, $work->policy);
-            DB::transaction(fn () => $this->finish($id, $actor, $work, $pick, $receipt));
+            $this->admission->check();
+            try {
+                $receipt = $this->transport->receipt($work->key, $work->text, $work->policy);
+            } catch (DomainException $error) {
+                DB::update("UPDATE discovery.calls SET outcome='unknown',updated_at=clock_timestamp()
+                    WHERE request_key=? AND outcome='reserved'", [$work->key]);
+                throw $error;
+            }
+            if (! hash_equals($work->key, $receipt->requestKey)) {
+                throw new DomainException('unmatched_receipt');
+            }
+            // Keep the receipt and spend if a pause is applied before acceptance.
+            DB::update("UPDATE discovery.calls c SET receipt_ref=?,raw_hash=?,usage=usage || ?::jsonb,outcome='submitted',updated_at=clock_timestamp()
+                FROM discovery.jobs j WHERE j.id=c.job_id AND j.lease_token=? AND c.request_key=?",
+                [$receipt->reference ?? 'fixture/'.$work->key, hash('sha256', $receipt->body),
+                    Text::json(['prompt_tokens' => $receipt->promptTokens, 'completion_tokens' => $receipt->completionTokens]), $work->lease, $work->key]);
+            $visible = $manual ? ManualQueue::visibility($pick) : null;
+            if (! $manual && $this->admission->actor() !== $actor) {
+                throw new DomainException('actor_changed');
+            }
+            DB::transaction(fn () => $this->finish($id, $actor, $work, $pick, $receipt, $visible));
         }
     }
 
     private function run(string $id, int $actor, bool $lock = false): SqlRow
     {
-        return SqlRow::one("SELECT *, (limits->>'representatives')::int AS max_picks,
+        return SqlRow::one("SELECT *, selection->>'contract' AS contract,selection->>'representation_hash' AS representation_hash,(limits->>'representatives')::int AS max_picks,
             clock_timestamp()>=created_at+interval '30 minutes' AS expired
             FROM discovery.runs WHERE id=? AND actor_id=?".($lock ? ' FOR UPDATE' : ''), [$id, $actor]) ?? throw new DomainException('unknown_run');
     }
@@ -132,11 +181,9 @@ final readonly class Runner
         return $picks;
     }
 
-    private function lockPolicy(int $actor): int
+    private function lockPolicy(): int
     {
-        if ($actor !== $this->admission->actor()) {
-            throw new DomainException('actor_changed');
-        }
+        $this->admission->check();
 
         return SqlRow::one('SELECT revision FROM discovery.policy WHERE id=1 FOR UPDATE')?->int('revision') ?? throw new DomainException('missing_policy');
     }
@@ -146,9 +193,9 @@ final readonly class Runner
      * @param  Pick  $pick
      * @param  array{text:string,filename:string,hash:string,complete:bool}|null  $fragment
      */
-    private function reserve(string $id, int $actor, array $expected, array $pick, ?array $fragment): ?Work
+    private function reserve(string $id, int $actor, array $expected, array $pick, ?array $fragment, ?Builder $visible): ?Work
     {
-        $revision = $this->lockPolicy($actor);
+        $revision = $this->lockPolicy();
         $run = $this->run($id, $actor, true);
         $progress = $this->progress($run);
         if ($expected['cursor'] !== $progress['cursor'] || ! in_array($run->string('status'), ['planned', 'running'], true)) {
@@ -159,7 +206,10 @@ final readonly class Runner
         if ($pending && ($pending->string('run_id') !== $id || $pending->int('document_version_id') !== $pick['version'] || $pending->bool('busy'))) {
             throw new DomainException('busy');
         }
-        $reason = $this->catalog->check($pick) ?? ($fragment === null ? 'source_unavailable' : null);
+        $reason = $this->check($pick, $visible) ?? ($fragment === null ? 'source_unavailable' : null);
+        if ($fragment && $pick['reason'] === 'manual' && $run->nullableString('representation_hash') !== $fragment['hash']) {
+            $reason = 'input_changed';
+        }
         if ($reason !== null || ! $fragment) {
             if ($pending) {
                 $this->invalidate($pending->string('id'), $pending->string('request_key'), $reason ?? 'source_unavailable');
@@ -180,7 +230,7 @@ final readonly class Runner
             return null;
         }
         $complete = $pick['complete'] && $fragment['complete'];
-        $snapshot = ['version' => $pick['version'], 'hash' => $pick['hash'], 'bytes' => $pick['bytes'], 'representation' => $pick['representation'],
+        $snapshot = ['contract' => $this->contract(), 'version' => $pick['version'], 'hash' => $pick['hash'], 'bytes' => $pick['bytes'], 'representation' => $pick['representation'],
             'representation_hash' => $fragment['hash'], 'fragment_hash' => hash('sha256', $text), 'policy' => Text::hash($policy),
             'revision' => $revision, 'recipe' => $run->string('recipe_hash'), 'procurements' => $pick['procurements']];
         $input = Text::hash($snapshot);
@@ -195,27 +245,41 @@ final readonly class Runner
                 return null;
             }
         } else {
-            $cost = strlen(Text::json([$text, $policy]));
+            $payload = Text::payload($text, $policy);
+            $cost = strlen($payload);
             if ($run->bool('expired') || $progress['calls'] >= self::LIMITS['calls'] || $cost > self::LIMITS['input'] ||
-                self::LIMITS['bytes'] < $progress['bytes'] + $cost + 131072) {
+                self::LIMITS['bytes'] < $progress['bytes'] + $cost + self::RESERVE_BYTES) {
+                DB::update("UPDATE discovery.jobs SET state='skipped',reason='budget_exhausted' WHERE run_id=? AND state='queued'", [$id]);
                 DB::update("UPDATE discovery.runs SET status='completed',stop_reason='budget_exhausted',finished_at=clock_timestamp() WHERE id=?", [$id]);
 
                 return null;
             }
+            $this->admission->storage($cost + self::RESERVE_BYTES);
             $cluster = SqlRow::one('INSERT INTO discovery.clusters(algorithm_version,signature,family,features)
                 VALUES (?,?,?,?) ON CONFLICT(algorithm_version,signature) DO UPDATE SET last_seen_at=clock_timestamp() RETURNING id',
                 [Profile::VERSION, $pick['profile']->signature, $pick['family'], Text::json($pick['profile'])])?->string('id');
-            $job = (string) Str::uuid();
+            if ($pick['reason'] === 'manual') {
+                $queued = SqlRow::one("UPDATE discovery.jobs SET cluster_id=?,checkpoint=?,input_hash=?,policy_revision=?
+                    WHERE run_id=? AND state='queued' RETURNING id", [$cluster, Text::json($snapshot), $input, $revision, $id]);
+                $job = $queued?->string('id') ?? throw new DomainException('busy');
+            } else {
+                $job = (string) Str::uuid();
+                $inserted = DB::table('discovery.jobs')->insertOrIgnore([
+                    'id' => $job, 'run_id' => $id, 'document_version_id' => $pick['version'], 'content_hash' => $pick['hash'], 'size_bytes' => $pick['bytes'],
+                    'cluster_id' => $cluster, 'rank' => $pick['rank'], 'selection_reason' => $pick['reason'], 'scope' => Text::json(['document' => $pick['document'], 'procurements' => $pick['procurements']]),
+                    'state' => 'queued', 'checkpoint' => Text::json($snapshot), 'input_hash' => $input, 'policy_revision' => $revision,
+                ]);
+                if (! $inserted) {
+                    $this->advance($id, $progress, 'busy');
+
+                    return null;
+                }
+            }
             $key = Text::hash([$job, 'f1', $input, 1]);
-            DB::table('discovery.jobs')->insert([
-                'id' => $job, 'run_id' => $id, 'document_version_id' => $pick['version'], 'content_hash' => $pick['hash'], 'size_bytes' => $pick['bytes'],
-                'cluster_id' => $cluster, 'rank' => $pick['rank'], 'selection_reason' => $pick['reason'], 'scope' => Text::json(['document' => $pick['document'], 'procurements' => $pick['procurements']]),
-                'state' => 'queued', 'checkpoint' => Text::json($snapshot), 'input_hash' => $input, 'policy_revision' => $revision,
-            ]);
-            DB::table('discovery.calls')->insert(['job_id' => $job, 'fragment_key' => 'f1', 'attempt' => 1, 'request_key' => $key, 'payload_hash' => $input,
-                'target' => 'fixture/1', 'outcome' => 'reserved', 'usage' => Text::json(['reserved_bytes' => $cost + 131072])]);
+            DB::table('discovery.calls')->insert(['job_id' => $job, 'fragment_key' => 'f1', 'attempt' => 1, 'request_key' => $key, 'payload_hash' => hash('sha256', $payload),
+                'target' => $this->transport->target(), 'outcome' => 'reserved', 'usage' => Text::json(['reserved_bytes' => $cost + self::RESERVE_BYTES])]);
             $progress['calls']++;
-            $progress['bytes'] += $cost + 131072;
+            $progress['bytes'] += $cost + self::RESERVE_BYTES;
             $this->save($id, $progress);
         }
         DB::update("UPDATE discovery.jobs SET state='awaiting_receipt',lease_token=?,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=?", [$lease, $job]);
@@ -224,19 +288,16 @@ final readonly class Runner
     }
 
     /** @param Pick $pick */
-    private function finish(string $id, int $actor, Work $work, array $pick, Receipt $receipt): void
+    private function finish(string $id, int $actor, Work $work, array $pick, Receipt $receipt, ?Builder $visible): void
     {
-        if (! hash_equals($work->key, $receipt->requestKey)) {
-            throw new DomainException('unmatched_receipt');
-        }
         $json = $receipt->body;
-        $revision = $this->lockPolicy($actor);
+        $revision = $this->lockPolicy();
         $progress = $this->progress($this->run($id, $actor, true));
         $row = SqlRow::one("SELECT checkpoint,policy_revision FROM discovery.jobs WHERE id=? AND run_id=? AND lease_token=?
             AND lease_until>clock_timestamp() AND input_hash=? AND state='awaiting_receipt' FOR UPDATE",
             [$work->job, $id, $work->lease, $work->inputHash]) ?? throw new DomainException('stale_lease');
         try {
-            if ($revision !== $row->int('policy_revision') || $this->catalog->check($pick) !== null) {
+            if ($revision !== $row->int('policy_revision') || $this->check($pick, $visible) !== null) {
                 throw new DomainException('input_changed');
             }
             $result = $this->validator->validate($json, ['f1' => $work->text], $work->policy, Taxonomy::load($id));
@@ -255,8 +316,8 @@ final readonly class Runner
             $progress['documents'][] = $pick['hash'];
         }
         $insufficient = $result->outcome === Outcome::Insufficient;
-        DB::update("UPDATE discovery.calls SET outcome='accepted',receipt_ref=?,raw_hash=?,masked_response=?,updated_at=clock_timestamp()
-            WHERE request_key=?", ['fixture/'.$work->key, hash('sha256', $json), Text::json($result->clean), $work->key]);
+        DB::update("UPDATE discovery.calls SET outcome='accepted',masked_response=?,updated_at=clock_timestamp()
+            WHERE request_key=?", [Text::json($result->clean), $work->key]);
         DB::update('UPDATE discovery.jobs SET state=?,reason=?,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=?',
             [$insufficient ? 'skipped' : ($work->complete ? 'succeeded' : 'partial'), $result->outcome->value, $work->job]);
         $this->advance($id, $progress, $insufficient ? 'insufficient' : null);
@@ -264,7 +325,7 @@ final readonly class Runner
 
     private function invalidate(string $job, string $key, string $reason): void
     {
-        DB::update("UPDATE discovery.calls SET outcome='invalid',receipt_ref=? WHERE request_key=?", ['fixture/'.$key, $key]);
+        DB::update("UPDATE discovery.calls SET outcome='invalid' WHERE request_key=?", [$key]);
         DB::update("UPDATE discovery.jobs SET state='failed',reason=?,lease_token=NULL,lease_until=NULL WHERE id=?", [$reason, $job]);
     }
 
@@ -272,6 +333,7 @@ final readonly class Runner
     private function advance(string $id, array $progress, ?string $reason): void
     {
         if ($reason !== null) {
+            DB::update("UPDATE discovery.jobs SET state='skipped',reason=? WHERE run_id=? AND state='queued'", [$reason, $id]);
             $progress['skipped'][$reason] = ($progress['skipped'][$reason] ?? 0) + 1;
         }
         $progress['cursor']++;

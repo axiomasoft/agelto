@@ -7,8 +7,13 @@ namespace App\Services\Procurement\Discovery\Execution;
 use App\Services\Procurement\Discovery\Text;
 
 // No network. Reconstruct the same fixture receipt by key even after a worker crash.
-class FixtureTransport
+class FixtureTransport implements Transport
 {
+    public function target(): string
+    {
+        return 'fixture/1';
+    }
+
     /** @param array{dictionary:list<array<string,mixed>>,blacklist:list<array<string,mixed>>} $policy */
     public function receipt(string $key, string $text, array $policy): Receipt
     {

@@ -39,6 +39,11 @@ final class DiscoveryValidator
         }
         $object = json_decode($json, false, 16, JSON_THROW_ON_ERROR);
         $this->checkKeys($json);
+        // Strict AgentHub schemas require an explicit null for an absent optional key.
+        if ($object instanceof stdClass && property_exists($object, 'evidence') && $object->evidence === null) {
+            unset($object->evidence);
+            $json = Text::json($object);
+        }
         if (! (new CompliantValidator)->validate($object, $this->schema)->isValid()) {
             throw new DomainException('invalid_schema');
         }

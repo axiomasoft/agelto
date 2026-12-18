@@ -6,6 +6,7 @@ namespace App\Console\Commands\Procurement\Discovery;
 
 use App\Services\Procurement\Discovery\Execution\Runner;
 use App\Services\Procurement\Discovery\Execution\RunRequest;
+use App\Services\Procurement\Discovery\Operator\ManualQueue;
 use App\Services\Procurement\Discovery\Text;
 use DomainException;
 use Illuminate\Console\Command;
@@ -17,15 +18,20 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class DiscoverDocuments extends Command
 {
     protected $signature = 'documents:discover {--year=} {--seed=42} {--limit=20} {--mode=sample}
-        {--goal=} {--count=} {--command-id=} {--resume=} {--dry-run}';
+        {--goal=} {--count=} {--command-id=} {--resume=} {--dry-run} {--drain-manual}';
 
-    protected $description = 'Локальная выборка Discovery с фиктивным транспортом';
+    protected $description = 'Локальная выборка и ручные заявки Discovery';
 
     public function handle(Runner $runner): int
     {
         try {
             $resume = $this->option('resume');
-            if ($resume !== null) {
+            if ($this->option('drain-manual')) {
+                if ($resume !== null || $this->option('dry-run')) {
+                    throw new InvalidArgumentException('invalid_drain');
+                }
+                $report = app(ManualQueue::class)->drain($this->number('limit'));
+            } elseif ($resume !== null) {
                 if ($this->option('dry-run')) {
                     throw new InvalidArgumentException('invalid_resume');
                 }

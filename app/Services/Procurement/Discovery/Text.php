@@ -42,6 +42,18 @@ final class Text
         ], '[ПДн]', $value) ?? throw new DomainException('mask_failed');
     }
 
+    /** @param array<string,mixed> $policy */
+    public static function payload(string $text, array $policy): string
+    {
+        array_walk_recursive($policy, static function (mixed &$value): void {
+            if (is_string($value)) {
+                $value = self::mask($value);
+            }
+        });
+
+        return self::json(['policy' => $policy, 'fragments' => ['f1' => self::mask($text)]]);
+    }
+
     public static function json(mixed $value): string
     {
         return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
