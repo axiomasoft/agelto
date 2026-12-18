@@ -2,26 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Document\Download\DocumentReference;
-use App\Dto\Procurement\Document\Download\SourceDocumentKey;
-use App\Dto\Procurement\Network\Http\SafeUrl;
-use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkWake;
-use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
-use App\Dto\Procurement\Process\Inputs\PrepareInput;
-use App\Dto\Procurement\Process\Inputs\PublicationInput;
-use App\Dto\Procurement\Process\Inputs\ScreeningInput;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
-use App\Models\Procurement\Document\Document;
-use App\Models\Procurement\Document\DocumentRepresentation;
-use App\Models\Procurement\Document\DocumentVersion;
-use App\Models\Procurement\Platform\Registry;
-use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -40,61 +26,13 @@ use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Database\Factories\Procurement\Document\CanonicalArtifactFactory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\LedgerFixtures;
 use Webmozart\Assert\Assert;
 
 pest()->group('pipeline-liveness', 'admission-fairness');
-
-function livenessReference(string $key): int
-{
-    $detail = DetailFixtures::work(Registry::query()->where('code', 'fz44')->first(), value: $key);
-    $reference = new DocumentReference($detail['request']->identity, $key, 'source.pdf',
-        new SafeUrl('https://example.test/source.pdf'), new SourceDocumentKey('source:'.$key, 1));
-
-    return DB::transaction(fn () => app(DocumentCatalogRepository::class)
-        ->upsertReference($detail['p'], $reference, ContentHash::of('access'))->reference->value);
-}
-
-/** Real document/version/run owners. No file transfer or provider calls. */
-function livenessWork(StageCode $stage, ?int $document = null): WorkId
-{
-    $document ??= Document::factory()->create()->id;
-    if ($stage === StageCode::Download) {
-        return LedgerFixtures::storeWork(LedgerFixtures::downloadInput($document, LedgerFixtures::uuid()));
-    }
-
-    $version = DocumentVersion::factory()->create(['document_id' => $document]);
-    $head = DB::table('prc_documents')->where('id', $document);
-    $revision = Assert::integer($head->soleValue('head_generation'));
-    if ($stage === StageCode::Prepare) {
-        $input = new PrepareInput($version->id, LedgerFixtures::hash('prepare'));
-    } else {
-        $head->update(['status' => 'prepared']);
-        $representation = DocumentRepresentation::factory()->create(['document_version_id' => $version->id]);
-        $run = AiFixtures::pinScreening($representation->id);
-        $revision = $run->expectedAnalysisGeneration;
-        $input = match ($stage) {
-            StageCode::Screening => new ScreeningInput($version->id, $run->representationHash, $run->recipe->hash),
-            StageCode::Extraction => new DocumentExtractionInput($run->id, $run->recipe->hash),
-            StageCode::Publication => new PublicationInput($run->id, $run->recipe->hash, $run->generation),
-            default => throw new LogicException('Expected a document stage.'),
-        };
-    }
-
-    $id = new WorkId(LedgerFixtures::uuid());
-    app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
-        id: $id, input: $input, inputRevision: $revision, intentId: null, cohortKey: 'manual',
-        platformId: null, originRunId: null, priority: 100,
-        eventId: LedgerFixtures::uuid(), projectionMessageId: LedgerFixtures::uuid(),
-    ));
-
-    return $id;
-}
 
 function livenessComplete(WorkId $work): void
 {
@@ -116,20 +54,20 @@ test('массовые ошибки не занимают первичный с�
     // Every batch must free the actual analysis_demand grants, including a succeeded
     // download with a stopped prepare/screening on the same head.
     foreach (['blocked', 'failed_item', 'blocked', 'failed_item'] as $batch => $state) {
-        $documents = array_map(fn (int $i) => livenessReference("batch-$batch-$i"), range(1, $limit));
+        $documents = array_map(fn (int $i) => DocumentFeederFixtures::reference("batch-$batch-$i"), range(1, $limit));
         expect($sources->grantInitialDownloads($limit))->toBe($limit);
         if ($stage !== StageCode::Download) {
             DB::table('prc_process_work')->whereIn('document_id', $documents)->update(['state' => 'succeeded']);
             DB::table('prc_documents')->whereIn('id', $documents)->increment('head_generation');
             foreach ($documents as $document) {
-                livenessWork($stage, $document);
+                DocumentFeederFixtures::work($stage, $document);
             }
         }
         $ready = DB::table('prc_process_work')->where('stage', $stage->value)->where('state', 'ready');
         expect($ready->update(['state' => $state, 'reason_code' => 'document_quality']))->toBe($limit);
     }
 
-    $next = livenessReference('next');
+    $next = DocumentFeederFixtures::reference('next');
     expect($sources->hasInitialDemandCapacity($limit))->toBeTrue()
         ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
     $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('document_id', $next)->soleValue('id'))));
@@ -137,7 +75,7 @@ test('массовые ошибки не занимают первичный с�
     $feeder->tick('download');
     livenessComplete($work);
     if ($stage !== StageCode::Download) {
-        $healthy = livenessWork($stage, $next);
+        $healthy = DocumentFeederFixtures::work($stage, $next);
         $feeder->tick(app(ProcessPolicy::class)->parentLane($stage));
         livenessComplete($healthy);
     }
@@ -150,7 +88,7 @@ test('переполнение пропускает анализ, публика
     $stages = [StageCode::Download, StageCode::Prepare, StageCode::Screening, StageCode::Extraction, StageCode::Publication];
     FinalizeFixtures::authority($stages);
     foreach ($stages as $stage) {
-        $works[$stage->value] = livenessWork($stage);
+        $works[$stage->value] = DocumentFeederFixtures::work($stage);
     }
     config(['documents.backpressure.max_prepared' => 3]);
     $feeder = app(WorkFeeder::class);
@@ -187,8 +125,8 @@ test('чистый старт с настройками проекта выда�
     DetailFixtures::bind();
     $downstream = [StageCode::Prepare, StageCode::Screening, StageCode::Extraction, StageCode::Publication];
     FinalizeFixtures::authority([StageCode::Download, ...$downstream]);
-    $document = livenessReference('cold-start');
-    $others = array_map(livenessWork(...), $downstream);
+    $document = DocumentFeederFixtures::reference('cold-start');
+    $others = array_map(DocumentFeederFixtures::work(...), $downstream);
     app()->instance(AnalysisFeeder::class, DocumentFeederFixtures::sourceProducer());
     expect(app(DocumentBackpressure::class)->paused('download'))->toBeFalse()
         ->and(app(FeederDaemon::class)->tick()->errorCode)->toBeNull();
@@ -214,7 +152,7 @@ function livenessReconcile(): void
 
 test('после потери опубликованного wake новый relay доставляет восстановленную работу prepare', function (): void {
     FinalizeFixtures::authority([StageCode::Prepare]);
-    $work = livenessWork(StageCode::Prepare);
+    $work = DocumentFeederFixtures::work(StageCode::Prepare);
     $publisher = new class implements WorkWakePublisher
     {
         /** @var list<WorkWake> */
@@ -244,7 +182,7 @@ test('после потери опубликованного wake новый rel
 
 test('после потери lease reconcile освобождает слоты, новый исполнитель завершает работу', function (StageCode $stage): void {
     FinalizeFixtures::authority([$stage]);
-    $work = livenessWork($stage);
+    $work = DocumentFeederFixtures::work($stage);
     $old = FinalizeFixtures::running($work);
     FinalizeFixtures::expire($work);
     livenessReconcile();
@@ -296,7 +234,7 @@ test('широкая полоса не выдаёт больше свободн�
     FinalizeFixtures::authority([$stage], [$lane => ['max_running' => 10, 'max_outstanding' => 20, 'low_watermark' => 10, 'refill_max' => 10]]);
     config(['documents.backpressure.max_downloaded' => 2, 'documents.backpressure.max_prepared' => 2,
         'documents.backpressure.download_bytes' => 0, 'documents.backpressure.prepare_bytes' => 0]);
-    $works = array_map(fn () => livenessWork($stage), range(1, 5));
+    $works = array_map(fn () => DocumentFeederFixtures::work($stage), range(1, 5));
     $feeder = app(WorkFeeder::class);
     expect($targeted ? $feeder->admitTargeted($lane, $works) : $feeder->tick($lane))->toBe(2)
         ->and($feeder->tick($lane))->toBe(0)
@@ -309,9 +247,9 @@ test('широкая полоса не выдаёт больше свободн�
 test('при одном слоте старый screening получает ход между двумя extraction', function (): void {
     $limits = ['max_running' => 1, 'max_outstanding' => 1, 'low_watermark' => 0, 'refill_max' => 1];
     FinalizeFixtures::authority([StageCode::Extraction, StageCode::Screening], ['analysis' => $limits]);
-    $screening = livenessWork(StageCode::Screening);
+    $screening = DocumentFeederFixtures::work(StageCode::Screening);
     DB::table('prc_process_work')->where('id', $screening->value->value)->update(['created_at' => now()->subHour()]);
-    $extractions = [livenessWork(StageCode::Extraction), livenessWork(StageCode::Extraction)];
+    $extractions = [DocumentFeederFixtures::work(StageCode::Extraction), DocumentFeederFixtures::work(StageCode::Extraction)];
     $feeder = app(WorkFeeder::class);
     expect($feeder->tick('analysis'))->toBe(1)
         ->and(ExecutionFixtures::work($screening)->state)->toBe('ready');
@@ -325,12 +263,12 @@ test('первичная выдача продолжает загрузку пр
     DetailFixtures::bind();
     FinalizeFixtures::authority([StageCode::Download, StageCode::Screening]);
     $producer = DocumentFeederFixtures::sourceProducer();
-    $documents = array_map(fn (int $i) => livenessReference("prefetch-$i"), range(1, 10));
+    $documents = array_map(fn (int $i) => DocumentFeederFixtures::reference("prefetch-$i"), range(1, 10));
     expect($producer->reconcile())->toBe(4);
     DB::table('prc_process_work')->whereIn('document_id', $documents)->update(['state' => 'succeeded']);
     DB::table('prc_documents')->whereIn('id', array_slice($documents, 0, 4))->increment('head_generation');
     foreach (array_slice($documents, 0, 4) as $document) {
-        $work = livenessWork(StageCode::Screening, $document);
+        $work = DocumentFeederFixtures::work(StageCode::Screening, $document);
         DB::table('prc_process_work')->where('id', $work->value->value)->update([
             'state' => 'deferred', 'reason_code' => 'waiting_remote_job', 'due_at' => now()->addMinutes(10),
         ]);
