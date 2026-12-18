@@ -68,24 +68,63 @@ status: living
 
 ## Обновление replay-фикстур
 
-В быстром контуре `ci-unit` автоматически выполняются `EisReplayTest` и `AgentHubReplayTest`.
-Для локального запуска используйте `make core-test-file TEST_FILE=путь_к_тесту`. Перед заменой
-образца удалите персональные данные, токены, cookie и подписи. Сохраните значимые поля и
-сначала воспроизведите изменение на прежних ожиданиях.
+В `ci-unit` оба набора работают без внешних запросов. ЕИС использует `RecordingOutbound`,
+AgentHub — `Http::fake` и подмену транспорта после `claimSend`. Для точечного прогона на
+[изолированном стенде](runbooks/process-test-rig.md) выполните
 
-- **ЕИС**. В `tests/Fixtures/Platforms/Eis/Replay/` карточка сокращена по обезличенной вкладке
-  `Card/common-info.html`. Остальные ответы моделируют отдельные сценарии. Сверьте номер и ссылку
-  HTML-выдачи с выгрузкой CSV и карточкой. В `detail_part_partial.html` сохраните пагинацию,
-  скрытые строки и расхождение числа позиций с `tfoot`. Файл `empty.html` должен иметь ноль байт.
-  Проверки находятся в `tests/Unit/Platforms/Eis/EisReplayTest.php`.
-- **AgentHub**. В `tests/Fixtures/Llm/AgentHub/` хранятся примеры по контракту v1 и данным
-  `ScreeningRuntimeFixtures`. Меняйте квитанцию и результат вместе. Сверьте `job_id`, схему
-  `agenthub_terminal_receipt.v1.schema.json` и `result_sha256` по байтам `raw_output` либо
-  `CanonicalJson::encode(output)`. Для extraction сверяйте `request_sha256` через
-  `AgentHubWireCodec::requestHash` после проверки состава окна. Обязательные позиции определяет
-  независимый `exact`-манифест из `source.txt`. Тест `tests/Unit/Llm/AgentHub/AgentHubReplayTest.php`
-  подменяет HTTP через `Http::fake`. Подпись входящего webhook вычисляется в тесте.
-  Обычные Feature-шарды дополнительно проверяют финализацию скрининга и повторную доставку webhook.
+```bash
+make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisReplayTest.php
+make core-test-file TEST_FILE=tests/Unit/Llm/AgentHub/AgentHubReplayTest.php
+```
+
+Перед заменой снимка удалите персональные данные, токены, cookie и подписи. Заменяйте
+связанные идентификаторы одинаково во всех файлах. Сначала воспроизведите изменение на прежних ожиданиях.
+
+### ЕИС
+
+В `tests/Fixtures/Platforms/Eis/Replay/` карточка 44-ФЗ сокращена по `Card/common-info.html`.
+Вкладка `documents-44fz.html` получена из снимка `Card/documents.html` от 05.08.2026.
+Сохранены две группы и шесть файлов, заменены номер и UID, удалены ссылки на подписи.
+Остальные сценарии моделируют отдельные ответы. Сверяйте номер и ссылку HTML-выдачи с CSV
+и карточкой. В `detail_part_partial.html` сохраните пагинацию, скрытые строки и расхождение
+числа позиций с `tfoot`.
+
+- CSV с одним заголовком даёт `SemanticEmpty`. Нулевой `empty.html`, challenge, техническое
+  окно и HTTP 429/503/504 откладывают повтор. Редирект на вход и дрейф селекторов
+  исключают подтверждение пустой вкладки.
+- Тест пропускает Windows-1251 и UTF-8 с BOM через `ResponseDecoder`. Для границы экспорта
+  заданы три блока по две строки. Полный последний блок даёт `Overflow`, затем проверяются
+  два смежных ценовых интервала с первой строки. Короткий блок завершает обход через `ShortPage`.
+
+### AgentHub
+
+В `tests/Fixtures/Llm/AgentHub/` хранятся примеры v1 на основе `ScreeningRuntimeFixtures`.
+В `codex-failure.receipt.json` и `agy-failure.receipt.json` по журналу попыток за декабрь 2026
+воспроизведены провайдер, параметр `requested_effort` и код отказа. Структура квитанций и остальные поля
+смоделированы. Меняйте квитанцию и результат вместе.
+
+- Проверяйте `job_id`, схему `agenthub_terminal_receipt.v1.schema.json` и `result_sha256`
+  по байтам `raw_output` либо `CanonicalJson::encode(output)`. В v1 нет поля `finish_reason`.
+  Для `truncated` валидатор получает причину из оценки квитанции. Отдельная негативная
+  фикстура `truncated.extension.json` добавляет `LENGTH` и проверяет отказ схемы v1.
+- Тест передаёт ответ `AgeltoAgentHubClient::submitJob` в `AgentHubReceiptPolicy`.
+  Для `pool_busy` (429) и `route_unavailable` (503) проверяются `NonbillableRetry` и
+  `Retry-After`. Структурированные 401/403, конфликт ключа 409 и ошибки схемы или
+  политики контента завершают попытку. Оборванный ответ оставляет исход неизвестным.
+- При polling после потери подтверждения используется исходный ключ идемпотентности.
+  Подпись webhook вычисляется по исходным байтам. Проверяются границы допуска ±300 секунд,
+  неизвестный `job_id` и повторный `event_id`. В Unit ответы БД подменены.
+- Для extraction сверяйте `request_sha256` через `AgentHubWireCodec::requestHash`.
+  По [ADR 0011](adr/0011-position-manifest-and-unified-windowing.md) обязательные позиции
+  определяет независимый `exact`-манифест из `source.txt`. Дозапрашивается только пропуск.
+  Загрузка `agelto_reference.txt` при `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true` относится
+  к прежним диалоговым заданиям. Окно `rows` отправляется без вложений.
+
+Сквозную проверку проводит `tests/Feature/Procurement/Extraction/AgentHubAsyncDialogueExtractionTest.php`.
+При несовпадении SHA-256 после HTTP 200 работа остаётся в `provider_result_unknown`,
+резерв открыт, сумма не списана и смета не опубликована. Отдельный ответ 410 завершает
+восстановление. Доставку webhook с реальным хранилищем проверяет
+`tests/Feature/Llm/Routing/AgentHubWebhookControllerTest.php`.
 
 ## Релиз и покрытие
 

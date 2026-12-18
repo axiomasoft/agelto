@@ -13,6 +13,11 @@ use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Spreadsheet\Classification\ClassificationRules;
+use App\Services\Procurement\Extraction\Spreadsheet\Classification\ParsingDictionaries;
+use App\Services\Procurement\Extraction\Spreadsheet\Classification\RowClassifier;
+use App\Services\Procurement\Extraction\Spreadsheet\Input\TextGridCodec;
+use App\Services\Procurement\Extraction\Spreadsheet\WorkbookParser;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
@@ -856,4 +861,86 @@ test('повторная нумерация граф сдвигает колон
     expect($manifest->confidence)->toBe('exact')
         ->and($manifest->entries)->toHaveCount(100)
         ->and($preview)->toContain("row=50\t\t1\t2\t3\t4", "row=51\t\t50\tРаботы");
+});
+
+test('сохраняет локальные индексы листов и пересчитывает связи разделов в общей смете', function (): void {
+    $grid = '';
+    foreach (['Север', 'Юг'] as $name) {
+        $grid .= implode("\n", [
+            "## SHEET: {$name}",
+            "1\t".implode("\t", range(1, 12)),
+            "2\tРаздел 1\t\tМонтаж",
+            "3\tПодраздел 1.1\t\tОборудование",
+            "4\t1\tФЕР01\tУстановка\tшт\t1\t1\t1\t100\t1\t100\t1\t100",
+            "5\t\t\tИтого по разделу 1\t\t\t\t\t\t\t\t\t100",
+        ])."\n";
+    }
+
+    $parser = new WorkbookParser(new RowClassifier(new ParsingDictionaries));
+    $parsed = $parser->parse(
+        rawSheets: TextGridCodec::decodeTextGridSheets($grid),
+        columnMap: null,
+        filteredServiceSheets: [],
+        hiddenStructuredSheets: [],
+        preservedSmetaRuFallback: false,
+        deadlineAt: null,
+    );
+
+    expect(array_column($parsed['items'], 'source_location'))->toBe(['sheet:1:row:4', 'sheet:2:row:4'])
+        ->and(array_column($parsed['items'], 'section_index'))->toBe([0, 1])
+        ->and(array_column($parsed['items'], 'subsection_index'))->toBe([0, 1])
+        ->and(array_column($parsed['subsections'], 'parent_section_index'))->toBe([0, 1])
+        ->and(array_column($parsed['totals'], 'section_index'))->toBe([0, 1])
+        ->and($parsed['sheets'][1]['items'][0]['section_index'])->toBe(0)
+        ->and($parsed['sheets'][1]['items'][0]['subsection_index'])->toBe(0);
+});
+
+test('сортирует строки аномалий и сохраняет порядок диагностики до и после проверки арифметики', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Смета',
+        "1\t".implode("\t", range(1, 12)),
+        "2\t1\tФЕР01\tРаботы\tшт\t2\t1\t2\t100\t1\t400\t1\t400",
+        "3\t2\tФЕР02\tМонтаж\tшт\t1\t1\t1\t100\t1\t100\t1\t#REF!",
+        "4\t2.1\t04.1\tПесок\tм3\t\t\t2\t100\t\t200\t1\t#DIV/0!",
+        "5\tПримечание",
+    ]);
+
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    $diagnostics = $parsed['sheets'][0]['row_diagnostics'];
+
+    expect($parsed['anomalous_ranges'])->toBe([2, 3, 4])
+        ->and(array_column($diagnostics, 'row'))->toBe([3, 4, 2])
+        ->and(array_column($diagnostics, 'reason'))->toBe(['formula_error', 'formula_error_in_resource', 'arithmetic_mismatch'])
+        ->and($parsed['items'][1]['resources'][0]['amount'])->toBeNull()
+        ->and($parsed['unparsed_row_indexes'])->toBe([5])
+        ->and($parsed['total_candidate_rows'])->toBe(3)
+        ->and($parsed['error_rate'])->toBe('1.333333');
+});
+
+test('выбирает самый длинный синоним итога и учитывает приоритет словаря при равенстве', function (): void {
+    $rules = new class implements ClassificationRules
+    {
+        public function compiledRowPatterns(): array
+        {
+            return [];
+        }
+
+        public function totalLabels(): array
+        {
+            return [
+                ['canonical_key' => 'grand_total', 'sort_order' => 1, 'aliases' => ['Итого']],
+                ['canonical_key' => 'labor', 'sort_order' => 20, 'aliases' => ['Итого по затратам']],
+                ['canonical_key' => 'direct_costs', 'sort_order' => 10, 'aliases' => ['Итого по затратам']],
+            ];
+        }
+
+        public function resourceTypes(): array
+        {
+            return [];
+        }
+    };
+
+    $classifier = new RowClassifier($rules);
+    expect($classifier->classifyTotalLabel('ИТОГО ПО ЗАТРАТАМ')['total_kind'])->toBe(TotalKind::DirectCosts)
+        ->and($classifier->classifyTotalLabel('Итого')['total_kind'])->toBe(TotalKind::GrandTotal);
 });

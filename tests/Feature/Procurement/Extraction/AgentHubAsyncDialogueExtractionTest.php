@@ -883,10 +883,15 @@ test('поздний COMPLETED закрывает исходный резерв 
         $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         AgentHubFixtures::tickRemote($physical);
         if ($invalidDigest) {
-            // HTTP 200 /result с неверным хешем не фиксирует result => null; фиксируется только при HTTP 410 Gone.
+            // До 410 неверный SHA-256 оставляет исход неизвестным и резерв открытым.
             expect($recovery->recoverBlockedProvider())->toBe(0)
+                ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath, $resultPath])
                 ->and($calls->get($physical)->receiptHash)->toBeNull()
-                ->and($reservation->soleValue('state'))->toBe('reserved');
+                ->and($workRow->soleValue('state'))->toBe('blocked')
+                ->and($workRow->soleValue('reason_code'))->toBe('provider_result_unknown')
+                ->and($reservation->soleValue('state'))->toBe('reserved')
+                ->and($reservation->soleValue('settled_amount'))->toBeNull()
+                ->and(Estimate::query()->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
             $wire->respond($resultPath, 'gone', 410);
             $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
             AgentHubFixtures::tickRemote($physical);

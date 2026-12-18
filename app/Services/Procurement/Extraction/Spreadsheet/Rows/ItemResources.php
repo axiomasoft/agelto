@@ -1,0 +1,166 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Extraction\Spreadsheet\Rows;
+
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
+use App\Enums\Procurement\Estimate\EstimateType;
+use App\Services\Procurement\Extraction\Spreadsheet\CellValue;
+use App\Services\Procurement\Extraction\Spreadsheet\Classification\RowClassifier;
+
+final readonly class ItemResources
+{
+    public function __construct(private RowClassifier $classifier) {}
+
+    public function costElement(EstimateRow $row, SheetState $state): bool
+    {
+        $columns = $row->sheet->columns;
+
+        // Cost element (НР / СП / ФОТ) inside item or as summary total
+        if ($row->ordinal === null && ! $row->isSubOrdinal && $this->classifier->matchesPatternGroup($row->label, 'cost_element')) {
+            $amountInfo = $row->totalAmount();
+            $amount = $amountInfo['amount'];
+            if ($state->hasActiveItem()) {
+                $element = [
+                    'row' => $row->excelRow,
+                    'source_location' => $row->anchor,
+                    'code' => $row->rawCode,
+                    'name' => $row->title(),
+                    'unit' => $row->rawUnit,
+                    'quantity' => $row->number($columns->quantity),
+                    'amount' => $amount,
+                    'rate' => CellValue::extractPercent($row->title()),
+                ];
+                $item = $state->activeItem();
+                $item['cost_elements'][] = $element;
+
+                $item['resources'][] = [
+                    'row' => $row->excelRow,
+                    'source_location' => $row->anchor,
+                    'resource_type' => $this->classifier->classifyResourceType($element['name'], $row->rawCode, $row->rawUnit)->value,
+                    'code' => $row->rawCode,
+                    'name' => $element['name'],
+                    'unit' => $row->rawUnit,
+                    'quantity' => $element['quantity'],
+                    'price_base' => $row->number($columns->unit_price_base),
+                    'price_curr' => $amount,
+                    'amount' => $amount,
+                    'index_code' => $row->cell($columns->index_code),
+                    'index_value' => $row->number($columns->index_value),
+                    'is_deductible' => $amount !== null && bccomp($amount, '0', 2) < 0,
+                ];
+                $state->updateItem($item);
+            } else {
+                $classified = $this->classifier->classifyTotalLabel($row->title(), $row->inTotalsBlock, $row->sheet->formVariant, $row->sheet->estimateType);
+                $state->totals[] = [
+                    'sheet' => $row->sheet->sheetName,
+                    'row' => $row->excelRow,
+                    'source_location' => $row->anchor,
+                    'kind' => 'summary',
+                    'total_kind' => $classified['total_kind']->value,
+                    'rate' => $classified['rate'],
+                    'name' => $row->title(),
+                    'amount' => $amount,
+                    'formula_error' => $amountInfo['formula_error'],
+                    'section_index' => $state->currentSection,
+                    'chapter_number' => null,
+                    'ks3_amounts' => $row->ks3RowAmounts,
+                    'is_section_subtotal' => false,
+                ];
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public function resource(EstimateRow $row, SheetState $state): bool
+    {
+        $columns = $row->sheet->columns;
+
+        // Resource / Equipment / Deductible sub-row under current item (never swallows top-level integer ordinals!)
+        // «N.k» — ресурс только под позицией N. В ВОР и коммерческих сметах «1.1, 1.2, 1.3» —
+        // иерархическая нумерация самих позиций: без проверки префикса все позиции после
+        // первой уходили в resources[] позиции 1.1. Позиция без номера сохраняет прежнее поведение.
+        $parentNum = $state->hasActiveItem() ? trim($state->activeItem()['num']) : '';
+        $isChildOrdinal = $row->isSubOrdinal
+            && ! in_array($row->sheet->estimateType, [EstimateType::BillOfQuantities, EstimateType::DefectList], true)
+            && $row->sheet->formVariant !== EstimateFormVariant::Vor301
+            && ($parentNum === '' || str_starts_with($row->trimmedPosNo, $parentNum.'.'));
+        $isResourceSubRow = $state->hasActiveItem()
+            && $row->ordinal === null
+            && (
+                ($isChildOrdinal && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $row->rawCode))
+                || (trim($row->rawPosNo) === '' && (
+                    $this->classifier->matchesPatternGroup($row->label, 'resource')
+                    || $this->classifier->matchesPatternGroup($row->label, 'equipment_row')
+                    || $this->classifier->matchesPatternGroup($row->label, 'deductible_row')
+                    || ($row->rawCode !== '' && $row->displayName !== '')
+                    || ($row->displayName !== '' && $row->hasNumericData())
+                ))
+            );
+
+        if ($isResourceSubRow) {
+            $resQty = $row->quantity();
+            $resUnitBase = $row->number($columns->unit_price_base);
+            $resUnitCurr = $row->number($columns->unit_price_curr);
+            $resTotalCurr = $row->number($columns->total_price_curr);
+            $resTotalBase = $row->number($columns->total_price_base);
+            $hasMappedTotalCol = $columns->total_price_curr !== null || $columns->total_price_base !== null;
+            $resFormulaErr = $row->hasFormulaError();
+            if ($resFormulaErr) {
+                $state->reportAnomaly($row, 'formula_error_in_resource');
+            }
+            $resAmount = $resFormulaErr
+                ? null
+                : ($resTotalCurr ?? $resTotalBase ?? ($hasMappedTotalCol ? null : CellValue::lastNumber($row->cells)));
+            $isDeductible = $this->classifier->matchesPatternGroup($row->label, 'deductible_row')
+                || ($resQty['quantity'] !== null && bccomp($resQty['quantity'], '0', 6) < 0)
+                || ($resAmount !== null && bccomp($resAmount, '0', 2) < 0);
+
+            $item = $state->activeItem();
+            $item['resources'][] = [
+                'row' => $row->excelRow,
+                'source_location' => $row->anchor,
+                'resource_type' => $this->classifier->classifyResourceType($row->displayName, $row->rawCode, $resQty['unit'] ?? '')->value,
+                'code' => $row->rawCode,
+                'name' => $row->displayName,
+                'unit' => $resQty['unit'] ?? '',
+                'quantity' => $resQty['quantity'],
+                'price_base' => $resUnitBase,
+                'price_curr' => $resUnitCurr ?? $resTotalCurr,
+                'amount' => $resAmount,
+                'index_code' => $row->cell($columns->index_code),
+                'index_value' => $row->number($columns->index_value),
+                'is_deductible' => $isDeductible,
+            ];
+            $state->updateItem($item);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public function continuation(EstimateRow $row, SheetState $state): bool
+    {
+        // Multi-line wrapped position name continuation (text ONLY in name column, all numbers/codes empty)
+        if ($state->hasActiveItem()
+            && $row->rawPosNo === ''
+            && $row->rawCode === ''
+            && $row->rawUnit === ''
+            && $row->rawName !== ''
+            && ! $row->hasNumericData()
+            && ! $row->hasFormulaError()) {
+            $item = $state->activeItem();
+            $item['name'] = trim($item['name'].' '.$row->rawName);
+            $state->updateItem($item);
+
+            return true;
+        }
+
+        return false;
+    }
+}
