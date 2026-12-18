@@ -176,7 +176,7 @@ test('запас для будущих prepare переходит в реаль�
     DB::shouldReceive('selectOne')->twice()->andReturn((object) ['resume_sources' => '[200000000,1000]'],
         (object) ['resume_sources' => null]);
     $estimate = fn () => ResumeBudget::forPending(
-        LedgerRow::one('SELECT 1'));
+        LedgerRow::one('SELECT 1') ?? throw new LogicException('Missing resume fixture.'));
     $workspace = 800000000 + 600 * 1048576 + 100;
     expect($estimate())->toBe(['local' => [$workspace + 1073741824 + 4 * 8388608 + 2048, 6]])
         ->and($estimate())->toBe([]);
@@ -190,13 +190,26 @@ test('запас для будущих prepare переходит в реаль�
 test('теневое сравнение пишет только агрегаты и не заменяет действующее решение', function (): void {
     config(['documents.backpressure.max_prepared' => 1, 'documents.backpressure.shadow' => true]);
     DB::shouldReceive('selectOne')->twice()->andReturn(
-        (object) ['db_ms' => 1000, 'downloaded' => 0, 'prepared' => 0, 'legacy_prepared' => 256,
+        (object) ['db_ms' => 1000, 'downloaded' => 0, 'prepared' => 0, 'legacy_prepared' => 256, 'batch_limit' => 4,
             'operators' => 255, 'awaiting' => 1, 'enabled' => true, 'unpaused' => true, 'unknown_codes' => 0],
         (object) ['db_ms' => 1001, 'downloaded' => 0, 'prepared' => 1]);
     Log::shouldReceive('info')->once()->with('documents.admission.shadow',
-        Mockery::on(fn ($record) => $record['legacy_prepared'] === 256 && $record['active'] === 0
+        Mockery::on(fn (array $record) => $record['legacy_prepared'] === 256 && $record['active'] === 0
             && $record['operator'] === 255 && $record['awaiting_resume'] === 1));
     $pressure = new DocumentBackpressure;
     $pressure->observe();
     expect($pressure->paused('download'))->toBeTrue();
+});
+
+test('буфер следующих стадий не расширяет общую партию и не обходит защиту диска', function (): void {
+    $make = fn (int $occupied, int $downloading, int $recent, ?string $stop = null) => new AdmissionSnapshot(
+        'classified/1', 1000, 2000, 64, 256, 0, 0, 0, 100, 120, diskStop: $stop, batchLimit: 4,
+        initialOccupied: $occupied, initialDownloads: $downloading, recentGrants: $recent,
+    );
+    expect($make(12, 0, 0)->initialLimit(16, true))->toBe(4)
+        ->and($make(12, 0, 0)->initialLimit(16, false, true))->toBe(3)
+        ->and($make(12, 3, 0)->initialLimit(16, true))->toBe(1)
+        ->and($make(12, 0, 4)->initialLimit(16, true))->toBe(0)
+        ->and($make(16, 0, 0)->initialLimit(16, true))->toBe(0)
+        ->and($make(12, 0, 0, 'bytes')->initialLimit(16, true))->toBe(0);
 });

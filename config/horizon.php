@@ -8,6 +8,9 @@ use Illuminate\Support\Str;
 
 $extractionQueues = env('PROCESS_AI_SUBTYPE_QUEUES', false) ? ExtractionQueueGroup::queues() : [];
 
+$prepareProcesses = (int) env('HORIZON_PREPARE_MAX_PROCESSES', 2);
+$local = env('APP_ENV') === 'local';
+
 return [
 
     /*
@@ -99,7 +102,7 @@ return [
 
     'prefix' => env(
         'HORIZON_PREFIX',
-        Str::slug(env('APP_NAME', 'laravel'), '_').'_horizon:'
+        Str::slug((string) env('APP_NAME', 'laravel'), '_').'_horizon:'
     ),
 
     /*
@@ -371,6 +374,9 @@ return [
         ],
 
         'local-core' => [
+            'supervisor-process-download' => [
+                'sleep' => 1,
+            ],
             // `horizon` container runs with mem_limit=12g and PHP_MEMORY_LIMIT=512M alongside download/listing/publication workers.
             'supervisor-process-ai' => [
                 'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 16),
@@ -398,7 +404,9 @@ return [
             ],
             // `horizon-prepare` container runs with mem_limit=4g while BoundedToolProcess allows up to 2 GiB per converter child.
             'supervisor-process-prepare' => [
-                'maxProcesses' => (int) env('HORIZON_PREPARE_MAX_PROCESSES', 2),
+                'maxProcesses' => $prepareProcesses,
+                'minProcesses' => $local ? max(1, min(2, $prepareProcesses)) : 1,
+                'sleep' => $local ? 1 : 3,
             ],
             'supervisor-process-ai' => [
                 'maxProcesses' => 0,

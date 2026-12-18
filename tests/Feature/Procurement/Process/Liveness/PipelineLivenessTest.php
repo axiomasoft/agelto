@@ -46,6 +46,7 @@ use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Webmozart\Assert\Assert;
 
 pest()->group('pipeline-liveness', 'admission-fairness');
 
@@ -69,7 +70,7 @@ function livenessWork(StageCode $stage, ?int $document = null): WorkId
 
     $version = DocumentVersion::factory()->create(['document_id' => $document]);
     $head = DB::table('prc_documents')->where('id', $document);
-    $revision = $head->soleValue('head_generation');
+    $revision = Assert::integer($head->soleValue('head_generation'));
     if ($stage === StageCode::Prepare) {
         $input = new PrepareInput($version->id, LedgerFixtures::hash('prepare'));
     } else {
@@ -81,6 +82,7 @@ function livenessWork(StageCode $stage, ?int $document = null): WorkId
             StageCode::Screening => new ScreeningInput($version->id, $run->representationHash, $run->recipe->hash),
             StageCode::Extraction => new DocumentExtractionInput($run->id, $run->recipe->hash),
             StageCode::Publication => new PublicationInput($run->id, $run->recipe->hash, $run->generation),
+            default => throw new LogicException('Expected a document stage.'),
         };
     }
 
@@ -99,6 +101,7 @@ function livenessComplete(WorkId $work): void
     expect(ExecutionFixtures::work($work)->state)->toBe('admitted');
     $lease = app(WorkStoreRepository::class)->claim($work, ExecutionFixtures::delivery($work))->lease;
     expect($lease)->not->toBeNull();
+    Assert::notNull($lease);
     app(WorkFinalizer::class)->finish($lease, FinalizeFixtures::succeeded($lease->stage, $work->value->value));
     expect(ExecutionFixtures::work($work)->state)->toBe('succeeded');
 }
@@ -129,7 +132,7 @@ test('массовые ошибки не занимают первичный с�
     $next = livenessReference('next');
     expect($sources->hasInitialDemandCapacity($limit))->toBeTrue()
         ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1);
-    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('document_id', $next)->soleValue('id')));
+    $work = new WorkId(new ProcessUuid(Assert::string(DB::table('prc_process_work')->where('document_id', $next)->soleValue('id'))));
     $feeder = app(WorkFeeder::class);
     $feeder->tick('download');
     livenessComplete($work);
@@ -190,7 +193,7 @@ test('чистый старт с настройками проекта выда�
     expect(app(DocumentBackpressure::class)->paused('download'))->toBeFalse()
         ->and(app(FeederDaemon::class)->tick()->errorCode)->toBeNull();
     $work = DB::table('prc_process_work')->where('document_id', $document)->sole();
-    livenessComplete(new WorkId(new ProcessUuid($work->id)));
+    livenessComplete(new WorkId(new ProcessUuid(Assert::string($work->id))));
     foreach ($others as $other) {
         livenessComplete($other);
     }
@@ -269,7 +272,7 @@ test('очистка бесхозного блоба снимает оба по�
         $blob->update(['verified_at' => now()->subDays(3)]);
         config([
             'documents.retention.enabled' => true,
-            'documents.download.durable_domain' => 'fixture:'.$blob->soleValue('storage_domain_id'),
+            'documents.download.durable_domain' => 'fixture:'.Assert::string($blob->soleValue('storage_domain_id')),
             'documents.backpressure.download_bytes' => 4,
             'documents.backpressure.prepare_bytes' => 6,
         ]);
@@ -298,7 +301,7 @@ test('широкая полоса не выдаёт больше свободн�
     expect($targeted ? $feeder->admitTargeted($lane, $works) : $feeder->tick($lane))->toBe(2)
         ->and($feeder->tick($lane))->toBe(0)
         ->and($feeder->admitTargeted($lane, $works))->toBe(0);
-    $first = collect($works)->first(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted');
+    $first = collect($works)->firstOrFail(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted');
     livenessComplete($first);
     expect($feeder->tick($lane))->toBe(1);
 })->with([StageCode::Download, StageCode::Prepare])->with([true, false]);
@@ -312,8 +315,34 @@ test('при одном слоте старый screening получает хо�
     $feeder = app(WorkFeeder::class);
     expect($feeder->tick('analysis'))->toBe(1)
         ->and(ExecutionFixtures::work($screening)->state)->toBe('ready');
-    livenessComplete(collect($extractions)->first(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted'));
+    livenessComplete(collect($extractions)->firstOrFail(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted'));
     expect($feeder->tick('analysis'))->toBe(1);
     livenessComplete($screening);
     expect($feeder->tick('analysis'))->toBe(1);
+});
+
+test('первичная выдача продолжает загрузку при отложенном screening в пределах общего буфера', function (): void {
+    DetailFixtures::bind();
+    FinalizeFixtures::authority([StageCode::Download, StageCode::Screening]);
+    $producer = DocumentFeederFixtures::sourceProducer();
+    $documents = array_map(fn (int $i) => livenessReference("prefetch-$i"), range(1, 10));
+    expect($producer->reconcile())->toBe(4);
+    DB::table('prc_process_work')->whereIn('document_id', $documents)->update(['state' => 'succeeded']);
+    DB::table('prc_documents')->whereIn('id', array_slice($documents, 0, 4))->increment('head_generation');
+    foreach (array_slice($documents, 0, 4) as $document) {
+        $work = livenessWork(StageCode::Screening, $document);
+        DB::table('prc_process_work')->where('id', $work->value->value)->update([
+            'state' => 'deferred', 'reason_code' => 'waiting_remote_job', 'due_at' => now()->addMinutes(10),
+        ]);
+    }
+
+    expect($producer->reconcile())->toBe(0);
+    config(['documents.backpressure.initial_source_buffer' => 3]);
+    expect($producer->reconcile())->toBe(3)
+        ->and($producer->reconcile())->toBe(0);
+    config(['documents.backpressure.initial_source_buffer' => 12]);
+    expect(app(AutomaticDownloadPolicy::class)->initialDemandLimit())->toBe(10)
+        ->and($producer->reconcile())->toBe(1)
+        ->and($producer->reconcile())->toBe(0)
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->where('state', 'deferred')->count())->toBe(4);
 });

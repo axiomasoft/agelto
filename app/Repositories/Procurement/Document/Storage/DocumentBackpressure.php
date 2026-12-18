@@ -13,6 +13,7 @@ use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\Admission\DiskBudget;
+use App\Services\Procurement\Document\AutomaticDownloadPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -37,7 +38,7 @@ final readonly class DocumentBackpressure
         }
         try {
             $started = hrtime(true);
-            $snapshot = $this->snapshot(4, shadow: true, report: true);
+            $snapshot = $this->snapshot(4 + AutomaticDownloadPolicy::sourceBuffer(), shadow: true, report: true);
             $total = $snapshot->prepared + $snapshot->operator + $snapshot->awaitingResume;
             $context = [
                 'snapshot' => $snapshot->id, 'db_ms' => $snapshot->dbMillis,
@@ -76,9 +77,10 @@ final readonly class DocumentBackpressure
         if (! Config::boolean('documents.backpressure.classified')) {
             return $this->snapshot($initialLimit);
         }
+        $sourceLimit = 4 + AutomaticDownloadPolicy::sourceBuffer();
         $seconds = Config::integer('process.daemons.feed.tick_seconds');
         if ($seconds < 1 || DB::transactionLevel() > 0) {
-            return $this->snapshot(4);
+            return $this->snapshot($sourceLimit);
         }
         $now = LedgerRow::one('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS db_ms')
             ?? throw new \LogicException('Missing database clock.');
@@ -88,12 +90,12 @@ final readonly class DocumentBackpressure
         try {
             $cached = Cache::get($key);
         } catch (\Exception) {
-            return $this->snapshot(4);
+            return $this->snapshot($sourceLimit);
         }
         if ($cached instanceof AdmissionSnapshot && ! $cached->expired($millis)) {
             return $cached;
         }
-        $fresh = $this->snapshot(4);
+        $fresh = $this->snapshot($sourceLimit);
         try {
             if (! Cache::add($key, $fresh, $seconds)) {
                 $winner = Cache::get($key);
@@ -169,7 +171,7 @@ final readonly class DocumentBackpressure
                 $bindings[] = $ttl;
             }
         }
-        if ($classified) {
+        if ($classified || $initialLimit > 0) {
             $sql .= ", (SELECT least(4, min(payload::text::int)) FROM prc_settings
                 WHERE \"group\"='pipeline_concurrency'
                 AND name IN ('download_max_parallel','analysis_max_parallel_documents','feeder_batch_limit')) AS batch_limit";
@@ -218,7 +220,7 @@ final readonly class DocumentBackpressure
             downloaded: $row->nullableInt('downloaded') ?? 0, prepared: $row->nullableInt('prepared') ?? 0,
             bytes: $row->nullableInt('bytes') ?? 0, downloadBytes: $download, prepareBytes: $prepare,
             operator: $operators, awaitingResume: $awaiting, automaticStop: $stop, diskStop: $disk['prepare'] ?? null,
-            batchLimit: $classified ? max(1, $row->int('batch_limit')) : PHP_INT_MAX,
+            batchLimit: $classified || $initialLimit > 0 ? max(1, $row->int('batch_limit')) : PHP_INT_MAX,
             downloadStop: $paused ? 'paused' : ($disk['download'] ?? null),
             initialOccupied: $row->nullableInt('occupied') ?? 0,
             initialDownloads: $row->nullableInt('initial_downloads') ?? 0,

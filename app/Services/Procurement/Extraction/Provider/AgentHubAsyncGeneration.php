@@ -1198,7 +1198,13 @@ final readonly class AgentHubAsyncGeneration
                 event: $retryEvent,
             );
 
-            throw new OperationDenied($denialCode, retryAfterSeconds: $receipt->assessment->retryAfterSeconds);
+            $retryAfter = $receipt->assessment->retryAfterSeconds;
+            if ($denialCode === 'capacity_wait') {
+                // Stagger parallel windows and respect a longer Retry-After from the hub.
+                $retryAfter = max($retryAfter ?? 0, $this->jitteredDelay(15));
+            }
+
+            throw new OperationDenied($denialCode, retryAfterSeconds: $retryAfter);
         }
 
         $reason = $this->knownFailureReason($receipt)->value;
@@ -1402,6 +1408,11 @@ final readonly class AgentHubAsyncGeneration
         }
 
         if ($failoverOutcome instanceof AllTargetsExhausted) {
+            // The resolver already applied the account cooldown. Its next alternative
+            // excludes this account, so it cannot schedule a retry on the same pool.
+            if ($capacityDeferralCode === 'capacity_wait') {
+                return;
+            }
             if (! $linkageAlreadyConsumed) {
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
@@ -1456,14 +1467,13 @@ final readonly class AgentHubAsyncGeneration
         }
 
         $active = $this->mapping->active($lease->workId);
-        if ($active !== null && $active->logicalRequestId === $logicalRequestId) {
-            $call = $this->requests->get($active->physicalCallId);
-            if ($call->receiptHash !== null && in_array($call->outcome, ['known_retryable_nonbillable', 'known_nonbillable_cache_miss'], true)) {
-                $this->coordinator->consumeSettledOperation($lease, $active->physicalCallId, execution: $execution);
-            }
+        if ($active === null) {
+            $this->mapping->advanceCapacityRetryEpoch($lease->workId, $scope);
+        } elseif ($active->logicalRequestId === $logicalRequestId) {
+            $this->coordinator->rotateCapacityRetry($execution, $this->requests->get($active->physicalCallId), $scope);
+        } else {
+            return null;
         }
-
-        $this->mapping->advanceCapacityRetryEpoch($lease->workId, $scope);
 
         return $state['last_capacity_code'] ?? 'capacity_wait';
     }

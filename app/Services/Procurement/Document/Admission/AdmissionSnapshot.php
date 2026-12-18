@@ -55,10 +55,11 @@ final readonly class AdmissionSnapshot
 
     public function initialLimit(int $limit, bool $automatic, bool $competing = false, bool $manualTurn = false): int
     {
-        if ($this->policyVersion !== 'classified/1') {
-            return $this->reason('download', automatic: $automatic) === null ? max(0, $limit - $this->initialOccupied) : 0;
-        }
-        $remaining = min($this->batchLimit, $limit) - max($this->initialOccupied, $this->recentGrants);
+        // A slow screening still occupies a source slot, but no longer needs a transfer.
+        $remaining = min(
+            $limit - $this->initialOccupied,
+            min($limit, $this->batchLimit) - max($this->initialDownloads, $this->recentGrants),
+        );
         $free = $this->grantLimit('download', $remaining, $this->initialDownloads, $automatic);
         if (! $competing || $free === 0) {
             return $free;

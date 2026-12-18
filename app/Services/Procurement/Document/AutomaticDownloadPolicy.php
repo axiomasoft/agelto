@@ -18,12 +18,23 @@ final readonly class AutomaticDownloadPolicy
         return $this->settings() !== null;
     }
 
+    /** Extra slots for current versions in prepare/screening, never extra transfers. */
+    public static function sourceBuffer(): int
+    {
+        $buffer = config()->integer('documents.backpressure.initial_source_buffer');
+        if ($buffer < 0 || $buffer > 50) {
+            throw new \InvalidArgumentException('Invalid documents.backpressure.initial_source_buffer');
+        }
+
+        return $buffer;
+    }
+
     /** Bound source acquisition independently of polling frequency and download queue depth. */
     public function initialDemandLimit(): int
     {
         $settings = $this->settings();
 
-        return $settings === null ? 0 : max(0, min(4, $settings->download_max_parallel,
+        return $settings === null ? 0 : max(0, min(min(4, $settings->download_max_parallel) + self::sourceBuffer(),
             $settings->analysis_max_parallel_documents, $settings->feeder_batch_limit));
     }
 

@@ -377,6 +377,29 @@ final readonly class AnalysisCallCoordinator
             fn (LockedPrefix $prefix) => $this->requests->interruptLocked($call));
     }
 
+    /** Retire the last safe attempt and rotate its replay identity in the same transaction. */
+    public function rotateCapacityRetry(ExecutionContext $execution, ProviderCall $call, TaskPurpose|string|null $scope): void
+    {
+        $lease = $execution->lease();
+        $synced = null;
+        $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $call, $scope, &$synced): void {
+            $locked = $this->requests->lock($call);
+            $physical = $locked->authorization->physicalCallId;
+            if ($locked->outcome === 'not_sent') {
+                // A proven pre-send failure has no receipt. Require its exact known-safe checkpoint.
+                $synced = $this->works->consumeProviderRetryLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            } elseif ($locked->receiptHash !== null && in_array($locked->outcome, ['known_retryable_nonbillable', 'known_nonbillable_cache_miss'], true)) {
+                $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            } else {
+                throw new OperationDenied('unsafe_provider_retry');
+            }
+            $this->mapping->consumeLocked($lease->workId, $physical);
+            ProviderEvidenceRetention::resumeExpiryLocked($physical);
+            $this->mapping->advanceCapacityRetryEpoch($lease->workId, $scope);
+        });
+        $this->applyCheckpointSync($execution, $synced);
+    }
+
     public function consumeSettledOperation(ExecutionLease $lease, string $physicalCallId, ?ExecutionContext $execution = null): void
     {
         $call = $this->requests->get($physicalCallId);

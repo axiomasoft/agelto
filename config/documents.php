@@ -35,6 +35,7 @@ return [
         'resume_bytes' => filter_var(env('DOCUMENTS_RESUME_BYTES', 0), FILTER_VALIDATE_INT),
         'resume_inodes' => filter_var(env('DOCUMENTS_RESUME_INODES', 0), FILTER_VALIDATE_INT),
         'reservation_inodes' => filter_var(env('DOCUMENTS_RESERVATION_INODES', 0), FILTER_VALIDATE_INT),
+        'initial_source_buffer' => filter_var(env('DOCUMENTS_INITIAL_SOURCE_BUFFER', 0), FILTER_VALIDATE_INT),
         'max_downloaded' => filter_var(env('DOCUMENTS_MAX_DOWNLOADED', 64), FILTER_VALIDATE_INT),
         'max_prepared' => filter_var(env('DOCUMENTS_MAX_PENDING_PREPARED', 256), FILTER_VALIDATE_INT),
         'download_bytes' => filter_var(env('DOCUMENTS_DOWNLOAD_STOP_BYTES', 0), FILTER_VALIDATE_INT),

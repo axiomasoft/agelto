@@ -67,3 +67,7 @@ if __name__ == '__main__':
         export_document(*sys.argv[1:])
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))
+    # Both Kit handles have been destroyed and save_as has completed. Some
+    # binary DOC imports crash in libmergedlo's global destructors at exit.
+    # Skip only process teardown, never a failed export or handle cleanup.
+    os._exit(0)

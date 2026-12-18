@@ -893,7 +893,8 @@ test('поздний COMPLETED закрывает исходный резерв 
                 ->and($reservation->soleValue('settled_amount'))->toBeNull()
                 ->and(Estimate::query()->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
             $wire->respond($resultPath, 'gone', 410);
-            $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+            // soleValue() left LIMIT 2 on this builder. PostgreSQL compiles a limited update via SELECT ctid.
+            (clone $workRow)->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
             AgentHubFixtures::tickRemote($physical);
         }
         expect($recovery->recoverBlockedProvider())->toBe(1);
@@ -2891,9 +2892,15 @@ test('503 pool_busy на 4+ попытках подряд в extraction и secon
             if ($attempt === 1) {
                 $retryLease = storedDialogueRetry($run, $retryLease, $brokenRaw, $jobs[0], $secondSpec['id']);
             }
+            $before = time();
             $outcome = agentHubDialogueExtract($run, $retryLease);
             expect($outcome)->toBeInstanceOf(StageDeferred::class)
                 ->and(Assert::isInstanceOf($outcome, StageDeferred::class)->reason)->not->toBe(DeferralReason::HandlerFault);
+            if ($hubCode === 'pool_busy') {
+                $deferred = Assert::isInstanceOf($outcome, StageDeferred::class);
+                expect($deferred->reason)->toBe(DeferralReason::CapacityWait)
+                    ->and($deferred->retryAt->value->getTimestamp())->toBeGreaterThanOrEqual($before + 12);
+            }
             $finish($retryLease, $outcome);
 
             $workRow = DB::table('prc_process_work')->where('id', $work->value->value)->sole();
@@ -3472,3 +3479,54 @@ test('недоступный или исчерпанный LLM-аккаунт б
     'target locally_enabled = false' => ['target_disabled'],
     'account status = balance_exhausted' => ['balance_exhausted'],
 ]);
+
+test('capacity retry после двух pool_busy и доказанного not_sent освобождает только свою привязку', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        $execution = app(ExecutionContextFactory::class)->open($lease);
+        $coordinator = app(AnalysisCallCoordinator::class);
+        $async = app(AgentHubAsyncGeneration::class);
+        $period = $async->requireBudget($async->connection($run, $work));
+        $mapping = app(AnalysisRequestRepository::class);
+        $requests = app(RequestRepository::class);
+        $context = $mapping->effectiveContext($run, $work);
+        $connection = app(AnalysisProviderConnections::class)->for($context);
+        $schema = new CanonicalSchema(CanonicalJson::decodeObject(Assert::string($context->options['attached_schema'] ?? null)));
+        $compile = static function () use ($mapping, $run, $work, $lease, $context, $connection, $schema) {
+            $plan = new ProviderOperationPlan(
+                new RequestIdentity($run->recipe->hash->hex, $lease->inputHash->hex, OperationPurpose::Generate,
+                    0, $mapping->effectiveReplayIntentId($run->id, $work)),
+                $context, $connection->pricing, $work->value->value, spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            );
+
+            return app(AgentHubWireCodec::class)->compile($plan, $connection->origin, 'sys', 'usr', $schema->object(), AgentHubFixtures::FILE);
+        };
+        $request = $compile();
+        foreach (['busy', 'busy', 'not_sent'] as $result) {
+            $operation = $coordinator->authorize($execution->lease(), $run->id, $request->operation, $period, $request, execution: $execution);
+            expect(DB::transaction(fn () => $requests->claimFinancialLocked($operation, $request->fingerprint)))->toBeTrue();
+            $call = $requests->get($operation->physicalCallId);
+            if ($result === 'busy') {
+                $receipt = app(ReceiptStore::class)->put($call, 503, '{"error":{"code":"pool_busy","message":"Pool saturated"}}');
+                $coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, execution: $execution);
+            } else {
+                DB::transaction(fn () => $requests->interruptLocked($call, provedNotSent: true));
+            }
+            $coordinator->pinKnownRetry($execution->lease(), $operation, execution: $execution);
+        }
+
+        expect(fn () => $async->submit($run, $execution, $request, AgentHubFixtures::FILE))
+            ->toThrow(OperationDenied::class, 'capacity_wait');
+        expect($mapping->capacityRetryEpoch($work))->toBe(1)
+            ->and($mapping->active($work))->toBeNull()
+            ->and($execution->lease()->checkpoint?->providerRecoveryPlan)->toBeInstanceOf(NoProviderRecovery::class)
+            ->and(DB::table('llm_provider_calls')->where('logical_request_id', $operation->logicalRequestId)->count())->toBe(3);
+        $next = $compile();
+        $new = $coordinator->authorize($execution->lease(), $run->id, $next->operation, $period, $next, execution: $execution);
+        expect($new->logicalRequestId)->not->toBe($operation->logicalRequestId)
+            ->and($mapping->active($work)?->physicalCallId)->toBe($new->physicalCallId);
+    } finally {
+        $wire->stop();
+    }
+});
