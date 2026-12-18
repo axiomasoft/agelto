@@ -29,6 +29,9 @@ final class CheckSlot extends Model
 {
     use HasUuids;
 
+    // Keep the database clock precision when persisting a lease at the budget boundary.
+    protected $dateFormat = 'Y-m-d H:i:s.u';
+
     protected function casts(): array
     {
         return [

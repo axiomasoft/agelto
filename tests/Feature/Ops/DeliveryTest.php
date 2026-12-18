@@ -144,3 +144,19 @@ it('isolates environments and sends Telegram even when email is misconfigured', 
         ->and(Delivery::query()->where('channel', 'mail')->sole()->state)->toBe(DeliveryState::Failed);
     Http::assertSentCount(1);
 });
+
+it('does not confirm delivery in shadow or after an ambiguous send', function (): void {
+    config(['ops.delivery_heartbeat_url' => 'https://monitor.test/sender']);
+    Http::fake(['api.telegram.org/*' => Http::response('timeout', 502), 'monitor.test/*' => Http::response()]);
+    $settings = new OpsSupervisorSettings;
+    $settings->mode = 'shadow';
+    $settings->save();
+    runOpsDelivery();
+    Http::assertNothingSent();
+    $settings->mode = 'live';
+    $settings->save();
+    opsRecipient(Channel::Telegram);
+    opsDiskTick(CarbonImmutable::now(), 5, new Policy(Mode::Live, telegramEnabled: true));
+    expect(runOpsDelivery()['ambiguous'])->toBe(1)->and(runOpsDelivery()['sent'])->toBe(0);
+    Http::assertSentCount(1);
+});

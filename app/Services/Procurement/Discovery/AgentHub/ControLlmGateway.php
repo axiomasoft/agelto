@@ -48,7 +48,8 @@ final class ControLlmGateway implements Gateway
             $admission->check();
             $reserved = DB::table('discovery.calls as c')->join('discovery.jobs as j', 'j.id', 'c.job_id')
                 ->where('c.request_key', $key)->where('c.payload_hash', hash('sha256', $payload))
-                ->where('c.target', 'agenthub/'.$target)->whereIn('c.outcome', ['reserved', 'submitted', 'unknown'])
+                ->where('c.target', 'agenthub/'.$target)->where('c.outcome', 'reserved')
+                ->whereRaw("c.usage->>'dispatch_started_at' IS NOT NULL")
                 ->where('j.state', 'awaiting_receipt')->whereRaw('j.lease_until>clock_timestamp()')
                 ->whereRaw('j.policy_revision=(SELECT revision FROM discovery.policy WHERE id=1)')->exists();
             if (! $reserved) {

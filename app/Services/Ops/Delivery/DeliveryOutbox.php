@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Ops\Delivery;
 
-use App\Models\Ops\Delivery;
 use App\Services\Ops\Data\Channel;
 use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\LeaseBudget;
 use App\Support\Database\SqlRow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -57,12 +57,11 @@ final class DeliveryOutbox
                 return $expired;
             }
 
+            $seconds = LeaseBudget::delivery();
             $token = (string) Str::uuid();
             $attempt = $row->int('attempts') + 1;
-            Delivery::query()->whereKey($id)->update([
-                'state' => 'sending', 'attempts' => $attempt, 'lease_token' => $token,
-                'lease_until' => DB::raw("clock_timestamp() + interval '120 seconds'"),
-            ]);
+            DB::update("UPDATE prc_ops_deliveries SET state='sending', attempts=?, lease_token=?,
+                lease_until=clock_timestamp() + make_interval(secs => ?) WHERE id=?", [$attempt, $token, $seconds, $id]);
 
             return new DeliveryLease($id, $token, $attempt, $row->string('event_id'),
                 $row->string('recipient_id'), Channel::from($row->string('channel')));

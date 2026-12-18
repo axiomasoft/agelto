@@ -7,6 +7,7 @@ namespace App\Services\Ops;
 use App\Services\Ops\Checks\Measurements;
 use App\Services\Ops\Data\Checker;
 use App\Services\Ops\Data\CheckResult;
+use App\Services\Ops\Data\LeaseBudget;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Slot;
 use App\Services\Ops\Data\Status;
@@ -28,6 +29,7 @@ final readonly class Supervisor
         $started = Monotonic::seconds();
         $at = CheckSlots::now();
         $report = [];
+        $lostLease = false;
 
         try {
             foreach (Checker::cases() as $checker) {
@@ -37,7 +39,7 @@ final readonly class Supervisor
                 }
                 $begin = Monotonic::seconds();
                 try {
-                    $results = $begin - $started >= 45
+                    $results = $begin - $started >= LeaseBudget::SUPERVISOR_SECONDS
                         ? $this->unavailable($slot, 'budget_exhausted')
                         : $this->measure($slot);
                 } catch (Throwable) {
@@ -47,15 +49,16 @@ final readonly class Supervisor
                 $duration = (int) ((Monotonic::seconds() - $begin) * 1000);
                 if ($dryRun || $this->slots->complete($slot, $results, $duration)) {
                     $report[$checker->value] = $results;
+                } else {
+                    $lostLease = true;
                 }
             }
         } finally {
             DB::purge('ops_observer');
         }
 
-        if (! $dryRun && $report !== []) {
-            $completed = array_keys($report);
-            DB::afterCommit(fn () => $this->heartbeat->supervisor($completed));
+        if (! $dryRun && ! $lostLease && $report !== []) {
+            DB::afterCommit(fn () => $this->heartbeat->supervisor($report));
         }
 
         return $report;
@@ -80,7 +83,7 @@ final readonly class Supervisor
             $connection = DB::connectUsing('ops_observer', $config);
             try {
                 $connection->statement('SET default_transaction_read_only = on');
-                $connection->statement("SET statement_timeout = '2s'");
+                $connection->statement('SET statement_timeout = '.(LeaseBudget::STATEMENT_SECONDS * 1000));
                 $connection->statement("SET lock_timeout = '200ms'");
             } catch (Throwable $failure) {
                 DB::purge('ops_observer');

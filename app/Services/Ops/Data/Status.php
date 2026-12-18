@@ -10,4 +10,9 @@ enum Status: string
     case Breach = 'breach';
     case Unknown = 'unknown';
     case Suppressed = 'suppressed';
+
+    public function observed(): bool
+    {
+        return $this === self::Ok || $this === self::Breach;
+    }
 }

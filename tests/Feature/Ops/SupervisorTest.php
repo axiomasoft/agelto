@@ -231,3 +231,23 @@ it('pings only after commit of completed slots, excluding dry runs and duplicate
     // The database clock can cross a minute boundary between the two commands.
     Http::assertSentCount(CheckSlot::query()->where('status', 'completed')->count() > count(Checker::cases()) ? 2 : 1);
 });
+
+it('keeps pending and open incidents through unknown until two consecutive valid recoveries', function (int $free): void {
+    $policy = new Policy(Mode::Live, recover: 1);
+    $at = CarbonImmutable::now()->startOfMinute();
+    opsDiskTick($at, $free, $policy);
+    $incident = Incident::query()->sole();
+    $state = $incident->state;
+    foreach ([false, 20, false, 20] as $i => $value) {
+        opsDiskTick($at->addMinutes($i + 1), $value, $policy);
+        expect($incident->refresh()->resolved_at)->toBeNull()
+            ->and($incident->recoveries)->toBe($value === false ? 0 : 1);
+        if ($value === false) {
+            $snapshot = CheckSlot::query()->latest('scheduled_for')->firstOrFail()->results;
+            expect($incident->state)->toBe($state)
+                ->and(array_values($snapshot)[0]['last_valid_at'])->toBe($at->addMinutes($i)->toISOString());
+        }
+    }
+    opsDiskTick($at->addMinutes(5), 20, $policy);
+    expect($incident->refresh()->state)->toBe(State::Resolved);
+})->with([15, 5]);

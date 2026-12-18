@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 use App\Models\Ops\Event;
 use App\Services\Ops\Data\Channel;
+use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\LeaseBudget;
+use App\Services\Ops\Data\Severity;
+use App\Services\Ops\Data\Status;
 use App\Services\Ops\DeadManSwitch;
 use App\Services\Ops\Delivery\DeliveryResult;
 use App\Services\Ops\Delivery\SendOpsNotification;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Http;
@@ -103,13 +108,15 @@ it('keeps monitor pings optional, independent and non-fatal on failure', functio
     Http::fakeSequence()->pushStatus(503)->pushFailedConnection();
     $switch = new DeadManSwitch;
     config(['ops.dead_man_url' => null, 'ops.delivery_heartbeat_url' => '']);
-    $switch->supervisor(['disk']);
+    $disk = new CheckResult('T03', 'storage', CarbonImmutable::now(), Status::Ok);
+    $switch->supervisor(['disk' => [$disk]]);
     $switch->sender(0);
     Http::assertNothingSent();
 
     config(['ops.dead_man_url' => 'https://monitor.test/slot', 'ops.delivery_heartbeat_url' => 'https://monitor.test/poll']);
     $switch->supervisor([]);
-    $switch->supervisor(['disk', 'queues']);
+    $queues = new CheckResult('T04', 'queue', $disk->asOf, Status::Breach, Severity::Critical);
+    $switch->supervisor(['disk' => [$disk], 'queues' => [$queues]]);
     $switch->sender(134);
     Http::assertSentCount(2);
     Http::assertSent(fn (Request $request) => $request->url() === 'https://monitor.test/slot'
@@ -137,4 +144,37 @@ it('rejects missing credentials and does not send unapproved metrics or overlong
     Http::assertSentCount(2);
     Http::assertNotSent(fn (Request $request) => str_contains($request['text'], '56789'));
     Http::assertSent(fn (Request $request) => mb_strlen($request['text']) === 4096);
+});
+
+it('never confirms a missing or partial observation to a receiver that ignores headers', function (): void {
+    config(['ops.dead_man_url' => 'https://monitor.test/slot']);
+    Http::fake();
+    $switch = new DeadManSwitch;
+    $ok = new CheckResult('T03', 'storage', CarbonImmutable::now(), Status::Ok);
+    $unknown = new CheckResult('T02', 'source', $ok->asOf, Status::Unknown, diagnostic: 'source_unavailable');
+    $switch->supervisor(['disk' => []]);
+    $switch->supervisor(['disk' => [$unknown]]);
+    $switch->supervisor(['disk' => [$ok, $unknown]]);
+    $switch->supervisor(['disk' => [$ok], 'queues' => [$unknown]]);
+    Http::assertNothingSent();
+});
+
+it('includes the last statement, the longest channel, commit and skew in leases', function (): void {
+    config(['mail.default' => 'smtp', 'mail.mailers.smtp.timeout' => 105]);
+    expect(LeaseBudget::supervisor())->toBe(60)->and(LeaseBudget::delivery())->toBe(120);
+    config(['ops.supervisor.lease_seconds' => 59, 'mail.mailers.smtp.timeout' => 106]);
+    expect(fn () => LeaseBudget::supervisor())->toThrow(LogicException::class)
+        ->and(fn () => LeaseBudget::delivery())->toThrow(LogicException::class);
+    config(['mail.mailers.smtp.timeout' => 5, 'ops.delivery.mail_transport_seconds' => 5, 'ops.delivery.lease_seconds' => 74]);
+    expect(fn () => LeaseBudget::delivery())->toThrow(LogicException::class);
+});
+
+it('withholds the sender heartbeat for an overdue critical notification', function (): void {
+    config(['ops.delivery_heartbeat_url' => 'https://monitor.test/sender']);
+    Http::fake();
+    $switch = new DeadManSwitch;
+    $switch->sender(300);
+    Http::assertNothingSent();
+    $switch->sender(299);
+    Http::assertSentCount(1);
 });

@@ -24,3 +24,6 @@
 
 ## P3 — Финальная приёмка баланса и аналитики
 - [x] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) — пофикшены backpressure и анти-голодание `screening` при очереди `extraction`, добавлен `scripts/ops/pipeline-analytics.sh` + `docs/dev/runbooks/pipeline-analytics.md` + pause-aware SLO в Ops Supervisor (160 PHP + 2 Python тестов, PHPStan 0).
+
+## Wave 3 — Упрощение и сокращение кодовой базы
+- [ ] [«Диета кода»: глубокий аудит, удаление легаси и упрощение архитектуры (Astra `xhigh` → Opus 5.5 High)](wave3-code-diet-and-legacy-removal.md) *(выполняется после завершения Wave 2)*

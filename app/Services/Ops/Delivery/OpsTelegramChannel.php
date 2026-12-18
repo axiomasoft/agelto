@@ -7,6 +7,7 @@ namespace App\Services\Ops\Delivery;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\LeaseBudget;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -39,7 +40,7 @@ final class OpsTelegramChannel
             }
 
             // Fixed destination, no redirects or environment proxy for emergency messages.
-            $response = Http::withOptions(['proxy' => ''])->withoutRedirecting()->connectTimeout(3)->timeout(10)
+            $response = Http::withOptions(['proxy' => ''])->withoutRedirecting()->connectTimeout(3)->timeout(LeaseBudget::TELEGRAM_SECONDS)
                 ->post('https://api.telegram.org'.$path, $payload);
             if ($response->successful() && $response->json('ok') === true) {
                 return new DeliveryResult(DeliveryState::Accepted, 'telegram_direct');

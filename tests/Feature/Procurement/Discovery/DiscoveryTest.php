@@ -9,10 +9,14 @@ use App\Models\Procurement\Discovery\Analysis;
 use App\Models\User;
 use App\Services\Procurement\Discovery\AgentHub\AgentHubTransport;
 use App\Services\Procurement\Discovery\AgentHub\Gateway;
+use App\Services\Procurement\Discovery\Execution\Capture;
 use App\Services\Procurement\Discovery\Execution\FixtureTransport;
+use App\Services\Procurement\Discovery\Execution\MissingReceipt;
 use App\Services\Procurement\Discovery\Execution\Receipt;
 use App\Services\Procurement\Discovery\Execution\Runner;
 use App\Services\Procurement\Discovery\Execution\RunRequest;
+use App\Services\Procurement\Discovery\Execution\Work;
+use App\Services\Procurement\Discovery\Operator\AbandonCall;
 use App\Services\Procurement\Discovery\Operator\Access;
 use App\Services\Procurement\Discovery\Operator\Decision;
 use App\Services\Procurement\Discovery\Operator\ManualQueue;
@@ -310,4 +314,138 @@ test('поиск по цитате узла и полному артикулу �
         ->searchTable('AB-50')->assertCanNotSeeTableRecords([$analysis])
         ->searchTable('ab-501')->assertCanSeeTableRecords([$analysis])
         ->mountTableAction('evidence', $analysis)->assertMountedActionModalSee(['m1', 'Нужен цемент марки AB-501']);
+});
+
+test('после dispatch восстановление читает квитанцию без повторной отправки и расхода', function (bool $lost): void {
+    discoveryOperator();
+    $transport = new class extends FixtureTransport
+    {
+        public int $submits = 0;
+
+        public function receipt(string $key, string $text, array $policy): Receipt
+        {
+            $this->submits++;
+            throw new DomainException('timeout');
+        }
+    };
+    $capture = new class implements Capture
+    {
+        public int $reads = 0;
+
+        public bool $missing = false;
+
+        public function fetch(Work $work): Receipt|MissingReceipt
+        {
+            $this->reads++;
+
+            return $this->missing ? MissingReceipt::NotFound : (new FixtureTransport)->fetch($work);
+        }
+    };
+    $runner = app()->makeWith(Runner::class, compact('transport', 'capture'));
+    $request = new RunRequest((string) Str::uuid(), 2025, 42, 1);
+    expect(fn () => $runner->start($request, false))->toThrow(DomainException::class, 'timeout');
+    $call = DB::table('discovery.calls')->sole();
+    $id = DB::table('discovery.runs')->sole()->id;
+    expect($call->outcome)->toBe('unknown')
+        ->and(json_decode($call->usage, true)['dispatch_started_at'])->not->toBeNull()
+        ->and(DB::scalar("SELECT lease_until>clock_timestamp()+interval '420 seconds' FROM discovery.jobs"))->toBeTrue()
+        ->and(fn () => $runner->resume($id))->toThrow(DomainException::class, 'busy');
+    $capture->missing = true;
+    DB::statement("UPDATE discovery.jobs SET lease_until=clock_timestamp()-interval '1 second'");
+    expect(fn () => $runner->resume($id))->toThrow(DomainException::class, 'unknown');
+    $capture->missing = $lost;
+    if ($lost) {
+        DB::statement("UPDATE discovery.calls SET usage=usage || jsonb_build_object('resolve_by',clock_timestamp()-interval '1 second')");
+    }
+    DB::statement("UPDATE discovery.jobs SET lease_until=clock_timestamp()-interval '1 second'");
+    $report = $runner->resume($id);
+    expect($report['progress']['calls'])->toBe(1)
+        ->and($report['stop_reason'])->toBe($lost ? 'lost' : 'limit_reached')
+        ->and($runner->resume($id))->toEqual($report)
+        ->and($transport->submits)->toBe(1)->and($capture->reads)->toBe(2)
+        ->and(DB::table('discovery.calls')->sole()->request_key)->toBe($call->request_key)
+        ->and(DB::table('discovery.calls')->sole()->outcome)->toBe($lost ? 'failed' : 'accepted')
+        ->and(Analysis::query()->count())->toBe($lost ? 0 : 1);
+})->with([false, true]);
+
+test('действующий токен принимает позднюю квитанцию, вытесненный не меняет ни hash, ни usage', function (bool $takeover): void {
+    discoveryOperator();
+    $transport = new class($takeover) extends FixtureTransport
+    {
+        public function __construct(private bool $takeover) {}
+
+        public function receipt(string $key, string $text, array $policy): Receipt
+        {
+            DB::statement("UPDATE discovery.jobs SET lease_until=clock_timestamp()-interval '1 second'");
+            if ($this->takeover) {
+                DB::statement('UPDATE discovery.jobs SET lease_token=gen_random_uuid()');
+            }
+
+            return parent::receipt($key, $text, $policy);
+        }
+    };
+    $runner = app()->makeWith(Runner::class, compact('transport'));
+    $start = fn () => $runner->start(new RunRequest((string) Str::uuid(), 2025, 42, 1), false);
+    if ($takeover) {
+        expect($start)->toThrow(DomainException::class, 'stale_lease');
+        $call = DB::table('discovery.calls')->sole();
+        expect($call->raw_hash)->toBeNull()->and($call->receipt_ref)->toBeNull()
+            ->and(json_decode($call->usage, true))->not->toHaveKey('prompt_tokens')
+            ->and(Analysis::query()->count())->toBe(0);
+    } else {
+        expect($start()['progress']['calls'])->toBe(1)->and(Analysis::query()->count())->toBe(1);
+    }
+})->with([false, true]);
+
+test('удаление владельца сохраняет историю, только явное решение освобождает unknown', function (): void {
+    $actor = discoveryOperator();
+    $transport = new class extends FixtureTransport
+    {
+        public function receipt(string $key, string $text, array $policy): Receipt
+        {
+            throw new DomainException('timeout');
+        }
+    };
+    $runner = app()->makeWith(Runner::class, compact('transport'));
+    $request = new RunRequest((string) Str::uuid(), 2025, 42, 1);
+    expect(fn () => $runner->start($request, false))->toThrow(DomainException::class, 'timeout');
+    $actor->delete();
+    $run = DB::table('discovery.runs')->sole();
+    $call = DB::table('discovery.calls')->sole();
+    expect($run->actor_id)->toBe($actor->id)->and($call->outcome)->toBe('unknown');
+    $admin = discoveryActor();
+    $resolve = fn () => app(AbandonCall::class)->apply($run->id, $call->request_key, 'Проверили квитанцию у провайдера');
+    expect($resolve)->toThrow(DomainException::class, 'stale_resolution');
+    DB::statement("UPDATE discovery.jobs SET lease_until=clock_timestamp()-interval '1 second'");
+    auth()->setUser(User::factory()->create());
+    expect($resolve)->toThrow(HttpException::class);
+    auth()->setUser($admin);
+    expect(fn () => app(AbandonCall::class)->apply($run->id, $call->request_key, 'Нет квитанции', confirmedNotFound: true))
+        ->toThrow(DomainException::class, 'loss_not_established');
+    $resolve();
+    expect($resolve)->toThrow(DomainException::class, 'stale_resolution')
+        ->and(json_decode(DB::table('discovery.calls')->sole()->usage, true))
+        ->toMatchArray(['resolution' => 'abandoned', 'actor_id' => $admin->id])
+        ->and(DB::table('discovery.runs')->sole()->status)->toBe('failed')
+        ->and(Analysis::query()->count())->toBe(0);
+    expect(app(Runner::class)->start(new RunRequest((string) Str::uuid(), 2025, 42, 1), false)['progress']['calls'])->toBe(1);
+});
+
+test('ручная очередь изолирует удалённого владельца до резерва и восстанавливает Auth', function (): void {
+    $actor = discoveryOperator();
+    $queue = app(ManualQueue::class);
+    $first = $queue->enqueue((string) Str::uuid(), 1, hash('sha256', '1'), 'Первая');
+    DB::table('discovery.runs')->where('id', $first)->update(['created_at' => now()->subMinute()]);
+    $actor->delete();
+    discoveryRepresentation(2, 'Чертёж');
+    discoveryActor();
+    $second = $queue->enqueue((string) Str::uuid(), 2, hash('sha256', '2'), 'Вторая');
+    $previous = User::factory()->create();
+    auth()->setUser($previous);
+    $reports = $queue->drain(2);
+    expect($reports[0])->toMatchArray(['run' => $first, 'stop_reason' => 'discovery_unauthorized'])
+        ->and($reports[1]['run'])->toBe($second)
+        ->and(DB::table('discovery.calls')->count())->toBe(1)
+        ->and(DB::table('discovery.jobs')->where('run_id', $first)->value('state'))->toBe('failed')
+        ->and(auth()->id())->toBe($previous->id);
 });

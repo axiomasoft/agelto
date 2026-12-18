@@ -31,7 +31,7 @@ final readonly class AgentHubTransport implements Transport
             throw new DomainException('discovery_disabled');
         }
         $payload = Text::payload($text, $policy);
-        if (strlen($payload) > 65536 || mb_strlen($text) > 16000) {
+        if (strlen($payload) + strlen(DiscoveryTask::PROMPT) > 65536 || mb_strlen($text) > 16000) {
             throw new DomainException('input_too_large');
         }
 

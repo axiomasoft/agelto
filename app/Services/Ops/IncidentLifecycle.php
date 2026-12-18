@@ -165,12 +165,6 @@ final readonly class IncidentLifecycle
         }
 
         $incident->breaches = 0;
-        if ($incident->state === State::Pending) {
-            $incident->state = State::Resolved;
-            $incident->resolved_at = $result->asOf;
-
-            return 'discarded';
-        }
         if ($result->status !== Status::Ok) {
             $incident->recoveries = 0;
             if ($incident->state === State::Recovering) {
@@ -183,11 +177,12 @@ final readonly class IncidentLifecycle
         }
 
         $incident->recoveries++;
-        if ($incident->recoveries >= $policy->recover) {
+        if ($incident->recoveries >= max(2, $policy->recover)) {
+            $pending = $incident->state === State::Pending;
             $incident->state = State::Resolved;
             $incident->resolved_at = $result->asOf;
 
-            return 'resolved';
+            return $pending ? 'discarded' : 'resolved';
         }
         if ($incident->state === State::Open) {
             $incident->state = State::Recovering;

@@ -34,11 +34,6 @@ final readonly class DeliverOpsNotifications
         $started = Monotonic::seconds();
         $settings = new OpsSupervisorSettings;
         $settings->refresh();
-        if ($settings->mode === Mode::Off->value) {
-            return $counts;
-        }
-
-        $this->heartbeat->sender($this->outbox->oldestCriticalSeconds($environment));
         if ($settings->mode !== Mode::Live->value) {
             return $counts;
         }
@@ -52,6 +47,11 @@ final readonly class DeliverOpsNotifications
                 ? $this->outbox->finish($claim, $this->send($claim, $environment))
                 : $claim;
             $counts[$result->outcome()]++;
+        }
+
+        if ($counts['ambiguous'] === 0 && $counts['failed'] === 0
+            && ! Delivery::query()->where('environment', $environment)->where('state', DeliveryState::Ambiguous->value)->exists()) {
+            $this->heartbeat->sender($this->outbox->oldestCriticalSeconds($environment));
         }
 
         return $counts;

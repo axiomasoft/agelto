@@ -18,6 +18,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** @phpstan-import-type Pick from NoveltySampler */
 final readonly class ManualQueue
@@ -132,20 +133,47 @@ final readonly class ManualQueue
             ORDER BY (status='running') DESC,created_at,id LIMIT ?", [$limit]);
         $reports = [];
         $previous = Auth::user();
-        try {
-            foreach ($runs as $run) {
+        foreach ($runs as $run) {
+            $id = $run->string('id');
+            try {
                 $user = User::query()->find($run->int('actor_id')) ?? throw new DomainException('discovery_unauthorized');
                 Auth::setUser($user);
-                $reports[] = $this->runner->resume($run->string('id'));
-            }
-        } finally {
-            if ($previous) {
-                Auth::setUser($previous);
-            } else {
-                Auth::forgetGuards();
+                $reports[] = $this->runner->resume($id);
+            } catch (DomainException|HttpException $error) {
+                $reason = $error instanceof HttpException ? 'discovery_unauthorized' : $error->getMessage();
+                if (! in_array($reason, ['discovery_unauthorized', 'recipe_changed', 'version_changed', 'invalid_run'], true)
+                    || ! $this->isolateQueued($id, $reason)) {
+                    // In particular, never drain past a busy or unresolved global call.
+                    throw $error;
+                }
+                $reports[] = ['run' => $id, 'stop_reason' => $reason];
+            } finally {
+                if ($previous) {
+                    Auth::setUser($previous);
+                } else {
+                    Auth::forgetGuards();
+                }
             }
         }
 
         return $reports;
+    }
+
+    private function isolateQueued(string $id, string $reason): bool
+    {
+        return DB::transaction(function () use ($id, $reason): bool {
+            DB::table('discovery.policy')->where('id', 1)->lockForUpdate()->firstOrFail();
+            DB::table('discovery.runs')->where('id', $id)->lockForUpdate()->firstOrFail();
+            if (DB::table('discovery.calls')->whereIn('outcome', ['reserved', 'submitted', 'unknown'])->exists()
+                || DB::table('discovery.jobs')->where('run_id', $id)->where('state', 'queued')
+                    ->update(['state' => 'failed', 'reason' => $reason]) !== 1) {
+                return false;
+            }
+            DB::table('discovery.runs')->where('id', $id)->update([
+                'status' => 'failed', 'stop_reason' => $reason, 'finished_at' => DB::raw('clock_timestamp()'),
+            ]);
+
+            return true;
+        });
     }
 }

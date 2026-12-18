@@ -6,8 +6,10 @@ namespace App\Services\Procurement\Discovery\Execution;
 
 use App\Services\Procurement\Discovery\AgentHub\AgentHubTransport;
 use App\Services\Procurement\Discovery\AgentHub\DiscoveryTask;
+use App\Services\Procurement\Discovery\AgentHub\StoredReceiptCapture;
 use App\Services\Procurement\Discovery\Operator\Access;
 use App\Services\Procurement\Discovery\Operator\ManualQueue;
+use App\Services\Procurement\Discovery\Repositories\CallRepository;
 use App\Services\Procurement\Discovery\Sampling\Catalog;
 use App\Services\Procurement\Discovery\Sampling\NoveltySampler;
 use App\Services\Procurement\Discovery\Sampling\Profile;
@@ -21,6 +23,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use JsonException;
+use Throwable;
 
 /**
  * @phpstan-import-type Pick from NoveltySampler
@@ -39,6 +42,7 @@ final readonly class Runner
     public function __construct(
         private Admission $admission, private Catalog $catalog,
         private DiscoveryValidator $validator, private Acceptance $acceptance, ?Transport $transport = null,
+        private CallRepository $calls = new CallRepository, private ?Capture $capture = null,
     ) {
         $this->transport = $transport ?? (app()->runningUnitTests() ? new FixtureTransport : new AgentHubTransport);
     }
@@ -128,27 +132,38 @@ final readonly class Runner
                 continue;
             }
             $this->admission->check();
+            if (! $work->capture) {
+                $this->calls->dispatch($id, $work);
+            }
             try {
-                $receipt = $this->transport->receipt($work->key, $work->text, $work->policy);
-            } catch (DomainException $error) {
-                DB::update("UPDATE discovery.calls SET outcome='unknown',updated_at=clock_timestamp()
-                    WHERE request_key=? AND outcome='reserved'", [$work->key]);
+                $receipt = $work->capture
+                    ? $this->capture()->fetch($work)
+                    : $this->transport->receipt($work->key, $work->text, $work->policy);
+                if ($receipt instanceof Receipt && ! hash_equals($work->key, $receipt->requestKey)) {
+                    throw new DomainException('unmatched_receipt');
+                }
+            } catch (Throwable $error) {
+                $this->calls->record($id, $work, MissingReceipt::Unavailable);
                 throw $error;
             }
-            if (! hash_equals($work->key, $receipt->requestKey)) {
-                throw new DomainException('unmatched_receipt');
+            $resolution = $this->calls->record($id, $work, $receipt);
+            if ($resolution === CallResolution::Unknown) {
+                throw new DomainException('unknown');
             }
-            // Keep the receipt and spend if a pause is applied before acceptance.
-            DB::update("UPDATE discovery.calls c SET receipt_ref=?,raw_hash=?,usage=usage || ?::jsonb,outcome='submitted',updated_at=clock_timestamp()
-                FROM discovery.jobs j WHERE j.id=c.job_id AND j.lease_token=? AND c.request_key=?",
-                [$receipt->reference ?? 'fixture/'.$work->key, hash('sha256', $receipt->body),
-                    Text::json(['prompt_tokens' => $receipt->promptTokens, 'completion_tokens' => $receipt->completionTokens]), $work->lease, $work->key]);
+            if ($receipt instanceof MissingReceipt || $resolution !== CallResolution::Submitted) {
+                continue;
+            }
             $visible = $manual ? ManualQueue::visibility($pick) : null;
             if (! $manual && $this->admission->actor() !== $actor) {
                 throw new DomainException('actor_changed');
             }
             DB::transaction(fn () => $this->finish($id, $actor, $work, $pick, $receipt, $visible));
         }
+    }
+
+    private function capture(): Capture
+    {
+        return $this->capture ?? ($this->transport instanceof Capture ? $this->transport : app(StoredReceiptCapture::class));
     }
 
     private function run(string $id, int $actor, bool $lock = false): SqlRow
@@ -196,13 +211,13 @@ final readonly class Runner
     private function reserve(string $id, int $actor, array $expected, array $pick, ?array $fragment, ?Builder $visible): ?Work
     {
         $revision = $this->lockPolicy();
+        $this->calls->releaseUndispatched();
         $run = $this->run($id, $actor, true);
         $progress = $this->progress($run);
         if ($expected['cursor'] !== $progress['cursor'] || ! in_array($run->string('status'), ['planned', 'running'], true)) {
             return null;
         }
-        $pending = SqlRow::one("SELECT j.id,j.input_hash,j.run_id,j.document_version_id,c.request_key,j.lease_until>clock_timestamp() AS busy
-            FROM discovery.calls c JOIN discovery.jobs j ON j.id=c.job_id WHERE c.outcome IN ('reserved','submitted','unknown') FOR UPDATE");
+        $pending = $this->calls->pending();
         if ($pending && ($pending->string('run_id') !== $id || $pending->int('document_version_id') !== $pick['version'] || $pending->bool('busy'))) {
             throw new DomainException('busy');
         }
@@ -211,6 +226,10 @@ final readonly class Runner
             $reason = 'input_changed';
         }
         if ($reason !== null || ! $fragment) {
+            if ($pending && $reason === 'source_unavailable') {
+                // A failed storage read tells us nothing about an in-flight provider call.
+                throw new DomainException('source_unavailable');
+            }
             if ($pending) {
                 $this->invalidate($pending->string('id'), $pending->string('request_key'), $reason ?? 'source_unavailable');
             }
@@ -235,18 +254,19 @@ final readonly class Runner
             'revision' => $revision, 'recipe' => $run->string('recipe_hash'), 'procurements' => $pick['procurements']];
         $input = Text::hash($snapshot);
         $lease = (string) Str::uuid();
+        $budget = CallBudget::configured(! $pending && $this->transport instanceof AgentHubTransport && ! app()->runningUnitTests());
+        $payload = Text::payload($text, $policy);
         if ($pending) {
             $job = $pending->string('id');
             $key = $pending->string('request_key');
-            if ($pending->string('input_hash') !== $input) {
+            if ($pending->string('input_hash') !== $input || $pending->string('payload_hash') !== hash('sha256', $payload)) {
                 $this->invalidate($job, $key, 'input_changed');
                 $this->advance($id, $progress, 'input_changed');
 
                 return null;
             }
         } else {
-            $payload = Text::payload($text, $policy);
-            $cost = strlen($payload);
+            $cost = strlen($payload) + strlen(DiscoveryTask::PROMPT);
             if ($run->bool('expired') || $progress['calls'] >= self::LIMITS['calls'] || $cost > self::LIMITS['input'] ||
                 self::LIMITS['bytes'] < $progress['bytes'] + $cost + self::RESERVE_BYTES) {
                 DB::update("UPDATE discovery.jobs SET state='skipped',reason='budget_exhausted' WHERE run_id=? AND state='queued'", [$id]);
@@ -276,15 +296,15 @@ final readonly class Runner
                 }
             }
             $key = Text::hash([$job, 'f1', $input, 1]);
-            DB::table('discovery.calls')->insert(['job_id' => $job, 'fragment_key' => 'f1', 'attempt' => 1, 'request_key' => $key, 'payload_hash' => hash('sha256', $payload),
-                'target' => $this->transport->target(), 'outcome' => 'reserved', 'usage' => Text::json(['reserved_bytes' => $cost + self::RESERVE_BYTES])]);
+            $this->calls->reserve($job, $key, $payload, $this->transport->target(), $cost + self::RESERVE_BYTES, $budget);
             $progress['calls']++;
             $progress['bytes'] += $cost + self::RESERVE_BYTES;
             $this->save($id, $progress);
         }
-        DB::update("UPDATE discovery.jobs SET state='awaiting_receipt',lease_token=?,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=?", [$lease, $job]);
+        DB::update('UPDATE discovery.jobs SET state=?,lease_token=?,lease_until=clock_timestamp()+make_interval(secs => ?) WHERE id=?',
+            [$pending ? 'reconciling' : 'awaiting_receipt', $lease, $budget->lease, $job]);
 
-        return new Work($job, $lease, $key, $input, $text, $policy, $complete);
+        return new Work($job, $lease, $key, $input, $text, $policy, $complete, $pending !== null);
     }
 
     /** @param Pick $pick */
@@ -293,9 +313,10 @@ final readonly class Runner
         $json = $receipt->body;
         $revision = $this->lockPolicy();
         $progress = $this->progress($this->run($id, $actor, true));
-        $row = SqlRow::one("SELECT checkpoint,policy_revision FROM discovery.jobs WHERE id=? AND run_id=? AND lease_token=?
-            AND lease_until>clock_timestamp() AND input_hash=? AND state='awaiting_receipt' FOR UPDATE",
-            [$work->job, $id, $work->lease, $work->inputHash]) ?? throw new DomainException('stale_lease');
+        $row = SqlRow::one("SELECT j.checkpoint,j.policy_revision FROM discovery.jobs j JOIN discovery.calls c ON c.job_id=j.id
+            WHERE j.id=? AND j.run_id=? AND j.lease_token=? AND j.input_hash=? AND j.state IN ('awaiting_receipt','reconciling')
+            AND c.outcome='submitted' AND c.request_key=? AND c.raw_hash=? FOR UPDATE OF j,c",
+            [$work->job, $id, $work->lease, $work->inputHash, $work->key, hash('sha256', $json)]) ?? throw new DomainException('stale_lease');
         try {
             if ($revision !== $row->int('policy_revision') || $this->check($pick, $visible) !== null) {
                 throw new DomainException('input_changed');
@@ -316,8 +337,11 @@ final readonly class Runner
             $progress['documents'][] = $pick['hash'];
         }
         $insufficient = $result->outcome === Outcome::Insufficient;
-        DB::update("UPDATE discovery.calls SET outcome='accepted',masked_response=?,updated_at=clock_timestamp()
-            WHERE request_key=?", [Text::json($result->clean), $work->key]);
+        if (DB::update("UPDATE discovery.calls SET outcome='accepted',masked_response=?,updated_at=clock_timestamp()
+            WHERE request_key=? AND clock_timestamp()<coalesce((usage->>'resolve_by')::timestamptz,created_at+interval '24 hours')",
+            [Text::json($result->clean), $work->key]) !== 1) {
+            throw new DomainException('resolution_expired');
+        }
         DB::update('UPDATE discovery.jobs SET state=?,reason=?,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=?',
             [$insufficient ? 'skipped' : ($work->complete ? 'succeeded' : 'partial'), $result->outcome->value, $work->job]);
         $this->advance($id, $progress, $insufficient ? 'insufficient' : null);

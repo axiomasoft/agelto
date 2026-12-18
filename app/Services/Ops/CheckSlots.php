@@ -7,6 +7,7 @@ namespace App\Services\Ops;
 use App\Models\Ops\CheckSlot;
 use App\Services\Ops\Data\Checker;
 use App\Services\Ops\Data\CheckResult;
+use App\Services\Ops\Data\LeaseBudget;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Slot;
@@ -72,7 +73,7 @@ final readonly class CheckSlots
             $row->policy_version = $policy->version();
             $row->token = (string) Str::uuid();
             $row->as_of = $at;
-            $row->lease_until = $now->addMinute();
+            $row->lease_until = $now->addSeconds(LeaseBudget::supervisor());
             $row->gap = $gap;
             $row->saveOrFail();
 
@@ -103,7 +104,11 @@ final readonly class CheckSlots
                     throw new LogicException('Duplicate scope or mismatched observation time.');
                 }
                 $this->incidents->record($slot->environment, $result, $slot->policy, isset($slot->previous[$key]));
-                $snapshot[$key] = $result->jsonSerialize();
+                $previous = $slot->previous[$key] ?? null;
+                $snapshot[$key] = $result->jsonSerialize() + [
+                    'last_valid_at' => $result->status->observed() ? $result->asOf->toISOString()
+                        : (is_array($previous) ? ($previous['last_valid_at'] ?? null) : null),
+                ];
             }
 
             $updated = CheckSlot::query()->whereKey($row->id)->where('token', $slot->token)
