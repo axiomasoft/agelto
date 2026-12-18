@@ -35,3 +35,19 @@ test('ноль отключает пороги без обращения к хр
     $pressure = new DocumentBackpressure;
     expect($pressure->paused('download'))->toBeFalse()->and($pressure->paused('prepare'))->toBeFalse();
 });
+
+test('размер партии учитывает занятое место и работы в полёте', function (int $width): void {
+    config(['documents.backpressure.max_downloaded' => 10, 'documents.backpressure.max_prepared' => 20,
+        'documents.backpressure.download_bytes' => 0, 'documents.backpressure.prepare_bytes' => 0]);
+    DB::shouldReceive('selectOne')->times(5)->andReturn(
+        (object) ['depth' => 6], (object) ['depth' => 19],
+        (object) ['depth' => 6], (object) ['depth' => 17], (object) ['depth' => 20],
+    );
+    $pressure = new DocumentBackpressure;
+    expect($pressure->grantLimit('download', $width, 2))->toBe(min(2, $width))
+        ->and($pressure->grantLimit('download', $width, 4))->toBe(0)
+        ->and($pressure->grantLimit('prepare', $width, 2))->toBe(1)
+        ->and($pressure->grantLimit('prepare', $width, 0))->toBe(0)
+        ->and($pressure->grantLimit('analysis', $width, 1))->toBe($width)
+        ->and($pressure->grantLimit('publication', $width, 1))->toBe($width);
+})->with([1, 4, 20, 100]);

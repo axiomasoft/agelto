@@ -67,7 +67,6 @@ plans/**/.swissknife/
 .junie/
 .vscode/
 .mcp.json
-.mcp.json.example
 /.grok/
 
 # Boost: other agent configs are generated

@@ -31,6 +31,7 @@ final class Measurements
             Checker::Scheduler => [$this->scheduler($at)],
             Checker::Horizon => $this->horizon($at),
             Checker::Daemons => $this->daemons($rules),
+            Checker::Balance => app(PipelineBalance::class)->collect($at),
             Checker::Queues => $this->queues($rules),
             Checker::Holds => app(PipelineMeasurements::class)->holds($rules),
             Checker::Estimates => [app(PipelineMeasurements::class)->estimates($rules, $at, $policy, $expectedSince)],

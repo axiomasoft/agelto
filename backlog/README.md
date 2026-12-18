@@ -21,4 +21,4 @@
 - [x] [Автономный Production Ops-Супервизор, агенты-аналитики и система уведомлений](p2-production-ops-supervisor-and-notifications.md) — реализован v1 (Этапы 1, 3, 4–5): таблицы `prc_ops_*`, единый outbox, 14 чекеров, `ops:supervise` + `ops:deliver` (прямой critical Telegram + Email fallback + dead-man switch), Scheduler, Filament `/admin/ops-incidents`, 1 базовый read-only аналитик (`.agents/ops/pipeline-incident-analyst.md`, `ops.report.v1`).
 
 ## P3 — Финальная приёмка баланса и аналитики
-- [ ] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) *(выполняется последним этапом после остальных задач)*
+- [x] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) — пофикшены backpressure и анти-голодание `screening` при очереди `extraction`, добавлен `scripts/ops/pipeline-analytics.sh` + `docs/dev/runbooks/pipeline-analytics.md` + pause-aware SLO в Ops Supervisor (160 PHP + 2 Python тестов, PHPStan 0).

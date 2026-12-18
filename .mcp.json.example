@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "codegraph",
+      "args": ["serve"]
+    },
+    "agelto_postgres": {
+      "command": "/path/to/node",
+      "args": [
+        "--env-file=/home/<user>/.config/agelto/mcp/postgres.env",
+        "/path/to/node_modules/@bytebase/dbhub/dist/index.js",
+        "--transport",
+        "stdio",
+        "--config",
+        "/home/<user>/.config/agelto/mcp/dbhub.toml"
+      ],
+      "enabledTools": ["search_objects", "execute_sql"]
+    },
+    "context7": {
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/node_modules/@upstash/context7-mcp/dist/index.js",
+        "--transport",
+        "stdio"
+      ],
+      "enabledTools": ["resolve-library-id", "query-docs"]
+    }
+  }
+}

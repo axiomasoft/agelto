@@ -45,7 +45,7 @@ final readonly class Policy
     public function period(Checker $checker): int
     {
         return 60 * match ($checker) {
-            Checker::Queues, Checker::Estimates => $this->interval,
+            Checker::Queues, Checker::Estimates, Checker::Balance => $this->interval,
             default => $this->infrastructureInterval,
         };
     }

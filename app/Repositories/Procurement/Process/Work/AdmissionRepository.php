@@ -74,7 +74,7 @@ final readonly class AdmissionRepository
      * @param  FairnessCursor  $expectedCursor  cursor parent lane, по которому сделан выбор cohort/stage
      * @param  int  $eligibleCohorts  unlocked selection count; под locks пересчитывается, drift требует нового выбора
      */
-    public function admit(WorkId $workId, FairnessCursor $expectedCursor, int $eligibleCohorts): AdmissionResult
+    public function admit(WorkId $workId, FairnessCursor $expectedCursor, int $eligibleCohorts, ?int $bufferCeiling = null): AdmissionResult
     {
         $ids = [
             'group' => ProcessUuid::random(), 'event' => ProcessUuid::random(), 'projection' => ProcessUuid::random(), 'wake' => ProcessUuid::random(),
@@ -88,7 +88,7 @@ final readonly class AdmissionRepository
                     : AdmissionStatus::NotEligible);
             }
             $eligibility = $this->authority->readEligibilityAuthority($this->parentEligiblePairs($snapshot));
-            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility));
+            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility, $bufferCeiling));
             if ($result->status === AdmissionStatus::InvariantViolation) {
                 $this->transaction->run(fn () => $this->incidents->openMembershipIncident(
                     $snapshot->workId, 'lane:'.$this->policy->parentLane($snapshot->handler->stage), 'admit',
@@ -154,6 +154,21 @@ final readonly class AdmissionRepository
              ORDER BY sc.cohort_key COLLATE \"C\", sc.stage::text COLLATE \"C\"",
             $bindings,
         ));
+    }
+
+    /** @param array<string, list<StageCode>> $eligible */
+    public function hasAgedCandidate(StageCode $code, array $eligible): bool
+    {
+        $cohorts = array_keys(array_filter($eligible, static fn (array $stages): bool => in_array($code, $stages, true)));
+        if ($cohorts === []) {
+            return false;
+        }
+        $keys = LedgerRow::placeholders(count($cohorts));
+
+        return LedgerRow::one("SELECT 1 FROM prc_process_work w
+            WHERE w.stage=? AND w.cohort_key IN ($keys)
+              AND w.created_at <= now() - make_interval(secs => ?) AND ".self::ELIGIBLE_WORK.' LIMIT 1',
+            [$code->value, ...$cohorts, $this->policy->ageSeconds]) !== null;
     }
 
     /**
@@ -266,7 +281,7 @@ final readonly class AdmissionRepository
      * @param  array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid}  $ids
      * @param  array<string, EligibilityAuthority|AuthorityGap>  $eligibility
      */
-    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility): AdmissionResult
+    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility, ?int $bufferCeiling): AdmissionResult
     {
         $eligibilitySnapshots = array_values(array_filter(
             $eligibility,
@@ -311,6 +326,10 @@ final readonly class AdmissionRepository
             }
         }
         $parent = $prefix->lane($this->policy->parentLane($stage));
+        // A competing tick may have consumed the same buffer headroom after the pre-read.
+        if ($bufferCeiling !== null && $parent->outstanding >= $bufferCeiling) {
+            return AdmissionResult::refused(AdmissionStatus::CapacityFull);
+        }
         $cursor = $this->codec->decodeFairnessCursor(new VersionedPayload($parent->fairnessCursor, $parent->fairnessCursorSchemaVersion));
         if ($cursor != $expectedCursor) {
             return AdmissionResult::refused(AdmissionStatus::CursorMoved);

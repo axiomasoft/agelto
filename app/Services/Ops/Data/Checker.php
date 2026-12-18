@@ -13,4 +13,5 @@ enum Checker: string
     case Holds = 'holds';
     case Queues = 'queues';
     case Estimates = 'estimates';
+    case Balance = 'balance';
 }

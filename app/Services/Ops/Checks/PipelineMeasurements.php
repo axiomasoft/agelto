@@ -26,8 +26,14 @@ final readonly class PipelineMeasurements
     public function holds(Rules $rules): array
     {
         $held = $this->activeHolds();
+        $paused = $this->ledger->pausedKeys();
         $results = [];
         foreach (StageCode::cases() as $stage) {
+            foreach ($this->process->stageScopes($stage) as $scope) {
+                if ($paused->containsStrict($scope->key)) {
+                    continue 2;
+                }
+            }
             $version = $this->registry->handlerVersion($stage);
             if ($version !== null) {
                 $results[] = $rules->hold($stage->value, $version, isset($held[$stage->value]));
@@ -68,7 +74,7 @@ final readonly class PipelineMeasurements
             GROUP BY w.cohort_key
             SQL);
         $paused = $this->ledger->pausedKeys();
-        $blocked = isset($this->activeHolds()['extraction']);
+        $blocked = isset($this->activeHolds()['extraction']) || $paused->containsStrict('documents:stage:publication');
         foreach ($this->process->stageScopes(StageCode::Extraction) as $scope) {
             if ($paused->containsStrict($scope->key)) {
                 $blocked = true;

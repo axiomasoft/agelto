@@ -65,7 +65,7 @@ final readonly class Supervisor
     private function measure(Slot $slot): array
     {
         $collect = fn () => $this->measurements->collect($slot->checker, $slot->asOf, $slot->policy, $slot->expectedSince());
-        if (! in_array($slot->checker, [Checker::Daemons, Checker::Queues, Checker::Holds, Checker::Estimates], true)) {
+        if (! in_array($slot->checker, [Checker::Daemons, Checker::Queues, Checker::Holds, Checker::Estimates, Checker::Balance], true)) {
             return $collect();
         }
 

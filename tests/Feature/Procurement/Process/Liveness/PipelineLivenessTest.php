@@ -287,3 +287,33 @@ test('очистка бесхозного блоба снимает оба по�
         DB::beginTransaction();
     }
 });
+
+test('широкая полоса не выдаёт больше свободного буфера через tick и адресные wake', function (StageCode $stage, bool $targeted): void {
+    $lane = $stage->value;
+    FinalizeFixtures::authority([$stage], [$lane => ['max_running' => 10, 'max_outstanding' => 20, 'low_watermark' => 10, 'refill_max' => 10]]);
+    config(['documents.backpressure.max_downloaded' => 2, 'documents.backpressure.max_prepared' => 2,
+        'documents.backpressure.download_bytes' => 0, 'documents.backpressure.prepare_bytes' => 0]);
+    $works = array_map(fn () => livenessWork($stage), range(1, 5));
+    $feeder = app(WorkFeeder::class);
+    expect($targeted ? $feeder->admitTargeted($lane, $works) : $feeder->tick($lane))->toBe(2)
+        ->and($feeder->tick($lane))->toBe(0)
+        ->and($feeder->admitTargeted($lane, $works))->toBe(0);
+    $first = collect($works)->first(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted');
+    livenessComplete($first);
+    expect($feeder->tick($lane))->toBe(1);
+})->with([StageCode::Download, StageCode::Prepare])->with([true, false]);
+
+test('при одном слоте старый screening получает ход между двумя extraction', function (): void {
+    $limits = ['max_running' => 1, 'max_outstanding' => 1, 'low_watermark' => 0, 'refill_max' => 1];
+    FinalizeFixtures::authority([StageCode::Extraction, StageCode::Screening], ['analysis' => $limits]);
+    $screening = livenessWork(StageCode::Screening);
+    DB::table('prc_process_work')->where('id', $screening->value->value)->update(['created_at' => now()->subHour()]);
+    $extractions = [livenessWork(StageCode::Extraction), livenessWork(StageCode::Extraction)];
+    $feeder = app(WorkFeeder::class);
+    expect($feeder->tick('analysis'))->toBe(1)
+        ->and(ExecutionFixtures::work($screening)->state)->toBe('ready');
+    livenessComplete(collect($extractions)->first(fn (WorkId $id) => ExecutionFixtures::work($id)->state === 'admitted'));
+    expect($feeder->tick('analysis'))->toBe(1);
+    livenessComplete($screening);
+    expect($feeder->tick('analysis'))->toBe(1);
+});

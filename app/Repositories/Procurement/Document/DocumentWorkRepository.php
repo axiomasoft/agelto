@@ -77,7 +77,7 @@ final readonly class DocumentWorkRepository
     public function hasInitialDemandCapacity(int $limit): bool
     {
         return $limit > 0 && $this->initialSources(1) !== [] && ! $this->pressure->paused('download')
-            && $this->outstandingSources($limit) < $limit;
+            && count(self::initialSourceStages($limit)) < $limit;
     }
 
     /** Serialize the count and grant across producers. Never resolve a route inside this transaction. */
@@ -97,7 +97,7 @@ final readonly class DocumentWorkRepository
                 return 0;
             }
 
-            $available = $limit - $this->outstandingSources($limit);
+            $available = $limit - count(self::initialSourceStages($limit));
             if ($available <= 0) {
                 return 0;
             }
@@ -129,11 +129,17 @@ final readonly class DocumentWorkRepository
         ));
     }
 
-    /** A grant holds a slot only while the download or its current version has active work. */
-    private function outstandingSources(int $limit): int
+    /**
+     * A grant holds a slot only while the download or its current version has active work.
+     *
+     * @return list<string> One stage per occupied initial demand slot.
+     */
+    public static function initialSourceStages(int $limit): array
     {
-        return count(LedgerRow::all(
-            "SELECT w.id FROM prc_process_work w
+        return array_map(static fn (LedgerRow $row): string => $row->string('slot_stage'), LedgerRow::all(
+            "SELECT CASE WHEN w.state<>'succeeded' THEN 'download'
+                         WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END AS slot_stage
+             FROM prc_process_work w
              JOIN prc_process_runs r ON r.id=w.origin_run_id
              JOIN prc_documents d ON d.id=w.document_id
              WHERE w.stage='download' AND r.configuration_snapshot->>'analysis_demand'='true'
