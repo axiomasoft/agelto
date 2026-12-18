@@ -235,13 +235,13 @@ fn run(command: Commands) -> Result<()> {
             config,
             schema: _schema,
         } => {
-            let (strict, options) = match config.as_deref() {
+            let (strict, mode) = match config.as_deref() {
                 Some(path) => read_validator_config(path, MAX_CONFIG_BYTES)?,
-                None => (false, validate::ValidationOptions::full()),
+                None => (false, validate::ValidationMode::default()),
             };
             let report = match file.as_deref() {
-                Some(path) => validate::validate_file(path, options)?,
-                None if diagnostic_json => validate::validate_stdin(options)?,
+                Some(path) => validate::validate_file(path, mode)?,
+                None if diagnostic_json => validate::validate_stdin(mode)?,
                 None => anyhow::bail!("missing estimate JSON file path"),
             };
 
@@ -268,24 +268,21 @@ fn run(command: Commands) -> Result<()> {
     Ok(())
 }
 
-fn read_validator_config(
-    path: &Path,
-    max_bytes: u64,
-) -> Result<(bool, validate::ValidationOptions)> {
+fn read_validator_config(path: &Path, max_bytes: u64) -> Result<(bool, validate::ValidationMode)> {
     let file = std::fs::File::open(path)
         .with_context(|| format!("failed to read validator config {}", path.display()))?;
     let raw = validate::read_bounded_utf8(file, max_bytes)
         .with_context(|| format!("failed to read validator config {}", path.display()))?;
     let value: serde_json::Value = serde_json::from_str(&raw)
         .with_context(|| format!("invalid validator config JSON {}", path.display()))?;
-    let options = match value.get("validation_mode") {
-        None => validate::ValidationOptions::full(),
-        Some(mode) if mode == "full" => validate::ValidationOptions::full(),
-        Some(mode) if mode == "slice" => validate::ValidationOptions::slice(),
-        Some(mode) if mode == "repair" => validate::ValidationOptions::repair(),
+    let mode = match value.get("validation_mode") {
+        None => validate::ValidationMode::default(),
+        Some(mode) if mode == "full" => validate::ValidationMode::Full,
+        Some(mode) if mode == "slice" => validate::ValidationMode::Slice,
+        Some(mode) if mode == "repair" => validate::ValidationMode::Repair,
         Some(_) => anyhow::bail!("validation_mode must be full, slice or repair"),
     };
-    Ok((value.get("mode").is_some_and(|m| m == "strict"), options))
+    Ok((value.get("mode").is_some_and(|m| m == "strict"), mode))
 }
 
 #[cfg(test)]
@@ -347,13 +344,13 @@ mod tests {
             TempFileGuard::new("strict-bom.json", b"\xEF\xBB\xBF{\"mode\":\"strict\"}");
         assert_eq!(
             read_validator_config(&strict_bom.0, MAX_CONFIG_BYTES).unwrap(),
-            (true, validate::ValidationOptions::full())
+            (true, validate::ValidationMode::Full)
         );
 
         let lenient = TempFileGuard::new("lenient.json", b"{\"mode\":\"default\"}");
         assert_eq!(
             read_validator_config(&lenient.0, MAX_CONFIG_BYTES).unwrap(),
-            (false, validate::ValidationOptions::full())
+            (false, validate::ValidationMode::Full)
         );
 
         let oversized = TempFileGuard::new("oversized.json", b"{\"mode\":\"strict\"}");
@@ -367,10 +364,10 @@ mod tests {
         for (mode, accepted) in [("slice", true), ("full", false), ("repair", false)] {
             let raw = serde_json::json!({"mode": "strict", "validation_mode": mode});
             let config = TempFileGuard::new("scope.json", raw.to_string().as_bytes());
-            let (strict, options) = read_validator_config(&config.0, MAX_CONFIG_BYTES).unwrap();
+            let (strict, mode) = read_validator_config(&config.0, MAX_CONFIG_BYTES).unwrap();
             assert!(strict);
             assert_eq!(
-                validate::validate_file(&input.0, options).unwrap().ok,
+                validate::validate_file(&input.0, mode).unwrap().ok,
                 accepted
             );
         }

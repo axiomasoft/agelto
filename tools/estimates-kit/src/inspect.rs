@@ -65,7 +65,6 @@ pub fn inspect_file(path: &Path) -> Result<InspectReport> {
     };
     let recommended_track = recommend_track(
         &format,
-        &base.sheets,
         &base.pdf,
         &estimate_cues,
         &non_estimate_cues,
@@ -207,7 +206,6 @@ fn detect_cues(text: &str) -> (Vec<String>, Vec<String>) {
 
 fn recommend_track(
     format: &str,
-    _sheets: &Option<Vec<SheetSummary>>,
     pdf: &Option<PdfSummary>,
     estimate_cues: &[String],
     non_estimate_cues: &[String],

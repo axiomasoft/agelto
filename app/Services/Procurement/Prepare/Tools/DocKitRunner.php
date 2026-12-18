@@ -23,11 +23,6 @@ final readonly class DocKitRunner
 {
     public const int DEFAULT_REFERENCE_BYTES = 2_097_152;
 
-    private const int DEFAULT_JSON_OUTPUT_BYTES = 8_388_608;
-
-    /** Код выхода `validate-estimate`, когда отчёт сформирован, но смета невалидна. */
-    private const int VALIDATION_FAILED_EXIT = 2;
-
     /** Код выхода `excel-prepare`, когда документ отклонён по безопасности или повреждён. */
     private const int EXCEL_PREPARE_REJECTED_EXIT = 2;
 
@@ -77,29 +72,6 @@ final readonly class DocKitRunner
         return $this->binary() !== null;
     }
 
-    /** @return array<string, mixed>|DocKitFailure */
-    public function inspect(string $filePath, ?ExecutionContext $execution = null, ?string $traceId = null): array|DocKitFailure
-    {
-        $resolved = $this->resolveInput($filePath);
-        if ($resolved instanceof DocKitFailure) {
-            return $resolved;
-        }
-        [$binary, $inputPath] = $resolved;
-
-        $output = $this->runBounded(
-            binary: $binary,
-            args: $this->withTraceIdArgs($binary, ['inspect', $inputPath], $traceId),
-            inputPath: $inputPath,
-            maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
-            execution: $execution,
-        );
-        if ($output instanceof DocKitFailure) {
-            return $output;
-        }
-
-        return self::decodeObject($output);
-    }
-
     public function prepareReferenceBundle(
         string $filePath,
         ?string $pages = null,
@@ -139,30 +111,6 @@ final readonly class DocKitRunner
         }
 
         return strlen($output) <= $maxBytes && trim($output) !== '' ? $output : DocKitFailure::MalformedOutput;
-    }
-
-    /** @return array<string, mixed>|DocKitFailure */
-    public function validateEstimateJson(string $jsonFilePath, ?ExecutionContext $execution = null, ?string $traceId = null): array|DocKitFailure
-    {
-        $resolved = $this->resolveInput($jsonFilePath);
-        if ($resolved instanceof DocKitFailure) {
-            return $resolved;
-        }
-        [$binary, $inputPath] = $resolved;
-
-        $output = $this->runBounded(
-            binary: $binary,
-            args: $this->withTraceIdArgs($binary, ['validate-estimate', $inputPath], $traceId),
-            inputPath: $inputPath,
-            maxOutputBytes: self::DEFAULT_JSON_OUTPUT_BYTES,
-            execution: $execution,
-            allowedExitCodes: [0, self::VALIDATION_FAILED_EXIT],
-        );
-        if ($output instanceof DocKitFailure) {
-            return $output;
-        }
-
-        return self::decodeObject($output);
     }
 
     /**
@@ -334,7 +282,6 @@ final readonly class DocKitRunner
      * @param  non-empty-string  $binary
      * @param  list<string>  $args
      * @param  non-empty-string  $inputPath
-     * @param  non-empty-list<int>  $allowedExitCodes
      */
     private function runBounded(
         string $binary,
@@ -342,7 +289,6 @@ final readonly class DocKitRunner
         string $inputPath,
         int $maxOutputBytes,
         ?ExecutionContext $execution = null,
-        array $allowedExitCodes = [0],
     ): string|DocKitFailure {
         return $this->runSupervised(
             timeoutSeconds: null,
@@ -354,7 +300,6 @@ final readonly class DocKitRunner
                 cpuSeconds: $cpuSeconds,
                 inputPath: $inputPath,
                 maxOutputBytes: $maxOutputBytes,
-                allowedExitCodes: $allowedExitCodes,
             ),
         );
     }

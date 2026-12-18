@@ -85,7 +85,7 @@ pub struct ExcelPrepareConfig {
     pub include_raw_cells: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct SheetFilterRules {
     #[serde(default)]
     pub exact_ci: Option<Vec<String>>,
@@ -95,51 +95,11 @@ pub struct SheetFilterRules {
     pub smeta_ru_sheets: Option<Vec<String>>,
 }
 
-impl Default for SheetFilterRules {
-    fn default() -> Self {
-        Self {
-            exact_ci: Some(DEFAULT_EXACT_CI.iter().map(|s| (*s).to_owned()).collect()),
-            regex_patterns: Some(
-                DEFAULT_REGEX_PATTERNS
-                    .iter()
-                    .map(|s| (*s).to_owned())
-                    .collect(),
-            ),
-            smeta_ru_sheets: Some(
-                DEFAULT_SMETA_RU_SHEETS
-                    .iter()
-                    .map(|s| (*s).to_owned())
-                    .collect(),
-            ),
-        }
-    }
-}
-
 pub fn load_filter_rules(path: &Path) -> Result<SheetFilterRules> {
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read filter config {}", path.display()))?;
-    let mut rules: SheetFilterRules = serde_json::from_str(&raw)
-        .with_context(|| format!("invalid filter config JSON {}", path.display()))?;
-    if rules.exact_ci.is_none() {
-        rules.exact_ci = Some(DEFAULT_EXACT_CI.iter().map(|s| (*s).to_owned()).collect());
-    }
-    if rules.regex_patterns.is_none() {
-        rules.regex_patterns = Some(
-            DEFAULT_REGEX_PATTERNS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-        );
-    }
-    if rules.smeta_ru_sheets.is_none() {
-        rules.smeta_ru_sheets = Some(
-            DEFAULT_SMETA_RU_SHEETS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-        );
-    }
-    Ok(rules)
+    serde_json::from_str(&raw)
+        .with_context(|| format!("invalid filter config JSON {}", path.display()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -3342,8 +3302,9 @@ fn build_prepare_outcome(
         }
         out_lines.push(header_line);
 
-        let mut sheet_row_lines = Vec::with_capacity(row_count);
-        for (&excel_row, row_values) in &sheet.rows {
+        let mut head_rows = Vec::new();
+        let mut tail_rows = Vec::new();
+        for (index, (&excel_row, row_values)) in sheet.rows.iter().enumerate() {
             if row_values.is_empty() {
                 continue;
             }
@@ -3377,8 +3338,14 @@ fn build_prepare_outcome(
 
             emitted_bytes = projected_bytes;
             out_lines.push(anchor_line);
-            out_lines.push(row_line.clone());
-            sheet_row_lines.push(row_line);
+            if kept_pos < MANIFEST_PREVIEW_SHEETS {
+                if index < MANIFEST_HEAD_ROWS {
+                    head_rows.push(row_line.clone());
+                } else if row_count - index <= MANIFEST_TAIL_ROWS {
+                    tail_rows.push(row_line.clone());
+                }
+            }
+            out_lines.push(row_line);
             total_rows += 1;
         }
 
@@ -3390,19 +3357,11 @@ fn build_prepare_outcome(
         });
 
         if kept_pos < MANIFEST_PREVIEW_SHEETS {
-            let head_end = row_count.min(MANIFEST_HEAD_ROWS);
-            let tail_rows = if row_count > MANIFEST_HEAD_ROWS {
-                let tail_start =
-                    MANIFEST_HEAD_ROWS.max(row_count.saturating_sub(MANIFEST_TAIL_ROWS));
-                sheet_row_lines[tail_start..].to_vec()
-            } else {
-                Vec::new()
-            };
             previews.push(SheetPreviewMeta {
                 sheet: sheet.name.clone(),
                 rows: row_count,
                 cols: col_count,
-                head_rows: sheet_row_lines[..head_end].to_vec(),
+                head_rows,
                 tail_rows,
             });
         }
@@ -4068,10 +4027,10 @@ mod tests {
 
     #[test]
     fn rim_physical_rows_are_not_logical_positions() {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/Fixtures/Procurement/Extraction");
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/corpus/estimates/samples");
         for (case, physical, positions) in [(600, 348, 34), (602, 663, 118)] {
-            let path = fixtures.join(format!("rim-{case}.xlsx"));
+            let path = fixtures.join(format!("EST-XLSX-RIM-{case}.xlsx"));
             let PrepareOutcome::Ok(ok) = prepare_workbook(&path, &default_config()) else {
                 panic!("could not prepare #{case}");
             };

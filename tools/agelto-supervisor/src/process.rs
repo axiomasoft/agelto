@@ -33,15 +33,6 @@ pub async fn read_proc_rss_bytes_async(pid: u32) -> Option<u64> {
         .flatten()
 }
 
-/// Async wrapper for `statvfs` off the Tokio worker threads.
-pub async fn read_disk_free_percent_async(
-    path: std::path::PathBuf,
-) -> anyhow::Result<(f64, u64, u64)> {
-    tokio::task::spawn_blocking(move || read_disk_free_percent(&path))
-        .await
-        .context("disk check task panicked")?
-}
-
 /// Async wrapper for reaping orphan zombies off the Tokio worker threads.
 pub async fn reap_orphan_zombies_async() {
     let _ = tokio::task::spawn_blocking(reap_orphan_zombies).await;

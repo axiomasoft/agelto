@@ -90,7 +90,7 @@ enum RotationResult {
         reason: String,
     },
     BlueDiedWhileGreenBooting {
-        green: Option<ManagedChild>,
+        green: ManagedChild,
         reason: String,
     },
     Shutdown {
@@ -345,7 +345,7 @@ async fn rotate_blue_green(
                             return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
                         }
                         return RotationResult::BlueDiedWhileGreenBooting {
-                            green: Some(green),
+                            green,
                             reason: format!("blue exited during rotation: {status:?}"),
                         };
                     }
@@ -398,7 +398,7 @@ async fn rotate_blue_green(
                             return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
                         }
                         return RotationResult::BlueDiedWhileGreenBooting {
-                            green: Some(green),
+                            green,
                             reason: format!("blue exited during rotation: {status:?}"),
                         };
                     }
@@ -720,13 +720,11 @@ async fn run_service_loop(
                                 }
                                 alerts.notify_fault(&format!("rotation:{}", svc.name), &reason).await;
                             }
-                            RotationResult::BlueDiedWhileGreenBooting { green, reason } => {
+                            RotationResult::BlueDiedWhileGreenBooting { mut green, reason } => {
                                 drop(permit);
                                 consecutive_failures = consecutive_failures.saturating_add(1);
                                 warn!(service = %svc.name, %reason, "blue died during rotation");
-                                if let Some(mut g) = green {
-                                    terminate_process_group(&mut g, Duration::from_secs(2)).await;
-                                }
+                                terminate_process_group(&mut green, Duration::from_secs(2)).await;
                                 {
                                     let mut guard = state.write().await;
                                     if let Some(entry) = guard.services.get_mut(&svc.name) {

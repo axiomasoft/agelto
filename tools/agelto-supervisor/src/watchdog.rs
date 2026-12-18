@@ -302,3 +302,33 @@ async fn run_command_check(
         Ok(None)
     }
 }
+
+#[test]
+fn disk_timeout_keeps_permit_until_blocking_work_finishes() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        // Occupy the only worker so the disk read stays queued past its timeout.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let worker = tokio::task::spawn_blocking(move || wait.recv());
+        let sem = Arc::new(Semaphore::new(1));
+        let check = |timeout| run_disk_check(Path::new("/tmp"), 0.0, timeout, &sem);
+        let short = Duration::from_millis(5);
+        assert!(check(short).await.unwrap_err().contains("timed out"));
+        assert!(check(short).await.unwrap_err().contains("still blocked"));
+
+        release.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        let limit = Duration::from_secs(2);
+        drop(
+            tokio::time::timeout(limit, sem.acquire())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        check(limit).await.unwrap();
+    });
+}

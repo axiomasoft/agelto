@@ -8,46 +8,12 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ValidationMode {
+    #[default]
     Full,
     Slice,
     Repair,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ValidationOptions {
-    pub mode: ValidationMode,
-    pub allow_empty: bool,
-}
-
-impl ValidationOptions {
-    pub const fn full() -> Self {
-        Self {
-            mode: ValidationMode::Full,
-            allow_empty: false,
-        }
-    }
-
-    pub const fn slice() -> Self {
-        Self {
-            mode: ValidationMode::Slice,
-            allow_empty: true,
-        }
-    }
-
-    pub const fn repair() -> Self {
-        Self {
-            mode: ValidationMode::Repair,
-            allow_empty: false,
-        }
-    }
-}
-
-impl Default for ValidationOptions {
-    fn default() -> Self {
-        Self::full()
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -109,19 +75,18 @@ const ISO_4217_CURRENCIES: &[&str] = &[
     "XPF", "XPT", "XSU", "XUA", "YER", "ZAR", "ZMW", "ZWG", "ZWL",
 ];
 
-pub fn validate_file(path: &Path, options: ValidationOptions) -> Result<ValidationReport> {
+pub fn validate_file(path: &Path, mode: ValidationMode) -> Result<ValidationReport> {
     let file =
         fs::File::open(path).with_context(|| format!("failed to read JSON {}", path.display()))?;
     let raw = read_bounded_utf8(file, MAX_INPUT_BYTES)
         .with_context(|| format!("failed to read JSON {}", path.display()))?;
-    validate_str_with_options(&raw, options)
-        .with_context(|| format!("invalid JSON in {}", path.display()))
+    validate_str(&raw, mode).with_context(|| format!("invalid JSON in {}", path.display()))
 }
 
-pub fn validate_stdin(options: ValidationOptions) -> Result<ValidationReport> {
+pub fn validate_stdin(mode: ValidationMode) -> Result<ValidationReport> {
     let raw = read_bounded_utf8(std::io::stdin(), MAX_INPUT_BYTES)
         .context("failed to read JSON from stdin")?;
-    validate_str_with_options(&raw, options).context("invalid JSON on stdin")
+    validate_str(&raw, mode).context("invalid JSON on stdin")
 }
 
 pub(crate) fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<String> {
@@ -139,13 +104,10 @@ pub(crate) fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Result<St
     Ok(text)
 }
 
-pub fn validate_str_with_options(
-    raw: &str,
-    options: ValidationOptions,
-) -> Result<ValidationReport> {
+pub fn validate_str(raw: &str, mode: ValidationMode) -> Result<ValidationReport> {
     let raw = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
     let val: Value = serde_json::from_str(raw)?;
-    Ok(validate_value_with_options(&val, options))
+    Ok(validate_value_with_mode(&val, mode))
 }
 
 pub fn to_diagnostics(
@@ -173,10 +135,10 @@ fn issue_to_diagnostic(issue: &ValidationIssue) -> ValidationDiagnostic {
 
 #[cfg(test)]
 fn validate_value(root: &Value) -> ValidationReport {
-    validate_value_with_options(root, ValidationOptions::full())
+    validate_value_with_mode(root, ValidationMode::Full)
 }
 
-pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> ValidationReport {
+pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> ValidationReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
@@ -184,7 +146,7 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
 
     // A window carries anchored rows directly. Parent totals may belong to a
     // different window, so the complete tree is checked only after stitching.
-    let window = options.mode == ValidationMode::Slice
+    let window = mode == ValidationMode::Slice
         && root.get("covered_pages").is_some()
         && root.get("rows").is_some()
         && root.get("estimates").is_none();
@@ -251,7 +213,7 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
     };
 
     if estimates.is_empty() {
-        if !options.allow_empty {
+        if mode != ValidationMode::Slice {
             errors.push(ValidationIssue {
                 code: "empty_estimates_array".into(),
                 path: est_prefix.into(),
@@ -389,7 +351,7 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
             continue;
         };
 
-        if rows.is_empty() && options.mode == ValidationMode::Full && !options.allow_empty {
+        if rows.is_empty() && mode == ValidationMode::Full {
             errors.push(ValidationIssue {
                 code: "empty_estimate_rows".into(),
                 path: format!("{est_path}/{rows_key}"),
@@ -740,16 +702,17 @@ pub fn validate_value_with_options(root: &Value, options: ValidationOptions) -> 
             }
         }
 
-        let has_total_amount = est
-            .get(total_amount_key)
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
-        if !rows.is_empty() || totals_opt.is_some_and(|t| !t.is_empty()) || has_total_amount {
-            has_non_empty_estimate = true;
+        if mode == ValidationMode::Repair && !has_non_empty_estimate {
+            has_non_empty_estimate = !rows.is_empty()
+                || totals_opt.is_some_and(|t| !t.is_empty())
+                || est
+                    .get(total_amount_key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
         }
     }
 
-    if options.mode == ValidationMode::Repair && !options.allow_empty && !has_non_empty_estimate {
+    if mode == ValidationMode::Repair && !has_non_empty_estimate {
         errors.push(ValidationIssue {
             code: "empty_estimate".into(),
             path: est_prefix.into(),
@@ -1622,12 +1585,12 @@ mod tests {
             "source_anchor":"page:0:line:0","page_index":0,"estimate_ordinal":1,
             "row":{"row_type":"item","name":"Работа","row_index":0}
         }],"totals":[]});
-        let report = validate_value_with_options(&window, ValidationOptions::slice());
+        let report = validate_value_with_mode(&window, ValidationMode::Slice);
         assert!(report.ok, "{:?}", report.errors);
         assert_eq!(report.total_rows, 1);
         assert!(!validate_value(&window).ok);
         window["rows"][0]["source_anchor"] = json!("");
-        assert!(!validate_value_with_options(&window, ValidationOptions::slice()).ok);
+        assert!(!validate_value_with_mode(&window, ValidationMode::Slice).ok);
     }
 
     #[test]
@@ -1739,12 +1702,9 @@ mod tests {
         let parsed = read_bounded_utf8(&with_bom[..], 1024).unwrap();
         assert_eq!(parsed, "{\"estimates\":[]}");
         assert!(
-            validate_str_with_options(
-                &String::from_utf8_lossy(with_bom),
-                ValidationOptions::slice()
-            )
-            .unwrap()
-            .ok
+            validate_str(&String::from_utf8_lossy(with_bom), ValidationMode::Slice)
+                .unwrap()
+                .ok
         );
 
         let oversized = b"0123456789";
@@ -1760,8 +1720,8 @@ mod tests {
     fn enforces_empty_rules_by_validation_mode() {
         let empty_est = json!({"estimates": []});
         assert!(!validate_value(&empty_est).ok);
-        assert!(!validate_value_with_options(&empty_est, ValidationOptions::repair()).ok);
-        let slice_est = validate_value_with_options(&empty_est, ValidationOptions::slice());
+        assert!(!validate_value_with_mode(&empty_est, ValidationMode::Repair).ok);
+        let slice_est = validate_value_with_mode(&empty_est, ValidationMode::Slice);
         assert!(slice_est.ok);
         assert_eq!(slice_est.estimate_count, 0);
 
@@ -1774,9 +1734,8 @@ mod tests {
             }]
         });
         assert!(!validate_value(&empty_rows_skeleton).ok);
-        assert!(!validate_value_with_options(&empty_rows_skeleton, ValidationOptions::repair()).ok);
-        let slice_skeleton =
-            validate_value_with_options(&empty_rows_skeleton, ValidationOptions::slice());
+        assert!(!validate_value_with_mode(&empty_rows_skeleton, ValidationMode::Repair).ok);
+        let slice_skeleton = validate_value_with_mode(&empty_rows_skeleton, ValidationMode::Slice);
         assert!(slice_skeleton.ok);
 
         let with_total_only = json!({
@@ -1788,8 +1747,8 @@ mod tests {
             }]
         });
         assert!(!validate_value(&with_total_only).ok);
-        assert!(validate_value_with_options(&with_total_only, ValidationOptions::repair()).ok);
-        assert!(validate_value_with_options(&with_total_only, ValidationOptions::slice()).ok);
+        assert!(validate_value_with_mode(&with_total_only, ValidationMode::Repair).ok);
+        assert!(validate_value_with_mode(&with_total_only, ValidationMode::Slice).ok);
     }
 
     #[test]
@@ -1914,17 +1873,17 @@ mod tests {
         for case in cases {
             let id = case["id"].as_str().unwrap();
             let mode = match case["mode"].as_str().unwrap() {
-                "full" => ValidationOptions::full(),
-                "slice" => ValidationOptions::slice(),
-                "repair" => ValidationOptions::repair(),
+                "full" => ValidationMode::Full,
+                "slice" => ValidationMode::Slice,
+                "repair" => ValidationMode::Repair,
                 other => panic!("unknown golden mode {other} in case {id}"),
             };
             let expected_valid = case["expected_valid"].as_bool().unwrap();
-            let report = validate_value_with_options(&case["payload"], mode);
+            let report = validate_value_with_mode(&case["payload"], mode);
             assert_eq!(
                 report.ok, expected_valid,
                 "golden case '{id}' (mode {:?}) verdict mismatch: errors={:?}",
-                mode.mode, report.errors
+                mode, report.errors
             );
         }
     }

@@ -10,6 +10,8 @@ use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 use ControLlm\Domain\Enums\ProviderErrorCode;
 use ControLlm\Domain\Enums\ProviderErrorKind;
+use PHPUnit\Framework\Assert;
+use Symfony\Component\Process\Process;
 
 test('hydrates compact wire format into valid canonical estimate', function (): void {
     $compact = json_encode([
@@ -72,48 +74,47 @@ test('hydrates compact wire format into valid canonical estimate', function (): 
     $schema = AttachedEstimateContract::schema();
     $validated = $contract->validateStructure($compact, $schema);
 
-    self::assertCount(1, $validated['estimates']);
+    Assert::assertCount(1, $validated['estimates']);
     $est = $validated['estimates'][0];
-    self::assertSame('ЛСР-01', $est['estimate_number'] ?? null);
-    self::assertSame('26755.84', $est['total_amount'] ?? null);
-    self::assertCount(2, $est['rows']);
-    self::assertSame('section_header', $est['rows'][0]['row_type']);
-    self::assertSame('page:1:line:10', $est['rows'][0]['source_location']);
-    self::assertSame('item', $est['rows'][1]['row_type']);
-    self::assertSame('page:1:line:14', $est['rows'][1]['source_location']);
-    self::assertSame('machine', ($est['rows'][1]['resources'] ?? [])[0]['resource_type'] ?? null);
-    self::assertSame('grand_total', $est['totals'][0]['kind'] ?? null);
+    Assert::assertSame('ЛСР-01', $est['estimate_number'] ?? null);
+    Assert::assertSame('26755.84', $est['total_amount'] ?? null);
+    Assert::assertCount(2, $est['rows']);
+    Assert::assertSame('section_header', $est['rows'][0]['row_type']);
+    Assert::assertSame('page:1:line:10', $est['rows'][0]['source_location']);
+    Assert::assertSame('item', $est['rows'][1]['row_type']);
+    Assert::assertSame('page:1:line:14', $est['rows'][1]['source_location']);
+    Assert::assertSame('machine', ($est['rows'][1]['resources'] ?? [])[0]['resource_type'] ?? null);
+    Assert::assertSame('grand_total', $est['totals'][0]['kind'] ?? null);
 });
 
 test('agenthub receipt policy classifies hub error codes strictly', function (): void {
     $policy = new AgentHubReceiptPolicy;
 
     $budget = $policy->classifyHttpError(402, json_encode(['error_code' => 'quota_budget_exceeded'], JSON_THROW_ON_ERROR));
-    self::assertSame(ProviderErrorKind::BalanceExhausted, $budget->kind);
-    self::assertSame(ProviderErrorCode::BillingHardLimitReached, $budget->errorCode);
+    Assert::assertSame(ProviderErrorKind::BalanceExhausted, $budget->kind);
+    Assert::assertSame(ProviderErrorCode::BillingHardLimitReached, $budget->errorCode);
 
     $rate = $policy->classifyHttpError(429, json_encode(['attempts' => [['error_code' => 'quota_exhausted']]], JSON_THROW_ON_ERROR), ['Retry-After' => '45']);
-    self::assertSame(ProviderErrorCode::RateLimitExceeded->kind(), $rate->kind);
-    self::assertSame(ProviderErrorCode::RateLimitExceeded, $rate->errorCode);
-    self::assertSame(45, $rate->retryAfterSeconds);
+    Assert::assertSame(ProviderErrorCode::RateLimitExceeded->kind(), $rate->kind);
+    Assert::assertSame(ProviderErrorCode::RateLimitExceeded, $rate->errorCode);
+    Assert::assertSame(45, $rate->retryAfterSeconds);
 
     $auth = $policy->classifyHttpError(401, json_encode(['error' => ['code' => 'auth_required']], JSON_THROW_ON_ERROR));
-    self::assertSame(ProviderErrorKind::AuthExpired, $auth->kind);
-    self::assertSame(ProviderErrorCode::AuthExpired, $auth->errorCode);
+    Assert::assertSame(ProviderErrorKind::AuthExpired, $auth->kind);
+    Assert::assertSame(ProviderErrorCode::AuthExpired, $auth->errorCode);
 });
 
-test('doc kit runner validates compact json when binary built', function (): void {
+test('validate-estimate принимает compact JSON и различает ошибки сметы и входного файла', function (): void {
     $runner = new DocKitRunner;
-    if (! $runner->isAvailable()) {
-        // In containerized test rigs where `tools/doc-kit/target` is not mounted,
-        // verify the typed `Unavailable` failure without skipping the test case.
-        self::assertSame(DocKitFailure::Unavailable, $runner->validateEstimateJson('/nonexistent.json'));
+    $binary = $runner->binary();
+    if ($binary === null) {
+        Assert::assertSame(DocKitFailure::Unavailable, $runner->prepareReferenceBundle('/nonexistent.json'));
 
         return;
     }
 
     $tmp = tempnam(sys_get_temp_dir(), 'dockit_val_');
-    self::assertIsString($tmp);
+    Assert::assertIsString($tmp);
     try {
         file_put_contents($tmp, json_encode([
             'e' => [[
@@ -126,11 +127,24 @@ test('doc kit runner validates compact json when binary built', function (): voi
             ]],
         ], JSON_THROW_ON_ERROR));
 
-        $report = $runner->validateEstimateJson($tmp);
-        self::assertIsArray($report);
-        self::assertTrue($report['ok']);
-        self::assertSame('compact_v3', $report['detected_format']);
-        self::assertSame(1, $report['total_rows']);
+        $validator = new Process([$binary, 'validate-estimate', $tmp]);
+        $report = json_decode($validator->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+        Assert::assertIsArray($report);
+        Assert::assertTrue($report['ok']);
+        Assert::assertSame('compact_v3', $report['detected_format']);
+        Assert::assertSame(1, $report['total_rows']);
+
+        file_put_contents($tmp, '{"estimates":[]}');
+        Assert::assertSame(2, $validator->run());
+        $report = json_decode($validator->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+        Assert::assertIsArray($report);
+        Assert::assertFalse($report['ok']);
+        Assert::assertNotEmpty($report['errors']);
+
+        file_put_contents($tmp, '{');
+        Assert::assertSame(1, $validator->run());
+        Assert::assertSame('', $validator->getOutput());
+        Assert::assertNotSame('', $validator->getErrorOutput());
     } finally {
         @unlink($tmp);
     }
