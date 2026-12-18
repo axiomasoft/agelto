@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agelto:document-discovery:1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema", "outcome", "excluded_code", "summary", "terms", "nodes", "edges"],
+  "properties": {
+    "schema": {"const": "document-discovery/1"},
+    "outcome": {"enum": ["found", "excluded", "insufficient"]},
+    "excluded_code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]},
+    "evidence": {"allOf": [{"$ref": "#/$defs/evidence"}, {"properties": {"quote": {"type": "string"}}}]},
+    "summary": {"type": "string", "maxLength": 1200},
+    "terms": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/term"}},
+    "nodes": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/node"}},
+    "edges": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/edge"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"outcome": {"const": "found"}}},
+      "then": {"properties": {
+        "summary": {"minLength": 1},
+        "terms": {"contains": {"properties": {"kind": {"const": "type"}}}}
+      }},
+      "else": {"properties": {
+        "summary": {"const": ""}, "terms": {"maxItems": 0},
+        "nodes": {"maxItems": 0}, "edges": {"maxItems": 0}
+      }}
+    },
+    {
+      "if": {"properties": {"outcome": {"const": "excluded"}}},
+      "then": {"required": ["evidence"], "properties": {"excluded_code": {"$ref": "#/$defs/code"}}},
+      "else": {"not": {"required": ["evidence"]}, "properties": {"excluded_code": {"type": "null"}}}
+    }
+  ],
+  "$defs": {
+    "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+    "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+    "score": {"type": "number", "minimum": 0, "maximum": 1},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["fragment", "quote"],
+      "properties": {
+        "fragment": {"$ref": "#/$defs/key"},
+        "quote": {"type": ["string", "null"], "minLength": 1, "maxLength": 400, "pattern": "\\S"}
+      }
+    },
+    "term": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "code", "label", "reason", "confidence", "evidence"],
+      "properties": {
+        "kind": {"enum": ["type", "tag"]},
+        "code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]},
+        "label": {"$ref": "#/$defs/title"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 300},
+        "confidence": {"$ref": "#/$defs/score"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "node": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "kind", "label", "role", "quantity", "unit", "confidence", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/key"},
+        "kind": {"enum": ["document", "table", "row", "image", "screenshot", "product",
+                          "material", "service", "requirement", "organization"]},
+        "label": {"$ref": "#/$defs/title"},
+        "role": {"enum": ["required", "example", "offer", "context", "uncertain"]},
+        "quantity": {"type": ["string", "null"], "minLength": 1, "maxLength": 60},
+        "unit": {"type": ["string", "null"], "minLength": 1, "maxLength": 40},
+        "confidence": {"$ref": "#/$defs/score"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "edge": {
+      "type": "object", "additionalProperties": false,
+      "required": ["from", "to", "relation", "evidence"],
+      "properties": {
+        "from": {"$ref": "#/$defs/key"}, "to": {"$ref": "#/$defs/key"},
+        "relation": {"enum": ["contains", "depicts", "requires", "references", "supports"]},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    }
+  }
+}
