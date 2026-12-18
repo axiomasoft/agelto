@@ -74,7 +74,18 @@ test('PipelineRunStateRepository хранит состояние прогона 
 
     // Просроченные записи удаляются pruneExpired(), актуальные сохраняются.
     $repo->putRunState($runId, 'expired_ns', '{"old":true}', at: now()->subDays(10), ttlDays: 5);
+    $repo->putRunState($runId, 'locked_ns', '{}', locked: true, at: now()->subDays(10), ttlDays: 5);
+    expect($repo->pruneExpired(now()))->toBe(0)
+        ->and($repo->getRunState($runId, 'expired_ns'))->not->toBeNull();
+
+    DB::table('prc_analysis_runs')->where('id', $runId)->update([
+        'publication_status' => 'published',
+        'publication_digest' => DB::raw("decode('{$recipeHash}', 'hex')"),
+    ]);
+    expect($repo->runtimeBatch(now()->toImmutable(), 0, 1, true))->toBe(1)
+        ->and($repo->getRunState($runId, 'expired_ns'))->not->toBeNull();
     $deleted = $repo->pruneExpired(now());
+    expect($repo->getRunState($runId, 'locked_ns'))->not->toBeNull();
     expect($deleted)->toBeGreaterThanOrEqual(1)
         ->and($repo->getRunState($runId, 'expired_ns'))->toBeNull()
         ->and(json_decode((string) $repo->getRunState($runId, 'extraction_context'), true))->toBe(['model' => 'test']);

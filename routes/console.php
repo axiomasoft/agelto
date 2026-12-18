@@ -7,11 +7,9 @@ use App\Notifications\PipelineAlert;
 use App\Services\Health\ApplicationReadiness;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -64,33 +62,11 @@ Schedule::command('process:schedule-acquisition')
     ->when(static fn (): bool => $hasTable('prc_acquisition_schedules'));
 
 // Delivery, recovery and document due production belong to durable daemons.
-Schedule::command('process:retention --batches=20')
-    ->hourly()
-    ->withoutOverlapping(30)
-    ->when(static fn (): bool => $hasTable('prc_process_transitions'));
-Schedule::command('documents:representations:gc --apply --limit=100')
-    ->hourly()
-    ->withoutOverlapping(30)
-    ->onOneServer()
-    ->when(static fn (): bool => Config::boolean('documents.retention.representations_enabled'));
-Schedule::command('documents:representations:gc --non-estimates --apply --limit=100')
+Schedule::command('cleanup:run --due --apply')
     ->everyMinute()
-    ->withoutOverlapping(30)
     ->onOneServer()
-    ->when(static fn (): bool => Config::boolean('documents.retention.enabled') && Config::boolean('documents.retention.representations_enabled'));
-Schedule::command('documents:blobs:gc --apply --limit=100')
-    ->everyMinute()
     ->withoutOverlapping(30)
-    ->onOneServer()
-    ->when(static fn (): bool => Config::boolean('documents.retention.enabled'));
-// Garbage collection of stale /pipeline-tmp/tool_ctl_* files.
-Schedule::command('documents:purge-temp')
-    ->hourly()
-    ->withoutOverlapping(30);
-Schedule::command('proxyma:prune')
-    ->hourly()
-    ->withoutOverlapping(30)
-    ->when(static fn (): bool => $hasTable(table: PackageSchema::tables()['operations'], connection: Config::string('proxyma.connection')));
+    ->when(static fn (): bool => $hasTable('cleanup_handler_runs') && $hasTable('prc_settings'));
 Schedule::command('process:health-report')
     ->everyFiveMinutes()
     ->withoutOverlapping(5)
@@ -121,13 +97,7 @@ Schedule::command('llm:billing:sync')
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('llm_accounts'));
 
-// 3. Очистка истёкших файлов провайдеров + legacy Gemini 3/2.5 Explicit Cache:
-Schedule::command('ai:caches prune')
-    ->everyFifteenMinutes()
-    ->withoutOverlapping(10)
-    ->when(static fn (): bool => $hasTable('llm_file_assets') || $hasTable('llm_context_caches'));
-
-// 4. Метрики Laravel Horizon:
+// 3. Метрики Laravel Horizon:
 Schedule::command('horizon:snapshot')
     ->everyFiveMinutes()
     ->withoutOverlapping(3);

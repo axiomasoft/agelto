@@ -90,14 +90,14 @@ final readonly class EvictedDocumentRepository
     }
 
     /** @return array<int, LedgerRow|null> Курсор продвигают также строки с противоречивым анализом. */
-    public function representations(int $limit, int $after = 0, ?int $versionId = null): array
+    public function representations(int $limit, int $after = 0, ?int $versionId = null, int $hours = 0): array
     {
         $filter = $versionId === null ? '' : ' AND v.id=?';
         $bindings = [Config::string('documents.retention.platform')];
         if ($versionId !== null) {
             $bindings[] = $versionId;
         }
-        $sql = $this->selection().$filter;
+        $sql = $this->selection($hours).$filter;
         $rows = LedgerRow::all($sql.' AND r.id>? ORDER BY r.id LIMIT ?', [...$bindings, $after, $limit]);
         if ($after > 0 && count($rows) < $limit) {
             $rows = [...$rows, ...LedgerRow::all($sql.' AND r.id<=? ORDER BY r.id LIMIT ?', [...$bindings, $after, $limit - count($rows)])];
@@ -116,16 +116,16 @@ final readonly class EvictedDocumentRepository
         return $row->bool('safe') && self::confirmed($row, new BlobRetentionPolicy(RetentionMode::AfterProcessing));
     }
 
-    public function claimRepresentation(LedgerRow $candidate): ?BlobDeletion
+    public function claimRepresentation(LedgerRow $candidate, int $hours = 0): ?BlobDeletion
     {
-        return $this->transactions->run(function () use ($candidate): ?BlobDeletion {
+        return $this->transactions->run(function () use ($candidate, $hours): ?BlobDeletion {
             $blob = ArtifactRepository::reference($candidate);
             $this->capacity->lockDomains([$blob->domainId]);
             LedgerRow::all('SELECT id FROM prc_documents WHERE id IN (?,?) ORDER BY id FOR UPDATE',
                 [$candidate->int('document_id'), $candidate->nullableInt('parent_document_id')]);
             LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$candidate->int('version_id')]);
             RetentionStorageSnapshot::lock($blob->id, null);
-            $row = LedgerRow::one($this->selection().' AND r.id=?',
+            $row = LedgerRow::one($this->selection($hours).' AND r.id=?',
                 [Config::string('documents.retention.platform'), $candidate->int('representation_id')]);
             if ($row === null || $row != $candidate || ! self::eligible($row)) {
                 return null;
@@ -139,7 +139,7 @@ final readonly class EvictedDocumentRepository
         });
     }
 
-    private function selection(): string
+    private function selection(int $hours): string
     {
         $decision = self::DECISION_SQL;
         $owners = self::OWNER_SQL;
@@ -159,7 +159,7 @@ final readonly class EvictedDocumentRepository
                 AND b.disk=r.disk AND b.object_key=r.storage_path
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.repair_attempt_id IS NULL
                 AND s.domain_id=b.storage_domain_id AND s.disk=b.disk AND s.object_key=b.object_key
-            WHERE original.evicted_at IS NOT NULL AND d.status='prepared' AND a.screening_disposition IN ('ignore','retain')
+            WHERE original.evicted_at <= clock_timestamp() - make_interval(hours => {$hours}) AND d.status='prepared' AND a.screening_disposition IN ('ignore','retain')
               AND b.deletion_marked_at IS NULL AND b.verified_at IS NOT NULL AND b.object_key='documents/uploads/'||b.id||'/object'
               AND r.meta->>'reused_from_representation_id' IS NULL
               AND NOT EXISTS (SELECT FROM prc_document_representations earlier WHERE earlier.blob_id=b.id AND earlier.id<r.id)

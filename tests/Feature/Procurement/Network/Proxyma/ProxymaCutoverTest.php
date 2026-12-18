@@ -42,8 +42,9 @@ test('загрузка приложения регистрирует мигра�
         'proxyma:doctor', 'proxyma:diagnose', 'proxyma:metrics', 'proxyma:health-reset', 'proxyma:probe',
     ]);
 
-    $retention = collect(app(Schedule::class)->events())->sole(fn ($event): bool => str_contains($event->command ?? '', 'proxyma:prune'));
-    expect($retention->expression)->toBe('0 * * * *')
+    $retention = collect(app(Schedule::class)->events())->sole(fn ($event): bool => str_contains($event->command ?? '', 'cleanup:run --due --apply'));
+    expect(config('cleanup.handlers')['proxyma.retention']['interval_minutes'])->toBe(60)
+        ->and($retention->expression)->toBe('* * * * *')
         ->and($retention->filtersPass(app()))->toBeTrue();
 });
 

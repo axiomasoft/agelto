@@ -135,10 +135,10 @@ class SchemaInventoryTest(unittest.TestCase):
     def test_complete_inventory_and_full_document_pass(self):
         # Приложение загружает также таблицы пакета Proxyma.
         self.assertEqual(self.inventory["current_item"], "P3.17")
-        self.assertEqual(len(self.inventory["migrations"]), 91)
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 171)
+        self.assertEqual(len(self.inventory["migrations"]), 95)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 173)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2201)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2219)
         for table, field, kind, nullable in (
             ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
             ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),
@@ -146,6 +146,8 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_storage_reservations", "repair_restore_work_id", "uuid", "YES"),
             ("prc_storage_reservations", "repair_restore_generation", "int8", "YES"),
             ("prc_process_outbox", "apply_failures", "int4", "NO"),
+            ("cleanup_runs", "finished_at", "timestamptz", "YES"),
+            ("cleanup_handler_runs", "cleanup_run_id", "int8", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]

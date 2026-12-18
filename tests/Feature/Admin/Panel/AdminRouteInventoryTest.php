@@ -61,6 +61,7 @@ function declaredAdminRouteExtensions(): array
         ['organization/organizations', 'filament.admin.resources.organization.organizations.index', 'App\Filament\Resources\Organization\Organizations\Pages\ListOrganizations'],
         ['organization/organizations/{record}', 'filament.admin.resources.organization.organizations.view', 'App\Filament\Resources\Organization\Organizations\Pages\ViewOrganization'],
         ['estimate-pipeline-control', 'filament.admin.pages.estimate-pipeline-control', 'App\Filament\Pages\EstimatePipelineControlPage'],
+        ['cleanup', 'filament.admin.pages.cleanup', 'App\Filament\Pages\CleanupPage'],
         ['pipeline-settings', 'filament.admin.pages.pipeline-settings', 'App\Filament\Pages\PipelineSettingsPage'],
         ['procurement/documents', 'filament.admin.resources.procurement.documents.index', 'App\Filament\Resources\Procurement\Documents\Pages\ListDocuments'],
         ['procurement/documents/{record}', 'filament.admin.resources.procurement.documents.view', 'App\Filament\Resources\Procurement\Documents\Pages\ViewDocument'],
@@ -151,7 +152,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(87)
+        ->toHaveCount(88)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

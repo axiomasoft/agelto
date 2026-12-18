@@ -283,12 +283,12 @@ final readonly class BlobRetentionRepository
              ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) END
             SQL : 'NULL::timestamptz';
 
-        $finished = $policy->mode === RetentionMode::AfterAnalysis
+        $finished = $policy->mode === RetentionMode::AfterAnalysis || ($policy->ttlHours ?? 0) > 0
             ? '(SELECT max(x.finished_at) FROM prc_ai_analyses x WHERE x.analysis_run_id=a.id)'
             : 'NULL::timestamptz';
 
         return <<<SQL
-            SELECT d.status AS document_status, CASE WHEN d.status='unprocessable' THEN d.updated_at ELSE {$finished} END AS processed_at,
+            SELECT d.status AS document_status, CASE WHEN d.status IN ('unprocessable','expanded') THEN d.updated_at ELSE {$finished} END AS processed_at,
                    b.*, encode(b.content_hash,'hex') AS hash, d.id AS document_id, p.id AS procurement_id,
                    v.id AS version_id, a.id AS run_id, src.access_descriptor->>'url' AS source,
                    v.normalized_entry_path, v.child_ordinal, src.id AS source_document_id, sv.id AS source_version_id, lower(sv.extension) AS source_format,

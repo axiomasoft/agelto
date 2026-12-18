@@ -254,7 +254,8 @@ final class AnalysisDiagnosticsSandbox
         return $deleted;
     }
 
-    public function purgeExpired(?int $retentionDays = null, ?int $maxDeletes = null, ?int $nowUnix = null): int
+    /** @param (\Closure(string): bool)|null $canPurge */
+    public function purgeExpired(?int $retentionDays = null, ?int $maxDeletes = null, ?int $nowUnix = null, bool $dryRun = false, ?\Closure $canPurge = null): int
     {
         $days = max(1, $retentionDays ?? $this->retentionDays());
         $cutoff = ($nowUnix ?? time()) - ($days * 86400);
@@ -285,8 +286,9 @@ final class AnalysisDiagnosticsSandbox
             }
 
             if (preg_match(self::UUID_PATTERN, $entry) === 1) {
-                if ($this->isDirectoryOlderThan($entryPath, $cutoff) && $this->deleteRunDirectorySafely($entryPath, $root)) {
-                    $this->clearRunState($entry);
+                if ($this->isDirectoryOlderThan($entryPath, $cutoff)
+                    && ($canPurge === null || $canPurge($entry))
+                    && ($dryRun || $this->deleteRunDirectorySafely($entryPath, $root))) {
                     $deleted++;
                 }
 
@@ -314,16 +316,17 @@ final class AnalysisDiagnosticsSandbox
                 if (is_link($runDir) || ! is_dir($runDir)) {
                     continue;
                 }
-                if ($this->isDirectoryOlderThan($runDir, $cutoff) && $this->deleteRunDirectorySafely($runDir, $root)) {
-                    $this->clearRunState($child);
+                if ($this->isDirectoryOlderThan($runDir, $cutoff)
+                    && ($canPurge === null || $canPurge($child))
+                    && ($dryRun || $this->deleteRunDirectorySafely($runDir, $root))) {
                     $deleted++;
                 }
             }
 
-            $this->removeMonthDirIfEmpty($entryPath);
+            if (! $dryRun) {
+                $this->removeMonthDirIfEmpty($entryPath);
+            }
         }
-
-        $this->purgeExpiredRunStates($cutoff);
 
         return $deleted;
     }
@@ -500,24 +503,6 @@ final class AnalysisDiagnosticsSandbox
         (new Filesystem)->remove($realTarget);
 
         return ! file_exists($normalizedTarget);
-    }
-
-    private function purgeExpiredRunStates(int $cutoffUnix): void
-    {
-        if (! $this->canUseDatabase()) {
-            return;
-        }
-
-        try {
-            $cutoffAt = CarbonImmutable::createFromTimestampUTC($cutoffUnix);
-            DB::table('prc_analysis_run_states')
-                ->where('namespace', self::RUN_STATE_NAMESPACE)
-                ->whereNotNull('expires_at')
-                ->where('expires_at', '<', $cutoffAt)
-                ->delete();
-        } catch (\Throwable $failure) {
-            $this->warnSafe('analysis_diagnostics_state_purge_failed', 'retention', $failure);
-        }
     }
 
     private function removeMonthDirIfEmpty(string $monthDir): void

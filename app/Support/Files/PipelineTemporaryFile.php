@@ -79,9 +79,9 @@ final class PipelineTemporaryFile
         (new Filesystem)->remove($normalizedPath);
     }
 
-    public static function purgeOlderThan(int $seconds): int
+    public static function purgeOlderThan(int $seconds, int $limit = PHP_INT_MAX, bool $dryRun = false, ?int $now = null): int
     {
-        if ($seconds < 1) {
+        if ($seconds < 1 || $limit < 1) {
             throw new \InvalidArgumentException('Temporary file retention must be positive.');
         }
 
@@ -92,15 +92,18 @@ final class PipelineTemporaryFile
         }
 
         $removed = 0;
-        $cutoff = time() - $seconds;
+        $cutoff = ($now ?? time()) - $seconds;
 
         foreach (new \FilesystemIterator($directory, \FilesystemIterator::SKIP_DOTS) as $file) {
+            if ($removed >= $limit) {
+                break;
+            }
             if (! $file instanceof SplFileInfo || $file->getMTime() >= $cutoff) {
                 continue;
             }
 
             if ($file->isLink()) {
-                if (@unlink($file->getPathname())) {
+                if ($dryRun || @unlink($file->getPathname())) {
                     $removed++;
                 }
 
@@ -111,13 +114,15 @@ final class PipelineTemporaryFile
                 if (PrepareWorkspace::directoryHasActiveTools($file->getPathname())) {
                     continue;
                 }
-                (new Filesystem)->remove($file->getPathname());
+                if (! $dryRun) {
+                    (new Filesystem)->remove($file->getPathname());
+                }
                 $removed++;
 
                 continue;
             }
 
-            if ($file->isFile() && @unlink($file->getPathname())) {
+            if ($file->isFile() && ($dryRun || @unlink($file->getPathname()))) {
                 $removed++;
             }
         }

@@ -145,6 +145,7 @@ final class OperatorRole extends BaseRole
             ProcessControlPermission::FinalPromptPageView,
             ProcessControlPermission::NetworkRouteProfilesPageView,
             ProcessControlPermission::PipelineSettingsPageView,
+            ProcessControlPermission::CleanupPageView,
             ProcessControlPermission::PromptCompositionPageView,
             ProcessControlPermission::LlmSpendChartWidgetView,
             ProcessControlPermission::WeeklyEstimates,

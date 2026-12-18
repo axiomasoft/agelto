@@ -18,6 +18,23 @@ final readonly class PipelineRunStateRepository
 {
     public const int DEFAULT_TTL_DAYS = 30;
 
+    private const string UNRESOLVED_REQUESTS = <<<'SQL'
+            SELECT FROM prc_analysis_llm_requests m
+            JOIN llm_provider_calls c ON c.physical_call_id=m.physical_call_id
+            JOIN llm_provider_requests q ON q.logical_request_id=m.logical_request_id
+            LEFT JOIN prc_direct_batch_items i ON i.physical_call_id=m.physical_call_id
+            WHERE (m.recovery_active OR q.state IN ('prepared','sending','unknown') OR c.outcome='unknown'
+                OR i.financial_state IN ('queued','claimed','unknown_unresolved') OR i.consumer_state IN ('waiting','woken'))
+            SQL;
+
+    private const string ACTIVE_WORK = <<<'SQL'
+            SELECT FROM prc_process_work w
+            WHERE (w.document_version_id=v.id OR w.document_id=d.id OR w.analysis_run_id=a.id
+                OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=a.id))
+              AND (w.state NOT IN ('succeeded','superseded','cancelled') OR w.provider_recovery_due_at IS NOT NULL
+                OR EXISTS (SELECT FROM prc_process_attempts t WHERE t.work_id=w.id AND t.finished_at IS NULL))
+            SQL;
+
     public function __construct(
         private CallScopeRepository $callScopes = new CallScopeRepository,
     ) {}
@@ -222,23 +239,79 @@ final readonly class PipelineRunStateRepository
     public function pruneExpired(?CarbonInterface $now = null): int
     {
         $cutoff = $now ?? now();
-        $deleted = 0;
-
-        foreach ([
-            'prc_analysis_run_states',
-            'prc_document_version_runtime_states',
-            'prc_work_runtime_states',
-        ] as $table) {
-            $deleted += DB::table($table)
-                ->whereNotNull('expires_at')
-                ->where('expires_at', '<=', $cutoff)
-                ->delete();
-        }
+        $deleted = $this->runtimeBatch(CarbonImmutable::instance($cutoff), 0, 500, false);
 
         // Делегируем очистку llm_call_scopes в CallScopeRepository: scope-less строки удаляются,
         // у scoped строк очищаются только provider_state и expires_at батчами FOR UPDATE SKIP LOCKED.
         $deleted += $this->callScopes->pruneExpired(CarbonImmutable::instance($cutoff));
 
         return $deleted;
+    }
+
+    public function canPurgeDiagnostics(string $runId): bool
+    {
+        $unresolved = self::UNRESOLVED_REQUESTS;
+        $active = self::ACTIVE_WORK;
+
+        return DB::selectOne(<<<SQL
+            SELECT 1 FROM prc_analysis_runs a
+            JOIN prc_document_versions v ON v.id=a.document_version_id
+            JOIN prc_documents d ON d.id=v.document_id
+            WHERE a.id=? AND (
+                d.retention_pinned_at IS NOT NULL
+                OR EXISTS (SELECT FROM prc_analysis_run_states s WHERE s.analysis_run_id=a.id
+                    AND s.namespace='analysis_runtime_diagnostics' AND (s.locked OR s.expires_at IS NULL))
+                OR EXISTS ({$unresolved} AND m.analysis_run_id=a.id)
+                OR EXISTS ({$active})
+            )
+            SQL, [$runId]) === null;
+    }
+
+    /** Только завершённые владельцы. Состояния вызовов отдельно обслуживает ControLlm. */
+    public function runtimeBatch(\DateTimeImmutable $now, int $hours, int $limit, bool $dryRun): int
+    {
+        if ($hours < 0 || $limit < 1) {
+            throw new \InvalidArgumentException('Invalid runtime retention.');
+        }
+        $unresolved = self::UNRESOLVED_REQUESTS;
+        $active = self::ACTIVE_WORK;
+        $published = <<<SQL
+            JOIN prc_documents d ON d.id=v.document_id AND d.retention_pinned_at IS NULL
+            WHERE a.publication_status='published' AND a.run_role='default'
+              AND NOT EXISTS ({$unresolved} AND m.analysis_run_id=a.id)
+              AND NOT EXISTS ({$active})
+            SQL;
+        $sources = [
+            'prc_analysis_run_states' => "JOIN prc_analysis_runs a ON a.id=s.analysis_run_id
+                JOIN prc_document_versions v ON v.id=a.document_version_id
+                {$published} AND NOT s.locked AND s.namespace NOT IN ('llm_run_repair_state','llm_run_second_opinion')",
+            'prc_document_version_runtime_states' => "JOIN prc_document_versions v ON v.id=s.document_version_id
+                JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id AND a.id=v.current_analysis_run_id AND a.document_version_id=v.id
+                {$published} AND s.namespace='llm_doc_routing_inputs'",
+            'prc_work_runtime_states' => "JOIN prc_process_work w ON w.id=s.work_id
+                WHERE w.state='succeeded' AND w.owner_token IS NULL AND w.provider_recovery_due_at IS NULL
+                AND NOT EXISTS ({$unresolved} AND m.work_id=w.id)
+                AND NOT EXISTS (SELECT FROM prc_process_attempts t WHERE t.work_id=w.id AND t.finished_at IS NULL)
+                AND NOT EXISTS (SELECT FROM prc_documents d WHERE d.retention_pinned_at IS NOT NULL
+                    AND (d.id=w.document_id OR d.id IN (SELECT document_id FROM prc_document_versions
+                        WHERE id=w.document_version_id OR id IN (SELECT document_version_id FROM prc_analysis_runs WHERE id=w.analysis_run_id))))",
+        ];
+
+        $total = 0;
+        foreach ($sources as $table => $owners) {
+            $query = "SELECT s.id FROM {$table} s {$owners}
+                AND s.expires_at <= ?::timestamptz AND s.updated_at <= ?::timestamptz
+                ORDER BY s.expires_at, s.id LIMIT ?";
+            $bindings = [$now->format('Y-m-d H:i:s.uP'), $now->modify("-{$hours} hours")->format('Y-m-d H:i:s.uP'), $limit - $total];
+            $total += $dryRun
+                ? count(DB::select($query, $bindings))
+                : DB::delete("WITH picked AS ({$query} FOR UPDATE SKIP LOCKED)
+                    DELETE FROM {$table} s USING picked WHERE s.id=picked.id", $bindings);
+            if ($total >= $limit) {
+                break;
+            }
+        }
+
+        return $total;
     }
 }

@@ -1153,6 +1153,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Частичный индекс для проверки очередей загрузки и подготовки."
+        },
+        {
+            "path": "database/migrations/2026_12_18_100000_create_cleanup_history.php",
+            "sha256": "50599a796a653ec10a775264f8820c178a40e23d1f2c55bc96adc012851ae15b",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "История прогонов очистки и результаты обработчиков."
         }
     ],
     "baseline": {
@@ -3101,6 +3108,259 @@
                         "indexname": "cache_locks_pkey",
                         "schemaname": "public",
                         "tablename": "cache_locks"
+                    }
+                ]
+            },
+            "cleanup_handler_runs": {
+                "owner": "Cleanup",
+                "retention": "technical",
+                "definition": "CREATE TABLE public.cleanup_handler_runs (\n    id bigint NOT NULL,\n    cleanup_run_id bigint NOT NULL,\n    handler character varying(255) NOT NULL,\n    status character varying(16) NOT NULL,\n    started_at timestamp(6) with time zone NOT NULL,\n    duration_ms integer NOT NULL,\n    eligible integer NOT NULL,\n    deleted integer NOT NULL,\n    archived integer NOT NULL,\n    failed integer NOT NULL,\n    skipped integer NOT NULL,\n    candidate_bytes bigint NOT NULL,\n    reason character varying(255),\n    policy jsonb\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "nextval('cleanup_handler_runs_id_seq'::regclass)"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "cleanup_run_id",
+                        "ordinal_position": 2,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "handler",
+                        "ordinal_position": 3,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "status",
+                        "ordinal_position": 4,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "started_at",
+                        "ordinal_position": 5,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "duration_ms",
+                        "ordinal_position": 6,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "eligible",
+                        "ordinal_position": 7,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "deleted",
+                        "ordinal_position": 8,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "archived",
+                        "ordinal_position": 9,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "failed",
+                        "ordinal_position": 10,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "skipped",
+                        "ordinal_position": 11,
+                        "data_type": "integer",
+                        "udt_name": "int4",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "candidate_bytes",
+                        "ordinal_position": 12,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "reason",
+                        "ordinal_position": 13,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "column_name": "policy",
+                        "ordinal_position": 14,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "name": "cleanup_handler_runs_cleanup_run_id_foreign",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (cleanup_run_id) REFERENCES cleanup_runs(id) ON DELETE CASCADE"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "cleanup_handler_runs",
+                        "name": "cleanup_handler_runs_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "cleanup_handler_runs",
+                        "indexname": "cleanup_handler_runs_cleanup_run_id_index",
+                        "indexdef": "CREATE INDEX cleanup_handler_runs_cleanup_run_id_index ON public.cleanup_handler_runs USING btree (cleanup_run_id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "cleanup_handler_runs",
+                        "indexname": "cleanup_handler_runs_handler_started_at_index",
+                        "indexdef": "CREATE INDEX cleanup_handler_runs_handler_started_at_index ON public.cleanup_handler_runs USING btree (handler, started_at)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "cleanup_handler_runs",
+                        "indexname": "cleanup_handler_runs_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX cleanup_handler_runs_pkey ON public.cleanup_handler_runs USING btree (id)"
+                    }
+                ]
+            },
+            "cleanup_runs": {
+                "owner": "Cleanup",
+                "retention": "technical",
+                "definition": "CREATE TABLE public.cleanup_runs (\n    id bigint NOT NULL,\n    status character varying(16) NOT NULL,\n    started_at timestamp(6) with time zone NOT NULL,\n    finished_at timestamp(6) with time zone\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_runs",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "nextval('cleanup_runs_id_seq'::regclass)"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_runs",
+                        "column_name": "status",
+                        "ordinal_position": 2,
+                        "data_type": "character varying",
+                        "udt_name": "varchar",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_runs",
+                        "column_name": "started_at",
+                        "ordinal_position": 3,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "cleanup_runs",
+                        "column_name": "finished_at",
+                        "ordinal_position": 4,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "YES",
+                        "column_default": null
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "cleanup_runs",
+                        "name": "cleanup_runs_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "cleanup_runs",
+                        "indexname": "cleanup_runs_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX cleanup_runs_pkey ON public.cleanup_runs USING btree (id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "cleanup_runs",
+                        "indexname": "cleanup_runs_started_at_index",
+                        "indexdef": "CREATE INDEX cleanup_runs_started_at_index ON public.cleanup_runs USING btree (started_at)"
                     }
                 ]
             },

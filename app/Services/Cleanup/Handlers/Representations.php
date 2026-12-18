@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Cleanup\Handlers;
+
+use App\Repositories\Procurement\Document\RepresentationRetentionRepository;
+use App\Services\Cleanup\CleanupContext;
+use App\Services\Cleanup\CleanupHandler;
+use App\Services\Cleanup\CleanupResult;
+use App\Services\Procurement\Document\Retention\DocumentRepresentationEviction;
+use App\Services\Procurement\Document\Retention\RetentionCursor;
+use Illuminate\Support\Facades\Config;
+
+final readonly class Representations implements CleanupHandler
+{
+    public function __construct(private RepresentationRetentionRepository $repository, private DocumentRepresentationEviction $eviction) {}
+
+    public function run(CleanupContext $context): CleanupResult
+    {
+        $apply = ! $context->dryRun;
+        if ($apply && ! Config::boolean('documents.retention.representations_enabled')) {
+            return new CleanupResult(reason: 'storage_disabled');
+        }
+        $days = max(1, (int) ceil($context->ttlHours / 24));
+        $limit = min(100, $context->limit);
+        $cursor = RetentionCursor::representations($days);
+        $rows = $this->repository->candidates($days, $limit, $cursor->position());
+        $failed = $retired = 0;
+        if ($apply && $rows !== []) {
+            foreach ($rows as $candidate) {
+                try {
+                    $retired += (int) $this->eviction->retire($candidate, $days);
+                } catch (\Throwable) {
+                    $failed++;
+                }
+            }
+            // Повреждённая замена не должна блокировать все следующие партии.
+            $cursor->advance($rows[array_key_last($rows)]->id);
+        }
+
+        return new CleanupResult(count($rows), archived: $retired, failed: $failed);
+    }
+}

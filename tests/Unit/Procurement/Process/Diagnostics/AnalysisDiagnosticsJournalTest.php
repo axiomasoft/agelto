@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
-use App\Console\Commands\Process\ProcessRetentionCommand;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use App\Services\Cleanup\CleanupContext;
+use App\Services\Cleanup\Handlers\Diagnostics;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
@@ -15,6 +17,7 @@ use Carbon\CarbonImmutable;
 use ControLlm\Application\Execution\SendClaimResult;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use ControLlm\Errors\OperationDenied;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
     AnalysisAttemptJournal::resetMemoryState();
@@ -441,7 +444,7 @@ test('pending testing cleanups удаляются только при flush и �
     expect($journal->recordSafely('not-a-uuid', 'w', 'a', 'failed'))->toBeNull();
 });
 
-test('ProcessRetentionCommand и WorkChainDiagnostics работают с папками и diagnostics_rel_path', function (): void {
+test('Обработчик очистки и WorkChainDiagnostics работают с папками и diagnostics_rel_path', function (): void {
     config()->set('llm.analysis_runtime.dir', 'sandbox-command-integration');
     config()->set('llm.analysis_runtime.retention_days', 30);
 
@@ -469,9 +472,18 @@ test('ProcessRetentionCommand и WorkChainDiagnostics работают с пап
     @touch($sandbox->absoluteDirectory($oldRel), $now->subDays(31)->getTimestamp());
     @touch($sandbox->absoluteDirectory($recentRel), $now->subDays(5)->getTimestamp());
 
-    $command = new ProcessRetentionCommand;
-    $purgeMethod = new ReflectionMethod(ProcessRetentionCommand::class, 'purgeExpiredAnalysisRuntime');
-    $pruned = $purgeMethod->invoke($command, $sandbox, 100);
+    $handler = new Diagnostics($sandbox, app(PipelineRunStateRepository::class));
+    $manager = DB::getFacadeRoot();
+    DB::partialMock()->shouldReceive('selectOne')->with(Mockery::type('string'), [$oldRunId])
+        ->times(3)->andReturn((object) ['protected' => true], null, null);
+    try {
+        expect($handler->run(new CleanupContext($now, 720, 100, false))->deleted)->toBe(0)
+            ->and($handler->run(new CleanupContext($now, 720, 100, true))->eligible)->toBe(1)
+            ->and($sandbox->hasDirectory($oldRunId))->toBeTrue();
+        $pruned = $handler->run(new CleanupContext($now, 720, 100, false))->deleted;
+    } finally {
+        DB::swap($manager);
+    }
 
     expect($pruned)->toBe(1)
         ->and($sandbox->hasDirectory($oldRunId))->toBeFalse()

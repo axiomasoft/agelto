@@ -35,15 +35,28 @@ final readonly class OutboxRepository
             throw new \InvalidArgumentException('Outbox retention needs a positive age and batch limit.');
         }
 
-        return DB::delete(query: <<<'SQL'
-            WITH picked AS (
-                SELECT message_id FROM prc_process_outbox
-                WHERE published_at IS NOT NULL
-                  AND published_at < (SELECT clock_timestamp() - make_interval(secs => ?::double precision * 86400))
-                ORDER BY published_at, message_id LIMIT ? FOR UPDATE SKIP LOCKED
-            )
+        return $this->publishedBatch($retentionDays * 24, $limit, false);
+    }
+
+    public function publishedBatch(int $hours, int $limit, bool $dryRun): int
+    {
+        if ($hours < 0 || $limit < 1) {
+            throw new \InvalidArgumentException('Invalid outbox retention.');
+        }
+
+        $picked = <<<'SQL'
+            SELECT message_id FROM prc_process_outbox
+            WHERE published_at IS NOT NULL
+              AND published_at < (SELECT clock_timestamp() - make_interval(hours => ?::int))
+            ORDER BY published_at, message_id LIMIT ?
+            SQL;
+        if ($dryRun) {
+            return count(DB::select($picked, [$hours, $limit]));
+        }
+
+        return DB::delete("WITH picked AS ({$picked} FOR UPDATE SKIP LOCKED)
             DELETE FROM prc_process_outbox o USING picked WHERE o.message_id = picked.message_id
-            SQL, bindings: [$retentionDays, $limit]);
+            AND o.published_at IS NOT NULL", [$hours, $limit]);
     }
 
     /**

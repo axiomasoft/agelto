@@ -10,7 +10,7 @@ use Carbon\CarbonImmutable;
 /** Решение о сроке хранения принимается только для безопасно восстанавливаемых оригиналов. */
 final readonly class BlobRetentionPolicy
 {
-    public function __construct(public RetentionMode $mode) {}
+    public function __construct(public RetentionMode $mode, public ?int $ttlHours = null) {}
 
     /**
      * Recalculating the same version is allowed only if every prior screening agrees.
@@ -205,11 +205,19 @@ final readonly class BlobRetentionPolicy
             return false;
         }
 
-        if ($status === 'unprocessable' || ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis)) {
-            return $hours > 0 && $processedAt !== null && $processedAt->diffInHours($now, false) >= $hours;
+        if ($status === 'unprocessable') {
+            // Отсутствие результата анализа сохраняет защитную задержку из documents.php.
+            $delay = max($hours, $this->ttlHours ?? 0);
+        } elseif ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis) {
+            $delay = $this->ttlHours ?? $hours;
+        } else {
+            $delay = $this->ttlHours ?? 0;
+            if ($delay === 0) {
+                return true;
+            }
         }
 
-        return true;
+        return $delay >= 0 && $processedAt !== null && $processedAt->diffInHours($now, false) >= $delay;
     }
 
     public function allows(

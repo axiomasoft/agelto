@@ -31,6 +31,7 @@ enum ProcessControlPermission: string
     case EstimatePipelineControlPageView = 'pages.estimate-pipeline-control';
     case FinalPromptPageView = 'pages.final-prompt';
     case NetworkRouteProfilesPageView = 'pages.network-route-profiles';
+    case CleanupPageView = 'pages.cleanup';
     case PipelineSettingsPageView = 'pages.pipeline-settings';
     case PromptCompositionPageView = 'pages.prompt-composition';
     case AzGuardPanelsPageView = 'pages.azguard-panels';

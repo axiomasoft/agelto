@@ -225,6 +225,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_17_100000_add_declared_coverage_v3_position_manifest.php` | keep | Версия 3 покрытия и неизменяемый манифест позиций. |
 | `2026_12_17_110000_index_blob_gc_references.php` | keep | Индексы для проверки ссылок перед очисткой объектов. |
 | `2026_12_17_120000_index_document_backpressure.php` | keep | Частичный индекс для проверки очередей загрузки и подготовки. |
+| `2026_12_18_100000_create_cleanup_history.php` | keep | История прогонов очистки и результаты обработчиков. |
 
 ### Legacy tables
 
@@ -2108,6 +2109,54 @@ Constraints:
 Indexes:
 - `cache_locks_expiration_index`: `CREATE INDEX cache_locks_expiration_index ON public.cache_locks USING btree (expiration)`
 - `cache_locks_pkey`: `CREATE UNIQUE INDEX cache_locks_pkey ON public.cache_locks USING btree (key)`
+
+#### cleanup_handler_runs
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| cleanup_run_id | bigint / int8 | NO | bigint NOT NULL |
+| handler | character varying / varchar | NO | character varying(255) NOT NULL |
+| status | character varying / varchar | NO | character varying(16) NOT NULL |
+| started_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone NOT NULL |
+| duration_ms | integer / int4 | NO | integer NOT NULL |
+| eligible | integer / int4 | NO | integer NOT NULL |
+| deleted | integer / int4 | NO | integer NOT NULL |
+| archived | integer / int4 | NO | integer NOT NULL |
+| failed | integer / int4 | NO | integer NOT NULL |
+| skipped | integer / int4 | NO | integer NOT NULL |
+| candidate_bytes | bigint / int8 | NO | bigint NOT NULL |
+| reason | character varying / varchar | YES | character varying(255) |
+| policy | jsonb / jsonb | YES | jsonb |
+
+Constraints:
+- `cleanup_handler_runs_cleanup_run_id_foreign`: `FOREIGN KEY (cleanup_run_id) REFERENCES cleanup_runs(id) ON DELETE CASCADE`
+- `cleanup_handler_runs_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `cleanup_handler_runs_cleanup_run_id_index`: `CREATE INDEX cleanup_handler_runs_cleanup_run_id_index ON public.cleanup_handler_runs USING btree (cleanup_run_id)`
+- `cleanup_handler_runs_handler_started_at_index`: `CREATE INDEX cleanup_handler_runs_handler_started_at_index ON public.cleanup_handler_runs USING btree (handler, started_at)`
+- `cleanup_handler_runs_pkey`: `CREATE UNIQUE INDEX cleanup_handler_runs_pkey ON public.cleanup_handler_runs USING btree (id)`
+
+#### cleanup_runs
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| status | character varying / varchar | NO | character varying(16) NOT NULL |
+| started_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone NOT NULL |
+| finished_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+
+Constraints:
+- `cleanup_runs_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `cleanup_runs_pkey`: `CREATE UNIQUE INDEX cleanup_runs_pkey ON public.cleanup_runs USING btree (id)`
+- `cleanup_runs_started_at_index`: `CREATE INDEX cleanup_runs_started_at_index ON public.cleanup_runs USING btree (started_at)`
 
 #### failed_jobs
 

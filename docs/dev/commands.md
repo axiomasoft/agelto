@@ -63,6 +63,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 | `process:diagnostics [--json]` | Поиск зависших и аномальных состояний с агрегированным алертом |
 | `process:health-report [--sli] [--json]` | Отчёт о состоянии и операционные SLI |
 | `process:platform-readiness {platform} [--local]` | Проверка готовности площадки (сертификаты и доступность) |
+| `cleanup:run [--handler=] [--dry-run] [--apply] [--due] [--limit=]` | [Единая очистка](cleanup-pipeline.md). По умолчанию только просмотр |
 | `process:retention`, `process:prune-history` | Очистка устаревшего сырья, опубликованных сообщений и событий переходов |
 | `process:metrics-rebuild {projector}`, `process:metrics-rebuild-resume` | Пересборка счётчиков проекции и снятие зависшей блокировки |
 | `pipeline:status` | Срез по статусам документов и анализа |
@@ -108,8 +109,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 
 ## Расписание
 
-Планировщик (`routes/console.php`): каждую минуту — сердцебиение планировщика, `process:schedule-acquisition`,
-`llm:agenthub:sync`; каждые 5 минут — `process:health-report`, `process:diagnostics`, `horizon:snapshot`;
-каждые 15 минут — `ai:caches prune`; ежечасно — `process:retention`, `documents:purge-temp`,
-`proxyma:prune`, `llm:billing:sync`; ежедневно — `partitions:maintain`; еженедельно —
-`process:platform-readiness eis`.
+В `routes/console.php` каждую минуту запускаются сердцебиение планировщика, `process:schedule-acquisition`,
+`llm:agenthub:sync` и `cleanup:run --due --apply`. Интервалы отдельных [политик очистки](cleanup-pipeline.md)
+задаются в Filament. Каждые 5 минут выполняются `process:health-report`, `process:diagnostics` и `horizon:snapshot`.
+Ежечасно запускается `llm:billing:sync`, ежедневно — `partitions:maintain`, еженедельно — `process:platform-readiness eis`.

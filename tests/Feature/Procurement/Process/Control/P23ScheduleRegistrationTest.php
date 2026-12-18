@@ -7,7 +7,7 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\File;
 
-test('routes/console.php регистрирует все 6 плановых задач этапа P2.3 с защитой от перекрытия', function (): void {
+test('routes/console.php регистрирует задачи этапа P2.3 и единый слот очистки с защитой от перекрытия', function (): void {
     $schedule = app(Schedule::class);
     $before = count($schedule->events());
 
@@ -18,11 +18,14 @@ test('routes/console.php регистрирует все 6 плановых за
     $expectations = [
         'llm:agenthub:sync' => '* * * * *',
         'llm:billing:sync' => '0 * * * *',
-        'ai:caches prune' => '*/15 * * * *',
+        'cleanup:run --due --apply' => '* * * * *',
         'horizon:snapshot' => '*/5 * * * *',
-        'documents:purge-temp' => '0 * * * *',
         'process:platform-readiness eis' => '0 0 * * 0',
     ];
+
+    foreach (['process:retention', 'documents:purge-temp', 'documents:blobs:gc', 'documents:representations:gc', 'proxyma:prune', 'ai:caches prune'] as $old) {
+        expect($events->contains(fn (Event $event): bool => str_contains((string) $event->command, $old)))->toBeFalse();
+    }
 
     foreach ($expectations as $command => $expectedExpression) {
         $event = $events->first(

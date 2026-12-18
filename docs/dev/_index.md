@@ -74,6 +74,7 @@ status: living
 - [Обновление окружения](runbooks/environment-upgrade.md)
 - [Предложения и открытые решения](proposals.md)
 - [База данных](database.md)
+- [Политики очистки и история прогонов](cleanup-pipeline.md)
 - [Сетевой слой и прокси](network-layer.md)
 - [Админ-панель](admin-panel.md)
 - [Карта жизненного цикла](entity-lifecycle-map.md)

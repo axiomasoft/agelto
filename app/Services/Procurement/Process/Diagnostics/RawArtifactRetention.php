@@ -19,17 +19,20 @@ final readonly class RawArtifactRetention
 
     private const int ADVISORY_LOCK_WAIT_US = 200_000;
 
-    public function prune(int $limit): int
+    public function prune(int $limit, int $hours = 720, bool $dryRun = false): int
     {
-        $rows = $this->artifacts->retired($limit);
+        $rows = $this->artifacts->retired($limit, $hours);
+        if ($dryRun) {
+            return $rows->count();
+        }
         $deleted = 0;
         foreach ($rows as $row) {
             if (! is_string($row->disk) || ! is_string($row->path) || ! str_starts_with($row->path, 'raw/')) {
                 throw new \LogicException('Invalid retired raw artifact address.');
             }
-            $deleted += self::withAddress($row->disk, $row->path, function () use ($row): int {
+            $deleted += self::withAddress($row->disk, $row->path, function () use ($row, $hours): int {
                 // The producer shares this gate and refreshes last_seen_at before object I/O.
-                $eligible = $this->artifacts->unchanged($row);
+                $eligible = $this->artifacts->unchanged($row, $hours);
                 if (! $eligible) {
                     return 0;
                 }

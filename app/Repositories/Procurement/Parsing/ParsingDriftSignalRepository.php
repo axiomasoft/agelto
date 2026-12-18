@@ -121,10 +121,18 @@ final readonly class ParsingDriftSignalRepository
         return $result;
     }
 
-    public function pruneExpired(?CarbonInterface $now = null): int
+    public function pruneExpired(?CarbonInterface $now = null, int $hours = 0, int $limit = 500, bool $dryRun = false): int
     {
+        $at = $now ?? now();
+        $candidates = DB::table('prc_parsing_drift_signals')->select('id')
+            ->where('expires_at', '<=', $at)
+            ->where('last_seen_at', '<=', $at->copy()->subHours($hours))
+            ->orderBy('expires_at')->orderBy('id')->limit($limit);
+        if ($dryRun) {
+            return DB::query()->fromSub($candidates, 'candidates')->count();
+        }
+
         return DB::table('prc_parsing_drift_signals')
-            ->where('expires_at', '<=', $now ?? now())
-            ->delete();
+            ->whereIn('id', $candidates->lock('FOR UPDATE SKIP LOCKED'))->delete();
     }
 }

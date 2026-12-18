@@ -11,17 +11,17 @@ use Illuminate\Support\Facades\DB;
 final readonly class RawArtifactRepository
 {
     /** @return Collection<int, \stdClass> */
-    public function retired(int $limit): Collection
+    public function retired(int $limit, int $hours = 720): Collection
     {
-        return DB::table('prc_raw_artifacts')->whereRaw("last_seen_at < clock_timestamp() - interval '30 days'")
+        return DB::table('prc_raw_artifacts')->whereRaw('last_seen_at < clock_timestamp() - make_interval(hours => ?::int)', [max(720, $hours)])
             ->where('path', 'not like', 'raw/acquisition/%')->orderBy('last_seen_at')->orderBy('id')->limit($limit)->get();
     }
 
-    public function unchanged(\stdClass $row): bool
+    public function unchanged(\stdClass $row, int $hours = 720): bool
     {
         return DB::table('prc_raw_artifacts')->where('id', $row->id)
             ->where('last_seen_at', $row->last_seen_at)
-            ->whereRaw("last_seen_at < clock_timestamp() - interval '30 days'")->exists();
+            ->whereRaw('last_seen_at < clock_timestamp() - make_interval(hours => ?::int)', [max(720, $hours)])->exists();
     }
 
     public function deleteUnchanged(\stdClass $row): int

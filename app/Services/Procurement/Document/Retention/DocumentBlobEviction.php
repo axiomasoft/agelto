@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Document\Retention;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\EvictedDocumentRepository;
@@ -23,6 +24,7 @@ final readonly class DocumentBlobEviction
         private BlobRetentionRepository $repository,
         private ArchiveMemberVerification $members,
         private EvictedDocumentRepository $evicted,
+        private CleanupPolicyRepository $policies,
     ) {}
 
     /** Called after durable screening. A missing candidate will be checked by the scheduled sweep. */
@@ -32,12 +34,21 @@ final readonly class DocumentBlobEviction
             return;
         }
         TransactionGuard::forbidActive('Document screening retention');
+        $overrides = $this->policies->overrides();
+        $originals = $this->policies->get('documents.blobs', $overrides);
+        if (! $originals->active() || $originals->hours() > 0) {
+            return;
+        }
         $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
         $candidate = $this->repository->forScreening($versionId, $policy);
         if ($candidate === null || ! $this->evict($candidate, $policy) || ! Config::boolean('documents.retention.representations_enabled')) {
             return;
         }
-        foreach ($this->evicted->representations(100, versionId: $versionId) as $row) {
+        $representations = $this->policies->get('documents.non_estimates', $overrides);
+        if (! $representations->active() || $representations->hours() > 0) {
+            return;
+        }
+        foreach ($this->evicted->representations(min(100, $representations->batch_limit), versionId: $versionId) as $row) {
             if ($row !== null) {
                 $this->evictRepresentation($row);
             }
@@ -95,7 +106,7 @@ final readonly class DocumentBlobEviction
         return $ticket !== null && $this->delete($ticket);
     }
 
-    public function evictRepresentation(LedgerRow $candidate): bool
+    public function evictRepresentation(LedgerRow $candidate, int $hours = 0): bool
     {
         TransactionGuard::forbidActive('Document representation eviction');
         if (! Config::boolean('documents.retention.enabled') || ! Config::boolean('documents.retention.representations_enabled')) {
@@ -106,7 +117,7 @@ final readonly class DocumentBlobEviction
         if (! $signals->allowsRemoval(false)) {
             return false;
         }
-        $ticket = $this->evicted->claimRepresentation($candidate);
+        $ticket = $this->evicted->claimRepresentation($candidate, $hours);
 
         return $ticket !== null && $this->delete($ticket);
     }
