@@ -455,7 +455,7 @@ final readonly class ProcurementSiblingDeduplicator
      * @param  (\Closure(bool=): void)|null  $heartbeat
      * @return list<array{int, string, int, int}>
      */
-    private function matchingSiblings(array $rows, ?\Closure $heartbeat): array
+    private function matchingSiblings(array $rows, ?\Closure $heartbeat = null): array
     {
         if (count($rows) < 2) {
             return [];
