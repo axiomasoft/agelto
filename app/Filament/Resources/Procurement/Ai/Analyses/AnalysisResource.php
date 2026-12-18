@@ -77,6 +77,7 @@ class AnalysisResource extends Resource implements HasOwnerVisibilityQuery
             'estimates.platform',
             'reviewedBy',
         ]);
+        app(AnalysisReadRepository::class)->withProblemTelemetry($analyses);
 
         return $query;
     }

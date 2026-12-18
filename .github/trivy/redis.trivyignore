@@ -3,6 +3,12 @@
 #
 # busybox httpd document-root disclosure: the redis container never runs busybox httpd.
 CVE-2026-140044 exp:2027-01-15
+# Drop both entries when the Alpine 3.23 image ships busybox >= 1.37.0-r34.
+# wget FTP resume: neither the Redis entrypoint nor the health check downloads files.
+CVE-2026-124747 exp:2027-01-15
+# ash field splitting: the entrypoint quotes its arguments and uses fixed Compose commands.
+# Redis client data is handled by redis-server after exec, outside the shell.
+CVE-2026-38754 exp:2027-01-15
 # OpenSSL QUIC frame/memory DoS: redis TLS uses TCP only and never enables QUIC.
 CVE-2026-107494 exp:2027-01-15
 CVE-2026-124709 exp:2027-01-15

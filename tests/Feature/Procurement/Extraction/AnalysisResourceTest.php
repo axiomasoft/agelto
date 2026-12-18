@@ -48,6 +48,7 @@ use Livewire\Livewire;
 use Symfony\Component\DomCrawler\Crawler;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -466,6 +467,7 @@ test('список анализов показывает заблокирова�
     ScreeningRuntimeFixtures::bind();
     $sync = app(ProcessAuthoritySync::class);
     $sync->ensureBaseline();
+    ExecutionFixtures::ensureWorkScopes(StageCode::Extraction, 'manual');
     $sync->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
     $sync->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
     $sync->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
@@ -491,6 +493,7 @@ test('список анализов показывает заблокирова�
         ->assertCanNotSeeTableRecords([$healthy])
         ->filterTable('blocked_reason', 'ingest_invalid_input')
         ->assertCanSeeTableRecords([$ingestBlocked])
+        ->assertTableColumnStateSet('failure_reason', 'Невалидный вход (ingest_invalid_input)', record: $ingestBlocked)
         ->assertCanNotSeeTableRecords([$policyBlocked, $invalidResp, $healthy])
         ->removeTableFilter('blocked_reason')
         ->filterTable('blocked_reason', BlockedReason::PolicyReview->value)

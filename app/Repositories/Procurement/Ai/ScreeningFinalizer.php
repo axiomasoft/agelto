@@ -225,11 +225,14 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $effectiveTier = $guard?->complexityTier;
         $effectiveTrack = $guard?->analysisTrack;
         if ($wasHybridEscalated) {
-            $payloadTrack = $this->mapping->hybridEscalation($run->id)['target_track'] ?? $accepted->hybridEscalationPayload['target_track'] ?? null;
+            $escalation = $this->mapping->hybridEscalation($run->id) ?? $accepted->hybridEscalationPayload;
+            $payloadTrack = $escalation['target_track'] ?? null;
             $effectiveTrack = in_array($payloadTrack, [ComplexityGuard::TRACK_2B_EXCEL_LLM, ComplexityGuard::TRACK_3_LLM], true)
                 ? $payloadTrack
                 : ComplexityGuard::TRACK_3_LLM;
-            if ($effectiveTrack !== ComplexityGuard::TRACK_2B_EXCEL_LLM || $effectiveTier === null) {
+            // Локальные строки сохраняют трек 2b, но ошибки разбора повышают сложность оставшихся окон.
+            if ($effectiveTrack !== ComplexityGuard::TRACK_2B_EXCEL_LLM || $effectiveTier === null
+                || ($escalation['target_complexity_tier'] ?? null) === ComplexityTier::Medium->value) {
                 $effectiveTier = $effectiveTier === ComplexityTier::High ? ComplexityTier::High : ComplexityTier::Medium;
             }
         } elseif (! $isTrack2aHybrid && in_array($effectiveTrack, [ComplexityGuard::TRACK_2A_HYBRID_EXCEL, ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED], true)) {

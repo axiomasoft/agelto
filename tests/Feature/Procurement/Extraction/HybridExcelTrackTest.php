@@ -661,7 +661,7 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
     Http::assertNothingSent();
 });
 
-test('сквозной Process Core: при >5% ошибок Track 2a автоматически эскалирует в Track 2b/3 (medium) и создаёт ExtractionWindowInput', function (): void {
+test('сквозной Process Core: при >5% ошибок и точном манифесте Track 2a эскалирует в Track 2b (medium) и создаёт ExtractionWindowInput', function (): void {
     $period = FinancialFixtures::reset();
     AiFixtures::ensurePromptsSeeded();
     AiFixtures::storageDomains();
@@ -785,9 +785,10 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
     $escalation = app(AnalysisRequestRepository::class)->hybridEscalation($run->id);
     $routing = app(AnalysisRequestRepository::class)->readDocumentRoutingInputs($run->documentVersionId);
 
-    expect($runRow->analysis_track)->toBe(ComplexityGuard::TRACK_3_LLM)
+    expect($runRow->analysis_track)->toBe(ComplexityGuard::TRACK_2B_EXCEL_LLM)
         ->and($runRow->complexity_tier)->toBe(ComplexityTier::Medium->value)
         ->and($escalation)->not->toBeNull()
+        ->and(ExtractionFixture::field($escalation, 'local_rows'))->not->toBeEmpty()
         ->and(ExtractionFixture::field($escalation, 'reason'))->toBe(HybridExcelTrack::ESCALATION_REASON)
         ->and(ExtractionFixture::field($routing, 'tier'))->toBe(ComplexityTier::Medium)
         ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBeGreaterThan(0)
