@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Ops;
+
+use App\Services\Ops\Checks\Measurements;
+use App\Services\Ops\Data\Checker;
+use App\Services\Ops\Data\CheckResult;
+use App\Services\Ops\Data\Policy;
+use App\Services\Ops\Data\Slot;
+use App\Services\Ops\Data\Status;
+use App\Support\Time\Monotonic;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+final readonly class Supervisor
+{
+    public function __construct(private CheckSlots $slots, private Measurements $measurements) {}
+
+    /** @return array<string, list<CheckResult>> */
+    public function run(string $environment, Policy $policy, bool $dryRun): array
+    {
+        $started = Monotonic::seconds();
+        $at = $this->slots->now();
+        $report = [];
+
+        try {
+            foreach (Checker::cases() as $checker) {
+                $slot = $this->slots->claim($environment, $checker, $at, $policy, $dryRun);
+                if ($slot === null) {
+                    continue;
+                }
+                $begin = Monotonic::seconds();
+                try {
+                    $results = $begin - $started >= 45
+                        ? $this->unavailable($slot, 'budget_exhausted')
+                        : $this->measure($slot);
+                } catch (Throwable) {
+                    $results = $this->unavailable($slot, 'source_unavailable');
+                }
+
+                $duration = (int) ((Monotonic::seconds() - $begin) * 1000);
+                if ($dryRun || $this->slots->complete($slot, $results, $duration)) {
+                    $report[$checker->value] = $results;
+                }
+            }
+        } finally {
+            DB::purge('ops_observer');
+        }
+
+        return $report;
+    }
+
+    /** @return list<CheckResult> */
+    private function measure(Slot $slot): array
+    {
+        $collect = fn () => $this->measurements->collect($slot->checker, $slot->asOf, $slot->policy, $slot->expectedSince());
+        if (! in_array($slot->checker, [Checker::Daemons, Checker::Queues, Checker::Holds, Checker::Estimates], true)) {
+            return $collect();
+        }
+
+        // A separate read-only session keeps Horizon/Redis outside the writer transaction.
+        if (! isset(DB::getConnections()['ops_observer'])) {
+            $config = DB::connection()->getConfig();
+            if (! is_array($config)) {
+                throw new \LogicException('Database configuration is missing.');
+            }
+            unset($config['read'], $config['write']);
+            $connection = DB::connectUsing('ops_observer', $config);
+            try {
+                $connection->statement('SET default_transaction_read_only = on');
+                $connection->statement("SET statement_timeout = '2s'");
+                $connection->statement("SET lock_timeout = '200ms'");
+            } catch (Throwable $failure) {
+                DB::purge('ops_observer');
+                throw $failure;
+            }
+        }
+
+        return DB::usingConnection('ops_observer', $collect);
+    }
+
+    /** @return list<CheckResult> */
+    private function unavailable(Slot $slot, string $code): array
+    {
+        $results = [];
+        foreach ($slot->previous as $previous) {
+            if (is_array($previous) && is_string($previous['check_id'] ?? null) && is_string($previous['scope'] ?? null)) {
+                $results[] = new CheckResult($previous['check_id'], $previous['scope'], $slot->asOf,
+                    Status::Unknown, diagnostic: $code, stage: is_string($previous['stage'] ?? null) ? $previous['stage'] : null);
+            }
+        }
+
+        return $results ?: [new CheckResult('T02', 'source:'.$slot->checker->value, $slot->asOf, Status::Unknown, diagnostic: $code)];
+    }
+}
