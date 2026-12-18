@@ -31,10 +31,12 @@ use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\EisDetailSource;
+use App\Services\Procurement\Acquisition\Diagnostics\BlockedBrowserUploads;
 use App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionRuntime;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -272,9 +274,19 @@ test('полный браузерный путь листинга ЕИС: enqueu
         ->and($tasks[0]->status)->toBe('pending')
         ->and($tasks[0]->target_url)->toContain('zakupki.gov.ru/epz/order/orderCsvSettings/download.html');
     $taskId = (string) $tasks[0]->id;
+    $pool = app(ProxyPool::class);
+    $pending = $pool->status()[0];
+    expect($pending->int('occupied'))->toBe(1)
+        ->and($pending->int('running_attempt'))->toBe(0)
+        ->and($pending->int('bh_pending'))->toBe(1)
+        ->and(DB::table('prc_process_work')->where('id', $run['work']->value->value)->value('proxy_owner_generation'))->toBeNull();
 
     app(WorkFinalizer::class)->finish($lease1, $outcome1);
     expect(DB::table('prc_process_work')->where('id', $run['work']->value->value)->value('state'))->toBe('deferred');
+
+    $fallback = DB::table('prc_process_work')->where('id', $run['work']->value->value)
+        ->selectRaw('extract(epoch FROM due_at - updated_at) AS seconds')->sole();
+    expect((float) $fallback->seconds)->toBeBetween(50, 60);
 
     // 2. Повторный запуск до загрузки идемпотентен: не плодит дубль задачи.
     $lease1b = FinalizeFixtures::rerun($run['work']);
@@ -295,6 +307,11 @@ test('полный браузерный путь листинга ЕИС: enqueu
         ->assertJsonPath('task.task_kind', AgeltoBrowseHubTasks::KIND_LISTING_CSV)
         ->assertJsonPath('task.document_id', null)
         ->assertJsonPath('task.lease_attempt', 1);
+
+    $leased = $pool->status()[0];
+    expect($leased->int('occupied'))->toBe(1)
+        ->and($leased->int('bh_pending'))->toBe(0)
+        ->and($leased->int('bh_leased'))->toBe(1);
 
     // 4. Невалидный HTML/Anubis отклоняется контроллером с 422 challenge_or_html_payload.
     $anubisHtml = '<!DOCTYPE html><html><body><div id="anubis_challenge">Proof of work</div></body></html>';
@@ -336,6 +353,10 @@ test('полный браузерный путь листинга ЕИС: enqueu
     // Work должен проснуться (deferred -> ready).
     expect(DB::table('prc_process_work')->where('id', $run['work']->value->value)->value('state'))->toBe('ready')
         ->and(DB::table($tasksTable)->where('id', $taskId)->value('status'))->toBe('uploaded');
+
+    expect($pool->status())->toBeEmpty()
+        ->and(DB::table('prc_process_transitions')->where('work_id', $run['work']->value->value)
+            ->where('reason_code', 'desktop_download_uploaded')->count())->toBe(1);
 
     // 6. Повторный запуск AcquisitionHandler читает загруженный CSV, валидирует provenance и закрывает pass 1.
     $lease2 = FinalizeFixtures::running($run['work']);
@@ -462,6 +483,10 @@ test('исчерпание ошибок браузера (anubis_blocked / brows
         'detail' => 'Anubis challenge rejected',
         'retryable' => false,
     ])->assertOk()->assertJsonPath('status', 'failed');
+
+    expect(app(ProxyPool::class)->status())->toBeEmpty()
+        ->and(DB::table('prc_process_transitions')->where('work_id', $run['work']->value->value)
+            ->where('reason_code', 'desktop_download_failed')->count())->toBe(1);
 
     // Work проснулся после fail -> retry 2 ставит вторую задачу с RateLimit.
     expect(DB::table('prc_process_work')->where('id', $run['work']->value->value)->value('state'))->toBe('ready');
@@ -861,4 +886,34 @@ test('detail_part не помечается consumed до успешного р�
     // Потребление через transport->consume переводит задачу в consumed.
     $transport->consume($parsedOutcome->desktopTaskId);
     expect(DB::table($tasksTable)->where('id', $goodTask->id)->value('status'))->toBe('consumed');
+});
+
+test('диагностика policy_review отмечает 14 суток и сохраняет обе ссылки на один результат', function (): void {
+    $tasks = app(AgeltoBrowseHubTasks::class);
+    $body = 'fixture';
+    $ref = AiFixtures::output($body);
+    $blob = DB::table('prc_document_blobs')->where('object_key', $ref->key)->value('id');
+    foreach ([13, 14] as $days) {
+        $work = ExecutionFixtures::detailWork();
+        $task = $tasks->enqueueTextTaskForWork(
+            workId: $work->value, platformCode: 'eis', sourceUrl: 'https://example.test/card.html',
+            refererUrl: null, expectedFilename: 'card.html', routeProfileKey: 'cards', maxBytes: 1024,
+            contextPayload: ['reading_key' => hash('sha256', (string) $days)], taskKind: AgeltoBrowseHubTasks::KIND_DETAIL_PART,
+        );
+        DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'blocked', 'reason_code' => 'policy_review']);
+        DB::table(SchemaTables::table('tasks'))->where('id', $task->id)->update([
+            'status' => 'uploaded', 'artifact_ref' => $blob, 'artifact_size_bytes' => strlen($body),
+            'artifact_sha256' => DB::raw("decode('".hash('sha256', $body)."','hex')"),
+            'updated_at' => DB::raw("clock_timestamp() - interval '{$days} days'"),
+        ]);
+        DB::table('prc_browsehub_task_links')->where('task_id', $task->id)->update(['uploaded_blob_id' => $blob]);
+    }
+
+    $results = app(BlockedBrowserUploads::class)->oldest();
+    expect($results)->toHaveCount(2)
+        ->and($results[0]->bool('escalate'))->toBeTrue()
+        ->and($results[1]->bool('escalate'))->toBeFalse()
+        ->and($tasks->reconcileTerminalOwnerTasks())->toBe(0)
+        ->and(app(ProxyPool::class)->status())->toBeEmpty()
+        ->and(DB::table('prc_browsehub_task_links')->where('uploaded_blob_id', $blob)->where('is_active', true)->count())->toBe(2);
 });

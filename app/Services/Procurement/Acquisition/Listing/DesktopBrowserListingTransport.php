@@ -29,11 +29,14 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\BrowseHub\DesktopAttemptsExhausted;
 use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Network\BrowserProfileCapacity;
+use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Files\MimeDetector;
+use BrowseHub\Application\Sync\WorkstationSyncService;
 use League\Flysystem\FilesystemException;
 
 /**
@@ -47,6 +50,8 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         private BlobStore $blobs,
         private ResponseDecoder $decoder,
         private PlatformChallengeResolver $challenges,
+        private WorkstationSyncService $workstations,
+        private ProxyPool $pool,
     ) {}
 
     public function fetch(
@@ -81,7 +86,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             if (in_array($status, ['pending', 'leased'], true)) {
                 return new TransportDeferred(
                     NetworkDeferralReason::WaitingRemoteJob,
-                    $this->retryAfter($context, $deferSeconds),
+                    $this->remoteDeadline($context),
                 );
             }
 
@@ -155,7 +160,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             if ($activeStatus === 'leased') {
                 return new TransportDeferred(
                     NetworkDeferralReason::WaitingRemoteJob,
-                    $this->retryAfter($context, $deferSeconds),
+                    $this->remoteDeadline($context),
                 );
             }
             if (in_array($activeStatus, ['pending', 'uploaded'], true)) {
@@ -228,7 +233,8 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         array $readingContext = [],
         string $stageLabel = 'listing',
     ): TransportOutcome {
-        if (! $this->tasks->hasEligibleDownloadProfile($routeProfileKey, $platformCode, $allowDirect)) {
+        $profiles = BrowserProfileCapacity::forRoute($this->taskReads, $this->workstations, $platformCode, $routeProfileKey, $allowDirect);
+        if ($profiles->profiles === 0) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
                 'stage' => $stageLabel,
                 'platform' => $platformCode,
@@ -272,7 +278,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             ...($readingContext !== [] ? ['reading' => $readingContext] : []),
         ];
         try {
-            $this->tasks->enqueueTextTaskForWork(
+            $this->pool->enqueueBrowser($context->lease(), $profiles, fn () => $this->tasks->enqueueTextTaskForWork(
                 workId: $workId,
                 platformCode: $platformCode,
                 sourceUrl: $sourceUrl,
@@ -284,12 +290,14 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 taskKind: $taskKind,
                 lease: $context->lease(),
                 allowHtml: $allowHtml,
-            );
+            ));
         } catch (DesktopAttemptsExhausted) {
             return new TransportBlocked(NetworkBlockedReason::PolicyReview);
         }
 
-        return new TransportDeferred($reason, $this->retryAfter($context, $deferSeconds));
+        return new TransportDeferred($reason, $reason === NetworkDeferralReason::WaitingRemoteJob
+            ? $this->remoteDeadline($context)
+            : $this->retryAfter($context, $deferSeconds));
     }
 
     private function consumeUploaded(
@@ -601,6 +609,12 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         }
 
         return $taskKind === 'detail_part' ? 'detail' : 'listing';
+    }
+
+    // Uploaded/failed будят владельца через TaskLifecycleObserver. Страховка с jitter финализатора ≤ 60 с.
+    private function remoteDeadline(ExecutionContext $context): RetryAt
+    {
+        return $this->retryAfter($context, 54);
     }
 
     private function retryAfter(ExecutionContext $context, int $seconds): RetryAt
