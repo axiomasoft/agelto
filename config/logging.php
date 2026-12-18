@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Support\Telemetry\DailyLogFallback;
 use App\Support\Telemetry\SafeJsonLogProcessor;
 use App\Support\Telemetry\SafeLogChannelTap;
 use Monolog\Formatter\JsonFormatter;
@@ -203,7 +204,7 @@ return [
             'level' => env('LOG_NETWORK_LEVEL', env('LOG_LEVEL', 'info')),
             'days' => $operationalLogDays,
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -243,7 +244,7 @@ return [
             'level' => env('LOG_ALERTS_LEVEL', env('LOG_LEVEL', 'warning')),
             'days' => $operationalLogDays,
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 

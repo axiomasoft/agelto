@@ -251,7 +251,18 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 }
             } while (true);
             $authorized = true;
-            $capability = $claims->activate($candidate);
+            try {
+                $capability = $claims->activate($candidate);
+            } catch (\LogicException $failure) {
+                // Финансовый claim уже зафиксирован, но ProviderDispatch ещё не получил транспорт.
+                $id = new Uuid($operation->physicalCallId);
+                if (! $candidate->isActivated() || ! $candidate->operationId->equals($id) || ! $candidate->physicalAttemptId->equals($id)
+                    || ! app(ProxymaDispatchProofVerifier::class)->isDispatchRefusedNotSent(TenantKey::system(), $id, $id)) {
+                    throw $failure;
+                }
+
+                return $this->settleRefusedDispatch($operation, $wire);
+            }
 
             return new SendClaimResult(new ProxymaPreparedTransport($capability, $wire, $operation->physicalCallId,
                 $capability->latestStartMonotonicNs, new RuntimePhysicalTransport(app()->makeWith(PhysicalTransport::class, ['cancelled' => function (): bool {
@@ -296,6 +307,21 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         }
     }
 
+    private function settleRefusedDispatch(AuthorizedProviderOperation $operation, ProviderWireRequest $wire): SendClaimResult
+    {
+        return $this->transactions->run(function () use ($operation, $wire): SendClaimResult {
+            $call = $this->requests->lock($this->requests->get($operation->physicalCallId));
+            if (! $call->claimed || ! $call->authorization->sameAuthorityAs($operation)
+                || $call->wireFingerprint !== $wire->fingerprint || $call->context->account !== $wire->operation->context->account) {
+                return new SendClaimResult(null, ProviderSendDenial::PolicyReview);
+            }
+            $this->requests->interruptLocked($call, provedNotSent: true);
+
+            return new SendClaimResult(null, $this->requests->get($operation->physicalCallId)->outcome === 'not_sent'
+                ? ProviderSendDenial::Dependency : ProviderSendDenial::PolicyReview);
+        });
+    }
+
     private static function admissionDenial(string $reason): ProviderSendDenial
     {
         return match ($reason) {
@@ -308,7 +334,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             'target_cooldown' => ProviderSendDenial::TargetCooldown,
             'send_budget_unavailable', 'quota_exhausted', 'quota_window_exhausted' => ProviderSendDenial::RateLimit,
             'operation_deadline', 'operation_deadline_out_of_bounds', 'slice_exhausted', 'work_budget_exhausted', 'reservation_cost_or_work_conflict' => ProviderSendDenial::SliceExhausted,
-            'reservation_deadline', 'claim_deadline', 'demand_terminal', 'policy_revision_changed', 'policy_or_binding_changed', 'policy_snapshot_stale', 'claim_evidence_changed', 'profile_membership_changed', 'route_revision_changed', 'target_revision_changed', 'endpoint_revision_changed', 'route_scope_snapshot_changed', 'conflict_set_changed' => ProviderSendDenial::Dependency,
+            'reservation_deadline', 'claim_deadline', 'final_send_cas_denied', 'demand_terminal', 'policy_revision_changed', 'policy_or_binding_changed', 'policy_snapshot_stale', 'claim_evidence_changed', 'profile_membership_changed', 'route_revision_changed', 'target_revision_changed', 'endpoint_revision_changed', 'route_scope_snapshot_changed', 'conflict_set_changed' => ProviderSendDenial::Dependency,
             'owner_lost', 'owner_deadline', 'owner_snapshot_stale', 'operation_owner_lost', 'operation_not_active', 'probe_ownership_lost' => ProviderSendDenial::Revoked,
             default => ProviderSendDenial::Configuration,
         };

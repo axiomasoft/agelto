@@ -95,8 +95,15 @@ final readonly class AnalysisCallCoordinator
             $mapping = $this->mapping->active($lease->workId);
             if ($call->authorization != $operation || ! $plan instanceof ProviderRecoveryPlan
                 || $mapping?->physicalCallId !== $operation->physicalCallId
-                || $plan->physicalCallId->value !== $operation->physicalCallId
-                || ! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
+                || $plan->physicalCallId->value !== $operation->physicalCallId) {
+                throw new OperationDenied('unsafe_provider_retry');
+            }
+            // После обрыва между authorize и claim закрываем резерв под теми же блокировками, что и при отправке.
+            if (! $call->claimed && $call->outcome === null) {
+                $this->requests->interruptLocked($call);
+                $call = $this->requests->get($operation->physicalCallId);
+            }
+            if (! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
                 throw new OperationDenied('unsafe_provider_retry');
             }
             $synced = $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(ProviderRecoveryMode::KnownRetryEligible,

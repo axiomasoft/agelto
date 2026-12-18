@@ -298,7 +298,7 @@ final readonly class CallerOutbound
     private function canRevalidateStalePreauthorization(X\ExecutionBlocked $result, OutboundRequestPlan $plan): bool
     {
         if ($result->reason !== X\BlockedReason::ConfigurationHold
-            || $result->safeDetails !== ['admission_reason' => 'claim_evidence_changed']
+            || ! in_array($result->safeDetails, [['admission_reason' => 'claim_evidence_changed'], ['admission_reason' => 'final_send_cas_denied']], true)
             || $result->attemptIds !== []
             || ! in_array($plan->method, ['GET', 'HEAD'], true)
             || $plan->idempotency !== E\IdempotencyClass::ReadOnly
