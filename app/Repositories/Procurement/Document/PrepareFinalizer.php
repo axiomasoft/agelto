@@ -34,6 +34,7 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
@@ -75,6 +76,9 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
+        if ($progress instanceof StalledOcrCheckpoint) {
+            $progress = $progress->manifest;
+        }
         if (! $input instanceof PrepareInput || ! $progress instanceof PrepareOcrCheckpoint || ($progress->recipeHash !== null && $input->preparationRecipeHash != $progress->recipeHash)) {
             throw new \InvalidArgumentException('Preparation checkpoint binding mismatch.');
         }

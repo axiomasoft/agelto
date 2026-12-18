@@ -111,11 +111,30 @@ final class PreparePolicy
             throw new \InvalidArgumentException('documents.prepare.quality_threshold');
         }
         $this->defaultThreshold = (float) $threshold;
+        $slice = $config->integer('process.stages.prepare.slice');
+        $job = $config->integer('process.queues.prepare.job_timeout');
+        $claim = $config->integer('process.stages.prepare.claim_visibility');
+        $lease = $config->integer('process.stages.prepare.lease');
+        $horizon = $config->integer('horizon.defaults.supervisor-process-prepare.timeout');
+        $grace = $this->integer($config, 'kill_grace_seconds', 300);
+        if ($slice >= $job || $job >= $claim || $job >= $horizon || $horizon + $grace >= $lease) {
+            throw new \InvalidArgumentException('Invalid prepare slice, job, claim or worker shutdown deadlines.');
+        }
         if ($this->setupSeconds + $this->batchSeconds + $this->persistenceSeconds > $this->chainSeconds
-            || $this->reserveSeconds < 30 || $this->chainSeconds + $this->reserveSeconds > 240 || $this->tmpBytes < $this->artifactBytes
+            || $this->reserveSeconds < 30 || $this->chainSeconds + $this->reserveSeconds > $slice || $this->tmpBytes < $this->artifactBytes
             || $this->durableDomain === $this->temporaryDomain || $config->get('documents.prepare.allow_degraded_representation') !== false) {
             throw new \InvalidArgumentException('Incompatible prepare profile or unsafe coverage default.');
         }
+    }
+
+    /** Include staged input, three converter copies, 120% of the unpack limit and one OCR batch. */
+    public function workspaceBytes(int $sourceBytes, int $unpackedBytes, int $rasterBytes): int
+    {
+        if ($sourceBytes < 0 || $unpackedBytes < 1 || $rasterBytes < 1) {
+            throw new \InvalidArgumentException('Missing prepare workspace estimate.');
+        }
+
+        return max($this->tmpBytes, 4 * $sourceBytes + $unpackedBytes + intdiv($unpackedBytes + 4, 5) + $rasterBytes);
     }
 
     /** No external reads inside the publication transaction. */

@@ -11,12 +11,17 @@ final readonly class DocumentAccessReadRepository
 {
     // Read committed settings also at the physical transfer boundary. A long-lived
     // worker's settings instance may predate a pause in another process.
-    public const string AUTOMATIC_DOWNLOAD_SQL = <<<'SQL'
+    public const string AUTOMATIC_SWITCH_SQL = <<<'SQL'
         EXISTS (SELECT 1 FROM prc_settings WHERE "group"='pipeline_concurrency'
             AND name='auto_analysis_enabled' AND payload::text='true')
-        AND NOT EXISTS (SELECT 1 FROM prc_control_scopes
+        SQL;
+
+    public const string DOWNLOAD_UNPAUSED_SQL = <<<'SQL'
+        NOT EXISTS (SELECT 1 FROM prc_control_scopes
             WHERE scope_key IN ('system','documents','documents:stage:download') AND desired_mode='paused')
         SQL;
+
+    public const string AUTOMATIC_DOWNLOAD_SQL = self::AUTOMATIC_SWITCH_SQL.' AND '.self::DOWNLOAD_UNPAUSED_SQL;
 
     // Download work normally has its own profile run, even for an operator's
     // request. A manual retry may instead be owned by the operator's run.

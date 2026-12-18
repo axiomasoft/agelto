@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Document;
 use App\Actions\Procurement\Process\CancelWork;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 
 /** Bounded independent producer; admission, fairness, delivery and recovery have one Process owner. */
@@ -16,6 +17,7 @@ final readonly class DocumentFeeder implements ReconcileCategory
         private DocumentWorkRepository $works,
         private DocumentRevalidator $revalidator,
         private AutomaticDownloadPolicy $downloads,
+        private DocumentBackpressure $pressure = new DocumentBackpressure,
     ) {}
 
     public function name(): string
@@ -26,6 +28,7 @@ final readonly class DocumentFeeder implements ReconcileCategory
     public function reconcile(?\Closure $heartbeat = null): int
     {
         $created = 0;
+        $this->pressure->observe();
 
         foreach ($this->works->orphanedInitialDownloads() as $orphan) {
             DaemonStopRequested::checkpoint($heartbeat);
@@ -34,9 +37,15 @@ final readonly class DocumentFeeder implements ReconcileCategory
 
         // Operator demand is independent of automatic analysis and always targets one document.
         DaemonStopRequested::checkpoint($heartbeat);
-        foreach ($this->works->pendingManualDownloadDocumentIds() as $documentId) {
-            DaemonStopRequested::checkpoint($heartbeat);
-            $created += $this->works->activate(documentId: $documentId, manualOnly: true);
+        if (config()->boolean('documents.backpressure.classified')) {
+            if ($this->works->pendingManualDownloadDocumentIds() !== []) {
+                $created += $this->works->grantManualDownloads(max(1, $this->downloads->initialDemandLimit()));
+            }
+        } else {
+            foreach ($this->works->pendingManualDownloadDocumentIds() as $documentId) {
+                DaemonStopRequested::checkpoint($heartbeat);
+                $created += $this->works->activate(documentId: $documentId, manualOnly: true);
+            }
         }
 
         // Initial downloads are granted by AnalysisFeeder. Only existing versions can be revalidated.

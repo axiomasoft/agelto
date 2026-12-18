@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Document\Prepare\PrepareReservations;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
@@ -28,7 +29,7 @@ final readonly class PrepareStorageRepository
     public function __construct(private AuthorityRepository $authority, private StorageCapacityRepository $capacity,
         private ProcessTransaction $transactions, private PreparePolicy $policy, private SubjectLockResolver $subjects) {}
 
-    public function reserve(ExecutionLease $lease): PrepareReservations|StageBlocked|null
+    public function reserve(ExecutionLease $lease, ?int $sourceBytes = null): PrepareReservations|StageBlocked|null
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
@@ -37,6 +38,10 @@ final readonly class PrepareStorageRepository
         $domain = $this->domain($this->policy->durableDomain);
         $tmp = $this->domain($this->policy->temporaryDomain);
         $artifactBytes = PreparedArtifactPublisher::resolveArtifactMaxBytes($this->policy);
+        $workspaceBytes = config()->boolean('documents.backpressure.guard_disk')
+            ? $this->policy->workspaceBytes($sourceBytes ?? config()->integer('documents.download.max_bytes'),
+                ArchiveBudget::resolve()->maxTotalBytes, config()->integer('documents.prepare.raster_batch_bytes'))
+            : $this->policy->tmpBytes;
         $reservations = new PrepareReservations(
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $domain, $lease->token, $lease->generation,
                 $artifactBytes, StoragePhase::Prepare, $this->policy->disk, $lease->workId->value, $lease->attemptId),
@@ -44,7 +49,7 @@ final readonly class PrepareStorageRepository
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $tmp, $lease->token, $lease->generation,
                 $artifactBytes + PrepareWorkspace::SPOOL_PROOF_BYTES, StoragePhase::Prepare, $this->policy->temporaryDisk, $lease->workId->value, $lease->attemptId),
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $tmp, $lease->token, $lease->generation,
-                $this->policy->tmpBytes, StoragePhase::Prepare, $this->policy->temporaryDisk, $lease->workId->value, $lease->attemptId));
+                $workspaceBytes, StoragePhase::Prepare, $this->policy->temporaryDisk, $lease->workId->value, $lease->attemptId));
         try {
             return $this->transactions->run(function () use ($snapshot, $lease, $reservations, $domain, $tmp): PrepareReservations|StageBlocked {
                 $prefix = $this->authority->lockPrefix($snapshot, false, storageDomains: [$domain, $tmp]);

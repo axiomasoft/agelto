@@ -414,3 +414,24 @@ test('превышение лимита при сохранении не зат�
         ->and(DB::table('prc_process_work')->where('id', $f->work->value->value)->value('checkpoint_seq'))->toBe(1)
         ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->whereIn('status', ['writing', 'reserved', 'staged', 'cleaning'])->count())->toBe(0);
 });
+
+test('третья подряд пустая попытка OCR блокирует работу без утечки резервов', function (): void {
+    $fixture = new PrepareFixtures;
+    $tools = new StubPdfTools(5, 1);
+    foreach ([1, 2, 3] as $attempt) {
+        $ctx = $fixture->context();
+        $outcome = $fixture->handler($tools)->execute($fixture->input, $ctx);
+        if ($attempt < 3) {
+            expect($outcome)->toBeInstanceOf(StagePartial::class)
+                ->and($outcome->checkpoint->consecutive)->toBe($attempt);
+        } else {
+            expect($outcome)->toEqual(new StageBlocked(BlockedReason::DocumentQuality));
+        }
+        expect(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    }
+    expect($tools->calls)->toBe([[0, 5], [0, 2], [0, 1]])
+        ->and(ExecutionFixtures::work($fixture->work)->state)->toBe('blocked')
+        ->and(DB::table('prc_document_representations')->count())->toBe(0)
+        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')
+            ->whereIn('status', ['reserved', 'writing', 'staged', 'cleaning'])->count())->toBe(0);
+});

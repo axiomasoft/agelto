@@ -16,6 +16,25 @@ return [
     // Canonical storage addresses; immutable rows retain their recorded disk.
     'disk' => $documentsDisk,
     'backpressure' => [
+        // Enable only after shadow comparison. Keep disk protection on during depth rollback.
+        'shadow' => env('DOCUMENTS_SHADOW_ADMISSION', false),
+        'classified' => env('DOCUMENTS_CLASSIFIED_DEPTH', false),
+        'guard_disk' => env('DOCUMENTS_GUARD_DISK', false),
+        'operator_count' => filter_var(env('DOCUMENTS_OPERATOR_LIMIT', 0), FILTER_VALIDATE_INT),
+        'operator_bytes' => filter_var(env('DOCUMENTS_OPERATOR_BYTES', 0), FILTER_VALIDATE_INT),
+        'awaiting_count' => filter_var(env('DOCUMENTS_AWAITING_LIMIT', 0), FILTER_VALIDATE_INT),
+        'awaiting_bytes' => filter_var(env('DOCUMENTS_AWAITING_BYTES', 0), FILTER_VALIDATE_INT),
+        // Local mount points measured by the worker, including the backing volume of remote disks.
+        'volumes' => [
+            'local' => env('DOCUMENTS_LOCAL_VOLUME', storage_path('app/private')),
+            's3' => env('DOCUMENTS_S3_VOLUME'),
+        ],
+        'min_free_bytes' => filter_var(env('DOCUMENTS_MIN_FREE_BYTES', 0), FILTER_VALIDATE_INT),
+        'min_free_inodes' => filter_var(env('DOCUMENTS_MIN_FREE_INODES', 0), FILTER_VALIDATE_INT),
+        'min_free_percent' => filter_var(env('DOCUMENTS_MIN_FREE_PERCENT', 0), FILTER_VALIDATE_INT),
+        'resume_bytes' => filter_var(env('DOCUMENTS_RESUME_BYTES', 0), FILTER_VALIDATE_INT),
+        'resume_inodes' => filter_var(env('DOCUMENTS_RESUME_INODES', 0), FILTER_VALIDATE_INT),
+        'reservation_inodes' => filter_var(env('DOCUMENTS_RESERVATION_INODES', 0), FILTER_VALIDATE_INT),
         'max_downloaded' => filter_var(env('DOCUMENTS_MAX_DOWNLOADED', 64), FILTER_VALIDATE_INT),
         'max_prepared' => filter_var(env('DOCUMENTS_MAX_PENDING_PREPARED', 256), FILTER_VALIDATE_INT),
         'download_bytes' => filter_var(env('DOCUMENTS_DOWNLOAD_STOP_BYTES', 0), FILTER_VALIDATE_INT),
@@ -47,6 +66,9 @@ return [
     ],
     'prepare' => [
         'max_ocr_pages' => 300,
+        'kill_grace_seconds' => 30,
+        'measure' => env('DOCUMENTS_MEASURE_PREPARE', false),
+        'raster_batch_bytes' => filter_var(env('DOCUMENTS_RASTER_BATCH_BYTES', 0), FILTER_VALIDATE_INT),
         'chain_seconds' => 200,
         'setup_seconds' => 30,
         'batch_seconds' => 150,

@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\ArchiveViolation;
 use App\Enums\Procurement\Document\DocumentFormat;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -142,12 +143,21 @@ final readonly class ArchivePrepareStrategy implements StagePrepareStrategy
                 skippedEntries: $expanded['skippedEntries'],
             ));
         } catch (ArchiveDepthExceededException $exception) {
+            if (config()->boolean('documents.backpressure.guard_disk')) {
+                throw new ArchiveValidationException('Archive depth limit exceeded.', ArchiveViolation::NestingTooDeep, $exception);
+            }
+
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveDepthExceeded, $exception->getMessage()));
         } catch (ArchivePasswordProtectedException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::PasswordProtected, $exception->getMessage()));
         } catch (ArchiveUnsupportedException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveUnsupported, $exception->getMessage()));
         } catch (ArchiveValidationException $exception) {
+            if (config()->boolean('documents.backpressure.guard_disk')
+                && in_array($exception->violation, [ArchiveViolation::ResourceLimit, ArchiveViolation::NestingTooDeep], true)) {
+                throw $exception;
+            }
+
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, $exception->violation->unprocessableReason(), $exception->getMessage()));
         } catch (OperationBudgetExceeded|SliceExhausted) {
             $persistArchiveProgress();

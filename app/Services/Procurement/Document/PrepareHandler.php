@@ -47,6 +47,7 @@ use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\LibreOfficeRetryPolicy;
 use App\Services\Procurement\Prepare\PrepareReuseService;
@@ -104,6 +105,10 @@ final readonly class PrepareHandler implements StageHandler
         }
         $execution->tick();
         $progress = $execution->lease()->checkpoint->stageProgress ?? new PrepareOcrCheckpoint;
+        $stalled = $progress instanceof StalledOcrCheckpoint && $progress->consecutive >= StalledOcrCheckpoint::LIMIT;
+        if ($progress instanceof StalledOcrCheckpoint) {
+            $progress = $progress->manifest;
+        }
         if (! $progress instanceof PrepareOcrCheckpoint) {
             throw new \InvalidArgumentException('Wrong preparation checkpoint.');
         }
@@ -120,7 +125,7 @@ final readonly class PrepareHandler implements StageHandler
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         }
         $progress = $progress->withFullPageRange();
-        if ($progress->sourceHash !== null && $progress->archiveNextOrdinal === null && $progress->pending === [] && ! $progress->coverage()->complete()) {
+        if ($stalled || ($progress->sourceHash !== null && $progress->archiveNextOrdinal === null && $progress->pending === [] && ! $progress->coverage()->complete())) {
             FailureClassifier::record(EstimatePipelineFailure::DocumentQuality);
 
             return new StageBlocked(BlockedReason::DocumentQuality);
@@ -166,7 +171,7 @@ final readonly class PrepareHandler implements StageHandler
         }
         $deadline = $this->clock->monotonicNs() / 1e9 + $this->policy->chainSeconds;
         $setupDeadline = $this->clock->monotonicNs() / 1e9 + $this->policy->setupSeconds;
-        $r = $this->storage->reserve($execution->lease());
+        $r = $this->storage->reserve($execution->lease(), $source->blob->sizeBytes);
         if ($r instanceof StageBlocked) {
             return $r;
         }

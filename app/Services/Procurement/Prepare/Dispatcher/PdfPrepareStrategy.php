@@ -74,6 +74,9 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
         float $deadline,
     ): StageOutcome {
         $progress = $execution->lease()->checkpoint->stageProgress ?? new PrepareOcrCheckpoint;
+        if ($progress instanceof StalledOcrCheckpoint) {
+            $progress = $progress->manifest;
+        }
         if (! $progress instanceof PrepareOcrCheckpoint) {
             throw new \InvalidArgumentException('Wrong preparation checkpoint.');
         }
@@ -164,6 +167,11 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
         PdfPreparationTools $tools,
         ProcessClock $clock,
     ): StageOutcome {
+        $before = $execution->lease()->checkpoint->stageProgress ?? $progress;
+        if ($before instanceof StalledOcrCheckpoint && $before->consecutive >= StalledOcrCheckpoint::LIMIT) {
+            return new StageBlocked(BlockedReason::DocumentQuality);
+        }
+        $started = $clock->monotonicNs();
         $pending = $progress->pending;
         $first = array_shift($pending);
         if ($first === null) {
@@ -218,9 +226,8 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
                         $next,
                         resourceFailures: $resourceFailures,
                     );
-                    $execution->checkpoint($progress);
 
-                    return new StagePartial($progress, new MissingParts(['prepare_manifest']));
+                    return $this->partial($progress, $execution, $clock->monotonicNs() - $started);
                 }
 
                 return new StageBlocked(BlockedReason::DocumentQuality);
@@ -266,9 +273,42 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
             $next,
             resourceFailures: $resourceFailures,
         );
-        $execution->checkpoint($progress);
 
-        return new StagePartial($progress, new MissingParts(['prepare_manifest']));
+        return $this->partial($progress, $execution, $clock->monotonicNs() - $started);
+    }
+
+    private function partial(PrepareOcrCheckpoint $progress, ExecutionContext $execution, int $elapsedNs): StageOutcome
+    {
+        $before = $execution->lease()->checkpoint->stageProgress ?? new PrepareOcrCheckpoint;
+        if (! $before instanceof PrepareOcrCheckpoint && ! $before instanceof StalledOcrCheckpoint) {
+            throw new \LogicException('Wrong PDF checkpoint.');
+        }
+        $next = StalledOcrCheckpoint::advance($before, $progress);
+        $execution->checkpoint($next);
+        if (config()->boolean('documents.prepare.measure')) {
+            try {
+                logger()->debug('prepare.checkpoint', [
+                    'attempt_id' => $execution->lease()->attemptId->value, 'format' => 'pdf',
+                    'pages_before' => StalledOcrCheckpoint::pagesDone($before instanceof StalledOcrCheckpoint ? $before->manifest : $before),
+                    'pages_after' => StalledOcrCheckpoint::pagesDone($progress),
+                    'batch_ms' => intdiv($elapsedNs, 1_000_000),
+                ]);
+            } catch (\Throwable) {
+                // Checkpoint is already committed.
+            }
+        }
+        if ($next instanceof StalledOcrCheckpoint) {
+            ProcessLog::deliveryWarning('prepare_no_progress', [
+                'stage' => 'prepare', 'format' => 'pdf', 'attempt_id' => $execution->lease()->attemptId->value,
+                'pages_done' => StalledOcrCheckpoint::pagesDone($progress), 'empty_partials' => $next->consecutive,
+                'batch_ms' => intdiv($elapsedNs, 1_000_000),
+            ]);
+            if ($next->consecutive >= StalledOcrCheckpoint::LIMIT) {
+                return new StageBlocked(BlockedReason::DocumentQuality);
+            }
+        }
+
+        return new StagePartial($next, new MissingParts(['prepare_manifest']));
     }
 
     private function isResourceFailure(ToolFailed $failure): bool

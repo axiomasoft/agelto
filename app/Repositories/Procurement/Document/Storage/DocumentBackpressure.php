@@ -4,93 +4,316 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document\Storage;
 
+use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Enums\Procurement\Document\StoragePhase;
+use App\Repositories\Procurement\Document\Admission\DocumentHolds;
+use App\Repositories\Procurement\Document\Admission\ResumeBudget;
+use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
+use App\Services\Procurement\Document\Admission\DiskBudget;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 
-/** Один снимок на выдачу партии. Действующие аренды завершаются по обычному протоколу. */
 final readonly class DocumentBackpressure
 {
-    private const string DOWNLOADED = "SELECT 1 FROM prc_documents d
+    private const string DOWNLOADED = "FROM prc_documents d
         WHERE d.status='downloaded' AND d.current_version_id IS NOT NULL AND d.removed_at IS NULL
           AND NOT d.failed_permanently AND d.deduplicated_by_document_id IS NULL";
-
-    private const string PREPARED = "SELECT 1 FROM prc_documents d
-        JOIN prc_document_versions v ON v.id=d.current_version_id
-        LEFT JOIN prc_analysis_runs a ON a.id=v.current_analysis_run_id
-        WHERE d.status='prepared' AND d.removed_at IS NULL AND NOT d.failed_permanently
-          AND d.deduplicated_by_document_id IS NULL
-          AND (a.screening_disposition IS NULL
-               OR (a.screening_disposition='extract' AND a.publication_status<>'published'))";
 
     public function paused(string $lane): bool
     {
         return $this->grantLimit($lane, 1, 0) === 0;
     }
 
-    /** Место под результат каждой уже выданной работы учитывается только в её выходном буфере. */
+    /** Compare both policies at the same PostgreSQL statement timestamp, without granting work. */
+    public function observe(): void
+    {
+        if (! Config::boolean('documents.backpressure.shadow')) {
+            return;
+        }
+        try {
+            $started = hrtime(true);
+            $snapshot = $this->snapshot(4, shadow: true, report: true);
+            $total = $snapshot->prepared + $snapshot->operator + $snapshot->awaitingResume;
+            $context = [
+                'snapshot' => $snapshot->id, 'db_ms' => $snapshot->dbMillis,
+                'read_ms' => (hrtime(true) - $started) / 1e6,
+                'downloaded' => $snapshot->downloaded, 'legacy_prepared' => $snapshot->legacyPrepared,
+                'active' => $snapshot->prepared, 'operator' => $snapshot->operator,
+                'awaiting_resume' => $snapshot->awaitingResume, 'bytes' => $snapshot->bytes,
+                'unknown_codes' => $snapshot->unknownCodes, 'occupied' => $snapshot->initialOccupied,
+                'download_stop' => $snapshot->reason('download', automatic: true),
+                'prepare_stop' => $snapshot->reason('prepare'),
+            ];
+            if ($total !== $snapshot->legacyPrepared || $snapshot->unknownCodes > 0) {
+                ProcessLog::deliveryWarning('document_admission_mismatch', $context);
+            } else {
+                logger()->info('documents.admission.shadow', $context);
+            }
+        } catch (\Throwable $failure) {
+            ProcessLog::deliveryWarning('document_admission_shadow_unavailable', failure: $failure);
+        }
+    }
+
     public function grantLimit(string $lane, int $requested, int $outstanding): int
     {
         if (! in_array($lane, ['download', 'prepare'], true)) {
             return $requested;
         }
 
-        $download = $this->limit('download_bytes');
-        $prepare = $this->limit('prepare_bytes');
-        if ($prepare > 0 && ($download === 0 || $prepare <= $download)) {
-            throw new \InvalidArgumentException('DOCUMENTS_PREPARE_STOP_BYTES must exceed a positive DOCUMENTS_DOWNLOAD_STOP_BYTES.');
+        $snapshot = $this->current();
+
+        return $snapshot->grantLimit($lane, $requested, $outstanding);
+    }
+
+    /** Share an advisory read for one feed interval. Transactions always revalidate from primary data. */
+    public function current(int $initialLimit = 0): AdmissionSnapshot
+    {
+        if (! Config::boolean('documents.backpressure.classified')) {
+            return $this->snapshot($initialLimit);
+        }
+        $seconds = Config::integer('process.daemons.feed.tick_seconds');
+        if ($seconds < 1 || DB::transactionLevel() > 0) {
+            return $this->snapshot(4);
+        }
+        $now = LedgerRow::one('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS db_ms')
+            ?? throw new \LogicException('Missing database clock.');
+        $millis = $now->int('db_ms');
+        $key = 'documents:admission:v1:'.hash('sha256', serialize([Config::array('documents.backpressure'),
+            Config::array('documents.download'), Config::array('documents.prepare'), $seconds, intdiv($millis, 1000 * $seconds)]));
+        try {
+            $cached = Cache::get($key);
+        } catch (\Exception) {
+            return $this->snapshot(4);
+        }
+        if ($cached instanceof AdmissionSnapshot && ! $cached->expired($millis)) {
+            return $cached;
+        }
+        $fresh = $this->snapshot(4);
+        try {
+            if (! Cache::add($key, $fresh, $seconds)) {
+                $winner = Cache::get($key);
+                if ($winner instanceof AdmissionSnapshot && ! $winner->expired($fresh->dbMillis ?? $millis)) {
+                    return $winner;
+                }
+            }
+        } catch (\Exception) {
+            // A cache outage only disables reuse.
         }
 
-        $bytes = $lane === 'download' ? $download : $prepare;
-        if ($bytes > 0 && $this->storageBytes() >= $bytes) {
-            return 0;
-        }
+        return $fresh;
+    }
 
+    /** One PostgreSQL statement, including both buffers, storage and optional initial demand. */
+    public function snapshot(int $initialLimit = 0, bool $shadow = false, bool $report = false): AdmissionSnapshot
+    {
+        $strict = Config::boolean('documents.backpressure.guard_disk');
+        $classified = Config::boolean('documents.backpressure.classified');
+        [$download, $prepare] = $this->thresholds($strict);
         $maxDownloaded = $this->limit('max_downloaded');
-        if ($lane === 'download' && $maxDownloaded > 0) {
-            $requested = min($requested, $maxDownloaded - $outstanding - $this->depth(self::DOWNLOADED, $maxDownloaded));
-        }
-
         $maxPrepared = $this->limit('max_prepared');
-        if ($maxPrepared > 0 && $requested > 0) {
-            $free = $maxPrepared - $this->depth(self::PREPARED, $maxPrepared);
-            if ($free === 0) {
-                return 0;
-            }
-            if ($lane === 'prepare') {
-                $requested = min($requested, $free - $outstanding);
-            }
+        $ttl = Config::integer('process.daemons.feed.tick_seconds') * 1000;
+        if ($strict && Config::integer('documents.prepare.raster_batch_bytes') <= 0) {
+            throw new \InvalidArgumentException('A measured OCR raster bound is required for disk protection.');
+        }
+        if ($ttl <= 0 || ($classified && (! $strict || min($maxDownloaded, $maxPrepared) === 0))) {
+            throw new \InvalidArgumentException('Classified admission needs disk protection and finite buffers.');
+        }
+        $holds = $classified || $shadow;
+        $version = $classified ? 'classified/1' : ($shadow ? 'shadow/1' : 'legacy/1');
+        if (! $report && ! $holds && $initialLimit === 0 && max($maxDownloaded, $maxPrepared, $download, $prepare) === 0) {
+            return new AdmissionSnapshot($version, null, $ttl, 0, 0, 0, 0, 0, 0, 0);
         }
 
-        return max(0, $requested);
+        $bindings = [];
+        $sql = '';
+        if ($initialLimit > 0) {
+            $sql = 'WITH initial_slots AS ('.DocumentWorkRepository::initialSourceStagesSql($classified).') ';
+            $bindings[] = $initialLimit;
+        }
+        $sql .= 'SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS db_ms';
+        if ($maxDownloaded > 0 || $report) {
+            $sql .= ', (SELECT count(*) FROM (SELECT 1 '.self::DOWNLOADED.' LIMIT ?) buf) AS downloaded';
+            $bindings[] = $report ? null : $maxDownloaded;
+        }
+        if ($holds) {
+            $sql .= ', totals.*';
+            if ($shadow) {
+                $sql .= ', (SELECT count(*) '.DocumentHolds::PREPARED.') AS legacy_prepared';
+            }
+        } elseif ($maxPrepared > 0 || $report) {
+            $sql .= ', (SELECT count(*) FROM (SELECT 1 '.DocumentHolds::PREPARED.' LIMIT ?) buf) AS prepared';
+            $bindings[] = $report ? null : $maxPrepared;
+        }
+        if ($initialLimit > 0) {
+            $sql .= ", (SELECT count(*) FROM initial_slots) AS occupied,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='download') AS initial_downloads,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='prepare') AS initial_preparing,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='screening') AS initial_screening,
+                (SELECT count(*) FROM initial_slots WHERE manual AND slot_stage='download') AS manual_downloads,
+                (".DocumentAccessReadRepository::AUTOMATIC_SWITCH_SQL.') AS enabled,
+                ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.') AS unpaused';
+            if ($classified) {
+                $sources = "FROM prc_process_work w JOIN prc_process_runs r ON r.id=w.origin_run_id
+                    WHERE w.stage='download' AND (r.configuration_snapshot->>'analysis_demand'='true'
+                        OR r.configuration_snapshot->>'initial_manual'='true')";
+                $sql .= ", (SELECT count(*) $sources AND w.created_at > statement_timestamp() - ? * interval '1 millisecond') AS recent_grants,
+                    coalesce((SELECT r.configuration_snapshot->>'initial_manual' IS NULL $sources
+                        ORDER BY w.created_at DESC,w.id DESC LIMIT 1),true) AS manual_turn,
+                    EXISTS (SELECT FROM prc_control_scopes WHERE desired_mode='paused'
+                        AND scope_key IN ('documents:stage:screening','documents:stage:extraction')) AS ai_paused";
+                $bindings[] = $ttl;
+            }
+        }
+        if ($classified) {
+            $sql .= ", (SELECT least(4, min(payload::text::int)) FROM prc_settings
+                WHERE \"group\"='pipeline_concurrency'
+                AND name IN ('download_max_parallel','analysis_max_parallel_documents','feeder_batch_limit')) AS batch_limit";
+        }
+        $storage = $strict || $download > 0 || $report;
+        if ($storage) {
+            $sql .= ', storage.*';
+        }
+        if ($holds) {
+            $unknown = $shadow ? " (SELECT count(*) FROM evidence WHERE state='blocked'
+                AND NOT jsonb_exists(?::jsonb,coalesce(reason_code,''))) AS unknown_codes," : '';
+            $sql .= ' FROM ('.DocumentHolds::query()." SELECT $unknown count(*) FILTER (WHERE class='active') AS prepared,
+                count(*) FILTER (WHERE class='operator') AS operators,
+                count(*) FILTER (WHERE class='awaiting_resume') AS awaiting,
+                coalesce(sum(size_bytes) FILTER (WHERE class='operator'),0) AS operator_bytes,
+                coalesce(sum(size_bytes) FILTER (WHERE class='awaiting_resume'),0) AS awaiting_bytes FROM holds) totals";
+            $bindings[] = DocumentHolds::registry();
+            if ($shadow) {
+                $bindings[] = DocumentHolds::registry();
+            }
+        }
+        if ($storage) {
+            $sql .= ($holds ? ' CROSS JOIN ' : ' FROM ').'('.$this->storageSql($strict).') storage';
+            array_push($bindings, ...$this->domains());
+        }
+        $row = LedgerRow::one($sql, $bindings) ?? throw new \LogicException('Missing document admission snapshot.');
+        $operators = $row->nullableInt('operators') ?? 0;
+        $awaiting = $row->nullableInt('awaiting') ?? 0;
+        $operatorBytes = $row->nullableInt('operator_bytes') ?? 0;
+        $awaitingBytes = $row->nullableInt('awaiting_bytes') ?? 0;
+        $stop = $initialLimit > 0 && ! $row->bool('enabled') ? 'automatic_disabled' : null;
+        if ($classified) {
+            $operatorFull = $this->full('operator', $operators, $operatorBytes);
+            $awaitingFull = $this->full('awaiting', $awaiting, $awaitingBytes);
+            if ($initialLimit > 0 && $row->bool('ai_paused')) {
+                $stop = 'paused';
+            }
+            $stop ??= $operatorFull ? 'operator_full' : ($awaitingFull ? 'awaiting_full' : null);
+        }
+        $paused = $initialLimit > 0 && ! $row->bool('unpaused');
+        $disk = $strict ? $this->diskStops($row) : null;
+
+        return new AdmissionSnapshot(
+            policyVersion: $version, dbMillis: $row->int('db_ms'), ttlMillis: $ttl,
+            maxDownloaded: $maxDownloaded, maxPrepared: $maxPrepared,
+            downloaded: $row->nullableInt('downloaded') ?? 0, prepared: $row->nullableInt('prepared') ?? 0,
+            bytes: $row->nullableInt('bytes') ?? 0, downloadBytes: $download, prepareBytes: $prepare,
+            operator: $operators, awaitingResume: $awaiting, automaticStop: $stop, diskStop: $disk['prepare'] ?? null,
+            batchLimit: $classified ? max(1, $row->int('batch_limit')) : PHP_INT_MAX,
+            downloadStop: $paused ? 'paused' : ($disk['download'] ?? null),
+            initialOccupied: $row->nullableInt('occupied') ?? 0,
+            initialDownloads: $row->nullableInt('initial_downloads') ?? 0,
+            manualDownloads: $row->nullableInt('manual_downloads') ?? 0,
+            operatorBytes: $operatorBytes, awaitingBytes: $awaitingBytes,
+            recentGrants: $row->nullableInt('recent_grants') ?? 0,
+            manualTurn: ! $classified || $initialLimit === 0 || $row->bool('manual_turn'),
+            initialPreparing: $row->nullableInt('initial_preparing') ?? 0,
+            initialScreening: $row->nullableInt('initial_screening') ?? 0,
+            legacyPrepared: $row->nullableInt('legacy_prepared'),
+            unknownCodes: $row->nullableInt('unknown_codes') ?? 0,
+        );
     }
 
     /** @return array{downloaded:int, prepared:int, durable_reserved_bytes:int} */
     public function usage(): array
     {
-        return [
-            'downloaded' => $this->depth(self::DOWNLOADED),
-            'prepared' => $this->depth(self::PREPARED),
-            'durable_reserved_bytes' => $this->storageBytes(),
-        ];
+        $snapshot = $this->snapshot(report: true);
+
+        return ['downloaded' => $snapshot->downloaded, 'prepared' => $snapshot->prepared, 'durable_reserved_bytes' => $snapshot->bytes];
     }
 
-    private function depth(string $query, ?int $limit = null): int
+    /** Serialize the shared budget across independent import, durable and temporary domains. */
+    public function fitsLocked(StorageReservationRequest $request): bool
     {
-        return LedgerRow::one("SELECT count(*) AS depth FROM ($query LIMIT ?) AS buffer", [$limit])?->int('depth')
-            ?? throw new \LogicException('Missing document buffer depth.');
+        if (! Config::boolean('documents.backpressure.guard_disk')) {
+            return true;
+        }
+        [$download, $prepare] = $this->thresholds(true);
+        if (LedgerRow::one("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('agelto.document_storage',0))") === null) {
+            return false;
+        }
+        $row = LedgerRow::one($this->storageSql(true), $this->domains());
+        $resume = $request->phase === StoragePhase::Prepare && $request->workId !== null;
+
+        return $row !== null && $request->byteUpperBound <= ($resume ? $prepare : $download) - $row->int('bytes')
+            && $this->diskStops($row, $request)[$resume ? 'prepare' : 'download'] === null;
     }
 
-    /** BrowseHub и вложения могут записываться в отдельные домены импорта. */
-    private function storageBytes(): int
+    /** @return array{download:?string,prepare:?string} */
+    private function diskStops(LedgerRow $row, ?StorageReservationRequest $request = null): array
     {
-        $row = LedgerRow::one("SELECT COALESCE(sum(d.accounted_durable_bytes + (
-                SELECT COALESCE(sum(s.byte_upper_bound),0) FROM prc_storage_reservations s
-                WHERE s.domain_id=d.id AND s.status IN ('reserved','writing','staged','cleaning')
-            )),0)::bigint AS bytes
-            FROM prc_storage_domains d WHERE d.domain_key IN (?,?) OR d.domain_key LIKE 'documents.import:%'",
-            [Config::string('documents.download.durable_domain'), Config::string('documents.prepare.durable_domain')]);
+        $budget = DiskBudget::configured();
 
-        return $row?->int('bytes') ?? throw new \LogicException('Missing document storage usage.');
+        if ($row->int('provisioned') !== count(array_unique($this->domains()))) {
+            return ['download' => 'capacity_unknown', 'prepare' => 'capacity_unknown'];
+        }
+        $resume = ResumeBudget::forPending($row);
+
+        return $budget->check($row->string('charges'), $request, $resume);
+    }
+
+    /** @return list<string> */
+    private function domains(): array
+    {
+        return [Config::string('documents.download.durable_domain'), Config::string('documents.prepare.durable_domain'),
+            Config::string('documents.download.temporary_domain'), Config::string('documents.prepare.temporary_domain')];
+    }
+
+    private function storageSql(bool $strict): string
+    {
+        $where = $strict ? 'TRUE' : "d.domain_key IN (SELECT key FROM configured WHERE ordinal <= 2) OR d.domain_key LIKE 'documents.import:%'";
+        $resume = $strict ? ResumeBudget::SQL : '';
+
+        return "WITH configured(key,ordinal) AS (VALUES (?::text,1),(?,2),(?,3),(?,4)),
+            domains AS (SELECT * FROM prc_storage_domains d WHERE $where),
+            pending AS (SELECT s.disk,sum(s.byte_upper_bound)::bigint AS bytes,count(*) AS n
+                FROM prc_storage_reservations s JOIN domains d ON d.id=s.domain_id
+                WHERE s.status IN ('reserved','writing','staged','cleaning') GROUP BY s.disk)
+            SELECT $resume (coalesce((SELECT sum(accounted_durable_bytes) FROM domains),0)+coalesce(sum(bytes),0))::bigint AS bytes,
+                (SELECT count(*) FROM domains WHERE domain_key IN (SELECT key FROM configured)) AS provisioned,
+                coalesce(jsonb_object_agg(disk,jsonb_build_array(bytes,n)),'{}'::jsonb)::text AS charges FROM pending";
+    }
+
+    /** @return array{int,int} */
+    private function thresholds(bool $strict): array
+    {
+        $download = $this->limit('download_bytes');
+        $prepare = $this->limit('prepare_bytes');
+        if (($strict || $prepare > 0) && ($download === 0 || $prepare <= $download)) {
+            throw new \InvalidArgumentException('DOCUMENTS_PREPARE_STOP_BYTES must exceed a positive DOCUMENTS_DOWNLOAD_STOP_BYTES.');
+        }
+
+        return [$download, $prepare];
+    }
+
+    private function full(string $pool, int $count, int $bytes): bool
+    {
+        $max = $this->limit($pool.'_count');
+        $budget = $this->limit($pool.'_bytes');
+        if (min($max, $budget) === 0) {
+            throw new \InvalidArgumentException('Missing finite document pool limits for '.$pool);
+        }
+
+        return $count >= $max || $bytes >= $budget;
     }
 
     private function limit(string $key): int

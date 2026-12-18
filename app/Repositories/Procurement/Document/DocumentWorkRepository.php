@@ -29,6 +29,7 @@ use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Support\Telemetry\TraceId;
@@ -39,10 +40,13 @@ final readonly class DocumentWorkRepository
 {
     // The literal prefix and document key match prc_retention_manual_idx. A dynamic LIKE
     // alone causes a full scan of run history per pending document, even with no requests.
-    private const string OPEN_MANUAL_REQUEST_SQL = <<<'SQL'
+    public const string MANUAL_REQUESTS_SQL = <<<'SQL'
         r.kind='manual' AND r.requested_by IS NOT NULL
         AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
         AND r.trigger_key LIKE 'document-analysis:%'
+        SQL;
+
+    public const string OPEN_MANUAL_REQUEST_SQL = self::MANUAL_REQUESTS_SQL."\n".<<<'SQL'
         AND split_part(r.trigger_key, ':', 2)=d.id::text
         AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
         SQL;
@@ -76,8 +80,8 @@ final readonly class DocumentWorkRepository
     /** New references have no bytes yet. An operator request always takes the manual path. */
     public function hasInitialDemandCapacity(int $limit): bool
     {
-        return $limit > 0 && $this->initialSources(1) !== [] && ! $this->pressure->paused('download')
-            && count(self::initialSourceStages($limit)) < $limit;
+        return $limit > 0 && $this->initialSources(1) !== []
+            && $this->pressure->current($limit)->initialLimit($limit, true) > 0;
     }
 
     /** Serialize the count and grant across producers. Never resolve a route inside this transaction. */
@@ -88,16 +92,11 @@ final readonly class DocumentWorkRepository
         }
 
         return $this->transactions->run(function () use ($limit): int {
-            if (LedgerRow::one("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('agelto.analysis_source_demand',0))") === null
-                || LedgerRow::one('SELECT 1 WHERE '.DocumentAccessReadRepository::AUTOMATIC_DOWNLOAD_SQL) === null) {
+            $snapshot = $this->lockDemand($limit);
+            if ($snapshot === null) {
                 return 0;
             }
-
-            if ($this->pressure->paused('download')) {
-                return 0;
-            }
-
-            $available = $limit - count(self::initialSourceStages($limit));
+            $available = $snapshot->initialLimit($limit, true);
             if ($available <= 0) {
                 return 0;
             }
@@ -109,6 +108,60 @@ final readonly class DocumentWorkRepository
 
             return $created;
         });
+    }
+
+    private function lockDemand(int $limit): ?AdmissionSnapshot
+    {
+        if (LedgerRow::one("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('agelto.analysis_source_demand',0))") === null) {
+            return null;
+        }
+
+        $snapshot = $this->pressure->snapshot($limit);
+        $now = LedgerRow::one('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS db_ms');
+
+        return $now === null || $snapshot->expired($now->int('db_ms')) ? null : $snapshot;
+    }
+
+    /** The manual producer runs first. Reserve a place for a runnable automatic source. */
+    public function grantManualDownloads(int $limit): int
+    {
+        if ($limit < 1) {
+            return 0;
+        }
+
+        return $this->transactions->run(function () use ($limit): int {
+            $snapshot = $this->lockDemand($limit);
+            if ($snapshot === null) {
+                return 0;
+            }
+            $competing = $snapshot->automaticStop === null && $this->initialSources(1) !== [];
+            $available = $snapshot->initialLimit($limit, false, $competing, $snapshot->manualTurn);
+            $created = 0;
+            foreach ($this->pendingManualDownloadDocumentIds() as $id) {
+                if ($created >= $available) {
+                    break;
+                }
+                $created += $this->activateSourceLocked($id, manualOnly: true, analysisDemand: false);
+            }
+
+            return $created;
+        });
+    }
+
+    /** @return list<LedgerRow> */
+    public function initialDemandReport(): array
+    {
+        return LedgerRow::all('SELECT manual, reason, count(*) AS intents FROM (
+            SELECT EXISTS (SELECT FROM prc_process_runs r WHERE '.self::OPEN_MANUAL_REQUEST_SQL.') AS manual,
+                CASE WHEN NOT '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL." THEN 'lost_reference'
+                    WHEN d.removed_at IS NOT NULL OR d.failed_permanently OR d.source_document_key IS NULL
+                    OR d.access_descriptor IS NULL OR EXISTS (SELECT FROM prc_operation_intents other
+                        WHERE other.subject_kind=i.subject_kind AND other.subject_id=i.subject_id
+                          AND other.stage=i.stage AND other.state='active') THEN 'excluded'
+                    ELSE 'available' END AS reason
+            FROM prc_operation_intents i JOIN prc_documents d ON i.subject_id=d.id::text
+            WHERE i.stage='download' AND i.subject_kind='prc_documents' AND i.state='pending'
+              AND d.current_version_id IS NULL) demand GROUP BY manual,reason ORDER BY manual,reason");
     }
 
     /** @return list<int> */
@@ -136,13 +189,26 @@ final readonly class DocumentWorkRepository
      */
     public static function initialSourceStages(int $limit): array
     {
+        if (config()->boolean('documents.backpressure.classified')) {
+            return (new DocumentBackpressure)->current()->stages($limit);
+        }
+
         return array_map(static fn (LedgerRow $row): string => $row->string('slot_stage'), LedgerRow::all(
-            "SELECT CASE WHEN w.state<>'succeeded' THEN 'download'
-                         WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END AS slot_stage
+            self::initialSourceStagesSql(), [$limit],
+        ));
+    }
+
+    public static function initialSourceStagesSql(bool $shared = false): string
+    {
+        $manual = $shared ? " OR r.configuration_snapshot->>'initial_manual'='true'" : '';
+
+        return "SELECT CASE WHEN w.state<>'succeeded' THEN 'download'
+                         WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END AS slot_stage,
+                coalesce(r.configuration_snapshot->>'initial_manual'='true',false) AS manual
              FROM prc_process_work w
              JOIN prc_process_runs r ON r.id=w.origin_run_id
              JOIN prc_documents d ON d.id=w.document_id
-             WHERE w.stage='download' AND r.configuration_snapshot->>'analysis_demand'='true'
+             WHERE w.stage='download' AND (r.configuration_snapshot->>'analysis_demand'='true'{$manual})
                AND d.removed_at IS NULL AND d.failed_permanently=false
                AND (w.state IN ('ready','admitted','running','deferred')
                  OR (w.state='succeeded' AND d.head_generation=w.input_revision+1
@@ -153,8 +219,7 @@ final readonly class DocumentWorkRepository
                            AND ((d.status='downloaded' AND next_work.stage='prepare')
                              OR (d.status='prepared' AND next_work.stage='screening'))
                      )))
-             LIMIT ?", [$limit],
-        ));
+             LIMIT ?";
     }
 
     /** @return list<LedgerRow> */
@@ -598,7 +663,7 @@ final readonly class DocumentWorkRepository
     private function createLocked(WorkInput $input, int $generation, int $platformId, ?ProcessUuid $intent, ?int $requestedBy = null, bool $manual = false, ?WorkIdentity $identity = null, ?string $runTriggerKey = null, bool $analysisDemand = false): bool
     {
         $document = $input instanceof DownloadInput
-            ? LedgerRow::one('SELECT id, procurement_id, parent_document_id FROM prc_documents WHERE id=?', [$input->documentId])
+            ? LedgerRow::one('SELECT id, procurement_id, parent_document_id, current_version_id FROM prc_documents WHERE id=?', [$input->documentId])
             : LedgerRow::one('SELECT d.id, d.procurement_id, d.parent_document_id, v.parent_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=?',
                 [$input instanceof PrepareInput ? $input->documentVersionId : throw new \LogicException('Unsupported producer input.')]);
         $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
@@ -647,6 +712,8 @@ final readonly class DocumentWorkRepository
         }
         if ($analysisDemand) {
             $configuration['analysis_demand'] = true;
+        } elseif ($input instanceof DownloadInput && $document?->nullableInt('current_version_id') === null) {
+            $configuration['initial_manual'] = true;
         }
         if ($input instanceof DownloadInput) {
             $source = LedgerRow::one('SELECT v.id,b.deletion_generation,b.deletion_marked_at

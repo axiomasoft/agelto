@@ -13,6 +13,7 @@ use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\User;
+use App\Repositories\Procurement\Document\Admission\DetachedDemand;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -138,3 +139,38 @@ test('четыре заблокированные работы освобожд�
         ->and(DB::table('prc_process_work')->where('intent_id', $intent->soleValue('id'))->soleValue('state'))->toBe('ready')
         ->and(DB::table('prc_process_work')->where('stage', $stage)->where('state', 'blocked')->count())->toBe(4);
 })->with(['download', 'screening']);
+
+test('отчёт разделяет живой и утраченный первичный спрос без активации', function (): void {
+    initialDownloadReference('available-source');
+    $lost = initialDownloadReference('lost-source');
+    DB::table('prc_procurement_documents')->where('document_id', $lost)->update(['removed_at' => now()]);
+    $rows = app(DocumentWorkRepository::class)->initialDemandReport();
+    expect(array_map(fn ($row) => [$row->bool('manual'), $row->string('reason'), $row->int('intents')], $rows))
+        ->toBe([[false, 'available', 1], [false, 'lost_reference', 1]])
+        ->and(DB::table('prc_process_work')->where('stage', 'download')->count())->toBe(0);
+});
+
+test('закрытие снятого спроса повторно проверяет ссылку под блокировкой и допускает её возвращение', function (): void {
+    $fixture = DetailFixtures::work(Registry::query()->where('code', 'fz44')->first(), value: 'retire-demand');
+    $reference = new DocumentReference($fixture['request']->identity, 'detached', 'source.pdf',
+        new SafeUrl('https://example.test/source.pdf'), new SourceDocumentKey('source:detached', 1));
+    $observe = fn () => DB::transaction(fn () => app(DocumentCatalogRepository::class)
+        ->upsertReference($fixture['p'], $reference, ContentHash::of('access')));
+    $first = $observe();
+    $document = $first->reference->value;
+    $link = DB::table('prc_procurement_documents')->where('document_id', $document);
+    $link->update(['removed_at' => now()]);
+    $pass = app(DetachedDemand::class);
+    $preview = $pass->preview();
+    expect($preview)->toHaveCount(1);
+    $generation = $preview[0]->int('head_generation');
+    $observe();
+    expect($pass->retire($document, $generation, $first->intent))->toBeNull();
+    $link->update(['removed_at' => now()]);
+    expect($pass->retire($document, $generation, $first->intent))->toBe('lost_reference')
+        ->and($pass->retire($document, $generation, $first->intent))->toBeNull();
+    $second = $observe();
+    expect($second->intent)->not->toEqual($first->intent)
+        ->and($second->disposition->value)->toBe('pending')
+        ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(1);
+});

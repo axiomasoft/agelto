@@ -104,6 +104,11 @@ test('проверка пустоты читает весь растр порц�
 });
 
 test('локальный PaddleOCR меняет рецепт и сопоставляет только выбранные страницы', function (): void {
+    $settings = (new ReflectionClass(DocumentAcquisitionSettings::class))->newInstanceWithoutConstructor();
+    $settings->prepare_max_ocr_pages = 300;
+    $settings->prepare_ocr_languages = 'rus+eng';
+    $settings->prepare_quality_threshold = 0.1;
+    app()->instance(DocumentAcquisitionSettings::class, $settings);
     $base = app(PreparePolicy::class)->hash->hex;
     config(['documents.prepare.paddle_bundle' => $digest = str_repeat('f', 64)]);
     expect(app(PreparePolicy::class)->hash->hex)->not->toBe($base);

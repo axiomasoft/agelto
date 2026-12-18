@@ -61,6 +61,9 @@ final readonly class BoundedToolProcess
     ): string {
         $execution?->tick();
         $seconds = $deadline - Monotonic::seconds();
+        if ($execution !== null) {
+            $seconds = min($seconds, $execution->remainingSlice()->milliseconds / 1000 - 4);
+        }
         if ($seconds <= 0) {
             throw new ToolFailed('page_timeout', reason: 'page_timeout');
         }
@@ -213,6 +216,18 @@ final readonly class BoundedToolProcess
             }
             $reason = is_string($status['reason'] ?? null) ? $status['reason'] : null;
             $exit = is_int($status['exit'] ?? null) ? $status['exit'] : null;
+            if ($execution !== null && config()->boolean('documents.prepare.measure')) {
+                try {
+                    logger()->debug('prepare.tool', [
+                        'attempt_id' => $execution->lease()->attemptId->value,
+                        'wall_ms' => $status['wall_ms'] ?? null,
+                        'peak_group_rss' => $status['peak_group_rss'] ?? null,
+                        'reason' => $reason, 'exit' => $exit,
+                    ]);
+                } catch (\Throwable) {
+                    // A telemetry failure must not change a verified tool result.
+                }
+            }
             if ($exit === 127
                 || ($exit === 126 && $reason === null)
                 || in_array($reason, ['sandbox_setup_failed', 'unsupported_sandbox_architecture'], true)) {

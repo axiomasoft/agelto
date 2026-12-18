@@ -51,7 +51,9 @@ final readonly class DocumentCatalogRepository
             ON CONFLICT(platform_id,source_document_key) WHERE source_document_key IS NOT NULL DO NOTHING',
             [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title, $extension,
                 DocumentStatus::Discovered->value, $reference->sourceKey->value, $reference->sourceKey->version, $access]);
-        $row = LedgerRow::one('SELECT id,source_key_version,head_generation FROM prc_documents WHERE platform_id=? AND source_document_key=?',
+        $row = LedgerRow::one('SELECT d.id,d.source_key_version,d.head_generation,d.current_version_id,d.failed_permanently,
+            d.acquisition_cycle_seq,'.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' AS live
+            FROM prc_documents d WHERE d.platform_id=? AND d.source_document_key=? FOR UPDATE OF d',
             [$procurement->platform_id, $reference->sourceKey->value]) ?? throw new \LogicException('Missing document reference.');
         if ($row->int('source_key_version') !== $reference->sourceKey->version) {
             throw new \InvalidArgumentException('Document key codec version conflict.');
@@ -61,13 +63,32 @@ final readonly class DocumentCatalogRepository
             access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $extension, $access, $access, $id]);
         DB::insert('INSERT INTO prc_procurement_documents(procurement_id,document_id,observed_at) VALUES (?,?,clock_timestamp())
             ON CONFLICT(procurement_id,document_id) DO UPDATE SET observed_at=clock_timestamp(),removed_at=NULL', [$procurement->id, $id]);
-        $key = ContentHash::of('document-acquisition:'.$id.':1');
+        // A retired pending intent has never owned work. A returning reference gets a new
+        // cycle, without reviving failed, cancelled or completed downloads.
+        $cycle = 1;
+        if ($row->int('acquisition_cycle_seq') > 0 && $row->nullableInt('current_version_id') === null && ! $row->bool('failed_permanently')) {
+            $prior = LedgerRow::one("SELECT i.cycle_seq,i.state,i.id,i.expected_head_generation,
+                    EXISTS (SELECT FROM prc_process_work w WHERE w.intent_id=i.id) AS started
+                FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=?
+                    AND i.stage='download' AND i.cycle_seq=?", [(string) $id, $row->int('acquisition_cycle_seq')]);
+            if ($prior !== null && $prior->string('state') !== 'terminal') {
+                return new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($prior->string('id')),
+                    IntentState::from($prior->string('state')));
+            }
+            if ($prior !== null && ! $row->bool('live') && ! $prior->bool('started')
+                && $prior->int('expected_head_generation') === $row->int('head_generation')
+                && LedgerRow::one("SELECT 1 FROM prc_operation_intents WHERE stage='download' AND subject_kind='prc_documents'
+                    AND subject_id=? AND state IN ('pending','active')", [(string) $id]) === null) {
+                $cycle = $prior->int('cycle_seq') + 1;
+            }
+        }
+        $key = ContentHash::of('document-acquisition:'.$id.':'.$cycle);
         $intent = ProcessUuid::derived('document-intent:'.$key->hex);
         $existing = LedgerRow::one('SELECT state FROM prc_operation_intents WHERE id=?', [$intent->value]);
         if ($existing === null) {
-            DB::update('UPDATE prc_documents SET acquisition_cycle_seq=1 WHERE id=?', [$id]);
+            DB::update('UPDATE prc_documents SET acquisition_cycle_seq=? WHERE id=?', [$cycle, $id]);
             $this->works->storeIntent($intent, $key, StageCode::Download, new SubjectKey(SubjectKind::Document, $id),
-                ContentHash::of('document-reference:v1'), $accessPolicyHash, 1, $row->int('head_generation'), IntentState::Pending);
+                ContentHash::of('document-reference:v1'), $accessPolicyHash, $cycle, $row->int('head_generation'), IntentState::Pending);
             DB::update("UPDATE prc_operation_intents SET pending_reason='handler_not_activated' WHERE id=?", [$intent->value]);
         }
 

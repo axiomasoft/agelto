@@ -28,6 +28,7 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Prepare\PreparePayloadLimitExceeded;
+use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\StagePayloadCodec;
 
@@ -50,6 +51,9 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
 
     public function encodeCheckpoint(StageCheckpoint $checkpoint): VersionedPayload
     {
+        if ($checkpoint instanceof StalledOcrCheckpoint) {
+            return $this->encode([...$this->progress($checkpoint->manifest), 'empty_partials' => $checkpoint->consecutive]);
+        }
         if (! $checkpoint instanceof PrepareOcrCheckpoint) {
             throw new \InvalidArgumentException('Prepare checkpoint required.');
         }
@@ -59,7 +63,14 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
-        return $this->checkpoint($this->reader($payload));
+        $reader = $this->reader($payload);
+        if (! property_exists($reader->object, 'empty_partials')) {
+            return $this->checkpoint($reader);
+        }
+        $manifest = clone $reader->object;
+        unset($manifest->empty_partials);
+
+        return new StalledOcrCheckpoint($this->checkpoint(new PayloadReader($manifest)), $reader->integer('empty_partials'));
     }
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload

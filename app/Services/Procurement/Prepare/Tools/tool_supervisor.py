@@ -180,11 +180,16 @@ def main():
         else:
             write_atomic_text(path, 'unconfirmed')
 
+    started = time.monotonic()
+    peak_group_rss = 0
+
     def write_receipt(stopped_ok, exit_code, stop_reason, group_id):
         payload = {
             'stopped': stopped_ok,
             'exit': exit_code,
             'reason': stop_reason,
+            'wall_ms': int((time.monotonic() - started) * 1000),
+            'peak_group_rss': peak_group_rss,
             'pgid': group_id,
         }
         if proof_token is not None:
@@ -539,6 +544,7 @@ def main():
                     live_rss += p_rss
                 rusage = resource.getrusage(resource.RUSAGE_CHILDREN)
                 reaped_cpu = float(rusage.ru_utime + rusage.ru_stime)
+                peak_group_rss = max(peak_group_rss, live_rss)
                 if live_rss > memory:
                     reason = 'memory_limit'
                     break
