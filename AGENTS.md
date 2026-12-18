@@ -1,13 +1,19 @@
-# Agelto — Инструкция для агентов
+# Agelto
 
-Перед работой прочитай [.agents/guidelines.md](.agents/guidelines.md) — правила по архитектуре, тестам, `browsehub-worker`, AgentHub и мониторингу парсинга.
+Сначала прочитай [.agents/guidelines.md](.agents/guidelines.md) и [протокол живого стенда](docs/dev/runbooks/live-development.md). Отвечай кратко по-русски, только по проверенным фактам. В общем коде и документации используй `antibot`/`challenge`.
 
-## Быстрые правила
+**Живые процессы.** До и после работы всегда проверяй `docker ps` и `php artisan process:daemon <роль> --health` для `relay`, `reconcile`, `feed`, `project`. Никогда не перезаписывай `vendor/` под работающими процессами. Используй отдельное дерево либо штатно останови всех потребителей и обязательно перезапусти их после обновления. В production только [CD по SHA](docs/dev/runbooks/production-deploy.md).
 
-- **Язык и стиль:** русский, кратко, только проверенные факты. В общем коде и общей документации используй нейтральные термины `antibot`/`challenge`.
-- **Браузер и BrowseHub v1:** никогда не запускай `profile-open` в процессе агента — используй `browsehub-worker profile-start|--all`, `profile-stop`, `profiles`, `sessions`, `doctor` и `php artisan browsehub:workstation`. Локальный демон: `browsehub-worker daemon --driver yandex_mv3` (`BROWSEHUB_TRUSTED_CA_PEM`, `namespace=eis`, `--dev-unpacked` при установке локального `.crx`).
-- **ЕИС и RU VDS прокси:** архитектура ЕИС (`bh_tasks`, `bh_profile_bindings`, Session-Broker) и поднятие VDS — в [docs/dev/eis/_index.md](docs/dev/eis/_index.md) и [docs/dev/eis/vds-providers-guide.md](docs/dev/eis/vds-providers-guide.md).
-- **Парсинг ЕИС:** следуй [docs/dev/runbooks/archive-run.md](docs/dev/runbooks/archive-run.md), держи платный ИИ на паузе, мониторинг веди тихо по таймеру.
-- **Анализ документов и AgentHub:** нативный хостовый режим (`execution_mode = "host"`, `config/agenthub.host.toml`, `AGENTHUB_BASE_URL=http://172.20.0.1:8095`); для CLI-агентов (`agy`, `grok`, `codex`, `claude`) используй `tools/estimates-kit` (`agelto-estimates-kit`) и `AGENTHUB_ATTACH_REFERENCE_BUNDLE=true`; для подписок выводи только вызовы и токены (`— (подписка)` без USD); зависшие `unknown`-резервы чисти через `php artisan llm:reservations:reconcile`.
-- **Извлечение смет.** Следуй [ADR 0011](docs/dev/adr/0011-position-manifest-and-unified-windowing.md). Только `exact` в `PositionManifest` задаёт обязательные позиции из источника. Никогда не подставляй `candidate_rows` в `rows_expected`. Для `estimate-positions/3` передавай только окно (до 40 позиций), без полной книги и полного reference. Добирай только пропуски. Блокировки сверяй по [инструкции](docs/dev/runbooks/estimate-review.md). В каждом каталоге `app/` держи не более 25 прямых PHP-файлов.
-- **Проверки и безопасность:** изолированные тесты через `make core-quality` / `make core-test-file TEST_FILE=...`; не сбрасывай dev БД без подтверждения, не делай прямые SQL `UPDATE`/`DELETE` операционных таблиц (`pxm_budgets`, `llm_providers`, `llm_execution_targets`, `prc_process_handler_holds`, `prc_control_scopes` — только через `ops:budget`, `llm:agenthub:sync-url`, `process:control`), не коммить `resources/proxies/list.json` и `.pem`/`.crx`.
+## Карта
+
+- `app/` — домены и Process Core, `app/Filament` и `app/Guards` — панель и AzGuard. В каталоге `app/**` до 25 прямых PHP-файлов.
+- `config/`, `routes/`, `database/`, `resources/` — настройки, API, схема, интерфейс и промпты. `tools/` — Rust, `scripts/` — утилиты.
+- `docker/`, `.github/`, `tests/` — окружение, [CI](docs/dev/ci.md) и [изолированные тесты](docs/dev/runbooks/process-test-rig.md). `docs/dev/` — [ранбуки](docs/dev/runbooks/_index.md), `backlog/` — задачи.
+
+## Три бизнес-процесса
+
+1. **listing** — [обход ЕИС](docs/dev/runbooks/archive-run.md) и обнаружение закупок. Профилями управляет `browsehub-worker daemon`, никогда не запускай `profile-open`. Мониторинг тихий, платный ИИ на паузе.
+2. **detail** — [карточки, статусы и ссылки на документы](docs/dev/crawling-pipeline.md). Паузы и восстановление через [process:control](docs/dev/runbooks/process-controls.md).
+3. **documents** — [загрузка и подготовка](docs/dev/runbooks/document-retention.md), screening, extraction, publication. AgentHub работает на хосте. По [ADR 0011](docs/dev/adr/0011-position-manifest-and-unified-windowing.md) обязательны только `exact`, окна до 40 позиций, добор только пропусков. [Проверка смет](docs/dev/runbooks/estimate-review.md).
+
+Не сбрасывай dev БД без подтверждения, не меняй операционные таблицы прямым SQL, не коммить секреты. Проверяй через `make core-quality` или `make core-test-file TEST_FILE=...`.

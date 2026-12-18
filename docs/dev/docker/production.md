@@ -6,6 +6,8 @@ status: living
 
 # Docker: production
 
+Для обновления живой установки следуйте [ранбуку Production CD](../runbooks/production-deploy.md).
+
 ## Prebuilt image, не build-on-deploy
 
 `docker-compose.prod.yml` требует оба значения: `COMPOSE_PROJECT_NAME` и неизменяемый `IMAGE_TAG`.

@@ -6,6 +6,9 @@ status: living
 
 # Ранбуки
 
+- [Разработка при работающих воркерах](live-development.md) — зависимости, остановка и проверка процессов.
+- [Production CD](production-deploy.md) — GHCR, SSH, переключение HTTP и откат.
+- [Восстановление Process Core](process-recovery.md) — здоровье демонов, аренды и диагностика.
 - [Анализ завис](stuck-analysis.md) — lease/статусы не двигаются.
 - [Ошибки Gemini](gemini-errors.md) — квоты/429/региональные блокировки/прокси.
 - [Затор Horizon](horizon-backlog.md) — растёт очередь, supervisor'ы.

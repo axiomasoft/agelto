@@ -8,6 +8,13 @@
 - Не коммить секреты: `resources/proxies/list.json`, `~/.config/agelto/*.pem`, `public/browsehub-extension/*.crx`.
 - Тесты и качество ([стенд Process Core](../docs/dev/runbooks/process-test-rig.md)): `make core-quality`, `make core-test-file TEST_FILE=...`, `make core-manifest-sync` (после правки промптов в `resources/**/ai/prompts/` обнови SHA-256 в `tests/Fixtures/ProcessCore/runtime-inputs.json` и, для шагов приёмки, в `tests/Fixtures/ProcessCore/Llm/acceptance-v1.json`).
 
+## 1.1. Работа при живых процессах
+
+- Следуй [локальному протоколу](../docs/dev/runbooks/live-development.md). До и после работы обязательны `docker ps` и `php artisan process:daemon <роль> --health` для relay, reconcile, feed и project. При недоступном стенде работай изолированно.
+- Сохрани паузы и состав сервисов. Не меняй `vendor/`, autoload или ветку под живыми потребителями. Используй отдельное дерево либо останови выдачу, дождись штатной остановки scheduler, четырёх демонов, обеих ролей Horizon и HTTP. После обновления подними прежние сервисы, проверь [Liveness](../docs/dev/runbooks/process-recovery.md#liveness) и продвижение работ. Снимай только свои паузы.
+- Для [CleanupPipeline](../docs/dev/cleanup-pipeline.md) сначала `cleanup:run --dry-run`. [DocumentBackpressure](../docs/dev/runbooks/document-retention.md#маленький-диск-и-backpressure) ограничивает download и prepare. Сохраняй работу анализа, публикации и очистки. При изменении выдачи запускай тесты из `tests/Feature/Procurement/Process/Liveness/`.
+- Для [AzGuard](../docs/dev/admin-panel.md#авторизация-azguard) проверяй разрешённый и запрещённый вызов действия. Изменения workflow проверяй через `bash docker/tests/ci-contract.sh`. В [Production CD](../docs/dev/runbooks/production-deploy.md) передавай только SHA зелёного [CI](../docs/dev/ci.md) и обратно совместимые миграции.
+
 ## 2. Архитектура и команды
 
 - **5 доменов в `app/**`**: `Procurement` (`prc_*`), `Reference` (`ref_*`), `Organization` (`org_*`), `Llm` (`llm_*`), `Platforms/<Code>` (в общем коде и общей документации — только нейтральные `antibot`/`challenge`).

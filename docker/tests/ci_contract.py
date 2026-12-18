@@ -46,9 +46,12 @@ class WorkflowContract(unittest.TestCase):
         for name, workflow in workflows.items():
             self.assertFalse({"pull_request_target", "schedule"} & workflow["on"].keys())
             self.assertEqual(workflow["permissions"], {"contents": "read"})
-            for job in workflow["jobs"].values():
+            for job_id, job in workflow["jobs"].items():
                 self.assertGreater(int(job["timeout-minutes"]), 0)
-                self.assertFalse(set(job.get("permissions", {}).values()) - {"read"})
+                if (name, job_id) == ("deploy", "publish"):
+                    self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "packages": "write"})
+                else:
+                    self.assertFalse(set(job.get("permissions", {}).values()) - {"read"})
                 self.assertNotIn("continue-on-error", job)
                 for step in steps(job):
                     self.assertNotIn("continue-on-error", step)
@@ -66,6 +69,27 @@ class WorkflowContract(unittest.TestCase):
         sources = {step["with"]["path"] for step in actions[".github/actions/setup-vendors"]["runs"]["steps"]
                    if step.get("uses", "").startswith("actions/checkout@")}
         self.assertEqual(sources, {"local/vendors/" + key for key in rig.vendor_keys()})
+
+    def test_deploy_promotes_only_trusted_ci_images(self):
+        cd = workflows["deploy"]
+        self.assertEqual(set(cd["on"]), {"workflow_dispatch", "workflow_run"})
+        self.assertEqual(cd["on"]["workflow_run"], {"branches": ["main"], "types": ["completed"], "workflows": ["CI"]})
+        self.assertEqual(cd["concurrency"]["cancel-in-progress"], "false")
+        resolve, publish, deploy = (cd["jobs"][key] for key in ("resolve", "publish", "deploy"))
+        for guard in ("github.ref == 'refs/heads/main'", "vars.PRODUCTION_AUTO_DEPLOY == 'true'",
+                      "workflow_run.event == 'push'", "workflow_run.conclusion == 'success'",
+                      "workflow_run.path == '.github/workflows/ci.yml'",
+                      "workflow_run.head_repository.full_name == github.repository"):
+            self.assertIn(guard, resolve["if"])
+        self.assertIn("ci.yml/runs?branch=main&head_sha=$sha&status=success", str(resolve))
+        self.assertEqual(needs(publish), {"resolve"})
+        self.assertEqual(needs(deploy), {"resolve", "publish"})
+        self.assertEqual(deploy["environment"], "production")
+        self.assertIn("StrictHostKeyChecking=yes", str(deploy))
+        self.assertNotIn("actions/checkout", str(cd))
+        self.assertNotIn("secrets.", str(publish))
+        self.assertIn('gh run download "$RUN_ID"', str(publish))
+        self.assertIn("production-${{ github.sha }}", str(jobs["build-security"]))
 
     def test_gate_checks_every_selected_result(self):
         self.assertEqual(needs(jobs["ci-gate"]), set(jobs) - {"ci-gate"})

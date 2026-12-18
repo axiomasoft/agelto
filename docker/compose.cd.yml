@@ -1,0 +1,9 @@
+# Use with -f docker-compose.prod.yml -f docker/compose.cd.yml.
+# Exactly one worker fleet serves both HTTP slots on the same production network.
+services:
+  app-green:
+    extends:
+      file: docker-compose.prod.yml
+      service: app
+    ports: !override
+      - "127.0.0.1:${APP_GREEN_PORT:-8081}:8080"

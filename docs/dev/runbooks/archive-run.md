@@ -23,6 +23,9 @@ flowchart LR
 
 ## Подготовка
 
+До запуска и при изменениях кода во время обхода следуйте [протоколу живого стенда](live-development.md).
+Проверяйте обе роли Horizon и четыре демона. Для серверных обновлений используйте [Production CD](production-deploy.md).
+
 1. Сиды: `db:seed` (`BaseSeeder`) создаёт площадки, каталог LLM, промпты, словари, сопоставление статусов, дерево ОКПД2 и профили сбора ([профили](../crawling-pipeline.md#запуск-и-расписание)).
    Каталог прокси ЕИС ставит `EisCrawlerProxySeeder`: ему нужны `EIS_PROXY_SEED_OPERATOR` (id оператора) и
    локальный JSON-файл `resources/proxies/list.json` (формат — в `resources/proxies/list.example.json`,

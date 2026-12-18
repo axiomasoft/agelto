@@ -1,0 +1,153 @@
+name: Production CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA or ref with successful CI on main
+        required: true
+        default: main
+        type: string
+      publish_only:
+        description: Publish images without SSH (initial installation)
+        type: boolean
+        default: false
+  # Only successful same-repository CI pushes on main. No checkout or execution
+  # of artifact code. docker/tests/ci_contract.py pins the trust boundary.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agelto-production
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (vars.PRODUCTION_AUTO_DEPLOY == 'true' &&
+       github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.ci.outputs.sha }}
+      run: ${{ steps.ci.outputs.run }}
+    steps:
+      - id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          AUTO_SHA: ${{ github.event.workflow_run.head_sha }}
+          AUTO_RUN: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+            sha=$AUTO_SHA
+            run=$AUTO_RUN
+            latest=$(gh api "$api/commits/main" --jq .sha)
+            if [[ $latest != "$sha" ]]; then
+              echo 'Superseded main commit'
+              exit 0
+            fi
+          else
+            encoded=$(jq -rn --arg ref "$REF" '$ref | @uri')
+            sha=$(gh api "$api/commits/$encoded" --jq .sha)
+            runs=$(gh api "$api/actions/workflows/ci.yml/runs?branch=main&head_sha=$sha&status=success")
+            run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" '
+              [.workflow_runs[] | select(.head_repository.full_name == $repo and
+                .head_sha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].id' <<< "$runs")
+          fi
+          [[ $sha =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9]+$ ]]
+          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+            artifacts=$(gh api "$api/actions/runs/$run/artifacts?name=production-$sha")
+            if [[ $(jq -r .total_count <<< "$artifacts") == 0 ]]; then
+              echo 'CI did not select the production build'
+              exit 0
+            fi
+          fi
+          printf 'sha=%s\nrun=%s\n' "$sha" "$run" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: resolve
+    if: needs.resolve.outputs.sha != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      packages: write
+      contents: read
+    steps:
+      - name: Promote the scanned CI images without rebuilding or replacing tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          RUN_ID: ${{ needs.resolve.outputs.run }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/agelto"
+          loaded=false
+          for name in app worker-prepare doctor postgres; do
+            target="$prefix/$name:$SHA"
+            if result=$(docker manifest inspect "$target" 2>&1); then
+              echo "Keeping $target"
+              continue
+            fi
+            case "$result" in
+              *"no such manifest: $target"*|*"manifest unknown"*) ;;
+              *) echo "$result" >&2; exit 1 ;;
+            esac
+            if [[ $loaded == false ]]; then
+              gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "production-$SHA" -D "$RUNNER_TEMP/images"
+              zstd -dc "$RUNNER_TEMP/images/images.tar.zst" | docker load
+              loaded=true
+            fi
+            source="agelto/$name:ci-$SHA"
+            revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")
+            [[ $revision == "$SHA" ]]
+            docker tag "$source" "$target"
+            docker push "$target"
+          done
+
+  deploy:
+    needs: [resolve, publish]
+    if: ${{ !inputs.publish_only }}
+    environment: production
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Run the installed production script
+        shell: bash
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.PROD_SSH_HOST }}
+          USER_NAME: ${{ secrets.PROD_SSH_USER }}
+          KEY: ${{ secrets.PROD_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [[ $latest == "$SHA" ]] || { echo 'Superseded main commit'; exit 0; }
+          fi
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$dir/known_hosts" -o ServerAliveInterval=30 -o ConnectTimeout=15 \
+            -- "$USER_NAME@$HOST" "/srv/agelto/docker/scripts/deploy-prod.sh $SHA"

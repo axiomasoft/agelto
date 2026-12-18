@@ -52,7 +52,7 @@ abstract class ConcurrentIndexes extends Migration
                     }
                     DB::statement("DROP INDEX CONCURRENTLY {$name}");
                 }
-                DB::statement("CREATE INDEX CONCURRENTLY {$name} ON {$definition}");
+                DB::statement("CREATE INDEX CONCURRENTLY IF NOT EXISTS {$name} ON {$definition}");
             }
         } finally {
             DB::selectOne("SELECT set_config('lock_timeout', ?, false)", [$previous]);

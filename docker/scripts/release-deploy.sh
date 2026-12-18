@@ -110,9 +110,9 @@ done
 
 if [[ "$deploy_class" == 'image-promotion' ]]; then
     registry=$("${compose[@]}" config --environment | sed -n 's/^IMAGE_REGISTRY=//p')
-    [[ -z "$registry" || ( "$registry" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$ \
+    [[ -z "$registry" || "$registry" =~ ^ghcr\.io/[a-z0-9][a-z0-9-]*$ || ( "$registry" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$ \
         && ( "$registry" == *.* || "$registry" == *:* || "$registry" == localhost ) ) ]] || {
-        echo 'IMAGE_REGISTRY must be a qualified hostname or host:port' >&2
+        echo 'IMAGE_REGISTRY must be a qualified hostname, host:port or ghcr.io/owner' >&2
         exit 2
     }
     prefix="${registry:+$registry/}agelto"

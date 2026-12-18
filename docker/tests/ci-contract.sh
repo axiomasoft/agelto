@@ -13,3 +13,4 @@ else
 fi
 
 python3 -B docker/tests/ci_contract.py
+python3 -B docker/tests/test_deploy_prod.py

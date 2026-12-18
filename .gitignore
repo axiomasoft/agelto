@@ -147,3 +147,5 @@ project_context.txt
 /resources/llm/list.json
 /tools/desktop-worker/*.crx
 /tools/desktop-worker/*.pem
+
+/local/cd/

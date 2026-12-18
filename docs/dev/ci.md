@@ -157,6 +157,15 @@ gh workflow run deep-checks.yml --ref BRANCH -f check=test-file -f test-file=tes
 `main` или при ручном запуске. Основные проверки используют полный набор выбранной области
 с отключённым TIA.
 
+## Передача в production
+
+[Production CD](runbooks/production-deploy.md) публикует в GHCR четыре образа из артефакта
+`production-<sha>` успешного запуска CI на `main`. Артефакт доступен два дня. При отсутствии
+сборки запустите CI вручную на `main` с `scope=routine`. Только задача `publish` получает
+`packages: write`. SSH-секреты доступны отдельной задаче `deploy` через окружение `production`.
+Автозапуск после push включается переменной `PRODUCTION_AUTO_DEPLOY=true`.
+В preflight входят проверки границ прав и сценарии отказа деплоя с имитацией Docker и HTTPS.
+
 ## Локальные проверки
 
 Нужны PHP 8.6 с установленным vendor, исходники пакетов из lock-файла, Python 3 с PyYAML,

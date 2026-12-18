@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# The host owns the Compose definition, secrets and ingress. Only release images change.
+set -euo pipefail
+
+fail() { echo "deploy-prod: $*" >&2; exit 1; }
+valid_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
+if [[ $# != 1 ]] || ! valid_sha "$1"; then
+    fail 'expected a full lowercase commit SHA'
+fi
+candidate=$1
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+cd "$root"
+env_file=$root/.env.production
+[[ -f $env_file ]] || fail 'missing .env.production'
+state=$root/local/cd
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -n 9 || fail 'another deployment is running'
+
+export COMPOSE_PROJECT_NAME=agelto_prod IMAGE_TAG="$candidate"
+export COMPOSE_FILE=docker-compose.prod.yml:docker/compose.cd.yml
+export COMPOSE_PATH_SEPARATOR=: AGELTO_SUPERVISOR_ENABLED=false
+compose=(docker compose --project-directory "$root" --project-name "$COMPOSE_PROJECT_NAME"
+    --env-file "$env_file" -f docker-compose.prod.yml -f docker/compose.cd.yml)
+settings=$("${compose[@]}" config --environment | grep -E '^(IMAGE_REGISTRY|APP_URL)=')
+registry=$(sed -n 's/^IMAGE_REGISTRY=//p' <<< "$settings")
+url=$(sed -n 's/^APP_URL=//p' <<< "$settings")
+[[ $url =~ ^https://([a-zA-Z0-9.-]+)/?$ ]] || fail 'expected an HTTPS production APP_URL'
+host=${BASH_REMATCH[1]}
+[[ $registry =~ ^ghcr\.io/[a-z0-9][a-z0-9-]*$ ]] || fail 'expected IMAGE_REGISTRY=ghcr.io/owner'
+prefix="$registry/agelto"
+data=(postgres redis redis-cache redis-session minio)
+daemons=(process-feeder process-relay process-reconciler process-projector)
+workers=(scheduler "${daemons[@]}" horizon horizon-prepare)
+
+# Never allow Compose to recreate storage or select another tag during rollback.
+start() {
+    "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 "$@"
+}
+
+drain() {
+    # Compose sends SIGTERM and honours each stop_grace_period (450s for Horizon).
+    "${compose[@]}" stop scheduler "${daemons[@]}"
+    "${compose[@]}" stop horizon horizon-prepare
+}
+
+# Docker stop can succeed even when a job exceeded its grace period.
+verify_drain() {
+    local service id result
+    for service in "${workers[@]}"; do
+        id=$("${compose[@]}" ps -aq "$service")
+        [[ -n $id ]] || continue
+        result=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")
+        [[ $result == 'exited '* && $result != 'exited 137' ]] || fail "$service did not drain: $result"
+    done
+}
+
+health() {
+    local slot=$1 service id status expected role
+    for service in "${data[@]}" "$slot" "${workers[@]}"; do
+        id=$("${compose[@]}" ps -q "$service") || return 1
+        [[ -n $id ]] || { echo "Missing $service" >&2; return 1; }
+        status=$(docker inspect -f '{{.State.Health.Status}} {{.Config.Image}}' "$id") || return 1
+        [[ $status == 'healthy '* ]] || { echo "$service: $status" >&2; return 1; }
+        case "$service" in
+            postgres|redis|redis-cache|redis-session|minio) continue ;;
+            horizon-prepare) expected="$prefix/worker-prepare:$IMAGE_TAG" ;;
+            *) expected="$prefix/app:$IMAGE_TAG" ;;
+        esac
+        [[ ${status#* } == "$expected" ]] || { echo "$service: unexpected image" >&2; return 1; }
+    done
+    for role in relay reconcile feed project; do
+        "${compose[@]}" exec -T "$slot" php artisan process:daemon "$role" --health || return 1
+    done
+}
+
+ingress() {
+    local headers
+    headers=$(curl -fsS --noproxy '*' --max-time 15 --resolve "$host:443:127.0.0.1" \
+        -D - -o /dev/null "https://$host/up") || return 1
+    [[ $headers =~ ^HTTP/[^[:space:]]+[[:space:]]200[[:space:]] ]] || return 1
+    tr -d '\r' <<< "$headers" | grep -Fxi "X-Agelto-Slot: $1"
+}
+
+# Nginx checks current/green per request. Rename on the same filesystem publishes
+# both the selected HTTP slot and its release record in a single operation.
+select_slot() {
+    ln -sfnT "$1" "$state/next"
+    mv -Tf "$state/next" "$state/current"
+}
+
+active=app
+if [[ -L $state/current ]]; then
+    active=$(readlink "$state/current")
+    [[ $active == app || $active == app-green ]] || fail 'invalid active slot'
+    previous=$(<"$state/current/sha")
+    valid_sha "$previous" || fail 'invalid release record'
+else
+    # Adopt only a fully healthy base installation, never an arbitrary running tag.
+    id=$("${compose[@]}" ps -q app)
+    image=$(docker inspect -f '{{.Config.Image}}' "$id")
+    previous=${image##*:}
+    valid_sha "$previous" || fail 'install the initial SHA release first'
+    IMAGE_TAG="$previous" health app || fail 'initial installation is not healthy'
+    mkdir -p "$state/app"
+    printf '%s\n' "$previous" > "$state/app/sha"
+    ingress app || fail 'initial ingress check failed'
+    select_slot app
+fi
+next=app-green
+if [[ $active == app-green ]]; then next=app; fi
+
+if [[ $candidate == "$previous" ]] && health "$active"; then
+    ingress "$active" || fail 'ingress check failed'
+    echo "$candidate already healthy on $active"
+    exit 0
+fi
+
+# Check the local rollback pair before touching live workers. Promotion pulls all
+# four images and verifies OCI revisions and matching vendor-lock labels.
+docker image inspect "$prefix/app:$previous" "$prefix/worker-prepare:$previous" >/dev/null
+EXPECTED_SOURCE_SHA="$candidate" bash docker/scripts/release-deploy.sh image-promotion "$root" "$env_file"
+bash docker/scripts/secrets-init.sh --root "$root" --stage-prepare
+
+rollback() {
+    local rc=$?
+    trap - EXIT HUP INT TERM
+    echo "Deployment failed, restoring $previous on $active" >&2
+    export IMAGE_TAG="$previous"
+    select_slot "$active"
+    drain
+    start "$active"
+    start "${workers[@]}"
+    if ! health "$active" || ! ingress "$active"; then
+        fail 'ROLLBACK FAILED: check the production stack immediately'
+    fi
+    "${compose[@]}" stop "$next"
+    echo "Restored $previous" >&2
+    exit "$rc"
+}
+
+trap rollback EXIT
+trap 'exit 1' HUP INT TERM
+drain
+verify_drain
+# Only backward-compatible migrations are admitted. Rollback never reverses data.
+"${compose[@]}" run --rm -T --no-deps --pull never app php artisan migrate --force
+start "$next"
+start "${workers[@]}"
+health "$next"
+mkdir -p "$state/$next"
+if [[ $next == app-green ]]; then touch "$state/$next/green"; fi
+printf '%s\n' "$candidate" > "$state/$next/sha"
+printf '%s\n' "$previous" > "$state/$next/previous"
+select_slot "$next"
+ingress "$next"
+health "$next"
+trap - EXIT HUP INT TERM
+# Leave the old HTTP slot warm for in-flight uploads until the next deployment.
+echo "Production $candidate on $next (previous $previous)"
