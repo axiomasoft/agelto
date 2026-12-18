@@ -39,6 +39,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
+use App\Services\Procurement\Analysis\Recovery\LogicalRetry;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator;
@@ -627,6 +628,7 @@ final readonly class AnalysisGeneration
                     $identity = $legacyIdentity;
                 }
             }
+            $identity = LogicalRetry::forRequest($lease->workId, $identity);
             $generation = new ProviderGenerationInput(
                 system: $task->prompt,
                 user: $user,

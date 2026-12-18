@@ -23,6 +23,9 @@ use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Batch\DirectBatchRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisWorkRepository;
+use App\Services\Procurement\Analysis\Recovery\ProviderEvidenceRetention;
+use App\Services\Procurement\Analysis\Recovery\ProviderRecoverySchedule;
+use App\Services\Procurement\Analysis\Recovery\SchedulesProviderRecovery;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -37,7 +40,7 @@ use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 
 /** Verify evidence outside locks and reconcile the original financial reservation under the process prefix. */
-final readonly class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver
+final readonly class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver, SchedulesProviderRecovery
 {
     public function __construct(
         private AnalysisRequestRepository $mapping,
@@ -47,6 +50,11 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
         private AnalysisWorkRepository $work = new AnalysisWorkRepository,
         private DirectBatchRepository $directBatches = new DirectBatchRepository,
     ) {}
+
+    public function schedule(): ProviderRecoverySchedule
+    {
+        return app(ProviderRecoverySchedule::class);
+    }
 
     public function inspect(WorkId $workId, ?ProviderRecoveryPlan $pinned): ?ProviderRecoveryPlan
     {
@@ -192,6 +200,9 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             return;
         }
         $call = $this->requests->lock($this->requests->get($mapping->physicalCallId));
+        if ($call->claimed) {
+            ProviderEvidenceRetention::protectLocked($mapping->physicalCallId);
+        }
         $directBatchItem = $this->directBatches->lockItemByPhysicalCall($call->authorization->physicalCallId);
         $workRow = $directBatchItem !== null ? $this->work->lockWorkStateForRevoke($workId->value->value) : null;
         $intentActive = $workRow !== null && ($workRow->nullableString('intent_id') === null || $workRow->nullableString('intent_state') === IntentState::Active->value);

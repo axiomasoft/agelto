@@ -23,6 +23,7 @@ use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Analysis\Recovery\LogicalRetry;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
@@ -322,7 +323,7 @@ final readonly class LegacyAttachmentTransport
             );
         }
         $plan = new ProviderOperationPlan(
-            identity: $identity,
+            identity: LogicalRetry::forRequest($lease->workId, $identity),
             context: $llmContext,
             pricing: $connection->pricing,
             consumerCorrelationId: $lease->workId->value->value,

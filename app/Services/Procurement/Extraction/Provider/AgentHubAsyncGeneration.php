@@ -308,6 +308,7 @@ final readonly class AgentHubAsyncGeneration
                         $this->runStates()->putCallInteraction(
                             $authorized->physicalCallId,
                             CanonicalJson::encode(['reference_file_ids' => $referenceFileIds]),
+                            ttlDays: null,
                         );
                     }
                 },
@@ -1905,6 +1906,6 @@ final readonly class AgentHubAsyncGeneration
         if ($unknownReason !== null) {
             $state['unknown_reason'] = $unknownReason;
         }
-        $this->runStates()->putCallInteraction($physical, CanonicalJson::encode($state));
+        $this->runStates()->putCallInteraction($physical, CanonicalJson::encode($state), ttlDays: null);
     }
 }

@@ -31,6 +31,8 @@ use App\Repositories\Procurement\Ai\AssembledRepairRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Analysis\Recovery\LogicalRetry;
+use App\Services\Procurement\Analysis\Recovery\ProviderEvidenceRetention;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
@@ -267,6 +269,7 @@ final readonly class AnalysisCallCoordinator
             if ($plan->identity->replayIntentId !== $runId->value
                 && $plan->identity->replayIntentId !== $this->mapping->effectiveReplayIntentId($runId, $lease->workId, $contextScope)
                 && ! $this->mapping->isAuthorizedFilePollReplayIntent($runId, $lease->workId, $plan->identity)
+                && ! LogicalRetry::approved($lease->workId, $plan->identity)
                 && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
             }
@@ -350,6 +353,7 @@ final readonly class AnalysisCallCoordinator
                 $physical = $receipt->call->authorization->physicalCallId;
                 $this->mapping->consumeLocked($lease->workId, $physical);
                 $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+                ProviderEvidenceRetention::resumeExpiryLocked($physical);
             }
         });
         $this->applyCheckpointSync($execution, $synced);
@@ -362,6 +366,7 @@ final readonly class AnalysisCallCoordinator
             $physical = $receipt->call->authorization->physicalCallId;
             $this->mapping->consumeLocked($lease->workId, $physical);
             $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            ProviderEvidenceRetention::resumeExpiryLocked($physical);
         });
         $this->applyCheckpointSync($execution, $synced);
     }
@@ -382,6 +387,7 @@ final readonly class AnalysisCallCoordinator
         $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $physicalCallId, &$synced): void {
             $this->mapping->consumeLocked($lease->workId, $physicalCallId);
             $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physicalCallId));
+            ProviderEvidenceRetention::resumeExpiryLocked($physicalCallId);
         });
         $this->applyCheckpointSync($execution, $synced);
     }
@@ -420,6 +426,7 @@ final readonly class AnalysisCallCoordinator
             $physical = $call->authorization->physicalCallId;
             $this->mapping->consumeLocked($lease->workId, $physical);
             $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            ProviderEvidenceRetention::resumeExpiryLocked($physical);
         });
         $this->applyCheckpointSync($execution, $synced);
 

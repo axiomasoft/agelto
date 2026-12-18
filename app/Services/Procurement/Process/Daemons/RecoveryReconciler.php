@@ -18,6 +18,7 @@ use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
+use App\Services\Procurement\Analysis\Recovery\SchedulesProviderRecovery;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
@@ -255,12 +256,16 @@ final class RecoveryReconciler
     {
         $recovered = 0;
         $cancelled = $this->recovery->cancelledProvider(self::CANCELLED_PROVIDER_QUOTA, $this->cancelledProviderCursor);
-        $blocked = $this->recovery->blockedProvider(self::BATCH - count($cancelled), $this->blockedProviderCursor);
+        $schedule = $this->provider instanceof SchedulesProviderRecovery ? $this->provider->schedule() : null;
+        $limit = self::BATCH - count($cancelled);
+        $blocked = $schedule?->blocked($limit, $this->blockedProviderCursor)
+            ?? $this->recovery->blockedProvider($limit, $this->blockedProviderCursor);
         foreach ([...$blocked, ...$cancelled] as $workId) {
             DaemonStopRequested::checkpoint($heartbeat);
-            $recovered += $this->isolated('recover_blocked_provider', $workId, function () use ($workId): int {
+            $recovered += $this->isolated('recover_blocked_provider', $workId, function () use ($workId, $schedule): int {
                 $pinned = $this->recovery->pinnedPlan($workId);
                 $plan = $pinned['plan'] ?? null;
+                $failure = null;
                 try {
                     // Missing exact linkage must reach the invariant path without a latest-call lookup.
                     $finding = $plan === null ? null : $this->provider->inspect($workId, $plan);
@@ -270,12 +275,24 @@ final class RecoveryReconciler
                 } catch (DependencyUnavailable $unavailable) {
                     // Storage/lookup недоступен: unknown и reserve сохранены, только отложить следующий scan.
                     ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
+                    $failure = $unavailable;
                     // Reschedule through the same full prefix and checkpoint/state guards below.
                     $finding = null;
                 }
                 $seq = $pinned['seq'] ?? 0;
 
-                return $this->each($workId, false, fn (AuthoritySnapshot $snapshot, array $ids): RecoveryOutcome => $this->recovery->recoverProvider($snapshot, $finding, $seq, $this->provider, $ids));
+                return $this->each($workId, false, function (AuthoritySnapshot $snapshot, array $ids) use ($schedule, $finding, $seq, $failure, $plan): RecoveryOutcome {
+                    if ($finding !== null && $schedule?->deferLocked($snapshot, $finding, $seq)) {
+                        return RecoveryOutcome::Skipped;
+                    }
+
+                    $outcome = $this->recovery->recoverProvider($snapshot, $finding, $seq, $this->provider, $ids);
+                    if ($plan !== null && $schedule !== null) {
+                        $schedule->recordOutcomeLocked($snapshot->workId, $plan, $seq, $outcome, $failure);
+                    }
+
+                    return $outcome;
+                });
             });
         }
 
