@@ -1,0 +1,55 @@
+{
+  "job_id": "99999999-8888-4777-8666-555555555552",
+  "status": "COMPLETED",
+  "output": {
+    "estimate_number": "02-01",
+    "rows": [
+      {
+        "estimate_ordinal": 1,
+        "page_index": 0,
+        "source_anchor": "page:0:line:1",
+        "row": {
+          "row_index": 1,
+          "row_type": "item",
+          "name": "Демонтаж труб",
+          "source_position_number": "1",
+          "unit": "м",
+          "quantity": "2",
+          "unit_price_curr": "150.00",
+          "total_price_curr": "300.00",
+          "resources": []
+        }
+      },
+      {
+        "estimate_ordinal": 1,
+        "page_index": 0,
+        "source_anchor": "page:0:line:3",
+        "row": {
+          "row_index": 3,
+          "row_type": "item",
+          "name": "Монтаж труб",
+          "source_position_number": "2",
+          "unit": "м",
+          "quantity": "3",
+          "unit_price_curr": "200.00",
+          "total_price_curr": "600.00",
+          "resources": []
+        }
+      }
+    ],
+    "totals": [
+      {
+        "estimate_ordinal": 1,
+        "node_id": "total",
+        "parent_id": null,
+        "source_anchor": "page:0",
+        "label": "Итого",
+        "kind": "grand_total",
+        "value": "900.00"
+      }
+    ],
+    "covered_pages": [
+      0
+    ]
+  }
+}

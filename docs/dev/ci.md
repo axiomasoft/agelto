@@ -66,6 +66,27 @@ status: living
    включая `quality` на релизе. Пропуск допустим только вне плана. Ошибка, отмена,
    отсутствующий обязательный результат или пустой план блокируют проверку.
 
+## Обновление replay-фикстур
+
+В быстром контуре `ci-unit` автоматически выполняются `EisReplayTest` и `AgentHubReplayTest`.
+Для локального запуска используйте `make core-test-file TEST_FILE=путь_к_тесту`. Перед заменой
+образца удалите персональные данные, токены, cookie и подписи. Сохраните значимые поля и
+сначала воспроизведите изменение на прежних ожиданиях.
+
+- **ЕИС**. В `tests/Fixtures/Platforms/Eis/Replay/` карточка сокращена по обезличенной вкладке
+  `Card/common-info.html`. Остальные ответы моделируют отдельные сценарии. Сверьте номер и ссылку
+  HTML-выдачи с выгрузкой CSV и карточкой. В `detail_part_partial.html` сохраните пагинацию,
+  скрытые строки и расхождение числа позиций с `tfoot`. Файл `empty.html` должен иметь ноль байт.
+  Проверки находятся в `tests/Unit/Platforms/Eis/EisReplayTest.php`.
+- **AgentHub**. В `tests/Fixtures/Llm/AgentHub/` хранятся примеры по контракту v1 и данным
+  `ScreeningRuntimeFixtures`. Меняйте квитанцию и результат вместе. Сверьте `job_id`, схему
+  `agenthub_terminal_receipt.v1.schema.json` и `result_sha256` по байтам `raw_output` либо
+  `CanonicalJson::encode(output)`. Для extraction сверяйте `request_sha256` через
+  `AgentHubWireCodec::requestHash` после проверки состава окна. Обязательные позиции определяет
+  независимый `exact`-манифест из `source.txt`. Тест `tests/Unit/Llm/AgentHub/AgentHubReplayTest.php`
+  подменяет HTTP через `Http::fake`. Подпись входящего webhook вычисляется в тесте.
+  Обычные Feature-шарды дополнительно проверяют финализацию скрининга и повторную доставку webhook.
+
 ## Релиз и покрытие
 
 Релизные выборки заменяют обычные `unit` и `tests`. В `release-samples` девять задач —

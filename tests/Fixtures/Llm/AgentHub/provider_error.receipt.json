@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0",
+  "job_id": "99999999-8888-4777-8666-555555555554",
+  "idempotency_key": "00000000-0000-4000-8000-000000000004",
+  "request_sha256": "4fc36bf7fe864c84cdf9320ae2463b722ca257f2d6ee5fec2aa34ce21a7af931",
+  "status": "FAILED",
+  "actual_account_id": "11111111-1111-4111-8111-111111111111",
+  "provider": "agy",
+  "resolved_route": "fixture",
+  "requested_model": "fixture-model",
+  "reported_model": "fixture-model",
+  "requested_effort": "low",
+  "billing_mode": "subscription_quota",
+  "cost_confirmed": true,
+  "total_cost_usd": "0.000000",
+  "usage": {
+    "input_tokens": 8385,
+    "cached_read_tokens": 128,
+    "output_tokens": 0,
+    "reasoning_tokens": 0
+  },
+  "result_sha256": null,
+  "attempts": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000014",
+      "attempt_number": 1,
+      "call_index": 0,
+      "is_repair": false,
+      "account_id": "11111111-1111-4111-8111-111111111111",
+      "status": "FAILED",
+      "cost_usd": "0.000000",
+      "error_code": "provider_error"
+    }
+  ],
+  "created_at": "2026-11-28T14:30:00Z",
+  "finished_at": "2026-11-28T14:30:20Z"
+}

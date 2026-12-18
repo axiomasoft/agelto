@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "upload_limit",
+    "message": "File exceeds the upload limit."
+  }
+}

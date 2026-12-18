@@ -56,6 +56,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Console\Command\Command as ConsoleCommand;
 use Tests\Support\Postgres\ConcurrentTransactions;
+use Tests\Support\ProcessCore\AgentHubFixtures;
+use Tests\Support\ProcessCore\AgentHubReplay;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\AssetFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -151,7 +153,8 @@ test('ScreeningFinalizer переводит активный screening intent в
         );
     });
 
-    ScreeningRuntimeFixtures::capture($lease, $window, $period, ScreeningRuntimeFixtures::raw());
+    $raw = AgentHubReplay::completed('screening', AgentHubFixtures::JOB);
+    ScreeningRuntimeFixtures::capture($lease, $window, $period, $raw);
     $input = new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash);
     $outcome = app(ScreeningHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
     app(WorkFinalizer::class)->finish($lease, $outcome);

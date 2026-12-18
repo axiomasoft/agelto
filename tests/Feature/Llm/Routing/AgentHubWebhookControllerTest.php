@@ -31,6 +31,8 @@ use ControLlm\Errors\WebhookBufferUnavailableException;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ProcessCore\AgentHubFixtures;
+use Tests\Support\ProcessCore\AgentHubReplay;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -54,8 +56,9 @@ test('валидный HMAC-SHA256 вебхук обновляет llm_async_ope
 
     [$work, $lease, , , $authorized] = FinancialFixtures::authorized($period);
     $physical = $authorized->physicalCallId;
-    $jobId = ProcessUuid::random()->value;
-    $eventId = ProcessUuid::random()->value;
+    $body = AgentHubReplay::read('webhook.json');
+    $jobId = AgentHubFixtures::JOB;
+    $eventId = 'aaaaaaaa-1111-4111-8111-111111111111';
 
     $repo = app(AsyncOperationRepository::class);
     $repo->create($physical, 'default', hash('sha256', 'req'), null, 540);
@@ -74,11 +77,6 @@ test('валидный HMAC-SHA256 вебхук обновляет llm_async_ope
     expect(ExecutionFixtures::work($work)->state)->toBe('deferred');
 
     $transitionsBefore = DB::table('prc_process_transitions')->where('work_id', $work->value->value)->count();
-    $body = json_encode([
-        'event_id' => $eventId,
-        'job_id' => $jobId,
-        'status' => 'COMPLETED',
-    ], JSON_THROW_ON_ERROR);
 
     $response = $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], [
         'HTTP_X_AGENTHUB_SIGNATURE_256' => signedWebhookHeaders($body, $secret)['X-AgentHub-Signature-256'],

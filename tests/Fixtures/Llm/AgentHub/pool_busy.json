@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "pool_busy",
+    "message": "No available execution slots."
+  }
+}

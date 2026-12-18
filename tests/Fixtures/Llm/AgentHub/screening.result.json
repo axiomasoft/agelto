@@ -1,0 +1,5 @@
+{
+  "job_id": "99999999-8888-4777-8666-555555555555",
+  "status": "COMPLETED",
+  "raw_output": "{\"classification_note\":null,\"complexity_signals\":{\"estimated_positions_bucket\":\"medium\",\"has_multi_row_headers\":false,\"has_multiple_estimates\":false,\"has_two_level_pricing\":false,\"ocr_degraded\":false,\"requires_raw_pdf_vision\":false},\"complexity_tier\":\"medium\",\"confidence\":0.95,\"detected_signals\":[\"fer_gesn_codes\"],\"document_type\":\"estimate\",\"estimate_cardinality\":\"single\",\"estimate_form_variant\":\"bim_421_12col\",\"estimate_subtype\":\"lsr_bim\",\"is_estimate_candidate\":true,\"recommended_track\":\"track_3_llm\",\"summary\":\"Локальная смета\",\"tags\":[],\"tax_regime\":\"osno_vat_22\"}"
+}
