@@ -79,7 +79,7 @@ test('AnalysisDiagnosticsSandbox детерминированно строит <
     expect($rel2)->toBe('2026-11/'.$normalized)
         ->and(is_dir($sandbox->absoluteDirectory('2026-12/'.$normalized)))->toBeFalse();
 
-    $entries = $journal->readEntries($normalized);
+    $entries = file($sandbox->absoluteDirectory($rel1).'/journal.jsonl');
     expect($entries)->toHaveCount(2);
 });
 
@@ -103,7 +103,7 @@ test('AnalysisAttemptJournal дозаписывает все обязатель�
     $t4 = CarbonImmutable::parse('2026-12-16T10:02:30Z');
 
     // Попытка #1: модель A (claude-opus-4-6) стартует, получает job_id, падает и уходит в failover.
-    $journal->record(
+    $relative = $journal->record(
         analysisRunId: $runId,
         workId: $workId,
         attemptId: $attemptId,
@@ -206,7 +206,13 @@ test('AnalysisAttemptJournal дозаписывает все обязатель�
         occurredAt: $t4,
     );
 
-    $entries = $journal->readEntries($runId);
+    $directory = $sandbox->absoluteDirectory($relative);
+    $lines = file($directory.'/journal.jsonl') ?: throw new RuntimeException('Missing journal entries');
+    $entries = array_map(static function (string $line): array {
+        $entry = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($entry) ? $entry : throw new UnexpectedValueException('Expected a journal entry');
+    }, $lines);
     expect($entries)->toHaveCount(5);
 
     $requiredKeys = [
@@ -251,7 +257,7 @@ test('AnalysisAttemptJournal дозаписывает все обязатель�
         ->and($entries[4]['finished_at'])->toBe($t4->toIso8601String())
         ->and($entries[4]['outcome'])->toBe('completed');
 
-    $summaryLines = $journal->readSummaryLines($runId);
+    $summaryLines = file($directory.'/summary.log', FILE_IGNORE_NEW_LINES) ?: throw new RuntimeException('Missing summary');
     expect($summaryLines)->toHaveCount(5)
         ->and($summaryLines[2])->toContain('#1')
         ->and($summaryLines[2])->toContain('claude-opus-4-6')
@@ -259,6 +265,34 @@ test('AnalysisAttemptJournal дозаписывает все обязатель�
         ->and($summaryLines[4])->toContain('#2')
         ->and($summaryLines[4])->toContain('gpt-5.4')
         ->and($summaryLines[4])->toContain('job='.$job2);
+});
+
+test('журнал пропускает повреждённую строку и подавляет только соседний повтор A → B → A → A', function (): void {
+    config()->set('llm.analysis_runtime.dir', 'sandbox-interleaved');
+    $sandbox = new AnalysisDiagnosticsSandbox;
+    $at = CarbonImmutable::parse('2026-12-16T10:00:00Z');
+    $record = static fn (string $call): string => (new AnalysisAttemptJournal($sandbox))->record(
+        'bbbbbbbb-1111-4111-8111-333333333333', 'work', 'attempt', 'queued',
+        physicalCallId: $call, remoteJobId: ' job ', model: ' model ', occurredAt: $at,
+    );
+
+    $directory = $sandbox->absoluteDirectory($record('A'));
+    $journal = $directory.'/journal.jsonl';
+    $summary = $directory.'/summary.log';
+    $first = file_get_contents($journal);
+    $firstSummary = file_get_contents($summary);
+    $record('B');
+    $both = file_get_contents($journal);
+    $bothSummary = file_get_contents($summary);
+    expect(file($journal))->toHaveCount(2)
+        ->and(file($summary))->toHaveCount(2);
+    $record('A');
+    file_put_contents($journal, "{broken\n", FILE_APPEND);
+    AnalysisAttemptJournal::resetMemoryState();
+    $record('A');
+
+    expect(file_get_contents($journal))->toBe($both.$first."{broken\n")
+        ->and(file_get_contents($summary))->toBe($bothSummary.$firstSummary);
 });
 
 test('при успехе диагностическая папка удаляется сразу после коммита а при ошибке сохраняется', function (): void {
@@ -280,7 +314,7 @@ test('при успехе диагностическая папка удаляе
         occurredAt: $now,
     );
 
-    $journal->record(
+    $failedPath = $journal->record(
         analysisRunId: $failedRunId,
         workId: '11111111-2222-4333-8444-222222222222',
         attemptId: 'bbbbbbbb-2222-4333-8444-222222222222',
@@ -300,7 +334,7 @@ test('при успехе диагностическая папка удаляе
     // Если была активная транзакция в testing, отмена flush не удаляет папку; при успехе (flush или вне tx) удаляется.
     expect($sandbox->hasDirectory($successRunId))->toBeFalse()
         ->and($sandbox->hasDirectory($failedRunId))->toBeTrue()
-        ->and($journal->readEntries($failedRunId))->toHaveCount(1);
+        ->and(file($sandbox->absoluteDirectory($failedPath).'/journal.jsonl'))->toHaveCount(1);
 });
 
 test('purgeExpired удаляет диагностические папки старше 30 дней и сохраняет более свежие', function (): void {

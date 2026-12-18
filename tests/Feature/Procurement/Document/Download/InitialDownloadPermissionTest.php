@@ -140,14 +140,17 @@ test('четыре заблокированные работы освобожд�
         ->and(DB::table('prc_process_work')->where('stage', $stage)->where('state', 'blocked')->count())->toBe(4);
 })->with(['download', 'screening']);
 
-test('отчёт разделяет живой и утраченный первичный спрос без активации', function (): void {
-    initialDownloadReference('available-source');
+test('проверка первичного спроса не активирует загрузки, выдача пропускает утраченную ссылку', function (): void {
+    $available = initialDownloadReference('available-source');
     $lost = initialDownloadReference('lost-source');
     DB::table('prc_procurement_documents')->where('document_id', $lost)->update(['removed_at' => now()]);
-    $rows = app(DocumentWorkRepository::class)->initialDemandReport();
-    expect(array_map(fn ($row) => [$row->bool('manual'), $row->string('reason'), $row->int('intents')], $rows))
-        ->toBe([[false, 'available', 1], [false, 'lost_reference', 1]])
-        ->and(DB::table('prc_process_work')->where('stage', 'download')->count())->toBe(0);
+    $works = app(DocumentWorkRepository::class);
+    $downloads = DB::table('prc_process_work')->where('stage', 'download');
+    expect($works->hasInitialDemandCapacity(2))->toBeTrue()
+        ->and($downloads->count())->toBe(0)
+        ->and($works->grantInitialDownloads(2))->toBe(1)
+        ->and($downloads->soleValue('document_id'))->toBe($available)
+        ->and($works->grantInitialDownloads(2))->toBe(0);
 });
 
 test('закрытие снятого спроса повторно проверяет ссылку под блокировкой и допускает её возвращение', function (): void {

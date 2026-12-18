@@ -13,7 +13,6 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Estimate\DiscrepancyTriageClass;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
-use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Eval\EstimateBenchmarkEvaluator;
 use App\Services\Procurement\Extraction\Overlay\EstimatePatchOverlayService;
 use App\Services\Procurement\Extraction\Prompts\SubtypePromptPack;
@@ -97,14 +96,6 @@ test('deterministic pre screener enforces recall guardrail', function (): void {
 
     $scan = $screener->evaluate('Протокол_скан.pdf', 'Протокол подведения итогов', isLikelyScan: true);
     self::assertFalse($scan['skip_llm']);
-});
-
-test('structural estimate fingerprint matches renamed pdf siblings', function (): void {
-    $fpExcel = ProcurementSiblingDeduplicator::structuralEstimateFingerprint('1 234 567,89', ['ФЕР01-01-001-01', 'ГЭСН 08-02-001', 'ТЦ_123'], 42);
-    $fpPdf = ProcurementSiblingDeduplicator::structuralEstimateFingerprint('1234568.10', ['фер 010100101', 'гэсн0802001', 'тц123'], 42);
-
-    self::assertNotNull($fpExcel);
-    self::assertSame($fpExcel, $fpPdf);
 });
 
 test('screening policy supports configurable tech spec analyzer', function (): void {

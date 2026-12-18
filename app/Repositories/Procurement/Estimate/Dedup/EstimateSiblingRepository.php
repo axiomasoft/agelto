@@ -114,24 +114,4 @@ final readonly class EstimateSiblingRepository
             [$procurementId],
         );
     }
-
-    /** @return list<LedgerRow> */
-    public function canonicalTotals(int $procurementId): array
-    {
-        $primaryFilter = self::activePrimaryEstimateSqlFilter();
-
-        return LedgerRow::all(
-            "SELECT e.total_amount::text AS total_amount, e.currency
-             FROM prc_estimates e
-             JOIN prc_document_versions v ON v.id = e.document_version_id
-             JOIN prc_documents d ON d.id = v.document_id
-             WHERE e.procurement_id = ?
-               AND e.duplicate_of_estimate_id IS NULL
-               AND e.total_amount IS NOT NULL
-               AND d.removed_at IS NULL
-               AND d.current_version_id = v.id
-               AND {$primaryFilter}",
-            [$procurementId],
-        );
-    }
 }

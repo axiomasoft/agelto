@@ -118,35 +118,6 @@ final readonly class ListingStoreRepository
         return $reference;
     }
 
-    public function detailReferenceForProcurement(int $procurementId): ?ListingDetailReference
-    {
-        $row = LedgerRow::one(
-            "SELECT s.procurement_id, s.source_version, s.result_ref::text AS reference
-             FROM prc_detail_snapshots s
-             LEFT JOIN prc_operation_intents i
-               ON i.id::text = split_part(s.part_key, ':', 1)
-              AND i.subject_kind = 'prc_procurements'
-              AND i.subject_id = s.procurement_id::text
-             WHERE s.procurement_id = ?
-               AND s.part_key LIKE '%:reference'
-               AND s.completeness = 'not_applicable'
-               AND s.result_ref_schema_version = 1
-             ORDER BY s.input_revision DESC, i.cycle_seq DESC NULLS LAST, i.requested_at DESC NULLS LAST, s.created_at DESC, s.id DESC
-             LIMIT 1",
-            [$procurementId],
-        );
-        if ($row === null) {
-            return null;
-        }
-        $reference = ListingDetailReference::fromJson($row->string('reference'));
-        if ($reference->procurementId !== $row->int('procurement_id')
-            || $reference->sourceRevision !== $row->nullableString('source_version')) {
-            throw new \LogicException('Corrupted listing detail reference snapshot.');
-        }
-
-        return $reference;
-    }
-
     public function storeTask(ProcessUuid $crawlRun, ProcessUuid $id, ?ProcessUuid $parent, ListingTask $task): ListingInput
     {
         $epochSuffix = $task->ruleEpoch > 0 ? ':e'.$task->ruleEpoch : '';

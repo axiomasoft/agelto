@@ -280,7 +280,7 @@ test('DetailSnapshotRepository::request изолирует запрос по int
     expect($afterRepin->locator?->serializedPayload)->toBe('card-v2');
 });
 
-test('ListingStoreRepository проецирует ListingDetailReference в prc_detail_snapshots, выбирает хронологически новейшую ревизию вне зависимости от порядка UUID блока и поддерживает backfill', function (): void {
+test('ListingStoreRepository проецирует ListingDetailReference в prc_detail_snapshots, различает ревизии по intent и поддерживает backfill', function (): void {
     $fixture = DetailFixtures::work(value: 'ag25-26-order');
     $procurement = $fixture['p'];
     DB::table('prc_operation_intents')->where('id', $fixture['input']->intentId->value)->update(['state' => 'terminal']);
@@ -329,10 +329,12 @@ test('ListingStoreRepository проецирует ListingDetailReference в prc_
     });
 
     $listings = app(ListingStoreRepository::class);
-    expect($listings->detailReference($olderIntent)?->locator?->serializedPayload)->toBe('old-cursor')
-        ->and($listings->detailReference($newerIntent)?->locator?->serializedPayload)->toBe('new-cursor')
-        ->and($listings->detailReferenceForProcurement($procurement->id)?->locator?->serializedPayload)->toBe('new-cursor')
-        ->and($listings->detailReferenceForProcurement($procurement->id)?->sourceRevision)->toBe('rev-new');
+    $older = $listings->detailReference($olderIntent);
+    $newer = $listings->detailReference($newerIntent);
+    expect($older?->locator?->serializedPayload)->toBe('old-cursor')
+        ->and($older?->sourceRevision)->toBe('rev-old')
+        ->and($newer?->locator?->serializedPayload)->toBe('new-cursor')
+        ->and($newer?->sourceRevision)->toBe('rev-new');
 
     // Проверяем backfillDetailReferences() для исторических блоков, у которых ещё нет строки :reference в prc_detail_snapshots.
     DB::table('prc_detail_snapshots')->where('part_key', $newerIntent->value.':reference')->delete();

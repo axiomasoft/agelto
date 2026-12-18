@@ -196,15 +196,15 @@ final class AnalysisAttemptJournal
             $resolvedNextAction = self::nonEmpty($nextAction) ?? self::defaultNextAction($outcome, $resolvedErrorCode);
             $resolvedEvent = self::nonEmpty($event) ?? self::inferEvent($outcome);
 
-            $dedupFingerprint = implode('|', [
-                $logicalKey,
-                $attemptId,
-                $resolvedEvent,
-                $outcome,
-                $resolvedErrorCode ?? '',
-                $resolvedRemoteJobId ?? '',
-                $resolvedModel ?? '',
-            ]);
+            $dedupFingerprint = self::fingerprint(
+                logicalKey: $logicalKey,
+                attemptId: $attemptId,
+                event: $resolvedEvent,
+                outcome: $outcome,
+                errorCode: $resolvedErrorCode,
+                remoteJobId: $resolvedRemoteJobId,
+                model: $resolvedModel,
+            );
 
             if ($state['last_fingerprint'] !== $dedupFingerprint) {
                 $entry = [
@@ -252,67 +252,6 @@ final class AnalysisAttemptJournal
         return $relPath;
     }
 
-    /**
-     * @return list<array<string, mixed>>
-     */
-    public function readEntries(string $analysisRunId): array
-    {
-        $dir = $this->sandbox->findRelativePathOnDisk($analysisRunId);
-        if ($dir === null) {
-            return [];
-        }
-
-        $journalPath = $this->sandbox->absoluteDirectory($dir).'/'.self::JOURNAL_FILENAME;
-        if (! is_file($journalPath) || is_link($journalPath)) {
-            return [];
-        }
-
-        $lines = @file($journalPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if (! is_array($lines)) {
-            return [];
-        }
-
-        $entries = [];
-        foreach ($lines as $line) {
-            $decoded = json_decode($line, true);
-            if (! is_array($decoded)) {
-                continue;
-            }
-
-            $entry = [];
-            foreach ($decoded as $key => $value) {
-                if (! is_string($key)) {
-                    continue 2;
-                }
-                $entry[$key] = $value;
-            }
-
-            $entries[] = $entry;
-        }
-
-        return $entries;
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function readSummaryLines(string $analysisRunId): array
-    {
-        $dir = $this->sandbox->findRelativePathOnDisk($analysisRunId);
-        if ($dir === null) {
-            return [];
-        }
-
-        $summaryPath = $this->sandbox->absoluteDirectory($dir).'/'.self::SUMMARY_FILENAME;
-        if (! is_file($summaryPath) || is_link($summaryPath)) {
-            return [];
-        }
-
-        $lines = @file($summaryPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-
-        return is_array($lines) ? $lines : [];
-    }
-
     public static function defaultNextAction(string $outcome, ?string $errorCode): ?string
     {
         if (in_array($outcome, ['started', 'queued', 'completed', 'succeeded'], true) && $errorCode === null) {
@@ -342,6 +281,18 @@ final class AnalysisAttemptJournal
     public static function resetMemoryState(): void
     {
         self::$recordedAttemptFailures = [];
+    }
+
+    private static function fingerprint(
+        string $logicalKey,
+        string $attemptId,
+        ?string $event,
+        ?string $outcome,
+        ?string $errorCode,
+        ?string $remoteJobId,
+        ?string $model,
+    ): string {
+        return implode('|', [$logicalKey, $attemptId, $event ?? '', $outcome ?? '', $errorCode ?? '', $remoteJobId ?? '', $model ?? '']);
     }
 
     /**
@@ -412,15 +363,15 @@ final class AnalysisAttemptJournal
                 }
 
                 if ($logicalKey !== null && $attemptId !== null) {
-                    $result['last_fingerprint'] = implode('|', [
-                        $logicalKey,
-                        $attemptId,
-                        self::nonEmpty($row['event'] ?? null) ?? '',
-                        self::nonEmpty($row['outcome'] ?? null) ?? '',
-                        self::nonEmpty($row['error_code'] ?? null) ?? '',
-                        self::nonEmpty($row['remote_job_id'] ?? null) ?? '',
-                        self::nonEmpty($row['model'] ?? null) ?? '',
-                    ]);
+                    $result['last_fingerprint'] = self::fingerprint(
+                        logicalKey: $logicalKey,
+                        attemptId: $attemptId,
+                        event: self::nonEmpty($row['event'] ?? null),
+                        outcome: self::nonEmpty($row['outcome'] ?? null),
+                        errorCode: self::nonEmpty($row['error_code'] ?? null),
+                        remoteJobId: self::nonEmpty($row['remote_job_id'] ?? null),
+                        model: self::nonEmpty($row['model'] ?? null),
+                    );
                 }
             }
         } finally {

@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Parsing;
 
-use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Validation\RuleValidationResult;
 use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
-use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
-use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
@@ -154,24 +151,6 @@ final class ParsingRuleManager
             actorType: $actorType,
             actorId: $actorId,
             reason: $reason,
-        );
-    }
-
-    public function recordDriftDetected(
-        int $ruleSetId,
-        ?int $ruleVersionId,
-        DriftSignal $signal,
-        ParsingRuleActorType $actorType = ParsingRuleActorType::System,
-        ?int $actorId = null,
-    ): ParsingRuleEvent {
-        return $this->store->recordEvent(
-            ruleSetId: $ruleSetId,
-            ruleVersionId: $ruleVersionId,
-            eventType: ParsingRuleEventType::DriftDetected,
-            actorType: $actorType,
-            actorId: $actorId,
-            reason: sprintf('[%s] %s', $signal->signalCode, $signal->fieldOrSelector),
-            metadata: $signal->toArray(),
         );
     }
 

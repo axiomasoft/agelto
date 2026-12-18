@@ -29,10 +29,12 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Document\Dedup\DocumentSiblingRepository;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Estimate\Dedup\EstimateSiblingRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
@@ -58,6 +60,20 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('document-processing', 'analysis-execution');
+
+/** @return list<int> */
+function activeCanonicalEstimateIds(int $procurementId): array
+{
+    $rows = app(ProcessTransaction::class)->run(fn () => app(EstimateSiblingRepository::class)->lockEstimateCandidates($procurementId));
+    $ids = [];
+    foreach ($rows as $row) {
+        if ($row->nullableInt('duplicate_of_estimate_id') === null) {
+            $ids[] = $row->int('id');
+        }
+    }
+
+    return $ids;
+}
 
 beforeEach(function (): void {
     while (DB::transactionLevel() > 0) {
@@ -276,7 +292,7 @@ test('Барьер 1 сохраняет PDF и ожидающий скринин
     'прочитана только часть текста' => ['pdf', '[page:1]'],
 ]);
 
-test('Барьер 2 дедуплицирует разноимённые сметы закупки через BCMath, выбирает GSFX > XLSX > digital PDF > scanned PDF и исключает дубли из итогов', function (): void {
+test('Барьер 2 дедуплицирует разноимённые сметы закупки через BCMath, выбирает GSFX > XLSX > digital PDF > scanned PDF', function (): void {
     $procurement = Procurement::factory()->create();
     $domain = DocumentStorageFixtures::domain();
     $policy = app(PreparePolicy::class);
@@ -363,9 +379,8 @@ test('Барьер 2 дедуплицирует разноимённые сме�
         ->and(DB::table('prc_estimates')->where('id', $xlsxId)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and(DB::table('prc_estimates')->where('id', $distinctEstId)->value('duplicate_of_estimate_id'))->toBeNull();
 
-    // Canonical totals strictly exclude duplicates (gsfx + xlsx + distinctEst = 750000.06, NOT 1500000.12)
     expect(Estimate::query()->where('procurement_id', $procurement->id)->nonDuplicate()->count())->toBe(3)
-        ->and($deduplicator->procurementCanonicalTotal($procurement->id))->toBe('750000.06');
+        ->and(activeCanonicalEstimateIds($procurement->id))->toBe([$xlsxId, $gsfxId, $distinctEstId]);
 
     // Also check digital PDF > scanned PDF when no GSFX/XLSX exists
     $proc2 = Procurement::factory()->create();
@@ -461,9 +476,24 @@ test('Барьер 1 защищает 8-значные номера и неод�
         ->and(Document::query()->findOrFail($pdfSibling->id)->status)->toBe(DocumentStatus::DeduplicatedSibling)
         ->and(Document::query()->findOrFail($pdfSibling->id)->deduplication_reason)->toBe(ProcurementSiblingDeduplicator::versionBoundReason($pdfSiblingRev->id, $canonGridRev->id));
 
+    $after = null;
+    expect($deduplicator->restoreSuppressionBatch($after))->toBe(0);
+
+    // Воспроизводим старое подавление при неполном покрытии текущей версии канона.
+    $partial = new RepresentationCoverage(CoverageUnit::Row, 5, [new DocumentRange(0, 4)], [new DocumentRange(4, 5)]);
+    [$incomplete, $gridRev] = $makePrepared('ЛСР_06-06-06.xlsx', 'xlsx', RepresentationKind::TextGrid, "1\tЛСР 06-06-06\n", $partial);
+    [$pdf, $pdfRev] = $makePrepared('ЛСР_06-06-06.pdf', 'pdf', RepresentationKind::Text, "[page:1]\nЛСР 06-06-06\n", $pageCov);
+    $reason = ProcurementSiblingDeduplicator::versionBoundReason($pdfRev->id, $gridRev->id);
+    expect(app(DocumentSiblingRepository::class)->suppressPrepared($incomplete->id, $reason, $pdf->id, $pdfRev->id))->toBe(1);
+    expect($deduplicator->restoreSuppressionBatch($after))->toBe(1)
+        ->and($pdf->refresh()->status)->toBe(DocumentStatus::Prepared)
+        ->and($pdf->deduplicated_by_document_id)->toBeNull()
+        ->and($pdfSibling->refresh()->status)->toBe(DocumentStatus::DeduplicatedSibling)
+        ->and($deduplicator->deduplicatePreparedForProcurements([$procurement->id]))->toBe([]);
+
     // 5a) When canonical document is removed, suppression invalidates cleanly and restores PDF to prepared!
     DB::table('prc_documents')->where('id', $canonGrid->id)->update(['removed_at' => now()]);
-    expect($deduplicator->restoreStaleSuppressions())->toBe(1)
+    expect($deduplicator->restoreSuppressionBatch($after))->toBe(1)
         ->and(Document::query()->findOrFail($pdfSibling->id)->status)->toBe(DocumentStatus::Prepared)
         ->and(Document::query()->findOrFail($pdfSibling->id)->deduplicated_by_document_id)->toBeNull();
 
@@ -541,7 +571,7 @@ test('Барьер 1 защищает 8-значные номера и неод�
         ->and(Document::query()->findOrFail($docB->id)->deduplicated_by_document_id)->toBeNull();
 });
 
-test('Барьер 2 сериализует конкурентные публикации, чистит осиротевшие singleton-указатели, исключает superseded/shadow и делит итоги по валютам', function (): void {
+test('Барьер 2 сериализует конкурентные публикации, чистит осиротевшие singleton-указатели, исключает superseded/shadow и сохраняет сметы разных валют', function (): void {
     $procurement = Procurement::factory()->create();
     $domain = DocumentStorageFixtures::domain();
     $policy = app(PreparePolicy::class);
@@ -607,16 +637,15 @@ test('Барьер 2 сериализует конкурентные публи�
     expect(DB::table('prc_estimates')->where('id', $estGsfx)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and(DB::table('prc_estimates')->where('id', $estPdf)->value('duplicate_of_estimate_id'))->toBe($estGsfx)
         ->and(DB::table('prc_estimates')->where('id', $estSuperseded)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe(['RUB' => '100000.00', 'USD' => '2500.00'])
-        ->and(fn () => $deduplicator->procurementCanonicalTotal($procurement->id))->toThrow(InvalidArgumentException::class, 'mixed currencies');
+        ->and(activeCanonicalEstimateIds($procurement->id))->toBe([$estGsfx, $estUsd]);
 
-    // Remove the canonical GSFX document -> singleton surviving PDF estimate MUST clear duplicate_of_estimate_id and re-enter total!
+    // Remove the canonical GSFX document -> singleton surviving PDF estimate MUST clear duplicate_of_estimate_id!
     $gsfxDocId = (int) DB::table('prc_document_versions')->where('id', $revGsfx)->value('document_id');
     DB::table('prc_documents')->where('id', $gsfxDocId)->update(['removed_at' => now()]);
     app(ProcessTransaction::class)->run(fn (): int => $deduplicator->deduplicateEstimatesForProcurementLocked($procurement->id));
 
     expect(DB::table('prc_estimates')->where('id', $estPdf)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe(['RUB' => '100000.00', 'USD' => '2500.00']);
+        ->and(activeCanonicalEstimateIds($procurement->id))->toBe([$estPdf, $estUsd]);
 
     // Also test singleton when total active estimates < 2 (remove USD doc too, and re-seed a stale pointer on the sole survivor).
     $usdDocId = (int) DB::table('prc_document_versions')->where('id', $revUsd)->value('document_id');
@@ -625,7 +654,7 @@ test('Барьер 2 сериализует конкурентные публи�
     app(ProcessTransaction::class)->run(fn (): int => $deduplicator->deduplicateEstimatesForProcurementLocked($procurement->id));
 
     expect(DB::table('prc_estimates')->where('id', $estPdf)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotal($procurement->id))->toBe('100000.00');
+        ->and(activeCanonicalEstimateIds($procurement->id))->toBe([$estPdf]);
 
     // 2) Concurrent Barrier 2 serialization: two racing transactions publishing siblings in the same procurement
     //    MUST serialize via pg_advisory_xact_lock so NEVER both remain canonical!
@@ -666,7 +695,7 @@ test('Барьер 2 сериализует конкурентные публи�
         ->and($res['txB']['done'])->toBeTrue()
         ->and(DB::table('prc_estimates')->where('procurement_id', $concProc->id)->whereNull('duplicate_of_estimate_id')->count())->toBe(1)
         ->and(DB::table('prc_estimates')->where('procurement_id', $concProc->id)->whereNotNull('duplicate_of_estimate_id')->count())->toBe(1)
-        ->and($deduplicator->procurementCanonicalTotal($concProc->id))->toBe('50000.00');
+        ->and(activeCanonicalEstimateIds($concProc->id))->toHaveCount(1);
 });
 
 test('длинные числа в скобках и warnings ARPS/GSFX, блокировки старта дубля, авто-реконсиляция Барьера 2, candidate promotion и изоляция валют', function (): void {
@@ -812,9 +841,9 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
     expect(DB::table('prc_estimates')->where('id', $estCanonId)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and(DB::table('prc_estimates')->where('id', $estLowerRubId)->value('duplicate_of_estimate_id'))->toBe($estCanonId)
         ->and(DB::table('prc_estimates')->where('id', $estUnknownCurId)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procCur->id))->toBe(['RUB' => '10000.00', 'UNKNOWN' => '10000.00']);
+        ->and(activeCanonicalEstimateIds($procCur->id))->toBe([$estCanonId, $estUnknownCurId]);
 
-    // 4a) Promote a candidate run on docCanon via SelectPrimaryEstimateAction -> automatically reconciles Barrier 2 & keeps candidate in canonical totals!
+    // 4a) Promote a candidate run on docCanon via SelectPrimaryEstimateAction -> automatically reconciles Barrier 2!
     $candRunId = ProcessUuid::random();
     $recCand = (new AnalysisRecipeFactory)->make($policy->hash, AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
     DB::insert(
@@ -839,12 +868,12 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
     ));
     expect(DB::table('prc_estimates')->where('id', $estCandId)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and(DB::table('prc_estimates')->where('id', $estLowerRubId)->value('duplicate_of_estimate_id'))->toBe($estCandId)
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procCur->id))->toBe(['RUB' => '10000.00', 'UNKNOWN' => '10000.00']);
+        ->and(activeCanonicalEstimateIds($procCur->id))->toBe([$estUnknownCurId, $estCandId]);
 
     // 4b) DocumentCatalogRepository::reconcile removing docCanon link -> automatically clears estLowerRubId's duplicate pointer!
     app(ProcessTransaction::class)->run(fn () => app(DocumentCatalogRepository::class)->reconcile($procCur->id, [$docLowerRub->id, $docUnknownCur->id]));
     expect(DB::table('prc_estimates')->where('id', $estLowerRubId)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procCur->id))->toBe(['RUB' => '10000.00', 'UNKNOWN' => '10000.00']);
+        ->and(activeCanonicalEstimateIds($procCur->id))->toBe([$estLowerRubId, $estUnknownCurId]);
 
     // Re-link docCanon & reconcile -> estLowerRubId re-deduplicated under estCandId; then head replacement on docCanon -> automatically clears estLowerRubId!
     app(ProcessTransaction::class)->run(fn () => app(DocumentCatalogRepository::class)->reconcile($procCur->id, [$docCanon->id, $docLowerRub->id, $docUnknownCur->id]));
@@ -860,5 +889,5 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
         );
     });
     expect(DB::table('prc_estimates')->where('id', $estLowerRubId)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procCur->id))->toBe(['RUB' => '10000.00', 'UNKNOWN' => '10000.00']);
+        ->and(activeCanonicalEstimateIds($procCur->id))->toBe([$estLowerRubId, $estUnknownCurId]);
 });

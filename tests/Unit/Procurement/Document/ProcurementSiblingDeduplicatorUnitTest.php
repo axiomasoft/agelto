@@ -245,40 +245,6 @@ test('normalizeEstimateNumber нормализует номера смет и г
 ]);
 
 // ============================================================================
-// structuralEstimateFingerprint()
-// ============================================================================
-
-test('structuralEstimateFingerprint возвращает null при невалидных входных данных', function (?string $total, array $codes, int $itemCount): void {
-    expect(ProcurementSiblingDeduplicator::structuralEstimateFingerprint($total, $codes, $itemCount))->toBeNull();
-})->with([
-    'null total' => [null, ['ФЕР01'], 5],
-    'empty total' => ['', ['ФЕР01'], 5],
-    'whitespace total' => ['   ', ['ФЕР01'], 5],
-    'zero itemCount' => ['100.00', ['ФЕР01'], 0],
-    'negative itemCount' => ['100.00', ['ФЕР01'], -3],
-    'non-numeric total' => ['abc', ['ФЕР01'], 5],
-    'dash only total' => ['---', ['ФЕР01'], 5],
-    'empty codes array' => ['100.00', [], 5],
-    'only blank and separator codes' => ['100.00', ['', '   ', '._-'], 5],
-]);
-
-test('structuralEstimateFingerprint детерминированно хеширует округлённую сумму, первые 3 кода и число позиций', function (): void {
-    $expected = hash('sha256', '1234568|фер010100101,гэсн0802001,тц123|42');
-
-    $fpComma = ProcurementSiblingDeduplicator::structuralEstimateFingerprint(' 1 234 567,89 ', ['ФЕР 01-01.001_01', 'ГЭСН 08-02-001', 'ТЦ_123', 'EXTRA-4'], 42);
-    $fpDot = ProcurementSiblingDeduplicator::structuralEstimateFingerprint('1234568.49', ['', 'фер010100101', 'гэсн0802001', 'тц123', 'OTHER-4'], 42);
-
-    expect($fpComma)->toBe($expected)
-        ->and($fpDot)->toBe($expected);
-
-    $fpOneItem = ProcurementSiblingDeduplicator::structuralEstimateFingerprint('-100.40', ['ABC-1'], 1);
-    expect($fpOneItem)->toBe(hash('sha256', '-100|abc1|1'));
-
-    $fpDifferentRound = ProcurementSiblingDeduplicator::structuralEstimateFingerprint('1234567.49', ['фер010100101', 'гэсн0802001', 'тц123'], 42);
-    expect($fpDifferentRound)->not->toBe($expected);
-});
-
-// ============================================================================
 // isCanonicalRepresentationEligible()
 // ============================================================================
 

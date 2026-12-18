@@ -360,7 +360,7 @@ test('конкурентная отмена ручной заявки не ср�
     Http::assertNothingSent();
 });
 
-test('restoreStaleSuppressions обходит закупки батчами с курсором и прерывается по DaemonStopRequested', function (): void {
+test('restoreSuppressionBatch обходит закупки батчами с курсором и прерывается по DaemonStopRequested', function (): void {
     [$run, $baseDocId] = PageRuntimeFixtures::prepared();
     $seedProcurement = Procurement::factory()->create();
     $platformId = (int) $seedProcurement->platform_id;
@@ -406,21 +406,25 @@ test('restoreStaleSuppressions обходит закупки батчами с �
     $checkpoints = 0;
     $heartbeat = static function (bool $checkpoint = false) use (&$checkpoints): void {
         if ($checkpoint && ++$checkpoints === 203) {
-            // 2 чекпоинта на старт батчей + 201 чекпоинт перед закупками = остановка после 200-й/201-й.
             throw new DaemonStopRequested('stop');
         }
     };
 
-    expect(fn () => $deduplicator->restoreStaleSuppressions($heartbeat))->toThrow(DaemonStopRequested::class);
+    $after = null;
+    expect($deduplicator->restoreSuppressionBatch($after, $heartbeat))->toBe(200)
+        ->and($after)->toBe($procurementIds[199]);
+    expect(function () use ($deduplicator, &$after, $heartbeat): void {
+        $deduplicator->restoreSuppressionBatch($after, $heartbeat);
+    })->toThrow(DaemonStopRequested::class);
+    expect($after)->toBe($procurementIds[199]);
 
     $remainingBeforeResume = DB::table('prc_documents')
         ->whereIn('procurement_id', $procurementIds)
         ->where('status', 'deduplicated_sibling')
         ->count();
-    expect($remainingBeforeResume)->toBeGreaterThan(0)->and($remainingBeforeResume)->toBeLessThan(205);
-
-    // Повторный запуск восстанавливает оставшиеся закупки, а AnalysisFeeder передаёт checkpoint(true).
-    expect($deduplicator->restoreStaleSuppressions())->toBe($remainingBeforeResume)
+    expect($remainingBeforeResume)->toBe(5)
+        ->and($deduplicator->restoreSuppressionBatch($after))->toBe(5)
+        ->and($after)->toBeNull()
         ->and(DB::table('prc_documents')->whereIn('procurement_id', $procurementIds)->where('status', 'deduplicated_sibling')->count())->toBe(0);
 
     // A feed tick visits one page. A new suppression behind the cursor waits for wrap.

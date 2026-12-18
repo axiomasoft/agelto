@@ -144,57 +144,6 @@ final readonly class ProcurementSiblingDeduplicator
     }
 
     /**
-     * Structural-numeric fingerprint for matching renamed PDF duplicates against Excel/XML siblings
-     * (total amount rounded to 1 RUB + first 3 normalized normative codes + item count bucket).
-     *
-     * @param  list<string>  $firstCodes
-     */
-    public static function structuralEstimateFingerprint(?string $totalAmount, array $firstCodes, int $itemCount): ?string
-    {
-        if ($totalAmount === null || trim($totalAmount) === '' || $itemCount < 1) {
-            return null;
-        }
-        $cleanTotal = preg_replace('/[^\d.-]/', '', str_replace(',', '.', trim($totalAmount)));
-        if (! is_string($cleanTotal) || ! is_numeric($cleanTotal)) {
-            return null;
-        }
-        $roundedRub = (string) round((float) $cleanTotal);
-
-        $normalizedCodes = [];
-        foreach ($firstCodes as $code) {
-            $norm = mb_strtolower((string) preg_replace('/[\s._-]+/u', '', trim($code)), 'UTF-8');
-            if ($norm !== '') {
-                $normalizedCodes[] = $norm;
-            }
-            if (count($normalizedCodes) >= 3) {
-                break;
-            }
-        }
-        if ($normalizedCodes === []) {
-            return null;
-        }
-
-        return hash('sha256', implode('|', [$roundedRub, implode(',', $normalizedCodes), (string) $itemCount]));
-    }
-
-    /**
-     * Restores any version-bound Barrier 1 suppressions whose matched heads changed or whose canonical
-     * document was removed/invalidated.
-     *
-     * @param  (\Closure(bool=): void)|null  $heartbeat
-     */
-    public function restoreStaleSuppressions(?\Closure $heartbeat = null): int
-    {
-        $after = null;
-        $restored = 0;
-        do {
-            $restored += $this->restoreSuppressionBatch($after, $heartbeat);
-        } while ($after !== null);
-
-        return $restored;
-    }
-
-    /**
      * One page per feed tick. A valid suppression stays in the selection, so always
      * advance past inspected procurements, including those with no changes.
      *
@@ -356,50 +305,6 @@ final readonly class ProcurementSiblingDeduplicator
         return $this->estimates->updateDuplicates($changes);
     }
 
-    /**
-     * Canonical procurement totals grouped by currency (`duplicate_of_estimate_id IS NULL`),
-     * excluding superseded/shadow analyses.
-     *
-     * @return array<string, numeric-string>
-     */
-    public function procurementCanonicalTotalsByCurrency(int $procurementId): array
-    {
-        $rows = $this->estimates->canonicalTotals($procurementId);
-
-        /** @var array<string, numeric-string> $totals */
-        $totals = [];
-        foreach ($rows as $row) {
-            $normalized = $this->normalizeDecimal($row->nullableString('total_amount'));
-            if ($normalized === null) {
-                continue;
-            }
-            $currency = self::normalizeCurrency($row->nullableString('currency'));
-            $totals[$currency] = bcadd($totals[$currency] ?? '0.00', $normalized, 2);
-        }
-        ksort($totals, SORT_STRING);
-
-        return $totals;
-    }
-
-    /**
-     * Scalar canonical procurement total when all active estimates share a single currency.
-     * Refuses to sum mixed currencies into a single number.
-     */
-    public function procurementCanonicalTotal(int $procurementId): string
-    {
-        $totals = $this->procurementCanonicalTotalsByCurrency($procurementId);
-        if ($totals === []) {
-            return '0.00';
-        }
-        if (count($totals) > 1) {
-            throw new \InvalidArgumentException(
-                'Cannot sum canonical totals across mixed currencies: '.implode(', ', array_keys($totals)).'.',
-            );
-        }
-
-        return reset($totals);
-    }
-
     private function restoreStaleSuppressionsForProcurementLocked(int $procurementId): int
     {
         CallerTransaction::require('Procurement sibling suppression validation');
@@ -464,16 +369,13 @@ final readonly class ProcurementSiblingDeduplicator
         /** @var array<string, list<array{
          *     id: int,
          *     version_id: int,
-         *     title: string,
          *     ext: string,
          *     has_run: bool,
          *     priority: int,
          *     canonical_eligible: bool,
-         *     repr_kind: string,
          *     repr_disk: string,
          *     repr_path: string,
-         *     repr_size: int,
-         *     repr_meta: ?string
+         *     repr_size: int
          * }>> $groups
          */
         $groups = [];
@@ -495,36 +397,34 @@ final readonly class ProcurementSiblingDeduplicator
             $groups[$groupKey][] = [
                 'id' => $row->int('id'),
                 'version_id' => $row->int('current_version_id'),
-                'title' => $row->string('title'),
                 'ext' => $ext,
                 'has_run' => $row->nullableString('current_analysis_run_id') !== null,
                 'priority' => self::formatPriority($ext, $row->string('title'), $reprMeta),
                 'canonical_eligible' => $this->isCanonicalRepresentationEligible($reprKind, $coverageJson, $reprMeta),
-                'repr_kind' => $reprKind,
                 'repr_disk' => $row->string('repr_disk'),
                 'repr_path' => $row->string('repr_path'),
                 'repr_size' => $row->int('repr_size'),
-                'repr_meta' => $reprMeta,
             ];
         }
 
+        $compare = static function (array $left, array $right): int {
+            return ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']);
+        };
         $matches = [];
         $heads = [];
         foreach ($groups as $groupKey => $siblings) {
             if (count($siblings) < 2) {
                 continue;
             }
-            $canonicalCandidates = array_values(array_filter(
-                $siblings,
-                static fn (array $entry): bool => $entry['canonical_eligible'],
-            ));
-            if ($canonicalCandidates === []) {
+            $best = null;
+            foreach ($siblings as $candidate) {
+                if ($candidate['canonical_eligible'] && ($best === null || $compare($candidate, $best) < 0)) {
+                    $best = $candidate;
+                }
+            }
+            if ($best === null) {
                 continue;
             }
-            usort($canonicalCandidates, static function (array $left, array $right): int {
-                return ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']);
-            });
-            $best = $canonicalCandidates[0];
             $stem = substr($groupKey, (int) strpos($groupKey, ':') + 1);
 
             foreach ($siblings as $sibling) {

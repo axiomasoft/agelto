@@ -148,22 +148,6 @@ final readonly class DocumentWorkRepository
         });
     }
 
-    /** @return list<LedgerRow> */
-    public function initialDemandReport(): array
-    {
-        return LedgerRow::all('SELECT manual, reason, count(*) AS intents FROM (
-            SELECT EXISTS (SELECT FROM prc_process_runs r WHERE '.self::OPEN_MANUAL_REQUEST_SQL.') AS manual,
-                CASE WHEN NOT '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL." THEN 'lost_reference'
-                    WHEN d.removed_at IS NOT NULL OR d.failed_permanently OR d.source_document_key IS NULL
-                    OR d.access_descriptor IS NULL OR EXISTS (SELECT FROM prc_operation_intents other
-                        WHERE other.subject_kind=i.subject_kind AND other.subject_id=i.subject_id
-                          AND other.stage=i.stage AND other.state='active') THEN 'excluded'
-                    ELSE 'available' END AS reason
-            FROM prc_operation_intents i JOIN prc_documents d ON i.subject_id=d.id::text
-            WHERE i.stage='download' AND i.subject_kind='prc_documents' AND i.state='pending'
-              AND d.current_version_id IS NULL) demand GROUP BY manual,reason ORDER BY manual,reason");
-    }
-
     /** @return list<int> */
     private function initialSources(int $limit, bool $lock = false): array
     {

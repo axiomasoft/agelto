@@ -228,7 +228,6 @@ test('при отключении дедупликации удалённый и
     actingAs($analyst);
 
     $procurement = Procurement::factory()->create(['currency' => 'RUB']);
-    $deduplicator = app(ProcurementSiblingDeduplicator::class);
     $summaryService = app(ProcurementEstimateSummaryService::class);
     $transactions = app(ProcessTransaction::class);
     $catalog = app(DocumentCatalogRepository::class);
@@ -268,11 +267,7 @@ test('при отключении дедупликации удалённый и
     expect($dupB->refresh()->duplicate_of_estimate_id)->toBeNull()
         ->and($chainC->refresh()->duplicate_of_estimate_id)->toBeNull()
         ->and($indepRub->refresh()->duplicate_of_estimate_id)->toBeNull()
-        ->and($usd2->refresh()->duplicate_of_estimate_id)->toBe($usd1->id)
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe([
-            'RUB' => '250.00',
-            'USD' => '250.00',
-        ]);
+        ->and($usd2->refresh()->duplicate_of_estimate_id)->toBe($usd1->id);
 
     $summary = $summaryService->summarize($procurement);
     expect($summary['canonical_totals_by_currency'])->toBe(['RUB' => '250.00', 'USD' => '250.00'])
@@ -284,7 +279,7 @@ test('при отключении дедупликации удалённый и
 
     expect($dupB->refresh()->duplicate_of_estimate_id)->toBeNull()
         ->and($indepRub->refresh()->duplicate_of_estimate_id)->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe([
+        ->and($summaryService->summarize($procurement)['canonical_totals_by_currency'])->toBe([
             'RUB' => '350.00',
             'USD' => '250.00',
         ]);
@@ -346,7 +341,6 @@ test('при отключении дедупликации удалённый и
     });
 
     expect($estVerB->refresh()->duplicate_of_estimate_id)->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procVer->id))->toBe(['RUB' => '400.00'])
         ->and($summaryService->summarize($procVer)['canonical_total'])->toBe('400.00');
 
     // 3. Смена опубликованного анализа A через SelectPrimaryEstimateAction при отключённой дедупликации.
@@ -422,6 +416,5 @@ test('при отключении дедупликации удалённый и
 
     expect($estRunSibling->refresh()->duplicate_of_estimate_id)->toBeNull()
         ->and($estRunNew->refresh()->duplicate_of_estimate_id)->toBeNull()
-        ->and($deduplicator->procurementCanonicalTotalsByCurrency($procRun->id))->toBe(['RUB' => '610.00'])
         ->and($summaryService->summarize($procRun)['canonical_total'])->toBe('610.00');
 });

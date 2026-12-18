@@ -101,7 +101,7 @@ test('валидатор отклоняет невалидный CSS-селек�
     expect($oversized->valid)->toBeFalse();
 });
 
-test('менеджер публикует правила, фиксирует дрейф, а резолвер соблюдает fail-closed семантику', function (): void {
+test('менеджер публикует правила, а резолвер соблюдает fail-closed семантику', function (): void {
     $platform = Platform::factory()->create();
     $manager = app(ParsingRuleManager::class);
     $resolver = app(ParsingRuleSetResolver::class);
@@ -129,12 +129,17 @@ test('менеджер публикует правила, фиксирует д�
         ->and($resolved?->ruleVersionId)->toBe($published->id)
         ->and($resolved?->rules)->toBeInstanceOf(ListingRuleSetDto::class);
 
-    $driftEvent = $manager->recordDriftDetected(
+    $signal = new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, DriftSeverity::Critical);
+    $driftEvent = $store->recordEvent(
         ruleSetId: $published->rule_set_id,
         ruleVersionId: $published->id,
-        signal: new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, DriftSeverity::Critical),
+        eventType: ParsingRuleEventType::DriftDetected,
+        actorType: ParsingRuleActorType::System,
+        actorId: null,
+        reason: 'missing_column',
+        metadata: $signal->toArray(),
     );
-    expect($driftEvent->event_type)->toBe(ParsingRuleEventType::DriftDetected);
+    expect($driftEvent->refresh()->event_type)->toBe(ParsingRuleEventType::DriftDetected);
 
     $store->setEnabled($published->rule_set_id, false, ParsingRuleActorType::User, null, 'Отключено');
     expect(fn () => $resolver->resolve($platform, StageCode::Listing))
