@@ -36,7 +36,7 @@ from pathlib import Path
 
 API = "https://api.github.com"
 # Artifacts of jobs that run the PHP suites without retries (tests shards and the fault suite).
-DEFAULT_PREFIXES = ("junit-shard-", "faults-")
+DEFAULT_PREFIXES = ("junit-shard-", "junit-unit-", "junit-docs-", "junit-kit-", "faults-")
 
 
 class Outcome(str, Enum):

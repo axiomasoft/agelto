@@ -1,6 +1,6 @@
 ---
 audience: dev
-type: how-to
+type: howto
 status: living
 ---
 
@@ -53,7 +53,7 @@ php artisan cleanup:run --due --apply
 
 Для изменения из кода получите политику через `get($key)`, измените поля массива `toArray()` и передайте
 `CleanupPolicy::from($values)` в `save($key, $policy)`. Запись проверяет регистрацию и блокировку Spatie.
-Значения БД имеют приоритет над [конфигурацией](../../config/cleanup.php). Для существующих сроков документов
+Значения БД имеют приоритет над [конфигурацией](https://github.com/axiomasoft/agelto/blob/main/config/cleanup.php). Для существующих сроков документов
 и диагностики используются также `documents.php` и `llm.php`. При каждом проходе читается актуальная группа
 из БД. Изменять конфигурацию или перезапускать процессы после сохранения в Filament не требуется.
 
@@ -88,13 +88,13 @@ php artisan cleanup:run --due --apply
 
 ## Устройство и расширение
 
-В [расписании](../../routes/console.php) один ежеминутный вызов `cleanup:run --due --apply` с
+В [расписании](https://github.com/axiomasoft/agelto/blob/main/routes/console.php) один ежеминутный вызов `cleanup:run --due --apply` с
 `onOneServer` и `withoutOverlapping`. Для нескольких серверов нужны общий кеш блокировок
 и доступ планировщика к очищаемому тому. Локальный обход видит только файлы своего узла.
 Обслуживание партиций, метрики Horizon, восстановление после сбоев и освобождение ресурсов
 после commit остаются у их владельцев. Старые команды доступны вручную. Не добавляйте их в cron.
 
-[CleanupPipeline](../../app/Services/Cleanup/CleanupPipeline.php) берёт общий замок на применение,
+[CleanupPipeline](https://github.com/axiomasoft/agelto/blob/main/app/Services/Cleanup/CleanupPipeline.php) берёт общий замок на применение,
 упорядочивает обработчики по давности попытки и проверяет интервал по часам PostgreSQL.
 Бюджет 50 секунд проверяется перед следующим обработчиком. Начатый обработчик завершается самостоятельно.
 Исключение даёт отдельный результат с именем класса без сырого сообщения. Остальные обработчики продолжают работу.

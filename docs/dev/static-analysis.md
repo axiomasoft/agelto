@@ -16,7 +16,7 @@ status: living
 запуске `make core-quality`.
 
 Pint и PHPStan запускает `make core-quality` в изолированном стенде; в CI это задача `Quality and static analysis`, а
-быстрая проверка (Pint, PHPStan, строгие смещения) идёт в задаче `preflight` ([CI](ci.md)).
+быстрая проверка (Pint, PHPStan, строгие смещения) разделена между задачами `lint` и `phpstan` ([CI](ci.md)).
 
 ## Что запрещено
 
@@ -36,7 +36,7 @@ Pint и PHPStan запускает `make core-quality` в изолированн
 `phpstan-strict-offsets.neon` подключает `phpstan.neon` и включает
 `reportPossiblyNonexistentGeneralArrayOffset` и `reportPossiblyNonexistentConstantArrayOffset`.
 Глобально флаги дают около 420 замечаний, поэтому они включаются по каталогам: список каталогов
-задан аргументами команды в шаге `PHPStan strict array offsets` job `preflight`.
+задан списком `STRICT_OFFSETS_DIRS` в `docker/tests/process-core/rig.py`.
 
 Сейчас проверяются 28 каталогов в `app/` (все 10 каталогов `Process`, а также `app/Support/Process`,
 `app/Actions`, `app/Doctor`, `app/Services/Health`, `app/Services/Platforms/Eis`,
@@ -56,4 +56,4 @@ Pint и PHPStan запускает `make core-quality` в изолированн
   `array<string, ...>`: вызывающий код обязан передать все ключи.
 
 Чтобы включить следующий каталог, исправьте его замечания (`phpstan analyse -c
-phpstan-strict-offsets.neon <каталог>`) и добавьте путь в шаг CI.
+phpstan-strict-offsets.neon <каталог>`) и добавьте путь в `STRICT_OFFSETS_DIRS`.

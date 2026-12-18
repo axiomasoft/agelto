@@ -228,7 +228,7 @@ final class AnalysisRepresentation
             $coordinate = intdiv($i, $source->logicalPageLines) * 100000 + $i % $source->logicalPageLines;
             $anchor = PositionManifest::anchor($coordinate);
             if (isset($owned[$anchor])) {
-                $body[] = "[{$anchor};row_index:{$coordinate}] ".$lines[$i];
+                $body[] = "[{$anchor};row_index:{$coordinate}] ".($lines[$i] ?? throw new \InvalidArgumentException('Row outside TextGrid.'));
             }
         }
 
@@ -259,7 +259,7 @@ final class AnalysisRepresentation
             foreach (explode("\n", $content) as $line => $value) {
                 $coordinate = $page * 100000 + $line;
                 $anchor = PositionManifest::anchor($coordinate);
-                if ($coordinate > $first && str_starts_with($value, '## SHEET:') && str_starts_with($manifest->entries[$range->start]->containerKey, 'sheet:')) {
+                if ($coordinate > $first && str_starts_with($value, '## SHEET:') && str_starts_with($manifest->entry($range->start)->containerKey, 'sheet:')) {
                     break 2;
                 }
                 if ($coordinate < $first && str_starts_with($value, '## SHEET:')) {

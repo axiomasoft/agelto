@@ -7,11 +7,11 @@ namespace App\Services\Procurement\Extraction\Provider;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Network\UrlPolicy;
+use App\Services\Procurement\Process\Execution\SystemProcessClock;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Providers\GeminiGenerateContentClient;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -317,9 +317,7 @@ final class AnalysisProviderConnections
 
     private static function dbClockNow(): CarbonImmutable
     {
-        $row = LedgerRow::one('SELECT clock_timestamp()::text AS now');
-
-        return $row === null ? CarbonImmutable::now('UTC') : CarbonImmutable::parse($row->string('now'));
+        return CarbonImmutable::instance((new SystemProcessClock)->dbNow()->value);
     }
 
     private static function sameOrigin(mixed $pinnedOrigin, string $configuredOrigin): bool

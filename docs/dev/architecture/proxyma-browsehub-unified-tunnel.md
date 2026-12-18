@@ -1,6 +1,6 @@
 ---
 audience: dev
-type: architecture
+type: explanation
 status: proposed
 ---
 

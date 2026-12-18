@@ -67,9 +67,11 @@ cleanup() {
     local exit_status=$?
 
     if (( exit_status != 0 )); then
-        if ! docker compose --project-directory "$candidate" --project-name "$project" --env-file "$e2e_env" -f "$compose_file" logs --tail 100 app >&2; then
-            echo "Could not collect app logs for isolated Compose project $project" >&2
-        fi
+        local diagnostics="$root_dir/${E2E_ARTIFACT_DIR:-.ci-artifacts}/diagnostics"
+        local stack=(docker compose --project-directory "$candidate" --project-name "$project" --env-file "$e2e_env" -f "$compose_file")
+        mkdir -p "$diagnostics"
+        ("${stack[@]}" ps -a; "${stack[@]}" logs --no-color --tail=300) > "$diagnostics/containers.log" 2>&1 || :
+        "${stack[@]}" cp app:/var/www/html/storage/logs "$diagnostics/laravel" || :
     fi
 
     docker compose --project-directory "$candidate" --project-name "$project" --env-file "$e2e_env" -f "$compose_file" kill >/dev/null 2>&1 || true
@@ -95,6 +97,9 @@ trap cleanup EXIT
 git -C "$root_dir" worktree add --detach "$candidate" HEAD >/dev/null
 candidate_sha=$(git -C "$candidate" rev-parse HEAD)
 image_tag="p4-${candidate_sha:0:12}"
+if [[ "${CI_PREBUILT:-0}" == 1 ]]; then
+    image_tag="ci-$candidate_sha"
+fi
 vendor_pins=$(python3 -B "$candidate/docker/scripts/vendor_manifest.py" --root "$candidate" --rows)
 while IFS=$'\t' read -r vendor_key vendor_repository vendor_commit; do
     vendor_source="$root_dir/local/vendors/$vendor_key"

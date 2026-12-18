@@ -4,13 +4,12 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'docker/tests/process-core'))
-import rig  # noqa: E402
 
 SPEC = importlib.util.spec_from_file_location('release_quality_groups', ROOT / 'docker/scripts/release-quality-groups.py')
 groups = importlib.util.module_from_spec(SPEC)
@@ -54,22 +53,16 @@ def merge(directory, head, root):
     (output / 'coverage.txt').write_text(''.join(
         (directory / f'release-quality-group-{head}-{group}' / f'{group}.txt').read_text()
         for group in groups.SHARDS))
-    with rig.project_lock():
-        rig.identity()
-        rig.readiness()
-        rig.destructive_guard()
-        target = '/var/www/html/storage/app/coverage-shards'
-        try:
-            rig.compose('exec', '-T', 'app', 'mkdir', '-p', target)
-            for group in groups.SHARDS:
-                source = directory / f'release-quality-group-{head}-{group}' / f'{group}.php'
-                rig.compose('cp', str(source), f'app:{target}/{group}.php')
-            php = r"require 'vendor/autoload.php'; $r=(new SebastianBergmann\CodeCoverage\Serialization\Merger())->merge(array_slice($argv, 1)); SebastianBergmann\CodeCoverage\Report\Facade::fromSerializedData($r)->renderClover('/var/www/html/storage/app/coverage-shards/coverage-clover.xml');"
-            rig.compose('exec', '-T', 'app', 'php', '-d', 'memory_limit=2G', '-r', php,
-                        *[f'{target}/{group}.php' for group in groups.SHARDS])
-            rig.compose('cp', f'app:{target}/coverage-clover.xml', str(output / 'coverage-clover.xml'))
-        finally:
-            rig.compose('exec', '-T', 'app', 'rm', '-rf', target, check=False)
+    # The source paths embedded in PHP coverage are absolute. CI provides a read-only
+    # view of the same checkout at /var/www/html, without booting Laravel or a database.
+    php = r"""
+        require 'vendor/autoload.php';
+        $merged = (new SebastianBergmann\CodeCoverage\Serialization\Merger())->merge(array_slice($argv, 2));
+        SebastianBergmann\CodeCoverage\Report\Facade::fromSerializedData($merged)->renderClover($argv[1]);
+    """
+    sources = [directory / f'release-quality-group-{head}-{group}' / f'{group}.php' for group in groups.SHARDS]
+    subprocess.run(['php', '-d', 'memory_limit=3G', '-r', php, str(output / 'coverage-clover.xml'),
+                    *map(str, sources)], check=True)
     proof = {'format': 'release-quality-group/v1', 'group': 'coverage', 'candidate': head,
              'samples': groups.GROUPS['coverage'], 'dependencies': baseline[0],
              'manifest_sha256': baseline[1], 'runtime_inputs_sha256': baseline[2],

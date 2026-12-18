@@ -1142,14 +1142,14 @@
         },
         {
             "path": "database/migrations/2026_12_17_110000_index_blob_gc_references.php",
-            "sha256": "d59661b1462c27afb56a6563643fb2f7df8f51205a12ab20c3b67fd78577566a",
+            "sha256": "b21414a08916d54ad69a3506042f5e041aba0b756a097adec418a2d2930b2c1a",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Индексы для проверки ссылок перед очисткой объектов."
         },
         {
             "path": "database/migrations/2026_12_17_120000_index_document_backpressure.php",
-            "sha256": "250451a9ea21fbe1be1715ebce5b421ed726331379765daf1f8489c3e89d888d",
+            "sha256": "4cb24b2c9c4103e9729d78f9650801d668e0bc3a3ae62d4b012ed6d8dfa47c87",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Частичный индекс для проверки очередей загрузки и подготовки."
@@ -2848,6 +2848,12 @@
                         "tablename": "bh_tasks",
                         "indexname": "bh_tasks_pkey",
                         "indexdef": "CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_bh_artifact_gc_idx ON public.bh_tasks USING btree (artifact_ref) WHERE (artifact_ref IS NOT NULL)",
+                        "indexname": "prc_bh_artifact_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     }
                 ]
             },
@@ -10658,6 +10664,12 @@
                         "indexname": "prc_ai_fixtures_verified_by_index",
                         "schemaname": "public",
                         "tablename": "prc_ai_fixtures"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_fixtures_storage_gc_idx ON public.prc_ai_fixtures USING btree (storage_path, disk)",
+                        "indexname": "prc_fixtures_storage_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_ai_fixtures"
                     }
                 ]
             },
@@ -11284,6 +11296,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key ON public.prc_analysis_chunks USING btree (run_id, window_key, recipe_hash, subrange_key, output_ordinal)",
                         "indexname": "prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_chunks"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_chunks_output_gc_idx ON public.prc_analysis_chunks USING btree (((output_ref ->> 'key'::text)), ((output_ref ->> 'disk'::text)))",
+                        "indexname": "prc_chunks_output_gc_idx",
                         "schemaname": "public",
                         "tablename": "prc_analysis_chunks"
                     }
@@ -12510,6 +12528,12 @@
                     {
                         "indexdef": "CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)",
                         "indexname": "prc_analysis_runs_version_role_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_runs"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_runs_reuse_gc_idx ON public.prc_analysis_runs USING btree (reused_from_run_id) WHERE (reused_from_run_id IS NOT NULL)",
+                        "indexname": "prc_runs_reuse_gc_idx",
                         "schemaname": "public",
                         "tablename": "prc_analysis_runs"
                     }
@@ -15284,6 +15308,12 @@
                 ],
                 "indexes": [
                     {
+                        "indexdef": "CREATE INDEX prc_blobs_verified_gc_idx ON public.prc_document_blobs USING btree (verified_at, id) WHERE (evicted_at IS NULL)",
+                        "indexname": "prc_blobs_verified_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_document_blobs"
+                    },
+                    {
                         "indexdef": "CREATE UNIQUE INDEX prc_document_blobs_disk_object_key_key ON public.prc_document_blobs USING btree (disk, object_key)",
                         "indexname": "prc_document_blobs_disk_object_key_key",
                         "schemaname": "public",
@@ -16570,6 +16600,12 @@
                     }
                 ],
                 "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX prc_documents_backpressure_idx ON public.prc_documents USING btree (status, current_version_id) WHERE ((status = ANY (ARRAY['downloaded'::text, 'prepared'::text])) AND (removed_at IS NULL) AND (NOT failed_permanently) AND (deduplicated_by_document_id IS NULL))",
+                        "indexname": "prc_documents_backpressure_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_documents"
+                    },
                     {
                         "indexdef": "CREATE INDEX prc_documents_deduplicated_by_document_id_index ON public.prc_documents USING btree (deduplicated_by_document_id)",
                         "indexname": "prc_documents_deduplicated_by_document_id_index",
@@ -18739,6 +18775,12 @@
                         "tablename": "prc_estimates"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_estimates_raw_gc_idx ON public.prc_estimates USING btree (raw_result_ref, raw_result_disk) WHERE (raw_result_ref IS NOT NULL)",
+                        "indexname": "prc_estimates_raw_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_estimates"
+                    },
+                    {
                         "indexdef": "CREATE INDEX prc_estimates_tax_regime_index ON public.prc_estimates USING btree (tax_regime)",
                         "indexname": "prc_estimates_tax_regime_index",
                         "schemaname": "public",
@@ -20309,6 +20351,12 @@
                     }
                 ],
                 "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX prc_intents_active_gc_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id) WHERE (state <> 'terminal'::text)",
+                        "indexname": "prc_intents_active_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_operation_intents"
+                    },
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_operation_intents_intent_key_unique ON public.prc_operation_intents USING btree (intent_key)",
                         "indexname": "prc_operation_intents_intent_key_unique",
@@ -23880,6 +23928,12 @@
                         "indexname": "prc_retention_manual_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_runs"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_runs_manual_gc_idx ON public.prc_process_runs USING btree (((configuration_snapshot ->> 'document_id'::text))) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text))",
+                        "indexname": "prc_runs_manual_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_runs"
                     }
                 ]
             },
@@ -25056,6 +25110,12 @@
                         "tablename": "prc_process_work",
                         "indexname": "prc_work_quarantine_idx",
                         "indexdef": "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_work_retry_gc_idx ON public.prc_process_work USING btree ((((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text))) WHERE (((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text) IS NOT NULL)",
+                        "indexname": "prc_work_retry_gc_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     }
                 ]
             },

@@ -32,6 +32,8 @@ use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'RecoveryFixtures'] as $file) {
     require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/'.$file.'.php';
 }
+pest()->group('faults');
+
 uses(NativePackageReplay::class, DemandFixtures::class, ReservationFixtures::class, ClaimFixtures::class, QuotaFixtures::class, RecoveryFixtures::class);
 beforeEach(fn () => $this->initializeRecoveryFixture());
 afterEach(function (): void {

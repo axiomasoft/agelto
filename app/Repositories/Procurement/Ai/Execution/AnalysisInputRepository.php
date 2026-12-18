@@ -181,4 +181,16 @@ final readonly class AnalysisInputRepository
             [$id],
         );
     }
+
+    public function screeningMetadata(string $runId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            "SELECT screening_result->>'document_type' AS doc_type,
+                    complexity_tier,
+                    screening_result->>'complexity_tier' AS result_tier
+             FROM prc_analysis_runs
+             WHERE id = ?",
+            [$runId],
+        );
+    }
 }

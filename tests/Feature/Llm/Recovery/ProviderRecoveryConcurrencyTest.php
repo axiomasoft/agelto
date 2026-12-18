@@ -13,7 +13,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 
-pest()->group('provider-and-worker-recovery', 'analysis-execution');
+pest()->group('faults', 'provider-and-worker-recovery', 'analysis-execution');
 
 test('restart и два настоящих reconciler процесса применяют один late receipt один раз', function (): void {
     $period = FinancialFixtures::reset();

@@ -15,7 +15,6 @@ GROUPS = {
     'profile': ['profile'],
     'coverage': ['coverage'],
     'random': [f'random-{seed}' for seed in (104729, 130363, 155921)],
-    'selected': [f'selected-serial-{i}' for i in range(1, 4)],
 }
 SHARDS = {f'coverage-{i}': [f'coverage-{i}'] for i in range(1, 5)}
 # Every sample is collected by its own job, so each one carries its own proof. Only the

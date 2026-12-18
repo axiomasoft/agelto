@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\Procurement\Process\Projection\ProjectionFixtures as Fixture;
 
-pest()->group('projection-retention', 'platform-metrics-projection');
+pest()->group('faults', 'projection-retention', 'platform-metrics-projection');
 
 function publishFanout(ProcessUuid $event): void
 {

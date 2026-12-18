@@ -16,6 +16,8 @@ use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use Tests\Fixtures\Procurement\Extraction\CompletenessFixture;
 
+pest()->group('kit-contract');
+
 /** @param list<string> $anchors */
 function publicationDocument(array $anchors, ?VerificationResult $verification = null, bool $windowed = false): CanonicalEstimateDocument
 {

@@ -314,13 +314,13 @@
             }
         },
         "packman": {
-            "commit": "8c6c7a8504baefecb858a6785790dd95e391a442",
+            "commit": "909b7472e57af20eb65e85bbc7434a2c912655bb",
             "packages": {
-                "packages/core": "789d13eaccc60f9d5b50ae3609220d038511b5d679b8371d2cf3a7d93a7bcfeb",
-                "packages/filament": "72b8e0b105c8d4cc61280c58976ebccedd2d2df4685c652b59956b70b9f92916",
-                "packages/panels": "005ec7a4724f48e952eea2eb3e646818f8343bd917da5e2746f8a843d645a94d",
-                "packages/plugins": "85a9b2216042d4ce82e5067d0104c9a259cc30fadd01e01933863debcc3eacaa",
-                "packages/schema": "b028d28400154d4339e96f465e16e507e55782a38b568bb718ed2a411efbb226"
+                "packages/core": "3f2dccf37974ecee915c959cfca46fbdd26af9e92f728c81a1c03d7c04d32798",
+                "packages/schema": "b09b9c8a96b71cc3fccc2c2d3506b4663cdd06454f75312c799408022fd97081",
+                "packages/plugins": "9731cb6434fbf351d289d312584be335348caa22dfa412c8be7a4e1467771be7",
+                "packages/panels": "6a51d6866fe1a8755fc726b883d6d57e962247bfd33e90a6b2c5ccc9f6d9f385",
+                "packages/filament": "945e3d5087ad2f3bd06a7c088bc18f0c0e209df691fbde8318033c49e0403c5c"
             }
         },
         "proxyma": {

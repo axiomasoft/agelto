@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Fixtures\Procurement\Extraction;
 
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
+use RuntimeException;
 use Symfony\Component\Process\Process;
 
 final class CompletenessFixture

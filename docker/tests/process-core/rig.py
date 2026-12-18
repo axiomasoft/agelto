@@ -37,8 +37,8 @@ VOLUMES = {"core-postgres", "core-redis", "core-objects", "core-storage", "core-
            "core-prompts", "core-estimate-prompts"}
 RUNTIME_INPUTS = ROOT / "docker/tests/process-core/runtime-inputs"
 FUTURE = set()
-IMPLEMENTED = {"integration-shards", "fast", "faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
-RESET_SUITES = {"faults", "load", "shard", "tia", "execution", "concurrency", "observability",
+IMPLEMENTED = {"ci-unit", "integration-shards", "fast", "faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
+RESET_SUITES = {"ci-unit", "faults", "load", "shard", "tia", "execution", "concurrency", "observability",
                 "network", "platforms", "acquisition", "documents", "ai", "e2e", "regression"}
 # The default phpunit.xml selection leaves the Load suite out of routine runs; the full regression
 # still proves its small-corpus scenario.
@@ -57,9 +57,10 @@ WORKER_INI_SCAN_DIR = "PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/var/www/html/
 # One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
 # binds them to the candidate.
 RELEASE_SAMPLE_GROUPS = ({"profile", "coverage"} | {f"coverage-{i}" for i in range(1, 5)}
-                         | {f"serial-{i}" for i in range(1, 6)} | {f"selected-serial-{i}" for i in range(1, 4)}
+                         | {f"serial-{i}" for i in range(1, 6)}
                          | {f"random-{seed}" for seed in (104729, 130363, 155921)})
 SUITE_PATHS = {
+    "ci-unit": ["--testsuite=Unit", "--exclude-group=kit-contract", "--exclude-group=docs-integrity"],
     "ai": [
         "tests/Feature/Llm",
         "tests/Feature/Procurement/Estimate",
@@ -215,6 +216,12 @@ def validate_config(config):
         env = service.get("environment", {})
         if name in {"app", "horizon", "scheduler"}:
             mounts = {m["target"]: m for m in service.get("volumes", [])}
+            kit = "/opt/agelto/agelto-estimates-kit"
+            binary = mounts.get(kit, {})
+            require(env.get("AGELTO_DOC_KIT_BINARY") == kit and binary.get("type") == "bind"
+                    and Path(binary["source"]).resolve() == ROOT / "tools/estimates-kit/target/release/agelto-estimates-kit"
+                    and not binary.get("bind", {}).get("create_host_path"),
+                    "missing readonly estimates-kit binary: " + name)
             for key in vendor_keys():
                 mount = mounts.get("/var/www/html/local/vendors/" + key, {})
                 require(mount.get("type") == "bind" and mount.get("read_only") is True
@@ -485,8 +492,8 @@ def verify_snapshot(vendor, row, files):
             "snapshot origin differs")
 
 
-def prepare_metadata(folder):
-    """Export real shallow Git objects and only the exact allowlisted package payloads."""
+def verify_dependencies():
+    """Read-only check shared by preflight and the sanitized runtime export."""
     inputs = verify_fixture_inputs()
     module = vendor_module()
     rows = module.load(ROOT / "docker/private-vendors.lock.json")
@@ -499,6 +506,12 @@ def prepare_metadata(folder):
         payloads[row["key"]] = files
         dependencies[row["key"]] = {"commit": row["commit"], "packages": module.package_hashes(files, row)}
     require(inputs.get("repositories") == dependencies, "runtime-input repository SHA/hashes differ from vendor lock")
+    return head, dependencies, rows, payloads
+
+
+def prepare_metadata(folder):
+    """Export real shallow Git objects and only the exact allowlisted package payloads."""
+    head, dependencies, rows, payloads = verify_dependencies()
     expected = {"candidate_head": head, "dependencies": dependencies}
     require(not RUNTIME_INPUTS.is_symlink(), "runtime metadata root is a symlink")
     RUNTIME_INPUTS.mkdir(exist_ok=True)
@@ -837,7 +850,7 @@ def shard_selection(total=4, required=True):
 
 def detected_processes():
     # One worker per core available to this process (CPU affinity aware), within the supported range.
-    return min(16, max(2, os.process_cpu_count() or 2))
+    return min(16, max(2, getattr(os, "process_cpu_count", os.cpu_count)() or 2))
 
 
 def parallel_processes(default=None):
@@ -948,7 +961,8 @@ def pest_passes(name, parallel, selected):
     """
     if name in {"shard", "regression"} and parallel is not None:
         serial = "--testsuite=Integration,Load" if name == "regression" else "--testsuite=Integration"
-        return [("", [FAST_TESTSUITES], parallel), ("-integration", [serial], None)]
+        fast = "--testsuite=Feature" if name == "shard" and os.environ.get("CORE_TEST_SEPARATE_UNIT") == "1" else FAST_TESTSUITES
+        return [("", [fast], parallel), ("-integration", [serial], None)]
     if selected is not None:
         return [("", selected, parallel)]
     selection = (["--testsuite=Unit"] if name == "unit" else [REGRESSION_TESTSUITES] if name == "regression"
@@ -1064,7 +1078,6 @@ def suite(folder, name):
 
 
 STRICT_OFFSETS_DIRS = [
-    "app/Actions/Procurement/Process",
     "app/Console/Commands/Process",
     "app/Dto/Procurement/Process",
     "app/Enums/Procurement/Process",
@@ -1338,6 +1351,8 @@ def execute(command, name):
     except (GuardError, ValueError, OSError, ET.ParseError, KeyError, subprocess.SubprocessError) as exc:
         result.update(exit=1, error=str(exc))
     write_json(folder / "result.json", result)
+    if "error" in result:
+        print(result["error"], file=sys.stderr)
     print(json.dumps({"exit": result["exit"], "evidence": str(folder.relative_to(ROOT))}))
     return result["exit"]
 

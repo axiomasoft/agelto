@@ -81,7 +81,9 @@ final readonly class EstimateBcMath
 
         if (abs($value) >= 1e15) {
             // В целой части больше 15 цифр. Младшие разряды тоже округляем.
-            [$mantissa, $exponent] = explode('E', sprintf('%.14E', $value));
+            $parts = explode('E', sprintf('%.14E', $value));
+            $mantissa = $parts[0];
+            $exponent = $parts[1] ?? throw new \LogicException('Missing scientific exponent.');
 
             return str_replace(['.', ','], '', $mantissa).str_repeat('0', (int) $exponent - 14);
         }

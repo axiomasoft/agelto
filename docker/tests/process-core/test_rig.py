@@ -120,7 +120,7 @@ class RigGuardsTest(unittest.TestCase):
     def test_auto_берёт_по_процессу_на_ядро_в_допустимых_границах(self):
         for cores, expected in ((None, 2), (1, 2), (4, 4), (64, 16)):
             with self.subTest(cores=cores), patch.dict(os.environ, {"CORE_TEST_PARALLEL": "auto"}), \
-                    patch.object(rig.os, "process_cpu_count", return_value=cores):
+                    patch.object(rig.os, "process_cpu_count", create=True, return_value=cores):
                 self.assertEqual(rig.parallel_processes(), expected)
 
     def run_suite_commands(self, name, environment):
@@ -154,6 +154,18 @@ class RigGuardsTest(unittest.TestCase):
         # The worker memory limit travels as an ini directory: the --shard listing run rejects --passthru-php.
         self.assertIn(rig.WORKER_INI_SCAN_DIR, pest)
         self.assertFalse([argument for argument in pest if argument.startswith("--passthru-php")])
+
+    def test_ci_unit_and_shards_partition_suites(self):
+        unit = self.run_suite_command("ci-unit", {"CORE_TEST_PARALLEL": ""})
+        for arg in ("--testsuite=Unit", "--exclude-group=kit-contract", "--exclude-group=docs-integrity"):
+            self.assertIn(arg, unit)
+        feature, integration = self.run_suite_commands("shard", {
+            "SHARD": "1/4", "CORE_TEST_PARALLEL": "2", "CORE_TEST_SEPARATE_UNIT": "1",
+        })
+        self.assertIn("--testsuite=Feature", feature)
+        self.assertIn("--testsuite=Integration", integration)
+        for command in (feature, integration):
+            self.assertIn("--exclude-group=faults", command)
 
     def test_parallel_regression_isolates_integration_and_load_from_workers(self):
         self.assertEqual(rig.pest_passes("regression", 5, None), [
@@ -217,6 +229,12 @@ class RigGuardsTest(unittest.TestCase):
 
     def test_positive_resolved_compose_identity(self):
         self.assertEqual(rig.validate_config(self.config)["name"], "agelto_core_test")
+
+    def test_kit_mount_and_runner_path_cannot_diverge(self):
+        config = copy.deepcopy(self.config)
+        config["services"]["app"]["environment"]["AGELTO_DOC_KIT_BINARY"] = "/wrong"
+        with self.assertRaisesRegex(rig.GuardError, "estimates-kit"):
+            rig.validate_config(config)
 
     def test_vendor_mounts_require_every_sanitized_readonly_snapshot(self):
         for key in rig.vendor_keys():
@@ -1568,7 +1586,7 @@ class VendorDeliveryTest(unittest.TestCase):
                                              ({"CORE_TEST_PARALLEL": "3"}, 12, "--processes=3")]:
             with self.subTest(environment=environment, cores=cores), tempfile.TemporaryDirectory() as temp, \
                     patch.dict(os.environ, environment, clear=False), \
-                    patch.object(rig.os, "process_cpu_count", return_value=cores), \
+                    patch.object(rig.os, "process_cpu_count", create=True, return_value=cores), \
                     patch.object(rig, "readiness"), patch.object(rig, "stop_workers"), \
                     patch.object(rig, "verify_composer_install"), patch.object(rig, "verify_fixture_inputs"), \
                     patch.object(rig, "prepare_runtime"), patch.object(rig, "compose") as compose:

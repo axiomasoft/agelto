@@ -6,7 +6,9 @@ status: living
 
 # Изолированный process-core стенд
 
-Все команды выполняются из repository root. `make core-test-up` собирает отдельные PHP и
+Команды выполняются из корня репозитория. Локально `make core-test-up` запускает `make ci-kit-build`
+через Cargo и монтирует release-бинарник estimates-kit только для чтения. В CI используется
+заранее собранный бинарник с проверкой SHA-256. Стенд собирает отдельные PHP и
 образы PostgreSQL 19 с pg_partman и поднимает project `agelto_core_test`. Docker Compose использует
 только `docker/compose.core-test.yml` и публичный fixture env `docker/tests/process-core/rig.env`.
 Имя project, файл Compose и env-file не переопределяются переменными dev-окружения.

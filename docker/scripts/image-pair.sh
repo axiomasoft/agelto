@@ -45,26 +45,35 @@ bash "$root/docker/scripts/vendor-sync.sh" --check
 source_sha="$(git -C "$root" rev-parse HEAD)"
 vendor_lock_sha="$(sha256sum "$root/docker/private-vendors.lock.json" | awk '{print $1}')"
 
+# Only the CI bake and its isolated E2E consumer may reuse the loaded candidate.
+if [[ "${CI_PREBUILT:-0}" == 1 ]]; then
+    [[ "${GITHUB_ACTIONS:-}" == true && "$tag" == "ci-$source_sha" && "$publish" == false ]] || exit 2
+fi
+
 build_image() {
     local target="$1" image="$2"
-    docker build \
-        --target "$target" \
-        --build-arg "SOURCE_SHA=$source_sha" \
-        --build-arg "VENDOR_LOCK_SHA=$vendor_lock_sha" \
-        --tag "$image" \
-        --file "$root/docker/php/Dockerfile" \
-        "$root"
+    if [[ "${CI_PREBUILT:-0}" != 1 ]]; then
+        docker build \
+            --target "$target" \
+            --build-arg "SOURCE_SHA=$source_sha" \
+            --build-arg "VENDOR_LOCK_SHA=$vendor_lock_sha" \
+            --tag "$image" \
+            --file "$root/docker/php/Dockerfile" \
+            "$root"
+    fi
     [ "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$source_sha" ]
     [ "$(docker image inspect --format '{{ index .Config.Labels "io.agelto.vendor-lock-sha" }}' "$image")" = "$vendor_lock_sha" ]
 }
 
 build_postgres_image() {
     local image="$1"
-    docker build \
-        --build-arg "SOURCE_SHA=$source_sha" \
-        --tag "$image" \
-        --file "$root/docker/postgres/Dockerfile" \
-        "$root/docker/postgres"
+    if [[ "${CI_PREBUILT:-0}" != 1 ]]; then
+        docker build \
+            --build-arg "SOURCE_SHA=$source_sha" \
+            --tag "$image" \
+            --file "$root/docker/postgres/Dockerfile" \
+            "$root/docker/postgres"
+    fi
     [ "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$source_sha" ]
 }
 

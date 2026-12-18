@@ -9,7 +9,7 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use ControLlm\Application\Routing\SmartTargetResolver;
@@ -18,8 +18,6 @@ use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use Illuminate\Container\Container;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 
 /** Выбирает независимую цель только для второго мнения на скрининге. */
 final readonly class EscalationTargetSelector
@@ -35,6 +33,7 @@ final readonly class EscalationTargetSelector
 
     public function __construct(
         private ?SmartTargetResolver $resolver = null,
+        private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository,
     ) {}
 
     public function resolveScreeningSecondOpinion(
@@ -49,7 +48,7 @@ final readonly class EscalationTargetSelector
         }
 
         $docType = $screening->document_type->value;
-        $policies = $this->activePoliciesFor(
+        $policies = $this->catalog->screeningAlternatives(
             docType: $docType,
             excludeModelKey: $primary->model,
         );
@@ -93,29 +92,6 @@ final readonly class EscalationTargetSelector
         }
 
         return null;
-    }
-
-    /**
-     * @return list<LlmRoutingPolicy>
-     */
-    private function activePoliciesFor(
-        string $docType,
-        string $excludeModelKey,
-    ): array {
-        $query = LlmRoutingPolicy::query()
-            ->with(['model', 'pinnedAccount'])
-            ->where('is_active', true)
-            ->where('purpose', TaskPurpose::Screening->value)
-            ->whereIn('scope_key', array_values(array_unique([$docType, 'any'])))
-            ->whereHas('model', static function (Builder $modelQuery) use ($excludeModelKey): void {
-                $modelQuery->where('is_active', true)
-                    ->where('model_key', '<>', $excludeModelKey);
-            });
-
-        /** @var list<LlmRoutingPolicy> $items */
-        $items = $query->orderBy('priority')->orderBy('id')->get()->all();
-
-        return $items;
     }
 
     /**
@@ -179,7 +155,7 @@ final readonly class EscalationTargetSelector
         }
 
         try {
-            return DB::table('llm_routing_policies')->where('is_active', true)->exists();
+            return $this->catalog->hasActivePolicy();
         } catch (\Throwable) {
             return false;
         }

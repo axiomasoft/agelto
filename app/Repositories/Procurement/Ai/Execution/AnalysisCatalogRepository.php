@@ -13,6 +13,8 @@ use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -169,5 +171,33 @@ final readonly class AnalysisCatalogRepository
             ->where('purpose', TaskPurpose::Screening->value)
             ->where('is_active', true)
             ->exists();
+    }
+
+    /**
+     * @return list<LlmRoutingPolicy>
+     */
+    public function screeningAlternatives(
+        string $docType,
+        string $excludeModelKey,
+    ): array {
+        $query = LlmRoutingPolicy::query()
+            ->with(['model', 'pinnedAccount'])
+            ->where('is_active', true)
+            ->where('purpose', TaskPurpose::Screening->value)
+            ->whereIn('scope_key', array_values(array_unique([$docType, 'any'])))
+            ->whereHas('model', static function (Builder $modelQuery) use ($excludeModelKey): void {
+                $modelQuery->where('is_active', true)
+                    ->where('model_key', '<>', $excludeModelKey);
+            });
+
+        /** @var list<LlmRoutingPolicy> $items */
+        $items = $query->orderBy('priority')->orderBy('id')->get()->all();
+
+        return $items;
+    }
+
+    public function hasActivePolicy(): bool
+    {
+        return DB::table('llm_routing_policies')->where('is_active', true)->exists();
     }
 }

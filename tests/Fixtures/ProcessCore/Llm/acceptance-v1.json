@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-16",
+    "contract_hashes_refreshed_at": "2026-12-18",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-12 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Source originals and label quality have not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "331308d884a013d4f4a91e821aab57b183d999a4afa52ff7a2376ba037611ea6",
+            "sha256": "9a1c6328849d91159920eb61ee6cac6a729def169eba40b8c92f5d3e5b6e950c",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
@@ -68,19 +68,19 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRecipe.php",
-            "sha256": "516a17871b1a326e2f1cd9405e4412ece0293148f8fd728530500225fc099e22"
+            "sha256": "90c7b4a0266d8457b3013b75373c56f7cf61183183b36016871fd70f35f328e8"
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRunSnapshot.php",
-            "sha256": "950f97b2589cb510944f5359243225c980dcd5d759f9e5a1ad5c60fcdcf7a0d1"
+            "sha256": "5ca1605d75c5ac7975dca9e3d0ac82fdaf8193f60a9269fb33b5cfbe50e32b5a"
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/AnalysisWindowPlan.php",
-            "sha256": "a00415f026e4d18a2ca8ac73bb5ea8d27c4e46c149c13350e26a2876f8678b2d"
+            "sha256": "bb1d2549eb02c06cefb2900099ce92c3b6be5b8d4c20527ed78ec590795219ec"
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/AnalysisWindowSnapshot.php",
-            "sha256": "d2de8e4870db347244bf6f8475e706cbdb8db99aeb31963d192f7c59461a9334"
+            "sha256": "ac63979b25376c9987c9ebb6f94661687ce0119a276328fc3aae764e1607ccdb"
         },
         {
             "path": "app/Dto/Procurement/Ai/Output/AnchoredEstimateRow.php",
@@ -96,7 +96,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/CoverageStrategy.php",
-            "sha256": "08cad21b01d5df0ef144a6fa13d5721f4d41add0f0bd162e53019d9aa3613256"
+            "sha256": "c41d7591c95397654e1ec538744c1edfc71fba208edbe2d107be1beb3f64be38"
         },
         {
             "path": "app/Dto/Procurement/Ai/Output/DiscoveredPage.php",
@@ -112,7 +112,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Extraction/ExtractionCheckpoint.php",
-            "sha256": "e0102627c3da5a17261b40fc92719f7c7e1adaaaeff1c19e890bbf7ea25dc9c2"
+            "sha256": "612146331632092d88fd4381ae93f40ed6b23bf3497d385277963bcdd9f6e6fe"
         },
         {
             "path": "app/Dto/Procurement/Ai/Extraction/ExtractionCompleted.php",
@@ -124,7 +124,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Extraction/ExtractionProgress.php",
-            "sha256": "cccbb006ccaf4c5c8d6eb9aeab262e36f9066b4e5c5c2a7d319327769c98073d"
+            "sha256": "afd470251183aac93bb993c2a4038867b720e45c1f10a5324db1a60046e07b05"
         },
         {
             "path": "app/Dto/Procurement/Ai/Output/FlatTotalNode.php",
@@ -148,7 +148,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/PageSourceManifest.php",
-            "sha256": "32c3b4a6260390a1f45837c926dc175c793381affa0f5b3d0dd3aea78399cd1e"
+            "sha256": "0867060973ffdb1a7f8fa6d0d070c8ef164e24e2025598059c67b2cdd70bd9f8"
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/PublicationCompleted.php",
@@ -214,7 +214,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Extraction/ValidatedChunk.php",
-            "sha256": "0704ddf74246b4157844afe04812df2ba2cbbd7cb8e495887ab422b41118cfc9"
+            "sha256": "568517a1d2e20153dd82c6e3ac9346861dc3fa1247b11cf1ef666959512342b9"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Infrastructure/Repositories/Request/RequestRepository.php",
@@ -223,7 +223,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "b782ef7e1a68b35ee522d72f8332633fa31efc0e244dde204e27c460829b1562"
+            "sha256": "5125ebfffa32bd35a332cab4a159f63ccdb8434c912a6c8187f98ffe9d1591a0"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Execution/ReceiptStore.php",
@@ -288,22 +288,22 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "31637d3db5d24b7800fcd03250403a671f7140dea7c3dc6af6e30ee9b962561c"
+            "sha256": "895b6a3cf81b5dc854cc3d6a086f8bddeec16d38ba35d4be920425959dd4fb79"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "3b707ea8c45a4781f7ff533c7adec8b09ab4cea5a4c50168c39d067f13d7fd79",
+            "sha256": "4cf7528ce13170648a7d1c4261ffac88f7188b78b87e728bfba8245ed154dded",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "34608398c786e8ec6dc6189367a689af1c0e6e08e3295e89f63c520e08f92736",
+            "sha256": "a7d976ff362508239dd07802c24057c39e9ee9cce7a47150a044855bf77c4f0f",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
         {
             "path": "app/Services/Procurement/Extraction/Pipeline/ChunkCommitter.php",
-            "sha256": "857944b48c5dac911c28f8e3421e0521151d86e6a1fb81d32fd4c796c6d01349"
+            "sha256": "ee421fce66914cfc89995f8e4393d39cc7fddd479ea6ab2f85a1bb46fa6b501f"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionHandler.php",
@@ -485,7 +485,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/ExtractionWorkerKillTest.php",
-            "sha256": "661c1671cfa32057b67372dc23d48268ee502519e9e4369d92c73a2c50705a36",
+            "sha256": "a404f0b57346324722a759d3c3afdf3b468adbae47eb9d4f2d468082618efb23",
             "original_path": "tests/Feature/ProcessCore/Llm/T15ExtractionWorkerKillTest.php",
             "original_sha256": "9b19257e0e9f1d4bb1ca9411654a90dad3861c663d35f260cdf9d7f8fc4e88bf",
             "before_polish_sha256": "c00e49adcc3aea8007cc8eb81eb06bb586183ef8637b0cf251c15bf9ecd5d9ba",
@@ -493,7 +493,7 @@
         },
         {
             "path": "tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php",
-            "sha256": "69e1d6a88d3f54c3d650981ef90771d31d767100e4ca1088db74431ddf49a400",
+            "sha256": "fe271f85386b4405becb6aee1d4a1b8ac8b609427f52bc56c46cb672669f4c4d",
             "original_path": "tests/Feature/ProcessCore/Llm/T15ProviderRecoveryConcurrencyTest.php",
             "original_sha256": "63bac6381774f4f9400b40956d0bfbdc525e063e9daa717d7fa1b79dbcf899d0",
             "before_polish_sha256": "3a7f960542c50d236d510a5c82489dfb5beac257bde73dad3dd3a015096d1678"
@@ -536,7 +536,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
-            "sha256": "8cccac7f30abe19340cbb9ab1b85a7a68f10570bb106f3d9ab172e55de807014",
+            "sha256": "35dbc2e93c1b2a1649f2686c565822d0c1c5bf9693fabffd80e2c20eb0f3fa06",
             "original_path": "tests/Feature/ProcessCore/Llm/T22PageExtractionPublicationTest.php",
             "original_sha256": "663eb8264b341550d087ad05c8cc38eeba333f9118a3f721a9fcdf7c79a1af72",
             "before_polish_sha256": "36125e6a29ea22947578cfdf6d036538543c9ea06d584208be5f9b13b8b5bf2a"
@@ -574,7 +574,7 @@
         },
         {
             "path": "tests/Integration/Procurement/Concurrency/ProviderJointSendTest.php",
-            "sha256": "e386a30eb134a6bfde06a71ad94d658fb18f7eb8c01c9c988b4bb26dcfd7b442",
+            "sha256": "a86fdd8b145c761aa42a05a514acf96b6e4b9a785fd1459a14de0592abf56267",
             "original_path": "tests/Integration/ProcessCore/Concurrency/T35ProviderJointSendTest.php",
             "original_sha256": "3985807e1d3087565345db46f99eb544882881b9866ea032a5d214bb41badba6",
             "before_polish_sha256": "53bfc714887ab48433f91153340129e3a5c8ec975335491560f32a0252e319d7",

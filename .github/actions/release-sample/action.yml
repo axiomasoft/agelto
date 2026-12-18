@@ -1,0 +1,33 @@
+name: Collect one release sample
+description: Preserve the candidate provenance, JUnit and timings for a single sample.
+inputs:
+  sample:
+    required: true
+    description: Validated rig sample name.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-core-test
+      with:
+        prepared: 'true'
+    - shell: bash
+      id: evidence
+      env:
+        PROCESS_CORE_RELEASE_GROUP: ${{ inputs.sample }}
+      run: |
+        make core-test-release-sample
+        shopt -s nullglob
+        proofs=(storage/app/testing/process-core/reports/*/release-quality/"provenance-$PROCESS_CORE_RELEASE_GROUP.json")
+        test "${#proofs[@]}" = 1
+        dir=$(dirname "${proofs[0]}")
+        if [[ "$PROCESS_CORE_RELEASE_GROUP" = profile ]]; then
+          python3 docker/scripts/check-sample-budget.py profile tests/performance-budget.json "$dir"
+        fi
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: release-quality-group-${{ github.sha }}-${{ inputs.sample }}
+        path: ${{ steps.evidence.outputs.dir }}
+        if-no-files-found: error
+        retention-days: 14
+        overwrite: true

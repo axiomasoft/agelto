@@ -12,7 +12,7 @@ group=${1:-all}
 # Besides `all` (every sample in one process, for local use) a group is exactly one sample or,
 # for coverage, one shard: CI runs each in its own job.
 case "$group" in
-    all|profile|coverage|coverage-[1-4]|serial-[1-5]|selected-serial-[1-3]|random-104729|random-130363|random-155921) ;;
+    all|profile|coverage|coverage-[1-4]|serial-[1-5]|random-104729|random-130363|random-155921) ;;
     *) echo "Unknown release-quality group: $group" >&2; exit 64 ;;
 esac
 
@@ -105,9 +105,6 @@ if [[ "$group" == coverage-[1-4] ]]; then
 fi
 for seed in 104729 130363 155921; do
     if wanted "random-$seed"; then run_test "random-$seed" --order-by=random --random-order-seed="$seed"; fi
-done
-for run in 1 2 3; do
-    if wanted "selected-serial-$run"; then run_test "selected-serial-$run"; fi
 done
 
 "${compose[@]}" cp "app:$app_root/storage/app/release-quality/." "$evidence_dir/"

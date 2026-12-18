@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   release:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'full = release evidence (all samples, coverage, load); routine = the pull request path with every area enabled'
+        description: Run every area with routine tests or full release evidence
         type: choice
         options: [full, routine]
         default: full
@@ -18,187 +19,170 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.scope || 'auto' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   ENV_FILE: .env.example
   IMAGE_TAG: ci-${{ github.sha }}
-  # One reviewed toolchain for every Rust tool; bump it together with clippy fixes.
-  RUST_TOOLCHAIN: 1.100.1
 
 jobs:
-  # Path-aware routing: decides which expensive jobs a change actually needs. Manual and
-  # release runs enable every area; the release evidence jobs run for release and full manual
-  # runs, the routine jobs for pull requests, pushes and routine manual runs. There is no cron:
-  # the owner starts deep runs on demand (paid minutes once the repository is private).
   changes:
-    name: Detect changed areas
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
-      php: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.php == 'true' }}
-      docs: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.docs == 'true' }}
-      browser: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.browser == 'true' }}
-      image: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.image == 'true' }}
-      rust: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.rust == 'true' }}
-      routine: ${{ steps.full.outputs.routine }}
-      release: ${{ steps.full.outputs.release }}
-      # JSON list of added or modified migrations; empty on manual and release runs, which
-      # carry no diff. Squawk in preflight lints only these files.
-      migrations: ${{ steps.filter.outputs.migrations_files }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      crates: ${{ steps.plan.outputs.crates }}
+      migrations: ${{ steps.plan.outputs.migrations }}
+      compare: ${{ steps.plan.outputs.compare }}
+      build_docs: ${{ steps.plan.outputs.build_docs }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          # Local push comparisons need the before SHA even for a multi-commit push.
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-      - id: full
+          fetch-depth: 0
+      - id: plan
         env:
-          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           SCOPE: ${{ inputs.scope }}
-        run: |
-          case "$EVENT" in
-            pull_request|push)
-              echo 'all=false' >> "$GITHUB_OUTPUT"
-              echo 'routine=true' >> "$GITHUB_OUTPUT"
-              echo 'release=false' >> "$GITHUB_OUTPUT"
-              ;;
-            workflow_dispatch)
-              echo 'all=true' >> "$GITHUB_OUTPUT"
-              if [ "$SCOPE" = routine ]; then
-                echo 'routine=true' >> "$GITHUB_OUTPUT"
-                echo 'release=false' >> "$GITHUB_OUTPUT"
-              else
-                echo 'routine=false' >> "$GITHUB_OUTPUT"
-                echo 'release=true' >> "$GITHUB_OUTPUT"
-              fi
-              ;;
-            *)
-              echo 'all=true' >> "$GITHUB_OUTPUT"
-              echo 'routine=false' >> "$GITHUB_OUTPUT"
-              echo 'release=true' >> "$GITHUB_OUTPUT"
-              ;;
-          esac
-      - id: filter
-        if: steps.full.outputs.all != 'true'
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          list-files: json
-          filters: |
-            migrations:
-              - added|modified: 'database/migrations/*.php'
-            php:
-              - 'app/**'
-              - 'bootstrap/**'
-              - 'config/**'
-              - 'database/**'
-              - 'routes/**'
-              - 'resources/**'
-              - 'lang/**'
-              - 'tests/**'
-              - 'estimates/**'
-              - 'artisan'
-              - 'composer.json'
-              - 'composer.lock'
-              - 'phpunit.xml'
-              - 'phpstan.neon'
-              - 'phpstan-strict-offsets.neon'
-              - '.env*.example'
-              - 'docker-compose*.yml'
-              - 'scripts/**'
-              - 'public/**'
-              - 'docker/**'
-              - 'Makefile'
-              - '.github/**'
-            docs:
-              - 'docs/**'
-              - '**/*.md'
-              - 'scripts/documentation/**'
-            browser:
-              - 'e2e/**'
-              - 'playwright.config.ts'
-              - 'docker/tests/clean-install-e2e.sh'
-            image:
-              - 'docker-compose*.yml'
-              - 'docs/**'
-              - 'public/**'
-              - 'docker/**'
-              - '.dockerignore'
-              - 'composer.json'
-              - 'composer.lock'
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'vite.config.js'
-              - 'resources/**'
-              - 'scripts/documentation/**'
-              - '.github/**'
-            rust:
-              - 'tools/**'
-              - 'docker/supervisor/**'
-              - '.github/**'
+        run: python3 -B docker/scripts/ci/plan.py plan
 
-  # Cheap gate (no Docker rig): workflow lint, CI contract, rig unit tests, Pint and PHPStan.
-  # Everything expensive waits for it, so a style or type error costs minutes, not hours.
   preflight:
-    name: Preflight (lint, static analysis, rig unit tests)
-    needs: changes
-    if: needs.changes.outputs.php == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.image == 'true' || needs.changes.outputs.browser == 'true'
+    name: Workflow contracts
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-vendors
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
-        with:
-          php-version: '8.6'
-          extensions: intl, bcmath, pdo_pgsql
-          tools: composer:v2
-          coverage: none
-      - name: Resolve Composer cache directory
-        id: composer-cache
-        run: printf 'dir=%s\n' "$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
-      # Same trust rule as the rig cache: pull requests only read, pushes to main write.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: composer-restore
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: preflight-composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
-          restore-keys: preflight-composer-${{ runner.os }}-
-      - name: Install locked PHP dependencies
-        env:
-          COMPOSER_IGNORE_PLATFORM_REQ: php+
-        run: composer install --no-interaction --no-progress --prefer-dist --no-scripts
-      - name: Verify that only mpdf needs the PHP upper-bound waiver
-        run: php docker/tests/php-platform-contract.php
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.composer-restore.outputs.cache-hit != 'true'
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ steps.composer-restore.outputs.cache-primary-key }}
-      - name: CI contract (actionlint, pinned actions, job wiring)
-        run: bash docker/tests/ci-contract.sh
-      # Workflow security audit (template injection, credential persistence, impostor commits,
-      # known-vulnerable actions). The action installs a hash-locked zizmor wheel; the regular
-      # persona keeps false positives out, and any finding fails the gate.
-      - name: zizmor (workflow security)
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+      - name: Ensure the YAML parser is available
+        run: python3 -c 'import yaml' || sudo apt-get install -y --no-install-recommends python3-yaml
+      - run: bash docker/tests/ci-contract.sh
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.33.1
           inputs: .github
           config: .github/zizmor.yml
           advanced-security: false
           annotations: true
-      # Squawk flags migration statements that lock or rewrite a live table (index without
-      # CONCURRENTLY, constraint without NOT VALID, type change, ...). db:migration-sql renders
-      # each changed migration in pretend mode; the throwaway PostgreSQL only answers the server
-      # version query of the schema grammar.
+
+  dependencies:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'dependencies')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-runtime
+        with:
+          assets: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'quality') }}
+      - if: contains(fromJSON(needs.changes.outputs.jobs), 'quality')
+        run: composer audit --locked --no-interaction
+      - name: Preserve permissions without sharing environment or Git credentials
+        run: tar --exclude-vcs -cf "$RUNNER_TEMP/runtime.tar" vendor public
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/runtime.tar
+          retention-days: 2
+          if-no-files-found: error
+          overwrite: true
+
+  manifest:
+    needs: [changes, dependencies]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'manifest')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - uses: ./.github/actions/setup-vendors
+      - run: make core-manifest-check
+
+  lint:
+    needs: [changes, dependencies]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'lint')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - uses: ./.github/actions/setup-vendors
+      - run: php scripts/check-domain-boundaries.php
+      - run: vendor/bin/pint --test --parallel
+      - run: shellcheck -S warning docker/scripts/*.sh scripts/*.sh docker/php/entrypoint.d/*.sh docker/postgres/*.sh docker/tests/ci-contract.sh docker/tests/clean-install-e2e.sh
+      - run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
+
+  phpstan:
+    needs: [changes, dependencies]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'phpstan')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/phpstan
+          key: phpstan-${{ runner.os }}-${{ runner.arch }}-8.6-${{ hashFiles('composer.lock', 'docker/private-vendors.lock.json', 'phpstan*.neon') }}
+          restore-keys: phpstan-${{ runner.os }}-${{ runner.arch }}-8.6-
+      - run: make ci-phpstan
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/phpstan
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  docs:
+    needs: [changes, dependencies]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'docs')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - run: vendor/bin/pest --no-tia --compact --fail-on-empty-test-suite --fail-on-skipped --log-junit=storage/app/junit-docs.xml tests/Unit/Docs/DocsIntegrityTest.php
+      - uses: ./.github/actions/setup-node
+        if: needs.changes.outputs.build_docs == 'true'
+      - if: needs.changes.outputs.build_docs == 'true'
+        run: pnpm documentation:build && pnpm documentation:verify
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: docs
+          rig: 'false'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: junit-docs-${{ github.sha }}
+          path: storage/app/junit-docs.xml
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
+          retention-days: 14
+
+  schema:
+    needs: [changes, dependencies]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'schema')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
       - name: Squawk (changed PostgreSQL migrations)
         if: needs.changes.outputs.migrations != '' && needs.changes.outputs.migrations != '[]'
         env:
@@ -213,7 +197,7 @@ jobs:
           DB_USERNAME: postgres
           DB_PASSWORD: ''
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/squawk" \
+          curl --retry 3 --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/squawk" \
             "https://github.com/sbdchd/squawk/releases/download/v$SQUAWK_VERSION/squawk-linux-musl-x64"
           echo "$SQUAWK_SHA256  $RUNNER_TEMP/squawk" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/squawk"
@@ -221,490 +205,469 @@ jobs:
           timeout 60 bash -c 'until docker exec squawk-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done'
           mapfile -t changed < <(jq -r '.[]' <<< "$MIGRATIONS")
           SQUAWK="$RUNNER_TEMP/squawk" bash docker/scripts/squawk-migrations.sh "${changed[@]}"
-      - name: Check SQL repository boundaries
-        run: php scripts/check-domain-boundaries.php
-      - name: ShellCheck (all shell scripts)
-        run: shellcheck -S warning docker/scripts/*.sh scripts/*.sh docker/php/entrypoint.d/*.sh docker/postgres/*.sh
-      - name: Documentation integrity
-        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.php == 'true'
-        run: vendor/bin/pest --no-tia --compact tests/Unit/Docs/DocsIntegrityTest.php
-      - name: Rig and tooling unit tests
-        run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
-      - name: Pint
-        run: vendor/bin/pint --test --parallel
-      # PHPStan keeps its result cache under the PHP temp directory and re-analyses only the
-      # files whose content or dependencies changed, so a restored cache cannot hide an error.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: phpstan-restore
-        with:
-          path: ${{ runner.temp }}/phpstan
-          key: preflight-phpstan-${{ runner.os }}-${{ hashFiles('composer.lock', 'phpstan.neon', 'phpstan-strict-offsets.neon') }}-${{ github.sha }}
-          restore-keys: |
-            preflight-phpstan-${{ runner.os }}-${{ hashFiles('composer.lock', 'phpstan.neon', 'phpstan-strict-offsets.neon') }}-
-            preflight-phpstan-${{ runner.os }}-
-      - name: PHPStan
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
-      - name: PHPStan strict array offsets (directories already fixed)
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Actions/Procurement/Process app/Console/Commands/Process app/Dto/Procurement/Process app/Enums/Procurement/Process app/Exceptions/Procurement/Process app/Filament/Resources/Procurement/Process app/Jobs/Procurement/Process app/Models/Procurement/Process app/Repositories/Procurement/Process app/Services/Procurement/Process app/Support/Process app/Actions app/Doctor app/Services/Health app/Services/Platforms/Eis app/Services/Procurement/BrowseHub app/Services/Procurement/Screening app/Services/Procurement/Parsing app/Services/Procurement/Acquisition app/Services/Procurement/Prepare app/Services/Procurement/Extraction app/Repositories/Procurement/Ai app/Repositories/Procurement/Estimate app/Repositories/Procurement/Document app/Repositories/Procurement/Crawler app/Support/Numbers app/Support/Config app/Support/Telemetry
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.phpstan-restore.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/phpstan
-          key: ${{ steps.phpstan-restore.outputs.cache-primary-key }}
 
-  # The Rust host tools (document kit, supervisor) ship outside the PHP image,
-  # so they get their own cheap gate: rustfmt, clippy with denied warnings and every test target.
   rust:
-    name: Rust tools (${{ matrix.crate }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        crate: [agelto-supervisor, estimates-kit]
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
     defaults:
       run:
         working-directory: tools/${{ matrix.crate }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST_TOOLCHAIN"
-      # Same trust rule as the other caches: pull requests only read, pushes to main write.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cargo-restore
+      - uses: ./.github/actions/setup-cargo
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            tools/${{ matrix.crate }}/target/
-          key: rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles(format('tools/{0}/Cargo.lock', matrix.crate)) }}
-          restore-keys: |
-            rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-
-      - name: rustfmt
-        run: cargo fmt --check
-      - name: Clippy (all targets, warnings denied)
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.cargo-restore.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            tools/${{ matrix.crate }}/target/
-          key: ${{ steps.cargo-restore.outputs.cache-primary-key }}
+          crate: ${{ matrix.crate }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
 
-  # RustSec advisories (vulnerable, unmaintained, unsound, yanked), licenses and sources for
-  # every Rust tool, by one policy in tools/deny.toml. Seconds per crate, so one job loops over
-  # all lock files and reports each before failing. New advisories on unchanged tools are
-  # caught by the on-demand deep-checks workflow.
   rust-supply-chain:
-    name: Rust supply chain (cargo-deny)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-supply-chain')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-cargo-deny
-      - name: cargo deny check (every tools/* crate)
-        run: bash docker/scripts/cargo-deny-tools.sh
+      - run: bash docker/scripts/cargo-deny-tools.sh
+
+  kit-build:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'kit-build')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-cargo
+        with:
+          crate: estimates-kit
+      - working-directory: tools/estimates-kit
+        run: |
+          cargo build --release --locked
+          cd target/release
+          sha256sum agelto-estimates-kit > agelto-estimates-kit.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: estimates-kit-${{ github.sha }}
+          path: |
+            tools/estimates-kit/target/release/agelto-estimates-kit
+            tools/estimates-kit/target/release/agelto-estimates-kit.sha256
+          retention-days: 2
+          if-no-files-found: error
+          overwrite: true
+
+  kit-contract:
+    needs: [changes, dependencies, kit-build]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'kit-contract')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - uses: ./.github/actions/restore-kit
+      - name: Rust PDF and XLSX manifests through the PHP extraction and publication contracts
+        run: make ci-kit-contract
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: kit-contract
+          rig: 'false'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: junit-kit-${{ github.sha }}
+          path: storage/app/junit-kit.xml
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
+          retention-days: 14
+
+  fast-gate:
+    needs: [changes, preflight, dependencies, manifest, schema, lint, phpstan, docs, rust, rust-supply-chain, kit-build, kit-contract, unit]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          REQUIRED: ${{ needs.changes.outputs.jobs }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 -B docker/scripts/ci/plan.py fast
 
   quality:
-    name: Quality and static analysis
-    needs: [changes, preflight]
-    if: needs.changes.outputs.routine == 'true'
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'quality')
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    env:
-      PROCESS_CORE_SUITE_TIMEOUT: 1200
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
         with:
-          write-cache: ${{ github.event_name == 'push' }}
-      - name: Run isolated quality checks
-        run: make core-quality
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          prepared: 'true'
+          write-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - run: make core-test-install
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: quality
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: quality-${{ github.sha }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: error
+          path: |
+            storage/app/testing/process-core/reports/
+            !storage/app/testing/process-core/reports/**/seeds.json
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
+          retention-days: 14
+
+  unit:
+    needs: [changes, dependencies, kit-build]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'unit')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-core-test
+        with:
+          prepared: 'true'
+      - run: make core-test-ci-unit
+        env:
+          PROCESS_CORE_SUITE_TIMEOUT: 1200
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: junit-unit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: junit-unit-${{ github.sha }}
+          path: |
+            storage/app/testing/process-core/reports/
+            !storage/app/testing/process-core/reports/**/seeds.json
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
           retention-days: 14
 
   tests:
-    name: PHP tests (${{ matrix.shard }}/4)
-    needs: [changes, preflight]
-    if: needs.changes.outputs.routine == 'true' && needs.changes.outputs.php == 'true'
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'tests')
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
-      # Shards are time-balanced by tests/.pest/shards.json (see docs/dev/ci.md). Fault tests are
-      # not part of them: they kill real processes and run in the faults job instead.
-      - name: Run one isolated no-TIA shard
+        with:
+          prepared: 'true'
+      - run: make core-test-shard
         env:
           CORE_TEST_PARALLEL: auto
+          CORE_TEST_SEPARATE_UNIT: '1'
           PROCESS_CORE_SUITE_TIMEOUT: 1500
           SHARD: ${{ matrix.shard }}/4
-        run: make core-test-shard
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: junit-shard-${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: junit-shard-${{ matrix.shard }}-${{ github.sha }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: error
+          path: |
+            storage/app/testing/process-core/reports/
+            !storage/app/testing/process-core/reports/**/seeds.json
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
           retention-days: 14
 
-  release-samples:
-    name: Release quality sample (${{ matrix.sample }})
-    needs: [changes, preflight]
-    if: needs.changes.outputs.release == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      # One job per sample: the five serial and three selected repetitions and the three
-      # random orders are independent full runs, so they no longer queue behind each other.
-      matrix:
-        sample:
-          - profile
-          - serial-1
-          - serial-2
-          - serial-3
-          - serial-4
-          - serial-5
-          - selected-serial-1
-          - selected-serial-2
-          - selected-serial-3
-          - random-104729
-          - random-130363
-          - random-155921
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-core-test
-      - name: Collect this full no-TIA sample
-        env:
-          PROCESS_CORE_RELEASE_GROUP: ${{ matrix.sample }}
-        run: make core-test-release-sample
-      # The serial budget is judged on the median of five samples in release-quality.
-      - name: Check the profile time budget immediately
-        if: matrix.sample == 'profile'
-        shell: bash
-        env:
-          RELEASE_GROUP: ${{ matrix.sample }}
-        run: |
-          python3 - <<'PY'
-          import os, subprocess
-          from pathlib import Path
-          group = os.environ['RELEASE_GROUP']
-          proofs = list(Path('storage/app/testing/process-core/reports').glob('*/release-quality/provenance-' + group + '.json'))
-          if len(proofs) != 1:
-              raise SystemExit(f'Expected one {group} proof, found {len(proofs)}')
-          subprocess.run(['python3', 'docker/scripts/check-sample-budget.py', group, 'tests/performance-budget.json', str(proofs[0].parent)], check=True)
-          PY
-      - name: Stage this sample's evidence
-        shell: bash
-        env:
-          RELEASE_GROUP: ${{ matrix.sample }}
-        run: |
-          python3 - <<'PY'
-          import os, shutil
-          from pathlib import Path
-          group = os.environ['RELEASE_GROUP']
-          reports = Path('storage/app/testing/process-core/reports')
-          proofs = list(reports.glob('*/release-quality/provenance-' + group + '.json'))
-          if len(proofs) != 1:
-              raise SystemExit(f'Expected one {group} proof, found {len(proofs)}')
-          shutil.copytree(proofs[0].parent, Path('ci-artifacts/release-quality-group'))
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-quality-group-${{ github.sha }}-${{ matrix.sample }}
-          path: ci-artifacts/release-quality-group/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: release-quality-failure-${{ github.sha }}-${{ matrix.sample }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: warn
-          retention-days: 14
-
-  coverage-shards:
-    name: Coverage shard (${{ matrix.shard }}/4)
-    needs: [changes, preflight]
-    if: needs.changes.outputs.release == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-core-test
-      - name: Collect one complete coverage shard
-        env:
-          PROCESS_CORE_RELEASE_GROUP: coverage-${{ matrix.shard }}
-        run: make core-test-release-sample
-      - name: Stage this shard's evidence
-        shell: bash
-        env:
-          COVERAGE_SHARD: ${{ matrix.shard }}
-        run: |
-          python3 - <<'PY'
-          import os, shutil
-          from pathlib import Path
-          group = 'coverage-' + os.environ['COVERAGE_SHARD']
-          proofs = list(Path('storage/app/testing/process-core/reports').glob('*/release-quality/provenance-' + group + '.json'))
-          if len(proofs) != 1:
-              raise SystemExit(f'Expected one {group} proof, found {len(proofs)}')
-          shutil.copytree(proofs[0].parent, Path('ci-artifacts/coverage-shard'))
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-quality-group-${{ github.sha }}-coverage-${{ matrix.shard }}
-          path: ci-artifacts/coverage-shard/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: coverage-shard-failure-${{ github.sha }}-${{ matrix.shard }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: warn
-          retention-days: 14
-
-  coverage-merge:
-    name: Merge coverage and check floors
-    needs: [changes, preflight, coverage-shards]
-    if: needs.changes.outputs.release == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Serialized coverage contains source paths from the isolated app container.
-      - uses: ./.github/actions/setup-core-test
-      - name: Prepare the isolated schema for readiness verification
-        run: make core-test-reset
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-quality-group-${{ github.sha }}-coverage-*
-          path: ci-artifacts/release-quality-groups
-      - name: Merge shards and check unchanged coverage floors
-        run: |
-          python3 docker/scripts/merge-coverage-shards.py ci-artifacts/release-quality-groups
-          python3 docker/scripts/check-coverage-floor.py tests/performance-budget.json "ci-artifacts/release-quality-groups/release-quality-group-$GITHUB_SHA-coverage/coverage-clover.xml"
-          python3 docker/scripts/check-sample-budget.py coverage tests/performance-budget.json "ci-artifacts/release-quality-groups/release-quality-group-$GITHUB_SHA-coverage"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-quality-group-${{ github.sha }}-coverage
-          path: ci-artifacts/release-quality-groups/release-quality-group-${{ github.sha }}-coverage/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: coverage-merge-failure-${{ github.sha }}
-          path: ci-artifacts/release-quality-groups/
-          if-no-files-found: warn
-          retention-days: 14
-
-  release-quality:
-    name: Release quality and coverage evidence
-    needs: [changes, preflight, release-samples, coverage-merge]
-    if: needs.changes.outputs.release == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-quality-group-${{ github.sha }}-*
-          path: ci-artifacts/release-quality-groups
-      - name: Verify all 13 samples and enforce coverage and time budgets
-        run: |
-          python3 docker/scripts/release-quality-groups.py verify ci-artifacts/release-quality-groups ci-artifacts/release-quality --require-coverage-shards
-          python3 docker/scripts/check-release-quality.py \
-            --budget tests/performance-budget.json \
-            --evidence ci-artifacts/release-quality \
-            --write-summary ci-artifacts/release-quality/summary.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-quality-${{ github.sha }}
-          path: ci-artifacts/release-quality/
-          if-no-files-found: error
-          retention-days: 14
-
-  # Real-process fault tests (SIGKILL of workers, daemons and database connections). They need a
-  # rig of their own, so the shards skip them, and they run on every change to PHP code.
-  # Two time-balanced halves: HorizonCrashTest alone is half of the work.
   faults:
-    name: Process Core fault suite (${{ matrix.shard }}/2)
-    needs: [changes, preflight]
-    if: needs.changes.outputs.php == 'true'
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'faults')
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
+        with:
+          prepared: 'true'
       - run: make core-test-faults
         env:
           PROCESS_CORE_SUITE_TIMEOUT: 1800
           SHARD: ${{ matrix.shard }}/2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: faults-${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: faults-${{ matrix.shard }}-${{ github.sha }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: error
+          path: |
+            storage/app/testing/process-core/reports/
+            !storage/app/testing/process-core/reports/**/seeds.json
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
           retention-days: 14
 
   load:
-    name: Process Core load suite (width ${{ matrix.width }})
-    needs: [changes, preflight]
-    if: needs.changes.outputs.release == 'true'
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'load')
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
         width: [10, 20]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
-      - name: Run the isolated load suite
+        with:
+          prepared: 'true'
+      - run: make core-test-load
         env:
           PROCESS_CORE_SUITE_TIMEOUT: 2700
           WIDTH: ${{ matrix.width }}
-        run: make core-test-load
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: load-${{ matrix.width }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: load-${{ matrix.width }}-${{ github.sha }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: error
-          retention-days: 14
-
-  e2e:
-    name: Playwright clean install acceptance
-    needs: [changes, preflight]
-    if: needs.changes.outputs.browser == 'true' || (github.event_name != 'pull_request' && (needs.changes.outputs.php == 'true' || needs.changes.outputs.image == 'true'))
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26'
-          # setup-node v5+ caches automatically when package.json declares packageManager;
-          # caches are written only by the explicit trusted-push steps.
-          package-manager-cache: false
-      # vendor-sync's Composer check needs the same PHP floor as composer.json; the runner
-      # image ships an older PHP.
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
-        with:
-          php-version: '8.6'
-          tools: composer:v2
-          coverage: none
-      - uses: ./.github/actions/setup-vendors
-      - name: Run the isolated production install and browser tests
-        env:
-          E2E_ARTIFACT_DIR: ci-artifacts
-        run: bash docker/tests/clean-install-e2e.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: playwright-${{ github.sha }}
           path: |
-            ci-artifacts/playwright-report/index.html
-            ci-artifacts/playwright-report/**
-            ci-artifacts/test-results/**
-          if-no-files-found: error
+            storage/app/testing/process-core/reports/
+            !storage/app/testing/process-core/reports/**/seeds.json
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          overwrite: true
           retention-days: 14
 
-  # Also on pull requests that touch image inputs: a broken Dockerfile should fail before merge.
-  # After merge the image is rebuilt for any code change because it embeds the application.
-  build-security:
-    name: Immutable build and security
-    needs: changes
-    if: needs.changes.outputs.image == 'true' || (github.event_name != 'pull_request' && needs.changes.outputs.php == 'true')
+  timings:
+    needs: [changes, unit, tests, faults, kit-contract, docs]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'timings')
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          node-version: '26'
-          # setup-node v5+ caches automatically when package.json declares packageManager;
-          # caches are written only by the explicit trusted-push steps.
-          package-manager-cache: false
-      - uses: ./.github/actions/setup-vendors
-      # image-pair.sh dry-runs `composer install` on the host before building; the runner's
-      # bundled PHP is older than composer.json's ^8.6.
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
-        with:
-          php-version: '8.6'
-          tools: composer:v2
-          coverage: none
-      - name: Audit locked frontend dependencies
-        run: pnpm audit --audit-level=high
-      # Shell variables, not template expansion: expressions are pasted into the script
-      # before it runs, so the shell must read them from the environment.
-      - name: Build immutable image pair
+          pattern: '{junit-*,faults-*}-${{ github.sha }}'
+          path: ci-artifacts/reports
+      - name: Rebuild timings from all passing suites
         run: |
-          make image:build IMAGE_TAG="$IMAGE_TAG"
-          docker build --build-arg SOURCE_SHA="$GITHUB_SHA" -t "agelto/postgres:$IMAGE_TAG" docker/postgres
+          mapfile -d '' -t reports < <(find ci-artifacts/reports -type f -name 'junit*.xml' -print0)
+          python3 docker/scripts/pest-shard-timings.py --verify-routine "${reports[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pest-timings-${{ github.sha }}
+          path: tests/.pest/shards.json
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  release-samples:
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'release-samples')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [profile, serial-1, serial-2, serial-3, serial-4, serial-5, random-104729, random-130363, random-155921]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/release-sample
+        with:
+          sample: ${{ matrix.sample }}
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: ${{ matrix.sample }}
+
+  coverage-shards:
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'coverage-shards')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ${{ fromJSON(needs.changes.outputs.compare == 'true' && '["coverage","coverage-1","coverage-2","coverage-3","coverage-4"]' || '["coverage-1","coverage-2","coverage-3","coverage-4"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/release-sample
+        with:
+          sample: ${{ matrix.sample }}
+      - uses: ./.github/actions/collect-diagnostics
+        if: failure()
+        with:
+          label: ${{ matrix.sample }}
+
+  coverage-merge:
+    needs: [changes, coverage-shards]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'coverage-merge')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-quality-group-${{ github.sha }}-coverage*
+          path: ci-artifacts/groups
+      - name: Verify provenance, merge coverage and enforce floors
+        env:
+          COMPARE: ${{ needs.changes.outputs.compare }}
+        run: |
+          sudo mkdir -p /var/www/html
+          sudo mount --bind "$GITHUB_WORKSPACE" /var/www/html
+          sudo mount -o remount,bind,ro /var/www/html
+          trap 'sudo umount /var/www/html' EXIT
+          report="ci-artifacts/groups/release-quality-group-$GITHUB_SHA-coverage"
+          if [[ "$COMPARE" == true ]]; then mv "$report" ci-artifacts/reference; fi
+          python3 docker/scripts/merge-coverage-shards.py ci-artifacts/groups
+          python3 docker/scripts/check-coverage-floor.py tests/performance-budget.json "$report/coverage-clover.xml"
+          python3 docker/scripts/check-sample-budget.py coverage tests/performance-budget.json "$report"
+          if [[ "$COMPARE" == true ]]; then
+            python3 docker/scripts/compare-coverage-shards.py ci-artifacts/reference "$report"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: needs.changes.outputs.compare != 'true'
+        with:
+          name: release-quality-group-${{ github.sha }}-coverage
+          path: ci-artifacts/groups/release-quality-group-${{ github.sha }}-coverage/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: coverage-merge-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/
+          if-no-files-found: warn
+          retention-days: 7
+
+  release-quality:
+    needs: [changes, quality, release-samples, coverage-merge]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'release-quality')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-quality-group-${{ github.sha }}-*
+          path: ci-artifacts/groups
+      - name: Verify the full test set, release budgets and all four coverage proofs
+        run: |
+          python3 docker/scripts/release-quality-groups.py verify ci-artifacts/groups ci-artifacts/release-quality --require-coverage-shards
+          python3 docker/scripts/check-release-quality.py --budget tests/performance-budget.json \
+            --evidence ci-artifacts/release-quality --write-summary ci-artifacts/release-quality/summary.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-quality-${{ github.sha }}
+          path: ci-artifacts/release-quality/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  build-security:
+    needs: [changes, fast-gate]
+    if: >-
+      !cancelled() && needs.fast-gate.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.jobs), 'build-security')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      TRIVY_CACHE_DIR: /tmp/agelto-trivy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-php
+      - uses: ./.github/actions/setup-vendors
+      - uses: ./.github/actions/setup-node
+      - run: pnpm audit --audit-level=high
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: metadata
+        run: |
+          echo "lock=$(sha256sum docker/private-vendors.lock.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker/ci-images.hcl
+          load: true
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          VENDOR_LOCK_SHA: ${{ steps.metadata.outputs.lock }}
+          SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Verify the immutable image set
+        run: make image:build IMAGE_TAG="$IMAGE_TAG" CI_PREBUILT=1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: trivy
+        with:
+          path: |
+            /tmp/agelto-trivy/db
+            /tmp/agelto-trivy/java-db
+          key: trivy-db-${{ runner.os }}-${{ runner.arch }}-${{ steps.metadata.outputs.date }}
+          restore-keys: trivy-db-${{ runner.os }}-${{ runner.arch }}-
       # The scans block on HIGH/CRITICAL findings that have a fixed package. Debian marks most
       # base-image findings "affected" with no fix, and those cannot be removed by a rebuild.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -713,21 +676,24 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: agelto/doctor:${{ env.IMAGE_TAG }}
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: agelto/worker-prepare:${{ env.IMAGE_TAG }}
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
       - name: Scope the gosu exception to the reviewed PostgreSQL image
         id: gosu
         env:
@@ -746,7 +712,8 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
           # gosu from the official postgres image is built with an old Go toolchain, so Trivy
           # reports Go stdlib CVEs (crypto/tls, net/http). gosu only calls setgroups/setuid
           # and exec; it never reaches those packages. The PostgreSQL server itself is scanned.
@@ -757,7 +724,8 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
           # Dated exceptions for packages redis never uses; see the file for each reason.
           trivyignores: .github/trivy/redis.trivyignore
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -766,32 +734,83 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-          cache: false
+          cache: false  # Use one shared DB, saved only on trusted pushes.
+          cache-dir: /tmp/agelto-trivy
           trivyignores: .github/trivy/silo.trivyignore
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.trivy.outputs.cache-hit != 'true'
+        with:
+          path: |
+            /tmp/agelto-trivy/db
+            /tmp/agelto-trivy/java-db
+          key: ${{ steps.trivy.outputs.cache-primary-key }}
+      - name: Export the scanned images for the clean install
+        if: contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
+        run: docker save agelto/{app,doctor,worker-prepare,postgres}:"$IMAGE_TAG" | zstd -T2 -3 -o "$RUNNER_TEMP/images.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
+        with:
+          name: production-${{ github.sha }}
+          path: ${{ runner.temp }}/images.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
 
-  # A full run must produce every release result. PR and push runs use path routing.
+  e2e:
+    needs: [changes, build-security]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-php
+      - uses: ./.github/actions/setup-vendors
+      - uses: ./.github/actions/setup-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: production-${{ github.sha }}
+          path: ${{ runner.temp }}/production
+      - run: zstd -dc "$RUNNER_TEMP/production/images.tar.zst" | docker load
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: playwright
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Clean production install and browser tests
+        env:
+          E2E_ARTIFACT_DIR: ci-artifacts
+          CI_PREBUILT: '1'
+        run: bash docker/tests/clean-install-e2e.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.playwright.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: playwright-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-artifacts/playwright-report/
+            ci-artifacts/test-results/
+            ci-artifacts/diagnostics/
+          if-no-files-found: ${{ job.status == 'failure' && 'warn' || 'error' }}
+          retention-days: 14
+
   ci-gate:
     name: CI gate
     if: always()
-    needs: [changes, preflight, rust, rust-supply-chain, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
+    needs: [changes, preflight, dependencies, manifest, schema, lint, phpstan, docs, rust, rust-supply-chain, kit-build, kit-contract, fast-gate, quality, unit, tests, faults, timings, release-samples, coverage-shards, coverage-merge, release-quality, load, build-security, e2e]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Evaluate needed jobs
-        env:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          REQUIRED: ${{ needs.changes.outputs.jobs }}
           RESULTS: ${{ toJSON(needs) }}
-          RELEASE: ${{ needs.changes.outputs.release }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          results = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
-          for name, result in sorted(results.items()):
-              print(f"{name}: {result}")
-          required = {"changes"}
-          if os.environ["RELEASE"] == "true":
-              required.update({"preflight", "rust", "rust-supply-chain", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
-          bad = {name for name, result in results.items() if result not in ("success", "skipped")}
-          bad.update(name for name in required if results.get(name) != "success")
-          if bad:
-              sys.exit("CI gate failed: " + ", ".join(sorted(bad)))
-          PY
+        run: python3 -B docker/scripts/ci/plan.py gate

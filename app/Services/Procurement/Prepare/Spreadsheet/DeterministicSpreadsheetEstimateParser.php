@@ -1482,7 +1482,7 @@ final class DeterministicSpreadsheetEstimateParser
             if ($kind !== null) {
                 $base = self::number($this->cellAt($cells, $columns->total_price_base));
                 $curr = self::number($this->cellAt($cells, $columns->total_price_curr));
-                $item = $items[$currentItem];
+                $item = $items[$currentItem] ?? throw new \LogicException('Missing current estimate item.');
                 if ($kind === 'total') {
                     $item['total_anchor'] = $anchor;
                     $item['total_price_curr'] = $curr;

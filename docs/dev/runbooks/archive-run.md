@@ -10,7 +10,7 @@ status: living
 
 Поэтапный прогон сбора закупок ЕИС на локальном стенде без расхода бюджета на платный ИИ, последующее включение разбора смет и перенос результата на
 рабочий сервер. Устройство стадий — в [сборе закупок](../crawling-pipeline.md), паузы — в
-[управлении стадиями](process-controls.md), планировщик — в [расписании](acquisition-scheduler.md), регламент наблюдателя — в [скилле `archive-observer`](../../../.agents/skills/archive-observer/SKILL.md).
+[управлении стадиями](process-controls.md), планировщик — в [расписании](acquisition-scheduler.md), регламент наблюдателя — в файле `.agents/skills/archive-observer/SKILL.md`.
 
 ```mermaid
 flowchart LR

@@ -1,0 +1,39 @@
+name: Collect failure diagnostics
+description: Copy logs from the isolated volumes before the runner disappears and summarize JUnit.
+inputs:
+  label:
+    required: true
+    description: Unique job and matrix label.
+  rig:
+    default: 'true'
+    description: Collect the isolated Compose project logs.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RIG: ${{ inputs.rig }}
+      run: |
+        mkdir -p ci-artifacts/diagnostics
+        dir=ci-artifacts/diagnostics
+        if [[ "$RIG" == true ]]; then
+          compose=(docker compose --project-directory docker --project-name agelto_core_test
+            --env-file docker/tests/process-core/rig.env -f docker/compose.core-test.yml --profile workers)
+          ("${compose[@]}" ps -a; "${compose[@]}" logs --no-color --tail=500) > "$dir/containers.log" 2>&1 || :
+          "${compose[@]}" cp app:/var/www/html/storage/logs "$dir/laravel" || :
+          python3 docker/scripts/ci/summary.py storage/app/testing/process-core/reports
+        else
+          cp -r storage/logs "$dir/laravel" || :
+          cp storage/app/*.xml "$dir/" 2>/dev/null || :
+          python3 docker/scripts/ci/summary.py "$dir"
+        fi
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: diagnostics-${{ inputs.label }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ci-artifacts/diagnostics/
+          storage/app/testing/process-core/reports/
+          !storage/app/testing/process-core/reports/**/seeds.json
+        if-no-files-found: warn
+        retention-days: 7

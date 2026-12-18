@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Documents\Tables\DocumentsTable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Document\DocumentTableRepository;
 use AzGuard\Filament\Authorization\FilamentGate;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Table;
@@ -52,7 +53,7 @@ final class SiblingDocumentsRelationManager extends RelationManager
         if ($parentDocument === null) {
             /** @var HasMany<Document, Document> $empty */
             $empty = (new Document)->childDocuments();
-            $empty->getQuery()->whereRaw('1 = 0');
+            $empty->getQuery()->whereIn('id', []);
 
             return $empty;
         }
@@ -86,7 +87,7 @@ final class SiblingDocumentsRelationManager extends RelationManager
     {
         return FilamentGate::visible(
             DocumentResource::class,
-            Document::query()
+            app(DocumentTableRepository::class)->children()
                 ->publicPlatform()
                 ->where('parent_document_id', $parentDocumentId),
         );

@@ -19,7 +19,7 @@ final readonly class GrandTotalResolver
      * @param  array<string, list<string>>  $aliases
      * @return numeric-string|null
      */
-    public static function fromRaw(array $totalsInput, array $aliases, ?string $explicitTotalAmount): ?string
+    public static function fromRawTotals(array $totalsInput, array $aliases, ?string $explicitTotalAmount): ?string
     {
         // В сыром дереве пропускаем нечитаемые суммы до выбора приоритетного узла.
         $nodes = array_values(array_filter(

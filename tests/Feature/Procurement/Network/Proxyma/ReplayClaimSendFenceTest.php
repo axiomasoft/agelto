@@ -18,6 +18,8 @@ require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtu
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/ReservationFixtures.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/ClaimFixtures.php';
 
+pest()->group('faults');
+
 uses(NativePackageReplay::class, DemandFixtures::class, ReservationFixtures::class, ClaimFixtures::class);
 
 beforeEach(function (): void {

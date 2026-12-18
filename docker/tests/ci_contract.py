@@ -1,0 +1,230 @@
+"""Contract tests for the CI plan, gates, workflow permissions and suite ownership."""
+from pathlib import Path
+import json
+import re
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+sys.path.insert(0, "docker/scripts/ci")
+sys.path.insert(0, "docker/tests/process-core")
+import plan
+import rig
+import summary
+
+
+def load(path):
+    # BaseLoader keeps keys such as "on" and values such as "false" literal.
+    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+
+
+workflows = {path.stem: load(path) for path in Path(".github/workflows").glob("*.yml")}
+actions = {str(path.parent): load(path) for path in Path(".github/actions").glob("*/action.yml")}
+jobs = workflows["ci"]["jobs"]
+
+
+def needs(job):
+    deps = job.get("needs", [])
+    return {deps} if isinstance(deps, str) else set(deps)
+
+
+def steps(job):
+    for step in job["steps"]:
+        yield step
+        action = step.get("uses", "")
+        if action.startswith("./"):
+            yield from steps(actions[action[2:]]["runs"])
+
+
+class WorkflowContract(unittest.TestCase):
+    def test_supply_chain_and_permissions(self):
+        for bot in (".github/dependabot.y*ml", ".github/renovate.json*", "renovate.json*"):
+            self.assertFalse(list(Path(".").glob(bot)))
+        self.assertTrue(Path(".github/CODEOWNERS").is_file())
+        for name, workflow in workflows.items():
+            self.assertFalse({"pull_request_target", "schedule"} & workflow["on"].keys())
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            for job in workflow["jobs"].values():
+                self.assertGreater(int(job["timeout-minutes"]), 0)
+                self.assertFalse(set(job.get("permissions", {}).values()) - {"read"})
+                self.assertNotIn("continue-on-error", job)
+                for step in steps(job):
+                    self.assertNotIn("continue-on-error", step)
+                    self.assertNotEqual(step.get("with", {}).get("verify"), "false")
+                    ref = step.get("uses", "./")
+                    if not ref.startswith("./"):
+                        self.assertRegex(ref, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+                    if ref.startswith("actions/checkout@"):
+                        self.assertEqual(step["with"]["persist-credentials"], "false")
+                    if ref.startswith("actions/cache/"):
+                        self.assertNotIn("secrets.", str(step))
+                    if ref.startswith("actions/cache/save@"):
+                        self.assertIn("github.event_name == 'push'", step["if"])
+                        self.assertIn("refs/heads/main", step["if"])
+        sources = {step["with"]["path"] for step in actions[".github/actions/setup-vendors"]["runs"]["steps"]
+                   if step.get("uses", "").startswith("actions/checkout@")}
+        self.assertEqual(sources, {"local/vendors/" + key for key in rig.vendor_keys()})
+
+    def test_gate_checks_every_selected_result(self):
+        self.assertEqual(needs(jobs["ci-gate"]), set(jobs) - {"ci-gate"})
+        self.assertEqual(needs(jobs["fast-gate"]), plan.FAST)
+        for gate, mode in (("ci-gate", "gate"), ("fast-gate", "fast")):
+            job = jobs[gate]
+            self.assertEqual(job["if"], "always()")
+            evaluator = next(s for s in job["steps"] if "plan.py " + mode in s.get("run", ""))
+            self.assertIn("toJSON(needs)", evaluator["env"]["RESULTS"])
+            self.assertIn("needs.changes.outputs.jobs", evaluator["env"]["REQUIRED"])
+        for event, scope, paths in [
+            ("pull_request", "", {"app/Example.php"}), ("push", "", {"docs/dev/ci.md"}),
+            ("merge_group", "", {"app/Example.php"}), ("release", "", None),
+            ("workflow_dispatch", "full", None), ("workflow_dispatch", "routine", None),
+            ("pull_request", "", {"docker/tests/process-core/rig.py"}),
+            ("pull_request", "", {"tools/agelto-supervisor/Cargo.toml"}),
+            ("pull_request", "", {"tools/estimates-kit/src/main.rs"})]:
+            selected = set(plan.route(event, scope, paths)["jobs"])
+            self.assertLessEqual(selected, needs(jobs["ci-gate"]))
+            states = {job: "success" if job in selected else "skipped" for job in needs(jobs["ci-gate"])}
+            self.assertFalse(plan.failed(selected, states))
+            fast = {job: states[job] for job in plan.FAST}
+            self.assertFalse(plan.failed(selected, fast, fast=True))
+            for job in selected - {"fast-gate"}:
+                self.assertLessEqual(needs(jobs[job]), selected, (event, scope, job))
+            for job in selected:
+                self.assertIn(job, plan.failed(selected, {**states, job: "skipped"}))
+                self.assertIn(job, plan.failed(selected, {k: v for k, v in states.items() if k != job}))
+                if job in plan.FAST:
+                    self.assertIn(job, plan.failed(selected, {**fast, job: "skipped"}, fast=True))
+            for status in ("cancelled", "failure"):
+                self.assertIn("load", plan.failed(selected, {**states, "load": status}))
+        with self.assertRaises(ValueError):
+            plan.failed([], {"changes": "success"})
+        for name in set(jobs) - {"preflight", "changes", "fast-gate", "ci-gate"}:
+            self.assertIn("changes", needs(jobs[name]))
+            self.assertIn(f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')", jobs[name]["if"])
+
+    def test_paths_and_modes(self):
+        self.assertTrue({"release", "push", "pull_request", "merge_group", "workflow_dispatch"} <= workflows["ci"]["on"].keys())
+        for event in ("pull_request", "push", "merge_group"):
+            docs = plan.route(event, "", {"docs/dev/ci.md"})
+            self.assertTrue(docs["build_docs"])
+            self.assertIn("docs", docs["jobs"])
+            self.assertFalse(set(docs["jobs"]) & {"build-security", "e2e", "tests", "quality", "kit-build"})
+        for path in ("tools/estimates-kit/src/main.rs", "app/Services/Procurement/Prepare/A.php",
+                     "app/Services/Procurement/Extraction/Verification/B.php"):
+            result = plan.route("pull_request", "", {path})
+            self.assertEqual(result["crates"], ["estimates-kit"])
+            self.assertTrue({"kit-build", "kit-contract", "rust", "rust-supply-chain"} <= set(result["jobs"]))
+        self.assertFalse(plan.route("pull_request", "", {"tools/paddle-ocr/main.py"})["crates"])
+        for path, required in {"app/Guards/A.php": "e2e", "resources/views/a.blade.php": "e2e",
+                               ".squawk.toml": "schema", "pint.json": "lint", "pnpm-lock.yaml": "tests",
+                               "database/migrations/new.php": "schema", "docker/scripts/merge-coverage-shards.py": "coverage-merge"}.items():
+            self.assertIn(required, plan.route("pull_request", "", {path})["jobs"])
+        for event, scope in (("release", ""), ("workflow_dispatch", "full"), ("workflow_dispatch", "routine")):
+            selected = set(plan.route(event, scope, None)["jobs"])
+            self.assertTrue({"quality", "schema", "manifest", "dependencies", "faults", "e2e"} <= selected)
+            self.assertEqual(selected & plan.RELEASE, set() if scope == "routine" else plan.RELEASE)
+            self.assertEqual("tests" in selected, scope == "routine")
+        self.assertEqual(set(plan.route("release", "", None)["crates"]), {p.parent.name for p in Path("tools").glob("*/Cargo.toml")})
+
+    def test_faults_and_static_checks_have_one_owner(self):
+        files = set()
+        for item in map(Path, rig.SUITE_PATHS["faults"]):
+            files.update(item.rglob("*Test.php") if item.is_dir() else [item])
+        marked = {p for folder in ("Unit", "Feature", "Integration") for p in Path("tests", folder).rglob("*Test.php")
+                  if re.search(r"pest\(\)->group\([^;]*'faults'", p.read_text())}
+        self.assertEqual(files, marked)
+        self.assertEqual(len(files), 23)
+        commands = [s.get("run", "") for job in jobs.values() for s in steps(job)]
+        for token in ("pint --test", "make ci-phpstan", "DocsIntegrityTest.php", "make core-manifest-check",
+                      "make ci-kit-contract", "composer audit --locked", "check-domain-boundaries.php"):
+            self.assertEqual(sum(token in cmd for cmd in commands), 1, token)
+        # Acceptance includes vendor/axiomasoft/... files from composer install.
+        self.assertIn("dependencies", needs(jobs["manifest"]))
+        self.assertIn("./.github/actions/restore-runtime", str(jobs["manifest"]))
+        self.assertIn("--verify-routine", str(jobs["timings"]))
+        self.assertIn("make core-test-install", str(jobs["quality"]))
+        self.assertNotIn("make core-quality", str(jobs))
+        self.assertIn("AGELTO_DOC_KIT_BINARY", Path("docker/compose.core-test.yml").read_text())
+        self.assertNotIn("estimates/files/", Path("docker/compose.core-test.yml").read_text())
+        for name in ("unit", "tests", "faults", "quality", "release-samples", "coverage-shards", "load"):
+            self.assertTrue(any("make core-test-up" in s.get("run", "") for s in steps(jobs[name])))
+            self.assertTrue(any(s.get("if") == "failure()" and "collect-diagnostics" in s.get("uses", "")
+                                for s in jobs[name]["steps"]), name)
+        self.assertNotIn("github.sha", str([s["with"]["key"] for s in steps(jobs["phpstan"])
+                                            if "key" in s.get("with", {})]))
+
+    def test_tools_and_cache_ownership(self):
+        for name, commands in {
+            "rust": ["cargo fmt --check", "cargo clippy --locked", "-D warnings", "cargo test --locked"],
+            "rust-supply-chain": ["cargo-deny-tools.sh"],
+            "schema": ["squawk-migrations.sh", "sha256sum --check"],
+            "kit-build": ["cargo build --release --locked", "sha256sum"],
+        }.items():
+            script = "\n".join(step.get("run", "") for step in steps(jobs[name]))
+            for command in commands:
+                self.assertIn(command, script)
+        self.assertIn("needs.changes.outputs.migrations", str(jobs["schema"]))
+        self.assertIn("needs.changes.outputs.crates", str(jobs["rust"]["strategy"]))
+        for name, key in (("dependencies", "composer-"), ("phpstan", "phpstan-"), ("rust", "cargo-src-"),
+                          ("build-security", "trivy-db-"), ("e2e", "playwright-")):
+            caches = [s for s in steps(jobs[name]) if s.get("uses", "").startswith("actions/cache/")]
+            restore, = [s for s in caches if "/restore@" in s["uses"] and s["with"]["key"].startswith(key)]
+            primary = "steps." + restore["id"] + ".outputs.cache-primary-key"
+            save, = [s for s in caches if "/save@" in s["uses"] and s["with"]["path"] == restore["with"]["path"]]
+            self.assertIn(primary, save["with"]["key"])
+            self.assertNotIn("github.sha", restore["with"]["key"])
+            self.assertNotIn("target/", restore["with"]["path"])
+            if name != "e2e":
+                self.assertTrue(restore["with"]["restore-keys"])
+        for job, suite in (("tests", "shard"), ("faults", "faults")):
+            total = rig.SHARDED_SUITES[suite]["total"]
+            self.assertEqual(list(map(int, jobs[job]["strategy"]["matrix"]["shard"])), list(range(1, total + 1)))
+
+    def test_evidence_and_manual_checks(self):
+        samples = set(jobs["release-samples"]["strategy"]["matrix"]["sample"])
+        self.assertEqual(samples, {group for group in rig.RELEASE_SAMPLE_GROUPS if not group.startswith("coverage")})
+        self.assertEqual(len(samples), 9)
+        self.assertFalse(any("core-test-" in step.get("run", "") for step in steps(jobs["coverage-merge"])))
+        self.assertIn("check-coverage-floor.py", str(jobs["coverage-merge"]))
+        self.assertIn("--require-coverage-shards", str(jobs["release-quality"]))
+        deep = workflows["deep-checks"]
+        self.assertEqual(set(deep["on"]), {"workflow_dispatch"})
+        self.assertIn("inputs.check", deep["concurrency"]["group"])
+        mutation = deep["jobs"]["mutation"]
+        self.assertEqual(set(mutation["strategy"]["matrix"]["profile"]),
+                         set(json.loads(Path("tests/mutation-profiles.json").read_text())["profiles"]))
+        self.assertNotIn("--parallel", str(mutation))
+        self.assertNotIn("--parallel", Path("docker/scripts/mutation-run.py").read_text().split("def mutate_command")[1].split("def ")[0])
+        self.assertIn("flaky-report.py collect", str(deep))
+        self.assertIn("cargo-deny-tools.sh advisories", str(deep))
+        tia = workflows["tia-baseline"]["jobs"]["baseline"]
+        self.assertIn("make core-test-tia", str(tia))
+        self.assertGreater(int(tia["timeout-minutes"]) * 60, rig.SUITE_BUDGET_SECONDS["tia"] + 600)
+        for name in ("release-samples", "coverage-shards"):
+            self.assertGreater(int(jobs[name]["timeout-minutes"]) * 60, rig.SUITE_BUDGET_SECONDS["regression"] + 600)
+        e2e = Path("docker/tests/clean-install-e2e.sh").read_text()
+        self.assertIn('E2E_AUTH_FILE="$candidate/.e2e-auth/', e2e)
+        self.assertNotIn('E2E_AUTH_FILE="$output_dir/', e2e)
+        self.assertIn("prod:storage:init", e2e)
+
+    def test_junit_summary_uses_repository_paths_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "junit.xml").write_text('''<testsuite>
+              <testcase file="/var/www/html/tests/Feature/GoodTest.php::name" name="check"><error type="DomainException">secret</error></testcase>
+              <testcase classname="P.Tests.Unit.OtherTest"><failure/></testcase>
+              <testcase file="tests/Feature/Unsafe;rmTest.php"><failure/></testcase>
+              <testcase file="tests/Unit/PassedTest.php"/></testsuite>''')
+            text = summary.summarize(path)
+            self.assertIn("make core-test-file TEST_FILE=tests/Feature/GoodTest.php", text)
+            self.assertIn("make core-test-file TEST_FILE=tests/Unit/OtherTest.php", text)
+            self.assertIn("check (DomainException)", text)
+            self.assertNotIn("secret", text)
+            self.assertNotIn("Unsafe", text)
+            self.assertNotIn("Passed", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

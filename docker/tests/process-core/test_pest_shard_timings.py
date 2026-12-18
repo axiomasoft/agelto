@@ -34,6 +34,19 @@ class PestShardTimingsTest(unittest.TestCase):
         second = junit(self.directory, 'b.xml', [('Tests.FooTest', '2.5'), ('Tests.BarTest', '1')])
         self.assertEqual(timings.class_timings([first, second]), {'Tests\\BarTest': 1.0, 'Tests\\FooTest': 3.0})
 
+    def test_routine_requires_every_class_once_and_excludes_load(self):
+        for file in ('Feature/FooTest.php', 'Unit/BarTest.php', 'Integration/Procurement/Load/LoadTest.php'):
+            path = self.directory / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        feature = junit(self.directory, 'feature.xml', [('P.Tests.Feature.FooTest', '1')])
+        unit = junit(self.directory, 'unit.xml', [('Tests.Unit.BarTest', '1')])
+        with self.assertRaisesRegex(ValueError, 'more than one'):
+            timings.class_timings([feature, feature], verify_routine=True)
+        with self.assertRaisesRegex(ValueError, 'BarTest'):
+            timings.verify_classes(timings.class_timings([feature]), self.directory)
+        timings.verify_classes(timings.class_timings([feature, unit], verify_routine=True), self.directory)
+
     def test_a_case_without_a_class_or_an_empty_report_is_an_error(self):
         nameless = self.directory / 'nameless.xml'
         nameless.write_text('<testsuites><testcase name="x" time="1"/></testsuites>')

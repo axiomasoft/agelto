@@ -2049,6 +2049,7 @@ Indexes:
 - `bh_tasks_consumer_idx`: `CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)`
 - `bh_tasks_lease_expiry_idx`: `CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)`
 - `bh_tasks_pkey`: `CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)`
+- `prc_bh_artifact_gc_idx`: `CREATE INDEX prc_bh_artifact_gc_idx ON public.bh_tasks USING btree (artifact_ref) WHERE (artifact_ref IS NOT NULL)`
 
 #### bh_workstations
 
@@ -3347,6 +3348,7 @@ Indexes:
 - `prc_ai_fixtures_pkey`: `CREATE UNIQUE INDEX prc_ai_fixtures_pkey ON public.prc_ai_fixtures USING btree (id)`
 - `prc_ai_fixtures_sha256_unique`: `CREATE UNIQUE INDEX prc_ai_fixtures_sha256_unique ON public.prc_ai_fixtures USING btree (sha256)`
 - `prc_ai_fixtures_verified_by_index`: `CREATE INDEX prc_ai_fixtures_verified_by_index ON public.prc_ai_fixtures USING btree (verified_by)`
+- `prc_fixtures_storage_gc_idx`: `CREATE INDEX prc_fixtures_storage_gc_idx ON public.prc_ai_fixtures USING btree (storage_path, disk)`
 
 #### prc_ai_prompt_suggestions
 
@@ -3440,6 +3442,7 @@ Constraints:
 Indexes:
 - `prc_analysis_chunks_pkey`: `CREATE UNIQUE INDEX prc_analysis_chunks_pkey ON public.prc_analysis_chunks USING btree (id)`
 - `prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key`: `CREATE UNIQUE INDEX prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key ON public.prc_analysis_chunks USING btree (run_id, window_key, recipe_hash, subrange_key, output_ordinal)`
+- `prc_chunks_output_gc_idx`: `CREATE INDEX prc_chunks_output_gc_idx ON public.prc_analysis_chunks USING btree (((output_ref ->> 'key'::text)), ((output_ref ->> 'disk'::text)))`
 
 #### prc_analysis_document_results
 
@@ -3638,6 +3641,7 @@ Indexes:
 - `prc_analysis_runs_reuse_idx`: `CREATE INDEX prc_analysis_runs_reuse_idx ON public.prc_analysis_runs USING btree (recipe_hash, representation_hash, publication_status) WHERE ((publication_status = 'published'::text) OR (screening_disposition = ANY (ARRAY['ignore'::text, 'retain'::text])))`
 - `prc_analysis_runs_version_identity_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_version_identity_unique ON public.prc_analysis_runs USING btree (id, document_version_id)`
 - `prc_analysis_runs_version_role_idx`: `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
+- `prc_runs_reuse_gc_idx`: `CREATE INDEX prc_runs_reuse_gc_idx ON public.prc_analysis_runs USING btree (reused_from_run_id) WHERE (reused_from_run_id IS NOT NULL)`
 
 #### prc_analysis_windows
 
@@ -4109,6 +4113,7 @@ Constraints:
 - `prc_document_blobs_storage_domain_id_fkey`: `FOREIGN KEY (storage_domain_id) REFERENCES prc_storage_domains(id)`
 
 Indexes:
+- `prc_blobs_verified_gc_idx`: `CREATE INDEX prc_blobs_verified_gc_idx ON public.prc_document_blobs USING btree (verified_at, id) WHERE (evicted_at IS NULL)`
 - `prc_document_blobs_disk_object_key_key`: `CREATE UNIQUE INDEX prc_document_blobs_disk_object_key_key ON public.prc_document_blobs USING btree (disk, object_key)`
 - `prc_document_blobs_pkey`: `CREATE UNIQUE INDEX prc_document_blobs_pkey ON public.prc_document_blobs USING btree (id)`
 - `prc_document_blobs_storage_domain_id_content_hash_key`: `CREATE UNIQUE INDEX prc_document_blobs_storage_domain_id_content_hash_key ON public.prc_document_blobs USING btree (storage_domain_id, content_hash)`
@@ -4296,6 +4301,7 @@ Constraints:
 - `prc_documents_uuid_unique`: `UNIQUE (uuid)`
 
 Indexes:
+- `prc_documents_backpressure_idx`: `CREATE INDEX prc_documents_backpressure_idx ON public.prc_documents USING btree (status, current_version_id) WHERE ((status = ANY (ARRAY['downloaded'::text, 'prepared'::text])) AND (removed_at IS NULL) AND (NOT failed_permanently) AND (deduplicated_by_document_id IS NULL))`
 - `prc_documents_deduplicated_by_document_id_index`: `CREATE INDEX prc_documents_deduplicated_by_document_id_index ON public.prc_documents USING btree (deduplicated_by_document_id)`
 - `prc_documents_extension_index`: `CREATE INDEX prc_documents_extension_index ON public.prc_documents USING btree (extension)`
 - `prc_documents_parent_document_id_index`: `CREATE INDEX prc_documents_parent_document_id_index ON public.prc_documents USING btree (parent_document_id)`
@@ -4610,6 +4616,7 @@ Indexes:
 - `prc_estimates_pkey`: `CREATE UNIQUE INDEX prc_estimates_pkey ON public.prc_estimates USING btree (id)`
 - `prc_estimates_platform_id_index`: `CREATE INDEX prc_estimates_platform_id_index ON public.prc_estimates USING btree (platform_id)`
 - `prc_estimates_procurement_id_index`: `CREATE INDEX prc_estimates_procurement_id_index ON public.prc_estimates USING btree (procurement_id)`
+- `prc_estimates_raw_gc_idx`: `CREATE INDEX prc_estimates_raw_gc_idx ON public.prc_estimates USING btree (raw_result_ref, raw_result_disk) WHERE (raw_result_ref IS NOT NULL)`
 - `prc_estimates_tax_regime_index`: `CREATE INDEX prc_estimates_tax_regime_index ON public.prc_estimates USING btree (tax_regime)`
 - `prc_estimates_uuid_unique`: `CREATE UNIQUE INDEX prc_estimates_uuid_unique ON public.prc_estimates USING btree (uuid)`
 - `prc_estimates_verified_by_index`: `CREATE INDEX prc_estimates_verified_by_index ON public.prc_estimates USING btree (verified_by)`
@@ -4880,6 +4887,7 @@ Constraints:
 - `prc_operation_intents_semantic_policy_hash_check`: `CHECK ((octet_length(semantic_policy_hash) = 32))`
 
 Indexes:
+- `prc_intents_active_gc_idx`: `CREATE INDEX prc_intents_active_gc_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id) WHERE (state <> 'terminal'::text)`
 - `prc_operation_intents_intent_key_unique`: `CREATE UNIQUE INDEX prc_operation_intents_intent_key_unique ON public.prc_operation_intents USING btree (intent_key)`
 - `prc_operation_intents_one_active_unique`: `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON public.prc_operation_intents USING btree (stage, subject_kind, subject_id) WHERE (state = 'active'::text)`
 - `prc_operation_intents_pkey`: `CREATE UNIQUE INDEX prc_operation_intents_pkey ON public.prc_operation_intents USING btree (id)`
@@ -5496,6 +5504,7 @@ Indexes:
 - `prc_process_runs_requested_idx`: `CREATE INDEX prc_process_runs_requested_idx ON public.prc_process_runs USING btree (requested_at DESC)`
 - `prc_process_runs_trigger_key_unique`: `CREATE UNIQUE INDEX prc_process_runs_trigger_key_unique ON public.prc_process_runs USING btree (trigger_key)`
 - `prc_retention_manual_idx`: `CREATE INDEX prc_retention_manual_idx ON public.prc_process_runs USING btree (split_part(trigger_key, ':'::text, 2)) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text) AND (cancel_requested_at IS NULL))`
+- `prc_runs_manual_gc_idx`: `CREATE INDEX prc_runs_manual_gc_idx ON public.prc_process_runs USING btree (((configuration_snapshot ->> 'document_id'::text))) WHERE ((trigger_key ~~ 'document-analysis:%'::text) AND (discovery_outcome = 'collecting'::text))`
 
 #### prc_process_transitions
 
@@ -5659,6 +5668,7 @@ Indexes:
 - `prc_work_intent_retention_idx`: `CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)`
 - `prc_work_proxy_queue_idx`: `CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))`
 - `prc_work_quarantine_idx`: `CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)`
+- `prc_work_retry_gc_idx`: `CREATE INDEX prc_work_retry_gc_idx ON public.prc_process_work USING btree ((((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text))) WHERE (((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text) IS NOT NULL)`
 
 #### prc_procurement_documents
 

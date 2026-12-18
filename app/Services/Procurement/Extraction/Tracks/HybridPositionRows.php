@@ -63,7 +63,7 @@ final class HybridPositionRows
         }
         $rows = $totals = [];
         $pages = [];
-        $sheet = $manifest->entries[$window->range->start]->containerKey;
+        $sheet = $manifest->entry($window->range->start)->containerKey;
         $fields = $index[$sheet] ?? null;
         $passport = is_array($fields) ? [...$fields, 'type' => $fields['estimate_type'] ?? null] : null;
         foreach ($window->sourceAnchors as $anchor => $page) {

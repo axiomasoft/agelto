@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: tia-baseline-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   ENV_FILE: .env.example
@@ -35,7 +35,7 @@ jobs:
     # bounds it by SUITE_BUDGET_SECONDS["tia"] (7200 s) in rig.py. The job limit must outlast that
     # budget plus the rig start, otherwise Actions cancels the job first and the rig never writes
     # its blocked-session snapshot or the failure artifact (runs 48829026800, 49009062176).
-    timeout-minutes: 135
+    timeout-minutes: 155
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,11 +61,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-      # A failed rig start or recording leaves its only log under the evidence directory.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/collect-diagnostics
         if: failure()
         with:
-          name: tia-baseline-failure-${{ github.sha }}
-          path: storage/app/testing/process-core/reports/
-          if-no-files-found: warn
-          retention-days: 14
+          label: tia-baseline

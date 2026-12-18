@@ -46,8 +46,8 @@ final readonly class DocKitRunner
     /** @return non-empty-string|null */
     public function binary(): ?string
     {
-        $configured = $this->binaryPath ?? config('llm.agenthub.doc_kit_binary');
-        $candidates = array_filter([
+        $configured = config('llm.agenthub.doc_kit_binary');
+        $candidates = $this->binaryPath !== null ? [$this->binaryPath] : array_filter([
             is_string($configured) && trim($configured) !== '' ? trim($configured) : null,
             base_path('tools/estimates-kit/target/release/agelto-estimates-kit'),
             base_path('tools/estimates-kit/target/debug/agelto-estimates-kit'),

@@ -9,14 +9,12 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
+use App\Repositories\Procurement\Process\Authority\HandlerAuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 
 /**
  * Снятие устаревшего handler_hold в `prc_process_handler_holds` с optimistic lock (`version`)
@@ -29,6 +27,7 @@ final readonly class ReleaseHandlerHold
         private IncidentRepository $incidents,
         private OutboxRepository $outbox,
         private ProcessPolicy $policy,
+        private HandlerAuthorityRepository $handlers,
     ) {}
 
     public function execute(string $target, int $expectedVersion, string $reason, int $actorId): OperatorCommandResult
@@ -38,7 +37,7 @@ final readonly class ReleaseHandlerHold
         $feedMessageId = ProcessUuid::random();
 
         return $this->transaction->run(function () use ($target, $expectedVersion, $reason, $actorId, $incidentEventId, $incidentProjectionId, $feedMessageId): OperatorCommandResult {
-            $row = $this->lockRow($target);
+            $row = $this->handlers->lockForRelease($target);
             if ($row === null) {
                 return new OperatorCommandResult(OperatorCommandStatus::NotFound);
             }
@@ -59,12 +58,7 @@ final readonly class ReleaseHandlerHold
             }
 
             $newVersion = $currentVersion + 1;
-            DB::update(
-                "UPDATE prc_process_handler_holds
-                 SET state = 'healthy', version = ?, fault_signature = NULL, incident_id = NULL, held_at = NULL
-                 WHERE id = ? AND version = ?",
-                [$newVersion, $holdId, $currentVersion],
-            );
+            $this->handlers->release($holdId, $currentVersion);
 
             $this->incidents->resolveByFingerprint(
                 ContentHash::of('handler-hold:v1:'.$stageValue.':'.$handlerVersion),
@@ -91,26 +85,5 @@ final readonly class ReleaseHandlerHold
 
             return new OperatorCommandResult(OperatorCommandStatus::Applied, $newVersion);
         });
-    }
-
-    private function lockRow(string $target): ?LedgerRow
-    {
-        $trimmed = trim($target);
-        if (Str::isUuid($trimmed)) {
-            return LedgerRow::one(
-                'SELECT id, stage, handler_version, state, version, incident_id FROM prc_process_handler_holds WHERE id = ? FOR UPDATE',
-                [Str::lower($trimmed)],
-            );
-        }
-
-        $parts = explode(':', $trimmed, 2);
-        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
-            throw new \InvalidArgumentException("Target для release-handler-hold должен быть UUID или 'stage:handler_version', получено: '{$target}'.");
-        }
-
-        return LedgerRow::one(
-            'SELECT id, stage, handler_version, state, version, incident_id FROM prc_process_handler_holds WHERE stage = ? AND handler_version = ? FOR UPDATE',
-            [$parts[0], $parts[1]],
-        );
     }
 }

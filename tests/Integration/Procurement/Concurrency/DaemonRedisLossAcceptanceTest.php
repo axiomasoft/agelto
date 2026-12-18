@@ -24,7 +24,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\RedisFixtures;
 
-pest()->group('daemon-reconciliation', 'delivery-and-daemon-lifecycle', 'claim-recovery-and-invariants');
+pest()->group('faults', 'daemon-reconciliation', 'delivery-and-daemon-lifecycle', 'claim-recovery-and-invariants');
 
 // acceptance полной state machine: ready → admitted → outbox → relay → настоящий Redis →
 // сериализованный ExecuteWorkJob → claim → handler → finalize. Каждый daemon instance — отдельный

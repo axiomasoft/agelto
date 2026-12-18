@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use App\Repositories\Procurement\Process\Diagnostics\AnalysisDiagnosticsRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +31,8 @@ final class AnalysisDiagnosticsSandbox
 
     /** @var array<string, true> */
     private static array $pendingTestingCleanups = [];
+
+    public function __construct(private readonly AnalysisDiagnosticsRepository $states = new AnalysisDiagnosticsRepository) {}
 
     public function rootDirectory(): string
     {
@@ -343,7 +346,7 @@ final class AnalysisDiagnosticsSandbox
         }
 
         try {
-            if (! DB::table('prc_analysis_runs')->where('id', $analysisRunId)->exists()) {
+            if (! $this->states->runExists($analysisRunId)) {
                 return;
             }
 
@@ -357,20 +360,7 @@ final class AnalysisDiagnosticsSandbox
                 'updated_at' => $now->toIso8601String(),
             ], static fn (mixed $v): bool => $v !== null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
-            DB::table('prc_analysis_run_states')->updateOrInsert(
-                [
-                    'analysis_run_id' => $analysisRunId,
-                    'namespace' => self::RUN_STATE_NAMESPACE,
-                    'state_key' => '',
-                ],
-                [
-                    'locked' => false,
-                    'payload' => $payload,
-                    'expires_at' => $expiresAt,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ],
-            );
+            $this->states->store($analysisRunId, self::RUN_STATE_NAMESPACE, $payload, $now, $expiresAt);
         } catch (\Throwable $failure) {
             $this->warnSafe('analysis_diagnostics_state_persist_failed', $analysisRunId, $failure);
         }
@@ -383,10 +373,7 @@ final class AnalysisDiagnosticsSandbox
         }
 
         try {
-            DB::table('prc_analysis_run_states')
-                ->where('analysis_run_id', $analysisRunId)
-                ->where('namespace', self::RUN_STATE_NAMESPACE)
-                ->delete();
+            $this->states->clear($analysisRunId, self::RUN_STATE_NAMESPACE);
         } catch (\Throwable $failure) {
             $this->warnSafe('analysis_diagnostics_state_clear_failed', $analysisRunId, $failure);
         }
@@ -397,11 +384,7 @@ final class AnalysisDiagnosticsSandbox
         $runId = $this->normalizeRunId($analysisRunId);
         if ($this->canUseDatabase()) {
             try {
-                $raw = DB::table('prc_analysis_run_states')
-                    ->where('analysis_run_id', $runId)
-                    ->where('namespace', self::RUN_STATE_NAMESPACE)
-                    ->where('state_key', '')
-                    ->value('payload');
+                $raw = $this->states->payload($runId, self::RUN_STATE_NAMESPACE);
                 if (is_string($raw) && $raw !== '') {
                     $decoded = json_decode($raw, true);
                     $relPath = is_array($decoded) ? ($decoded['diagnostics_rel_path'] ?? null) : null;

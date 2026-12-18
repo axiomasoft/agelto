@@ -90,7 +90,7 @@ final readonly class EstimateArithmeticVerifier
      */
     public function resolveAuthoritativeGrandTotalFromRaw(array $totalsInput, ?string $explicitTotalAmount = null): ?string
     {
-        return GrandTotalResolver::fromRaw($totalsInput, $this->configuration()->resolveTotalLabelAliases(), $explicitTotalAmount);
+        return GrandTotalResolver::fromRawTotals($totalsInput, $this->configuration()->resolveTotalLabelAliases(), $explicitTotalAmount);
     }
 
     /**

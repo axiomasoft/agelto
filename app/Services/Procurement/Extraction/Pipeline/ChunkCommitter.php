@@ -84,7 +84,7 @@ final readonly class ChunkCommitter implements StageResultRepository
             // Под блокировкой воспроизводим только проекцию принятого маппинга.
             // Это исключает фиксацию произвольных строк без квитанции.
             $output = HybridPositionRows::output($window, $this->requests->hybridEscalation($window->run->id));
-            if ($output === null || ! $window->range instanceof PositionRange || $window->run->source?->positions === null) {
+            if ($output === null || ! $window->range instanceof PositionRange || $window->run->source?->positions === null || ! isset($progress->chunks[0])) {
                 throw new \LogicException('Missing local evidence.');
             }
             $batch = ExtractionSemanticValidator::positions($window->run->source->positions, $window->range, $output->rows);

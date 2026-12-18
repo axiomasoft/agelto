@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use App\Repositories\Llm\AgentHubProviderRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
-use App\Support\Database\SqlRow;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Throwable;
@@ -26,7 +25,7 @@ final class SyncAgentHubProviderUrlCommand extends Command
 
     protected $description = 'Проверка и синхронизация llm_providers.base_url с AGENTHUB_BASE_URL';
 
-    public function handle(): int
+    public function handle(AgentHubProviderRepository $providers): int
     {
         $connectionId = trim((string) $this->argument('connection')) ?: 'default';
 
@@ -38,14 +37,14 @@ final class SyncAgentHubProviderUrlCommand extends Command
             return self::FAILURE;
         }
 
-        $provider = DB::table('llm_providers')->where('code', 'agenthub')->first();
+        $provider = $providers->find();
         if ($provider === null) {
             $this->error("Провайдер 'agenthub' не найден в llm_providers.");
 
             return self::FAILURE;
         }
 
-        $currentUrl = rtrim(SqlRow::from($provider)->nullableString('base_url') ?? '', '/');
+        $currentUrl = rtrim($provider->nullableString('base_url') ?? '', '/');
         $expectedUrl = rtrim($connection->origin, '/');
 
         if ($currentUrl === $expectedUrl) {
@@ -67,16 +66,11 @@ final class SyncAgentHubProviderUrlCommand extends Command
             return self::INVALID;
         }
 
-        DB::table('llm_providers')
-            ->where('id', $provider->id)
-            ->update([
-                'base_url' => $expectedUrl,
-                'updated_at' => now(),
-            ]);
+        $providers->updateUrl($provider->int('id'), $expectedUrl);
 
         Log::info('ops.agenthub.base_url.synced', [
             'connection' => $connectionId,
-            'provider_id' => $provider->id,
+            'provider_id' => $provider->int('id'),
             'before' => $currentUrl,
             'after' => $expectedUrl,
             'reason' => $reason,

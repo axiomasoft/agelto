@@ -34,7 +34,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
-pest()->group('run-state-reduction', 'safe-telemetry');
+pest()->group('faults', 'run-state-reduction', 'safe-telemetry');
 
 /** Sink, записывающий принятые envelope; behavior может бросить, как упавший stdout/Sentry. */
 function recordingSink(?Closure $behavior = null): object

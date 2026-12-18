@@ -77,4 +77,37 @@ final readonly class HandlerAuthorityRepository
 
         return new HandlerAuthoritySnapshot(new ProcessUuid($row->id), $stage, $handlerVersion, $row->state, $row->version);
     }
+
+    public function lockForRelease(string $target): ?LedgerRow
+    {
+        CallerTransaction::require('Handler hold release');
+        $trimmed = trim($target);
+        if (Str::isUuid($trimmed)) {
+            return LedgerRow::one(
+                'SELECT id, stage, handler_version, state, version, incident_id FROM prc_process_handler_holds WHERE id = ? FOR UPDATE',
+                [Str::lower($trimmed)],
+            );
+        }
+
+        $parts = explode(':', $trimmed, 2);
+        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+            throw new \InvalidArgumentException("Target для release-handler-hold должен быть UUID или 'stage:handler_version', получено: '{$target}'.");
+        }
+
+        return LedgerRow::one(
+            'SELECT id, stage, handler_version, state, version, incident_id FROM prc_process_handler_holds WHERE stage = ? AND handler_version = ? FOR UPDATE',
+            [$parts[0], $parts[1]],
+        );
+    }
+
+    public function release(string $holdId, int $currentVersion): void
+    {
+        CallerTransaction::require('Handler hold release');
+        DB::update(
+            "UPDATE prc_process_handler_holds
+             SET state = 'healthy', version = ?, fault_signature = NULL, incident_id = NULL, held_at = NULL
+             WHERE id = ? AND version = ?",
+            [$currentVersion + 1, $holdId, $currentVersion],
+        );
+    }
 }

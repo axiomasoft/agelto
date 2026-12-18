@@ -1,0 +1,46 @@
+name: Prepare locked PHP dependencies and assets
+description: Build the runtime once for all jobs of this revision.
+inputs:
+  assets:
+    description: Publish Vite, Filament and Livewire assets for the isolated rig.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-php
+    - uses: ./.github/actions/setup-vendors
+    - id: composer
+      shell: bash
+      run: echo "path=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: cache
+      with:
+        path: ${{ steps.composer.outputs.path }}
+        key: composer-${{ runner.os }}-${{ runner.arch }}-8.6-${{ hashFiles('composer.lock', 'docker/private-vendors.lock.json') }}
+        restore-keys: composer-${{ runner.os }}-${{ runner.arch }}-8.6-
+    - shell: bash
+      env:
+        COMPOSER_IGNORE_PLATFORM_REQ: php+
+      run: |
+        composer install --no-interaction --no-progress --prefer-dist --no-scripts
+        php docker/tests/php-platform-contract.php
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.composer.outputs.path }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - uses: ./.github/actions/setup-node
+      if: inputs.assets == 'true'
+    - if: inputs.assets == 'true'
+      shell: bash
+      env:
+        APP_ENV: testing
+        APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        DB_DATABASE: agelto_test
+        CACHE_STORE: array
+        SESSION_DRIVER: array
+        QUEUE_CONNECTION: sync
+      run: |
+        pnpm build
+        php artisan filament:assets --no-interaction
+        php artisan livewire:publish --assets --no-interaction

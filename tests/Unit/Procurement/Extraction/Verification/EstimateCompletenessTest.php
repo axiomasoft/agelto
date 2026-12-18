@@ -11,6 +11,8 @@ use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use ControLlm\Application\Schema\CanonicalJson;
 use Tests\Fixtures\Procurement\Extraction\CompletenessFixture;
 
+pest()->group('kit-contract');
+
 test('#600 четыре раздела и итог без позиций отклоняются даже без ожидаемого количества', function (): void {
     $contract = new AttachedEstimateContract;
     $raw = CanonicalJson::encode(['e' => [[

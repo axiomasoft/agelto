@@ -67,10 +67,15 @@ final readonly class PositionManifest
             'entries' => array_map(static fn (PositionManifestEntry $entry): array => $compact ? $entry->compact() : $entry->fields(), $this->entries)];
     }
 
+    public function entry(int $id): PositionManifestEntry
+    {
+        return $this->entries[$id] ?? throw new \InvalidArgumentException('Position outside manifest.');
+    }
+
     /** @return array{int,int} Координаты контракта rows, включительно. */
     public function span(int $id): array
     {
-        $entry = $this->entries[$id] ?? throw new \InvalidArgumentException('Position outside manifest.');
+        $entry = $this->entry($id);
         if (isset($this->windowSpans[$id])) {
             return $this->windowSpans[$id];
         }

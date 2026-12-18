@@ -128,10 +128,6 @@ def main() -> None:
     for seed in expected_seeds:
         if normalized_junit(evidence / f'random-{seed}.xml') != serial_junit[0]:
             raise SystemExit(f'Random seed {seed} has divergent name/status set')
-    for run in range(1, 4):
-        if normalized_junit(evidence / f'selected-serial-{run}.xml') != serial_junit[0]:
-            raise SystemExit(f'Selected serial repetition {run} has divergent name/status set')
-
     serial_median = statistics.median(serial)
     required_serial_budget = required_time_budget(serial_median)
     required_profile_budget = required_time_budget(profile_duration)

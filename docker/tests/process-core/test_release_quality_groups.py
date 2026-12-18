@@ -45,7 +45,7 @@ class ReleaseQualityGroupsTest(unittest.TestCase):
         self.assertTrue((self.output / 'serial-1.xml').is_file())
         with self.assertRaises(FileNotFoundError):
             groups.verify(self.evidence, self.root / 'wrong', 'b' * 40, self.root)
-        (self.evidence / f'release-quality-group-{self.head}-selected-serial-2/provenance-selected-serial-2.json').unlink()
+        (self.evidence / f'release-quality-group-{self.head}-serial-5/provenance-serial-5.json').unlink()
         with self.assertRaises(FileNotFoundError):
             groups.verify(self.evidence, self.root / 'missing', self.head, self.root)
 

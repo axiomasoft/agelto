@@ -39,7 +39,6 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator;
@@ -2004,14 +2003,7 @@ final readonly class AnalysisGeneration
         if ($prior === null
             || $prior['doc_type'] === 'any'
             || ! in_array($prior['tier'], [ComplexityTier::Low, ComplexityTier::Medium, ComplexityTier::High], true)) {
-            $runMeta = LedgerRow::one(
-                "SELECT screening_result->>'document_type' AS doc_type,
-                        complexity_tier,
-                        screening_result->>'complexity_tier' AS result_tier
-                 FROM prc_analysis_runs
-                 WHERE id = ?",
-                [$run->id->value],
-            );
+            $runMeta = $this->inputs->screeningMetadata($run->id->value);
         }
 
         $runDocType = $runMeta?->nullableString('doc_type');

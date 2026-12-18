@@ -20,7 +20,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
-pest()->group('claim-recovery-and-invariants', 'work-controls-and-fences', 'pause-claim-fence');
+pest()->group('faults', 'claim-recovery-and-invariants', 'work-controls-and-fences', 'pause-claim-fence');
 
 // Отдельные PHP процессы и PostgreSQL connections коммитят rows: Process ledger isolated
 // agelto_test очищается целиком до и после. Revocation generation выполняют настоящие

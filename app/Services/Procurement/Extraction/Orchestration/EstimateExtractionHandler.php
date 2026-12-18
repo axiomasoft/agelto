@@ -163,7 +163,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
         }
         if (! $isRepair && $progress->checkpoint === null && $range instanceof PositionRange
             && $window->run->source?->positions?->confidence === 'exact'
-            && str_starts_with($window->run->source->positions->entries[$range->start]->containerKey, 'sheet:')) {
+            && str_starts_with($window->run->source->positions->entry($range->start)->containerKey, 'sheet:')) {
             $local = HybridPositionRows::output($window, $this->requests->hybridEscalation($window->run->id));
             if ($local !== null) {
                 $bytes = CanonicalJson::encode($local->toArray());

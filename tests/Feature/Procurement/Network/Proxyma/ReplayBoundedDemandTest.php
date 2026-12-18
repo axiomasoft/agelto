@@ -29,6 +29,8 @@ use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
 require_once dirname(__DIR__, 4).'/Support/ProcessCore/ProxymaReplay/DemandFixtures.php';
 
+pest()->group('faults');
+
 uses(NativePackageReplay::class, DemandFixtures::class);
 
 beforeEach(function (): void {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Symfony\Component\Finder\Finder;
 
+pest()->group('docs-integrity');
+
 const DOCS_INTEGRITY_ROOTS = [
     'docs',
 ];

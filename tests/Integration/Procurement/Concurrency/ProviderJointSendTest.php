@@ -36,7 +36,7 @@ use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\ProcessCore\ProviderSendFixtures;
 use Tests\Support\ProcessCore\ProxymaProviderFixtures;
 
-pest()->group('provider-and-worker-recovery', 'analysis-execution', 'provider-send-fencing');
+pest()->group('faults', 'provider-and-worker-recovery', 'analysis-execution', 'provider-send-fencing');
 
 beforeEach(function (): void {
     $this->server = new WireFixture;

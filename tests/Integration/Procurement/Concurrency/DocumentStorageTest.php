@@ -28,7 +28,7 @@ use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DocumentStorageFixtures as Fx;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
-pest()->group('document-processing', 'document-storage-and-references');
+pest()->group('faults', 'document-processing', 'document-storage-and-references');
 beforeEach(fn () => Fx::reset());
 afterEach(fn () => Fx::reset());
 

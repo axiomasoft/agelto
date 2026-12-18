@@ -84,11 +84,11 @@ final class WindowPlanner
         $limit = is_int($tokens) ? min(30, max(1, intdiv($tokens, 512))) : 20;
         $windows = [];
         for ($start = $required->start; $start < $required->end; $start = $end) {
-            $head = $manifest->entries[$start];
+            $head = $manifest->entry($start);
             $end = $start;
             $capacity = $limit;
             while ($end < $required->end) {
-                $entry = $manifest->entries[$end];
+                $entry = $manifest->entry($end);
                 if ($entry->containerKey !== $head->containerKey || $entry->sectionHint !== $head->sectionHint) {
                     break;
                 }

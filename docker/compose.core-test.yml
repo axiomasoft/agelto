@@ -13,6 +13,7 @@ x-runtime: &runtime
     PROCESS_CORE_TEST: "1"
     PROCESS_CORE_QUEUE_MODE: sync
     APP_NAME: agelto_core_test
+    AGELTO_DOC_KIT_BINARY: /opt/agelto/agelto-estimates-kit
     APP_ENV: testing
     APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     PROXYMA_WIRE_DIGEST_KEY: core-test-only-deterministic-wire-digest-key
@@ -60,6 +61,12 @@ x-runtime: &runtime
   # Explicit read-only source mounts exclude .env*, local/secrets and dev storage.
   volumes: &source
     - ../app:/var/www/html/app:ro
+    - type: bind
+      source: ../tools/estimates-kit/target/release/agelto-estimates-kit
+      target: /opt/agelto/agelto-estimates-kit
+      read_only: true
+      bind:
+        create_host_path: false
     - ../bootstrap:/var/www/html/bootstrap:ro
     - ../config:/var/www/html/config:ro
     - ../database:/var/www/html/database:ro

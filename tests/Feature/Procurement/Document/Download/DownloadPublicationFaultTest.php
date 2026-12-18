@@ -31,7 +31,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 
-pest()->group('document-processing');
+pest()->group('faults', 'document-processing');
 beforeEach(function (): void {
     PermitFixtures::clean();
     ExecutionFixtures::truncateLedger();

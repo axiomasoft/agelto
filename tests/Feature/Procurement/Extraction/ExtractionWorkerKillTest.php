@@ -41,7 +41,7 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\ProcessCore\ProxymaProviderFixtures;
 
-pest()->group('structured-extraction-contract', 'provider-and-worker-recovery', 'analysis-execution');
+pest()->group('faults', 'structured-extraction-contract', 'provider-and-worker-recovery', 'analysis-execution');
 
 test('an unclaimed denied send preserves a known-safe retry directive and is never misclassified as paid unknown', function (): void {
     $server = new WireFixture;

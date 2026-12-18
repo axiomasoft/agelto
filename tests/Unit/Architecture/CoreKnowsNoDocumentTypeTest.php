@@ -52,9 +52,10 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     $names = array_column($classes, 'class');
-    expect($classes)->toHaveCount(156)
+    expect($classes)->toHaveCount(157)
         ->and($names)->toContain(
             'App\Models\Llm\ParsingDictionary',
+            'App\Repositories\Llm\AgentHubProviderRepository',
             'App\Services\Procurement\Fixture\FixtureRegistrar',
             'App\Support\Files\PipelineTemporaryFile',
             'App\Services\Procurement\Screening\ExtractionRoutePolicy',

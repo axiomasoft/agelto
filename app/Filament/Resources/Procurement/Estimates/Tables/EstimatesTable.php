@@ -158,17 +158,10 @@ class EstimatesTable
                             ->default(false)
                             ->hintIcon('heroicon-o-question-mark-circle', tooltip: 'Показывает неподтверждённые сметы с замечаниями валидатора, расхождением арифметики, флагом needs_review или помеченными позициями.'),
                     ])
-                    ->query(static fn (Builder $query): Builder => $query
-                        ->whereNull('prc_estimates.verified_at')
-                        ->where(static function (Builder $nested): void {
-                            $nested->whereIn('prc_estimates.validation_status', [
-                                EstimateValidationStatus::Suspicious->value,
-                                EstimateValidationStatus::Invalid->value,
-                                EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
-                            ])
-                                ->orWhereRaw("(prc_estimates.validation_notes IS NOT NULL AND jsonb_typeof(prc_estimates.validation_notes) = 'object' AND (prc_estimates.validation_notes->>'needs_review')::boolean IS TRUE)")
-                                ->orWhereRelation('items', 'quality', '!=', null);
-                        })),
+                    ->query(static function (Builder $query): Builder {
+                        /** @var Builder<Estimate> $query */
+                        return app(EstimateTableRepository::class)->needsReview($query);
+                    }),
                 SelectFilter::make('validation_status')->label('Проверка сметы')->multiple()
                     ->options(AdminPresentation::options(EstimateValidationStatus::class)),
                 self::sourceDocumentFormatFilter(),

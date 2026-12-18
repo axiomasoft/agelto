@@ -25,7 +25,7 @@ use Tests\Support\ProcessCore\FixtureStageCheckpoint;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NoProviderOperations;
 
-pest()->group('analysis-execution', 'provider-and-worker-recovery', 'claim-recovery-and-invariants');
+pest()->group('faults', 'analysis-execution', 'provider-and-worker-recovery', 'claim-recovery-and-invariants');
 
 // на реальном RecoveryReconciler и PG: late receipt подбирается periodic blocked scan без новой
 // queue delivery и без прямого вызова resolver из теста. Fixture resolver — только факты и счётчики

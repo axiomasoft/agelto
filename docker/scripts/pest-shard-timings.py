@@ -2,8 +2,7 @@
 """Build tests/.pest/shards.json, the timing table Pest uses to balance shards, from JUnit reports.
 
 Pest 5 splits a shard by class using these timings when the file exists and falls back to
-round-robin when it does not. Feed this script the JUnit files of any green sharded run (the
-`junit-shard-*` CI artifacts); the per-class sums are written in Pest's own file format.
+round-robin when it does not. Feed this script the JUnit files of any green sharded run (the CI JUnit artifacts); the per-class sums are written in Pest's own file format.
 """
 
 import argparse
@@ -20,7 +19,7 @@ def class_name(junit_name: str) -> str:
     return junit_name.removeprefix('P.').replace('.', '\\')
 
 
-def class_timings(reports: list[Path]) -> dict[str, float]:
+def class_timings(reports: list[Path], *, verify_routine: bool = False) -> dict[str, float]:
     """Sum the cases of a class within one report; when several reports ran the same class, keep the slowest."""
     timings: dict[str, float] = {}
     for report in reports:
@@ -31,10 +30,25 @@ def class_timings(reports: list[Path]) -> dict[str, float]:
                 raise ValueError(f'{report} has a test case without a class name')
             per_report[class_name(name)] += float(case.get('time', '0'))
         for name, seconds in per_report.items():
+            if verify_routine and name in timings:
+                raise ValueError(f'{name} ran in more than one routine report')
             timings[name] = max(timings.get(name, 0.0), seconds)
     if not timings:
         raise ValueError('the reports contain no test cases')
     return {name: round(seconds, 3) for name, seconds in sorted(timings.items())}
+
+
+def verify_classes(timings: dict[str, float], root: Path) -> None:
+    """Load is a separate release suite. The other classes must run exactly once."""
+    expected = {
+        class_name('Tests.' + '.'.join(path.relative_to(root).with_suffix('').parts))
+        for suite in ('Unit', 'Feature', 'Integration')
+        for path in (root / suite).rglob('*Test.php')
+        if not path.is_relative_to(root / 'Integration/Procurement/Load')
+    }
+    missing, extra = expected - timings.keys(), timings.keys() - expected
+    if missing or extra:
+        raise ValueError(f'routine class mismatch: missing={sorted(missing)}, unexpected={sorted(extra)}')
 
 
 def shards_file(timings: dict[str, float], updated_at: datetime) -> str:
@@ -47,9 +61,12 @@ def shards_file(timings: dict[str, float], updated_at: datetime) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('reports', nargs='+', type=Path, help='JUnit XML files of one complete sharded run')
+    parser.add_argument('--verify-routine', action='store_true', help='Require one result per routine test class')
     parser.add_argument('--output', type=Path, default=Path('tests/.pest/shards.json'))
     arguments = parser.parse_args()
-    timings = class_timings(arguments.reports)
+    timings = class_timings(arguments.reports, verify_routine=arguments.verify_routine)
+    if arguments.verify_routine:
+        verify_classes(timings, Path('tests'))
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(shards_file(timings, datetime.now(timezone.utc)))
     print(f'{arguments.output}: {len(timings)} classes, {sum(timings.values()):.0f} s in total')

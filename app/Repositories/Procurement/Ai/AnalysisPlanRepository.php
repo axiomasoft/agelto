@@ -65,7 +65,7 @@ final readonly class AnalysisPlanRepository
             $sheetOrdinals = [];
             foreach ($manifest->entries as $id => $entry) {
                 $page = intdiv($manifest->span($id)[0], 100000);
-                $ordinal = $assignments[$page];
+                $ordinal = $assignments[$page] ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
                 if ($bySheet) {
                     $ordinal = $sheetOrdinals[$entry->containerKey] ??= count($sheetOrdinals) + 1;
                     if ($ordinal < count($sheetOrdinals)) {

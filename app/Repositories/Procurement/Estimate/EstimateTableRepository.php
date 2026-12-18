@@ -238,4 +238,23 @@ final readonly class EstimateTableRepository
     {
         return $visible->findOrFail($id);
     }
+
+    /**
+     * @param  Builder<Estimate>  $query
+     * @return Builder<Estimate>
+     */
+    public function needsReview(Builder $query): Builder
+    {
+        return $query
+            ->whereNull('prc_estimates.verified_at')
+            ->where(static function (Builder $nested): void {
+                $nested->whereIn('prc_estimates.validation_status', [
+                    EstimateValidationStatus::Suspicious->value,
+                    EstimateValidationStatus::Invalid->value,
+                    EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+                ])
+                    ->orWhereRaw("(prc_estimates.validation_notes IS NOT NULL AND jsonb_typeof(prc_estimates.validation_notes) = 'object' AND (prc_estimates.validation_notes->>'needs_review')::boolean IS TRUE)")
+                    ->orWhereRelation('items', 'quality', '!=', null);
+            });
+    }
 }
