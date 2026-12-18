@@ -62,7 +62,7 @@ final class TestFilesystemIsolation
         $config->set('testing.artifact_root', $artifacts);
         $config->set('logging.channels.single.path', "{$logs}/laravel.log");
         $config->set('logging.channels.daily.path', "{$logs}/laravel.log");
-        $config->set('logging.channels.json_file.handler_with.stream', "{$logs}/laravel-json.log");
+        $config->set('logging.channels.json_file.path', "{$logs}/laravel-json.log");
         $config->set('logging.channels.emergency.path', "{$logs}/laravel.log");
     }
 

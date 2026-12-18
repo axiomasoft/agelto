@@ -1,5 +1,6 @@
 """Run the actual promotion and rollback scripts without a daemon, database or credentials."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
@@ -72,6 +73,36 @@ if [[ $FAULT == ingress && $slot == app-green ]]; then exit 22; fi
 if [[ $FAULT == rollback-ingress && -L local/cd/current ]]; then exit 22; fi
 printf 'HTTP/2 200\r\nX-Agelto-Slot: %s\r\n' "$slot"
 '''
+
+
+class ProductionObservability(unittest.TestCase):
+    def test_release_and_safe_defaults_for_both_slots_and_workers(self):
+        for sha in (NEW, OLD):
+            env = dict(os.environ, IMAGE_TAG=sha, APP_URL="https://example.test",
+                       ADMIN_EMAIL="ops@example.test", DB_DATABASE="test", DB_USERNAME="test",
+                       PULSE_ENABLED="true", SENTRY_SEND_DEFAULT_PII="true", LOG_CHANNEL="json")
+            model = subprocess.check_output([
+                "docker", "compose", "--env-file", "/dev/null", "--profile", "*",
+                "-f", "docker-compose.prod.yml", "-f", "docker/compose.cd.yml",
+                "config", "--format", "json",
+            ], env=env)
+            services = json.loads(model)["services"]
+            for name in ("app", "app-green", "doctor", "scheduler", "horizon", "horizon-prepare",
+                         "process-relay", "process-reconciler", "process-feeder", "process-projector"):
+                with self.subTest(service=name, sha=sha):
+                    service = services[name]
+                    settings = service["environment"]
+                    self.assertEqual(settings["APP_RELEASE"], sha)
+                    self.assertTrue(service["image"].endswith(":" + sha))
+                    self.assertEqual(settings["PULSE_ENABLED"], "false")
+                    self.assertEqual(settings["SENTRY_SEND_DEFAULT_PII"], "false")
+                    self.assertEqual(settings["SENTRY_ENABLE_LOGS"], "false")
+                    self.assertFalse(settings.get("SENTRY_DSN"))
+                    self.assertFalse(settings.get("SENTRY_LARAVEL_DSN"))
+                    self.assertEqual(settings["LOG_CHANNEL"], "json_stderr")
+                    self.assertEqual(service["logging"]["driver"], "json-file")
+                    self.assertRegex(service["logging"]["options"]["max-size"], r"^[1-9]\d*[kmg]$")
+                    self.assertGreater(int(service["logging"]["options"]["max-file"]), 0)
 
 
 class Deployment(unittest.TestCase):

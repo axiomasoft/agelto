@@ -7,6 +7,8 @@ use Laravel\Pulse\Http\Middleware\Authorize;
 use Laravel\Pulse\Pulse;
 use Laravel\Pulse\Recorders;
 
+$production = env('APP_ENV', 'production') === 'production';
+
 return [
 
     /*
@@ -46,7 +48,7 @@ return [
     |
     */
 
-    'enabled' => env('PULSE_ENABLED', true),
+    'enabled' => env('PULSE_ENABLED', ! $production),
 
     /*
     |--------------------------------------------------------------------------
@@ -89,7 +91,8 @@ return [
         'buffer' => env('PULSE_INGEST_BUFFER', 5_000),
 
         'trim' => [
-            'lottery' => [1, 1_000],
+            // Production writers must never trigger storage cleanup during ingest.
+            'lottery' => $production ? [0, 1] : [1, 1_000],
             'keep' => env('PULSE_INGEST_KEEP', '7 days'),
         ],
 

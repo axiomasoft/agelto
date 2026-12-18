@@ -11,11 +11,18 @@ use Illuminate\Support\Facades\DB;
 
 final class CleanupHistory
 {
-    /** @return array<string,int> */
-    public function lastAttempts(): array
+    /**
+     * @param  list<string>  $keys
+     * @return array<string,int>
+     */
+    public function lastAttempts(array $keys = []): array
     {
         $times = [];
-        foreach (DB::table('cleanup_handler_runs')->selectRaw('handler, max(started_at) as last_at')->groupBy('handler')->get() as $row) {
+        $runs = DB::table('cleanup_handler_runs');
+        if ($keys !== []) {
+            $runs->whereIn('handler', $keys);
+        }
+        foreach ($runs->selectRaw('handler, max(started_at) as last_at')->groupBy('handler')->get() as $row) {
             if (! is_string($row->handler) || ! is_string($row->last_at)) {
                 throw new \UnexpectedValueException('Некорректная запись истории очистки.');
             }
@@ -23,6 +30,14 @@ final class CleanupHistory
         }
 
         return $times;
+    }
+
+    public function averageMs(string $key): float
+    {
+        $times = DB::table('cleanup_handler_runs')->where('handler', $key)->where('status', 'success')
+            ->orderByDesc('started_at')->limit(60)->pluck('duration_ms');
+
+        return (float) $times->avg();
     }
 
     public function start(DateTimeImmutable $now): int

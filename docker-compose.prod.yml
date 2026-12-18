@@ -2,6 +2,14 @@
 # .invalid image references cannot select a deployed release.
 name: ${COMPOSE_PROJECT_NAME:-agelto_unconfigured}
 
+x-observability: &prod_observability
+  APP_RELEASE: ${IMAGE_TAG:-unknown}
+  PULSE_ENABLED: "false"
+  SENTRY_SEND_DEFAULT_PII: "false"
+  SENTRY_ENABLE_LOGS: "false"
+  LOG_CHANNEL: json_stderr
+  LOG_LEVEL: ${LOG_LEVEL:-warning}
+
 services:
   doctor:
     image: ${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/doctor:}${IMAGE_TAG:-image-tag-required.invalid/agelto/doctor:unconfigured}
@@ -19,6 +27,7 @@ services:
       - redis_password
       - minio_app_password
     environment:
+      <<: *prod_observability
       APP_ENV: production
       APP_DEBUG: "false"
       APP_URL: ${APP_URL}
@@ -88,6 +97,7 @@ services:
       - redis_password
       - minio_app_password
     environment: &prod_env
+      <<: *prod_observability
       APP_ENV: production
       APP_DEBUG: "false"
       APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/app-config.php
@@ -110,8 +120,6 @@ services:
       HORIZON_PREPARE_MAX_PROCESSES: ${HORIZON_PREPARE_MAX_PROCESSES:-8}
       HORIZON_AI_MAX_PROCESSES: ${HORIZON_AI_MAX_PROCESSES:-24}
       HORIZON_PUBLICATION_MAX_PROCESSES: ${HORIZON_PUBLICATION_MAX_PROCESSES:-6}
-      LOG_CHANNEL: json
-      LOG_LEVEL: ${LOG_LEVEL:-warning}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_CACHE_HOST: redis-cache
@@ -262,7 +270,11 @@ services:
       AGENTHUB_ENABLED: "false"
       PROXYMA_WIRE_DIGEST_KEY: ""
       PROXYMA_WIRE_DIGEST_KEY_FILE: ""
+      PULSE_ENABLED: "false"
+      SENTRY_DSN: ""
       SENTRY_LARAVEL_DSN: ""
+      SENTRY_ENABLE_LOGS: "false"
+      SENTRY_SEND_DEFAULT_PII: "false"
     depends_on:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }

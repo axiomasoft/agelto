@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use App\Support\Telemetry\SentrySanitizer;
 
+$production = env('APP_ENV', 'production') === 'production';
+$release = env('SENTRY_RELEASE', env('APP_RELEASE'));
+
 /**
  * Sentry Laravel SDK configuration file.
  *
@@ -20,9 +23,7 @@ return [
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#logger
     // 'logger' => Sentry\Logger\DebugFileLogger::class, // By default this will log to `storage_path('logs/sentry.log')`
 
-    // The release version of your application
-    // Example with dynamic git hash: trim(exec('git --git-dir ' . base_path('.git') . ' log --pretty="%h" -n1 HEAD'))
-    'release' => env('SENTRY_RELEASE'),
+    'release' => $production && ! preg_match('/\A[0-9a-f]{40}\z/', (string) $release) ? 'unknown' : $release,
 
     // When left empty or `null` the Laravel environment will be used (usually discovered from `APP_ENV` in your `.env`)
     'environment' => env('SENTRY_ENVIRONMENT'),
@@ -52,7 +53,7 @@ return [
     'logs_channel_level' => env('SENTRY_LOG_LEVEL', env('SENTRY_LOGS_LEVEL', env('LOG_LEVEL', 'debug'))),
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#send_default_pii
-    'send_default_pii' => env('SENTRY_SEND_DEFAULT_PII', false),
+    'send_default_pii' => ! $production && env('SENTRY_SEND_DEFAULT_PII', false),
 
     // События, логи и breadcrumbs проходят общий TelemetrySanitizer;
     // static callables, чтобы config оставался кэшируемым.

@@ -9,7 +9,7 @@ use Tests\Support\Doubles\RecordsTraceIdJob;
 
 function jsonLogPath(): string
 {
-    return (string) config('logging.channels.json_file.handler_with.stream');
+    return Log::channel('json_file')->getHandlers()[0]->getUrl();
 }
 
 beforeEach(function () {
@@ -21,6 +21,10 @@ afterEach(function () {
 });
 
 test('json_file-канал пишет запись в формате JSON с Context-полями в extra', function () {
+    expect(config('logging.channels.json_file.driver'))->toBe('daily')
+        ->and(config('logging.channels.json_file.days'))->toBeBetween(1, 3)
+        ->and(jsonLogPath())->toMatch('/laravel-json-\d{4}-\d{2}-\d{2}\.log$/');
+
     Context::add('trace_id', 'json-channel-test-trace');
 
     Log::channel('json_file')->info('наблюдаемость: тестовое сообщение');

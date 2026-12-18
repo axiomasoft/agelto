@@ -23,11 +23,13 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\ServiceProvider;
 use Packman\Plugins\Laravel\ExtensionRegistrar;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
+use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Authorization\CatalogAccess;
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\OutboundExecutor;
@@ -59,6 +61,7 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
+use Proxyma\Laravel\Console\PruneCommand;
 use Proxyma\Laravel\ProxymaServiceProvider as PackageProxymaServiceProvider;
 use Proxyma\Tls\GostMtlsProfileRegistry;
 use Psr\Log\LoggerInterface;
@@ -67,7 +70,6 @@ final class ProxymaServiceProvider extends ServiceProvider
 {
     private const array MAINTENANCE_COMMANDS = [
         'proxyma:reconcile' => ProxymaMaintenanceContext::RECONCILE,
-        'proxyma:prune' => ProxymaMaintenanceContext::PRUNE,
     ];
 
     private const string DESTINATION_POLICY_CACHE_KEY = 'proxyma.destination_policy.cache';
@@ -105,6 +107,15 @@ final class ProxymaServiceProvider extends ServiceProvider
             return;
         }
 
+        // Область живёт ровно до выхода из handle, даже если CommandFinished не пришёл.
+        $this->app->bindMethod([PruneCommand::class, 'handle'], function (PruneCommand $command): int {
+            return $this->app->make(ProxymaMaintenanceContext::class)->run(ProxymaMaintenanceContext::PRUNE, $command->handle(...));
+        });
+        $events->listen(JobProcessing::class, function (): void {
+            if ($this->app->make(ProxymaMaintenanceContext::class)->isActive(ProxymaMaintenanceContext::PRUNE)) {
+                throw new AuthorizationDenied;
+            }
+        });
         $events->listen(CommandStarting::class, function (CommandStarting $event): void {
             $ability = self::MAINTENANCE_COMMANDS[$event->command] ?? null;
             if ($ability !== null) {

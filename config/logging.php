@@ -125,10 +125,8 @@ return [
         | JSON-каналы (Monolog + JsonFormatter)
         |----------------------------------------------------------------------
         |
-        | 'json' — стек file+stderr в JSON (Context::add()-поля вроде trace_id едут в extra
-        | автоматически через Laravel's ContextProcessor, без правки формата вручную).
-        | Не default-канал (LOG_CHANNEL не тронут) — включается явно `LOG_CHANNEL=json`
-        | (прод-Docker: stdout/stderr — 12-factor) без изменения текущего dev-поведения.
+        | В production используется json_stderr с ротацией Docker. Стек json
+        | дополнительно пишет до трёх дневных файлов при явном выборе канала.
         |
         | SafeJsonLogProcessor идёт первым: PsrLogMessageProcessor интерполирует {placeholder}
         | уже из очищенного context. Обратный порядок копирует сырой prompt в message.
@@ -141,12 +139,11 @@ return [
         ],
 
         'json_file' => [
-            'driver' => 'monolog',
+            'driver' => 'daily',
+            'path' => storage_path('logs/laravel-json.log'),
+            'days' => $operationalLogDays,
             'level' => env('LOG_LEVEL', 'debug'),
-            'handler' => StreamHandler::class,
-            'handler_with' => [
-                'stream' => storage_path('logs/laravel-json.log'),
-            ],
+            'replace_placeholders' => true,
             'formatter' => JsonFormatter::class,
             'tap' => [SafeLogChannelTap::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],

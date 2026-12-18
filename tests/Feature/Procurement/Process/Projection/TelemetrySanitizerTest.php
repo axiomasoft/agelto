@@ -24,7 +24,7 @@ pest()->group('safe-telemetry');
 
 function telemetryLogPath(): string
 {
-    return (string) config('logging.channels.json_file.handler_with.stream');
+    return Log::channel('json_file')->getHandlers()[0]->getUrl();
 }
 
 beforeEach(function (): void {

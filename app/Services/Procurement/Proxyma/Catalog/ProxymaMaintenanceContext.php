@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Catalog;
 
+use App\Support\Database\TransactionGuard;
 use Closure;
+use Illuminate\Support\Facades\Log;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Policy\TenantContext;
@@ -50,16 +52,18 @@ final class ProxymaMaintenanceContext
     /** @var list<object> */
     private array $owners = [];
 
+    private int|false $pid = false;
+
     private ?string $ability = null;
 
     public function context(): ?TenantContext
     {
-        return $this->owners === [] ? null : new TenantContext(TenantKey::system(), new ActorRef('worker', 'proxyma-maintenance'));
+        return ! $this->isActive() ? null : new TenantContext(TenantKey::system(), new ActorRef('worker', 'proxyma-maintenance'));
     }
 
     public function isActive(?string $ability = null): bool
     {
-        if ($this->owners === []) {
+        if ($this->owners === [] || $this->pid !== getmypid()) {
             return false;
         }
 
@@ -88,8 +92,12 @@ final class ProxymaMaintenanceContext
             throw new AuthorizationDenied;
         }
 
+        if ($ability === self::PRUNE) {
+            TransactionGuard::forbidActive('Proxyma retention');
+        }
+
         if ($this->owners !== []) {
-            if ($this->ability !== $ability) {
+            if (! $this->isActive($ability)) {
                 throw new AuthorizationDenied;
             }
             $this->owners[] = $owner;
@@ -97,6 +105,7 @@ final class ProxymaMaintenanceContext
             return;
         }
 
+        $this->pid = getmypid();
         $this->owners = [$owner];
         $this->ability = $ability;
     }
@@ -114,6 +123,7 @@ final class ProxymaMaintenanceContext
             $index = array_search($owner, $this->owners, true);
             if ($index !== false) {
                 array_splice($this->owners, (int) $index, 1);
+                Log::warning('proxyma.maintenance.owner_out_of_order');
             }
         }
 
