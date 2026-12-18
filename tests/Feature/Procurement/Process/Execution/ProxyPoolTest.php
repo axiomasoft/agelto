@@ -53,10 +53,10 @@ test('ожидание переживает отсрочку, но просро�
     $since = $row->value('proxy_wait_since');
     app(WorkFinalizer::class)->finish($priority, new StageDeferred(DeferralReason::ProxyWait, new RetryAt(new DateTimeImmutable('+3 seconds'))));
     $candidate = FinalizeFixtures::running(ExecutionFixtures::listingWork());
+    $renewed = FinalizeFixtures::rerun($detail);
     FinalizeFixtures::expire($holder);
     expect($since)->not->toBeNull()
         ->and(fn () => $pool->acquire($candidate))->toThrow(ProxySlotUnavailable::class);
-    $renewed = FinalizeFixtures::rerun($detail);
     expect($row->value('proxy_wait_since'))->toBe($since);
     FinalizeFixtures::expire($detail);
     $pool->acquire($candidate);

@@ -894,7 +894,7 @@ test('диагностика policy_review отмечает 14 суток и с�
     $ref = AiFixtures::output($body);
     $blob = DB::table('prc_document_blobs')->where('object_key', $ref->key)->value('id');
     foreach ([13, 14] as $days) {
-        $work = ExecutionFixtures::detailWork();
+        $work = DB::transaction(fn () => ExecutionFixtures::detailWork());
         $task = $tasks->enqueueTextTaskForWork(
             workId: $work->value, platformCode: 'eis', sourceUrl: 'https://example.test/card.html',
             refererUrl: null, expectedFilename: 'card.html', routeProfileKey: 'cards', maxBytes: 1024,

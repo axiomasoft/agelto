@@ -36,7 +36,7 @@ final class ProxySlotLedger
                   AND w.state='running' AND w.lease_until>(SELECT at FROM observed)
                   AND NOT EXISTS (SELECT FROM browser b WHERE b.id=w.id)
             ), waiting AS (
-                SELECT w.id,w.stage,w.proxy_wait_since,w.cohort_key,p.code AS platform
+                SELECT w.id,w.stage,w.state,w.proxy_wait_since,w.cohort_key,p.code AS platform
                 FROM prc_process_work w
                 LEFT JOIN prc_platforms p ON p.id=w.platform_id
                 CROSS JOIN LATERAL (SELECT CASE WHEN w.stage IN ('listing','detail','status_refresh')
@@ -96,11 +96,14 @@ final class ProxySlotLedger
     {
         $pool = self::snapshot();
 
+        // Только работа с действующей арендой может запросить слот. Для deferred и admitted
+        // сохраняем возраст в status и учитываем его при ранжировании после claim.
         return LedgerRow::cursor(<<<SQL
             {$pool}, demand AS (
                 SELECT id,stage,holder,route_pool_key,NULL AS platform,NULL::timestamptz AS queued FROM held
                 UNION ALL
-                SELECT id,stage,NULL,NULL,coalesce(platform,split_part(cohort_key,':',2)),proxy_wait_since FROM waiting
+                SELECT id,stage,NULL,NULL,coalesce(platform,split_part(cohort_key,':',2)),proxy_wait_since
+                FROM waiting WHERE state='running'
             )
             SELECT * FROM demand ORDER BY queued - coalesce((?::jsonb ->> stage)::integer,0)
                 * ?::integer * interval '1 second' NULLS FIRST, queued, id
