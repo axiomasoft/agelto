@@ -33,7 +33,7 @@ final readonly class AutomaticDownloadPolicy
             // Resolve on each check so a later reconciliation can observe recovery.
             $settings = app(PipelineConcurrencySettings::class);
 
-            return $settings->auto_download_enabled && $settings->auto_analysis_enabled
+            return $settings->auto_analysis_enabled
                 && $this->reads->automaticDownloadEnabled() ? $settings : null;
         } catch (Exception $error) {
             $this->logger->warning('documents.automatic_download.settings_unavailable', [

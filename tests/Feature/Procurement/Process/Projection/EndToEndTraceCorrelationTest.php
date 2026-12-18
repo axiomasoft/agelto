@@ -174,7 +174,6 @@ test('сквозной trace_id сохраняется от listing до publica
         'observed_at' => now(),
     ]);
     app(PipelineConcurrencySettings::class)->fill([
-        'auto_download_enabled' => true,
         'auto_analysis_enabled' => true,
     ])->save();
     expect(app(DocumentWorkRepository::class)->grantInitialDownloads(10))->toBe(1);

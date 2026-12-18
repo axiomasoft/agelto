@@ -101,7 +101,6 @@ test('EstimatePipelineControlPage запрещён для гостя, неавт
 
     // Direct Livewire action calls must fail-closed even if invoked directly without mount gate.
     $page = new EstimatePipelineControlPage;
-    expect(fn () => $page->setAutoDownload(false))->toThrow(HttpException::class);
     expect(fn () => $page->setAutoAnalysis(false))->toThrow(HttpException::class);
     expect(fn () => $page->syncAgentHubCatalog())->toThrow(HttpException::class);
     expect(fn () => $page->recordAccountTopUp((string) Str::uuid7(), '10.00', 'test'))->toThrow(HttpException::class);
@@ -201,7 +200,6 @@ test('EstimatePipelineControlPage переключает настройки ав
     actingAs($operator);
 
     $settings = app(PipelineConcurrencySettings::class);
-    $initialDownload = $settings->auto_download_enabled;
     $initialAnalysis = $settings->auto_analysis_enabled;
 
     $provider = ProviderFactory::new()->create(['code' => 'gemini-topup', 'driver' => 'gemini']);
@@ -301,7 +299,8 @@ test('EstimatePipelineControlPage переключает настройки ав
     });
 
     $component = Livewire::test(EstimatePipelineControlPage::class)
-        ->call('setAutoDownload', ! $initialDownload)
+        ->assertSee('Автоматическая загрузка и анализ документов')
+        ->assertDontSee('Автоскачивание документов')
         ->call('setAutoAnalysis', ! $initialAnalysis)
         ->call('syncAgentHubCatalog', 'default')
         ->call('recordAccountTopUp', $account->id, '50.25', 'Счёт №42', (string) Str::uuid7())
@@ -309,11 +308,9 @@ test('EstimatePipelineControlPage переключает настройки ав
         ->assertHasNoErrors();
 
     $reloaded = app(PipelineConcurrencySettings::class);
-    expect($reloaded->auto_download_enabled)->toBe(! $initialDownload)
-        ->and($reloaded->auto_analysis_enabled)->toBe(! $initialAnalysis);
+    expect($reloaded->auto_analysis_enabled)->toBe(! $initialAnalysis);
 
     // Restore original settings.
-    $reloaded->auto_download_enabled = $initialDownload;
     $reloaded->auto_analysis_enabled = $initialAnalysis;
     $reloaded->save();
 
@@ -359,9 +356,7 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
     ], panel: 'admin');
 
     $settings = app(PipelineConcurrencySettings::class);
-    $origDl = $settings->auto_download_enabled;
     $origAn = $settings->auto_analysis_enabled;
-    $settings->auto_download_enabled = true;
     $settings->auto_analysis_enabled = true;
     $settings->save();
 
@@ -369,16 +364,13 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
         $toggle = app(TogglePipelineAutomationAction::class);
 
         // Resume-only actor CANNOT pause
-        expect(fn () => $toggle->setAutoDownload($resumeOnly, false))->toThrow(AuthorizationException::class)
-            ->and(fn () => $toggle->setAutoAnalysis($resumeOnly, false))->toThrow(AuthorizationException::class);
+        expect(fn () => $toggle->setAutoAnalysis($resumeOnly, false))->toThrow(AuthorizationException::class);
 
-        // Pause-only actor CAN pause both
-        expect($toggle->setAutoDownload($pauseOnly, false))->toBeFalse()
-            ->and($toggle->setAutoAnalysis($pauseOnly, false))->toBeFalse();
+        // Pause-only actor CAN pause automation
+        expect($toggle->setAutoAnalysis($pauseOnly, false))->toBeFalse();
 
         // Pause-only actor CANNOT resume
-        expect(fn () => $toggle->setAutoDownload($pauseOnly, true))->toThrow(AuthorizationException::class)
-            ->and(fn () => $toggle->setAutoAnalysis($pauseOnly, true))->toThrow(AuthorizationException::class);
+        expect(fn () => $toggle->setAutoAnalysis($pauseOnly, true))->toThrow(AuthorizationException::class);
 
         // Seed eligible download intent + prepared analysis candidate while BOTH feeders are paused
         $procurement = Procurement::factory()->create();
@@ -441,9 +433,8 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
             ->and(app(AnalysisFeeder::class)->reconcile())->toBe(0)
             ->and(DB::table('prc_document_versions')->where('id', $prepVer->id)->value('current_analysis_run_id'))->toBeNull();
 
-        // Resume-only actor CAN resume both
-        expect($toggle->setAutoDownload($resumeOnly, true))->toBeTrue()
-            ->and($toggle->setAutoAnalysis($resumeOnly, true))->toBeTrue();
+        // Resume-only actor CAN resume automation
+        expect($toggle->setAutoAnalysis($resumeOnly, true))->toBeTrue();
 
         // A resumed pipeline still waits for analysis demand on the reference.
         expect(app(DocumentFeeder::class)->reconcile())->toBe(0)
@@ -451,7 +442,6 @@ test('TogglePipelineAutomation разделяет PauseScope/ResumeScope, а Doc
             ->and(DocumentFeederFixtures::sourceProducer()->reconcile())->toBe(1)
             ->and(DB::table('prc_operation_intents')->where('id', $dlIntent->value)->value('state'))->toBe('active');
     } finally {
-        $settings->auto_download_enabled = $origDl;
         $settings->auto_analysis_enabled = $origAn;
         $settings->save();
     }
@@ -822,7 +812,7 @@ test('EstimatePipelineControlPage рендерит wire:poll.15s, 8-значну
         ->and($telemetryPrecise['dedup_reuse']['estimated_saved_unknown_calls'])->toBe(0);
 });
 
-test('Пауза автоскачивания блокирует AnalysisFeeder/DocumentRevalidator до мутации cycle_seq/revalidation, но разрешает ручной анализ', function (): void {
+test('Пауза автоанализа блокирует AnalysisFeeder/DocumentRevalidator до мутации cycle_seq/revalidation, но разрешает ручной анализ', function (): void {
     [, $lease, $window] = ScreeningRuntimeFixtures::work();
     $sourceVer = DocumentVersion::query()->findOrFail($window->run->documentVersionId);
     $sourceDoc = Document::query()->findOrFail($sourceVer->document_id);
@@ -833,17 +823,15 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
     actingAs($operator);
 
     $settings = app(PipelineConcurrencySettings::class);
-    $origDl = $settings->auto_download_enabled;
     $origAn = $settings->auto_analysis_enabled;
-    $settings->auto_download_enabled = false;
-    $settings->auto_analysis_enabled = true;
+    $settings->auto_analysis_enabled = false;
     $settings->save();
 
     try {
         $procurement = Procurement::factory()->create();
         $sourceRepr = DB::table('prc_document_representations')->where('id', $window->run->representationId)->sole();
 
-        // 1. Prepared candidate whose blob is missing from storage (auto_analysis_enabled = true, auto_download_enabled = false)
+        // 1. Prepared candidate whose blob is missing from storage
         $dueAt = now()->subMinutes(10);
         $docAnalysisMissing = Document::factory()->create([
             'procurement_id' => $procurement->id,
@@ -932,7 +920,7 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
             'due_at' => now()->addMinute(),
         ]);
 
-        // BOTH automatic recovery paths MUST respect auto_download_enabled = false and leave cycle/revalidation untouched!
+        // BOTH automatic recovery paths MUST respect auto_analysis_enabled = false and leave cycle/revalidation untouched!
         expect(app(AnalysisFeeder::class)->reconcile())->toBe(0)
             ->and(app(DocumentRevalidator::class)->recoverPreparationSources())->toBe(0)
             ->and(app(DocumentRevalidator::class)->allocate($docPrepMissing->id))->toBeNull()
@@ -942,7 +930,7 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
             ->and((int) DB::table('prc_documents')->where('id', $docPrepMissing->id)->value('acquisition_cycle_seq'))->toBe(4)
             ->and(DB::table('prc_documents')->where('id', $docPrepMissing->id)->value('next_revalidation_due_at'))->not->toBeNull();
 
-        // 3. Operator-requested manual analysis obtains missing source & activates download even while auto_download_enabled = false!
+        // 3. Operator-requested manual analysis obtains missing source & activates download even while auto_analysis_enabled = false!
         $manualContext = $window->run->recipe->llm;
         app(ManualDocumentAnalysis::class)->request($docAnalysisMissing->id, ProcessUuid::random(), $manualContext, $operator->id);
         app(ManualDocumentAnalysis::class)->reconcile();
@@ -1021,7 +1009,6 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
             ->and(DB::table('prc_operation_intents')->where('id', $manualPendingIntent->value)->value('state'))->toBe('active')
             ->and(DB::table('prc_operation_intents')->where('id', $autoPendingIntent->value)->value('state'))->toBe('pending');
     } finally {
-        $settings->auto_download_enabled = $origDl;
         $settings->auto_analysis_enabled = $origAn;
         $settings->save();
     }

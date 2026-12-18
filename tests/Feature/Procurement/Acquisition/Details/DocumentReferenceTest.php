@@ -106,9 +106,8 @@ test('a hundred references wait for analysis and resume as one download per docu
     DetailFixtures::bind();
     Queue::fake();
     $settings = app(PipelineConcurrencySettings::class);
-    $original = [$settings->auto_download_enabled, $settings->auto_analysis_enabled];
+    $original = $settings->auto_analysis_enabled;
     try {
-        $settings->auto_download_enabled = true;
         $settings->auto_analysis_enabled = false;
         $settings->save();
         $f = DetailFixtures::work();
@@ -150,20 +149,29 @@ test('a hundred references wait for analysis and resume as one download per docu
 
         $settings->auto_analysis_enabled = true;
         $settings->save();
-        ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Paused);
-        try {
-            expect($feeder->reconcile())->toBe(0)->and($analysis->reconcile())->toBe(0);
-        } finally {
-            ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Enabled);
+        foreach (['system', 'documents', 'documents:stage:download'] as $scope) {
+            ExecutionFixtures::setMode($scope, ControlMode::Paused);
+            try {
+                expect($feeder->reconcile())->toBe(0)
+                    ->and($analysis->reconcile())->toBe(0)
+                    ->and(app(DocumentWorkRepository::class)->grantInitialDownloads(4))->toBe(0);
+            } finally {
+                ExecutionFixtures::setMode($scope, ControlMode::Enabled);
+            }
         }
         $unavailable = Mockery::mock(AnalysisTargetSelector::class);
         $unavailable->expects('selectForLocalInput')->once()->andThrow(new OperationDenied('llm_all_routes_exhausted'));
         $denied = app()->makeWith(AnalysisFeeder::class, ['selector' => $unavailable]);
         expect($feeder->reconcile())->toBe(0)
             ->and($denied->reconcile())->toBe(0)
-            ->and($downloads->count())->toBe(1)
-            ->and($analysis->reconcile())->toBe(4)
-            ->and($analysis->reconcile())->toBe(0)
+            ->and($downloads->count())->toBe(1);
+        ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Paused);
+        try {
+            expect($analysis->reconcile())->toBe(4);
+        } finally {
+            ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Enabled);
+        }
+        expect($analysis->reconcile())->toBe(0)
             ->and($feeder->reconcile())->toBe(0)
             ->and($downloads->count())->toBe(5)
             ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(95);
@@ -181,7 +189,7 @@ test('a hundred references wait for analysis and resume as one download per docu
             ->and($downloads->distinct()->count('document_id'))->toBe(6)
             ->and(DB::table('prc_storage_reservations')->count())->toBe(0);
     } finally {
-        [$settings->auto_download_enabled, $settings->auto_analysis_enabled] = $original;
+        $settings->auto_analysis_enabled = $original;
         $settings->save();
     }
 });

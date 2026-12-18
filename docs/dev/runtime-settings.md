@@ -82,8 +82,7 @@ sequenceDiagram
 
 | Параметр | Что задаёт | По умолчанию | Диапазон | Читает |
 |:--|:--|:--|:--|:--|
-| `auto_download_enabled` | Автозапуск скачивания документов | вкл | вкл/выкл | `DocumentFeeder` |
-| `auto_analysis_enabled` | Автозапуск анализа (скрининг, извлечение) | вкл | вкл/выкл | `AnalysisFeeder` |
+| `auto_analysis_enabled` | Автоматическая загрузка и анализ документов | вкл | вкл/выкл | `DocumentFeeder`, `AnalysisFeeder` |
 | `download_max_parallel` | Параллельных скачиваний (lane `download`) | 4 | 1…16 | `ProcessLaneSettingsSynchronizer` |
 | `prepare_max_parallel` | Параллельных подготовок (lane `prepare`) | 3 | 1…12 | `ProcessLaneSettingsSynchronizer` |
 | `analysis_max_parallel_documents` | Документов в анализе одновременно (lanes `analysis`, `analysis.screening`, `analysis.extraction`) | 10 | 1…32 | `ProcessLaneSettingsSynchronizer` |

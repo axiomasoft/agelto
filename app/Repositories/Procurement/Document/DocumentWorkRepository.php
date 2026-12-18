@@ -37,6 +37,16 @@ use Illuminate\Support\Facades\DB;
 /** Independent document producers. They create ready work, never admission or queue messages. */
 final readonly class DocumentWorkRepository
 {
+    // The literal prefix and document key match prc_retention_manual_idx. A dynamic LIKE
+    // alone causes a full scan of run history per pending document, even with no requests.
+    private const string OPEN_MANUAL_REQUEST_SQL = <<<'SQL'
+        r.kind='manual' AND r.requested_by IS NOT NULL
+        AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+        AND r.trigger_key LIKE 'document-analysis:%'
+        AND split_part(r.trigger_key, ':', 2)=d.id::text
+        AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
+        SQL;
+
     public function __construct(
         private WorkStoreRepository $works,
         private RunStoreRepository $runs,
@@ -113,10 +123,8 @@ final readonly class DocumentWorkRepository
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
                AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
-               AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE r.kind='manual' AND r.requested_by IS NOT NULL
-                   AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
-                   AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL)
-             ORDER BY d.id LIMIT ?".($lock ? ' FOR UPDATE OF d SKIP LOCKED' : ''),
+               AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL.')
+             ORDER BY d.id LIMIT ?'.($lock ? ' FOR UPDATE OF d SKIP LOCKED' : ''),
             [$limit],
         ));
     }
@@ -197,10 +205,8 @@ final readonly class DocumentWorkRepository
                AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
                AND ((?::boolean = false AND b.deletion_marked_at IS NULL) OR EXISTS (
-                   SELECT 1 FROM prc_process_runs r WHERE r.kind='manual' AND r.requested_by IS NOT NULL
-                     AND r.trigger_key LIKE ('document-analysis:' || d.id::text || ':%')
+                   SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL."
                      AND r.configuration_snapshot->>'document_id'=d.id::text
-                     AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
                      AND (b.deletion_marked_at IS NULL OR (b.evicted_at IS NOT NULL
                          AND r.configuration_snapshot->>'restore_version_id'=v.id::text))
                ))

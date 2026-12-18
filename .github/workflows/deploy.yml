@@ -150,4 +150,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
           ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$dir/known_hosts" -o ServerAliveInterval=30 -o ConnectTimeout=15 \
-            -- "$USER_NAME@$HOST" "/srv/agelto/docker/scripts/deploy-prod.sh $SHA"
+            -- "$USER_NAME@$HOST" "$SHA"

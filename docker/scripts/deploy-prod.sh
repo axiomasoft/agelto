@@ -4,22 +4,48 @@ set -euo pipefail
 
 fail() { echo "deploy-prod: $*" >&2; exit 1; }
 valid_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
-if [[ $# != 1 ]] || ! valid_sha "$1"; then
-    fail 'expected a full lowercase commit SHA'
-fi
+valid_sha "${1:-}" || fail 'expected a full lowercase commit SHA'
+[[ $# == 1 || ( $# == 2 && $2 == --worker ) ]] || fail 'unexpected arguments'
 candidate=$1
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root"
-env_file=$root/.env.production
-[[ -f $env_file ]] || fail 'missing .env.production'
 state=$root/local/cd
 mkdir -p "$state"
-exec 9>"$state/lock"
+if [[ $# == 1 ]]; then
+    exec 9>"$state/lock"
+    flock -n 9 || fail 'another deployment is running'
+    log="$state/deploy-$candidate.log"
+    status="$state/deploy-$candidate.status"
+    rm -f "$status" "$log"
+    (umask 077; : > "$log")
+
+    # Keep the lock and all three streams independent of the SSH reader.
+    # A separate shell records even an early exit or a failed rollback.
+    setsid bash -c '
+        rc=0
+        bash docker/scripts/deploy-prod.sh "$1" --worker || rc=$?
+        printf "%s\n" "$rc" > "$2.tmp" && mv -fT "$2.tmp" "$2"
+    ' deploy "$candidate" "$status" </dev/null >>"$log" 2>&1 &
+    pid=$!
+    tail -n +1 -f --pid="$pid" -s 0.1 "$log" 9>&-
+    wait "$pid" || fail 'deployment runner failed'
+    [[ -s $status ]] || fail 'missing deployment status'
+    rc=$(<"$status")
+    [[ $rc =~ ^[0-9]{1,3}$ && $rc -le 255 ]] || fail 'invalid deployment status'
+    exit "$rc"
+fi
+[[ /dev/fd/9 -ef $state/lock ]] || fail 'missing deployment lock'
 flock -n 9 || fail 'another deployment is running'
 
+env_file=$root/.env.production
+[[ -f $env_file ]] || fail 'missing .env.production'
 export COMPOSE_PROJECT_NAME=agelto_prod IMAGE_TAG="$candidate"
 export COMPOSE_FILE=docker-compose.prod.yml:docker/compose.cd.yml
 export COMPOSE_PATH_SEPARATOR=: AGELTO_SUPERVISOR_ENABLED=false
+supervisor=$(docker ps -a -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --filter 'label=com.docker.compose.service=agelto-supervisor') || fail 'cannot inspect agelto-supervisor'
+named_supervisor=$(docker ps -a -q --filter 'name=^/agelto-supervisor$') || fail 'cannot inspect agelto-supervisor'
+[[ -z $supervisor && -z $named_supervisor ]] || fail 'agelto-supervisor exists, unsupported by Production CD'
 compose=(docker compose --project-directory "$root" --project-name "$COMPOSE_PROJECT_NAME"
     --env-file "$env_file" -f docker-compose.prod.yml -f docker/compose.cd.yml)
 settings=$("${compose[@]}" config --environment | grep -E '^(IMAGE_REGISTRY|APP_URL)=')
@@ -40,7 +66,7 @@ start() {
 
 drain() {
     # Compose sends SIGTERM and honours each stop_grace_period (450s for Horizon).
-    "${compose[@]}" stop scheduler "${daemons[@]}"
+    "${compose[@]}" stop scheduler "${daemons[@]}" || return 1
     "${compose[@]}" stop horizon horizon-prepare
 }
 
@@ -49,9 +75,9 @@ verify_drain() {
     local service id result
     for service in "${workers[@]}"; do
         id=$("${compose[@]}" ps -aq "$service")
-        [[ -n $id ]] || continue
+        [[ -n $id ]] || fail "$service did not drain: missing container"
         result=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")
-        [[ $result == 'exited '* && $result != 'exited 137' ]] || fail "$service did not drain: $result"
+        [[ $result == 'exited 0' || $result == 'exited 143' ]] || fail "$service did not drain: $result"
     done
 }
 
@@ -85,7 +111,7 @@ ingress() {
 # Nginx checks current/green per request. Rename on the same filesystem publishes
 # both the selected HTTP slot and its release record in a single operation.
 select_slot() {
-    ln -sfnT "$1" "$state/next"
+    ln -sfnT "$1" "$state/next" || return 1
     mv -Tf "$state/next" "$state/current"
 }
 
@@ -127,14 +153,13 @@ rollback() {
     trap - EXIT HUP INT TERM
     echo "Deployment failed, restoring $previous on $active" >&2
     export IMAGE_TAG="$previous"
-    select_slot "$active"
-    drain
-    start "$active"
-    start "${workers[@]}"
-    if ! health "$active" || ! ingress "$active"; then
-        fail 'ROLLBACK FAILED: check the production stack immediately'
-    fi
-    "${compose[@]}" stop "$next"
+    select_slot "$active" || fail "ROLLBACK FAILED: select $active"
+    drain || fail 'ROLLBACK FAILED: drain workers'
+    start "$active" || fail "ROLLBACK FAILED: start $active"
+    start "${workers[@]}" || fail 'ROLLBACK FAILED: start workers'
+    health "$active" || fail "ROLLBACK FAILED: health $active"
+    ingress "$active" || fail "ROLLBACK FAILED: ingress $active"
+    "${compose[@]}" stop "$next" || fail "ROLLBACK FAILED: stop $next"
     echo "Restored $previous" >&2
     exit "$rc"
 }
@@ -144,7 +169,9 @@ trap 'exit 1' HUP INT TERM
 drain
 verify_drain
 # Only backward-compatible migrations are admitted. Rollback never reverses data.
-"${compose[@]}" run --rm -T --no-deps --pull never app php artisan migrate --force
+"${compose[@]}" run --rm -T --no-deps --pull never \
+    -e PGOPTIONS='-c lock_timeout=10s -c statement_timeout=300000' \
+    app timeout 900 php artisan migrate --force
 start "$next"
 start "${workers[@]}"
 health "$next"

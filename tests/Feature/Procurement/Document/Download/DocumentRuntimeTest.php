@@ -402,7 +402,7 @@ test('runtime download использует имя файла и расшире�
     }
 });
 
-test('analysis pause after claim defers an automatic download before reserving storage or sending HTTP', function (): void {
+test('download pause after claim defers an automatic download before reserving storage or sending HTTP', function (): void {
     PermitFixtures::clean();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
@@ -410,11 +410,11 @@ test('analysis pause after claim defers an automatic download before reserving s
     try {
         $fixture = new DownloadFixtures($wire);
         [$input, $work, $context] = $fixture->running();
-        ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Paused);
+        ExecutionFixtures::setMode('documents:stage:download', ControlMode::Paused);
         try {
             $result = app(RuntimeDownloadHandler::class)->execute($input, $context);
         } finally {
-            ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Enabled);
+            ExecutionFixtures::setMode('documents:stage:download', ControlMode::Enabled);
         }
         expect($result)->toBeInstanceOf(StageDeferred::class)
             ->and($result->reason)->toBe(DeferralReason::DependencyUnavailable)

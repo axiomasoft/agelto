@@ -68,7 +68,7 @@ final class EstimatePipelineControlPage extends Page
 
     /**
      * @return array{
-     *     automation: array{auto_download_enabled: bool, auto_analysis_enabled: bool, download_max_parallel: int, prepare_max_parallel: int, analysis_max_parallel_documents: int, publication_max_parallel: int},
+     *     automation: array{auto_analysis_enabled: bool, download_max_parallel: int, prepare_max_parallel: int, analysis_max_parallel_documents: int, publication_max_parallel: int},
      *     lanes: list<array{lane_key: string, active: int, outstanding: int, max_running: int, max_outstanding: int}>,
      *     queues: list<array{stage: string, ready: int, admitted: int, running: int, deferred: int, blocked: int, failed_item: int, total_pending: int}>,
      *     document_statuses: array<string, int>,
@@ -107,23 +107,6 @@ final class EstimatePipelineControlPage extends Page
         );
     }
 
-    public function setAutoDownload(bool $enabled): void
-    {
-        abort_unless(self::canAccess(), 403);
-        $actor = $this->actor();
-
-        try {
-            $actual = app(TogglePipelineAutomationAction::class)->setAutoDownload($actor, $enabled);
-        } catch (AuthorizationException) {
-            abort(403);
-        }
-
-        Notification::make()
-            ->title($actual ? 'Автоскачивание документов включено' : 'Автоскачивание документов поставлено на паузу')
-            ->success()
-            ->send();
-    }
-
     public function setAutoAnalysis(bool $enabled): void
     {
         abort_unless(self::canAccess(), 403);
@@ -136,7 +119,7 @@ final class EstimatePipelineControlPage extends Page
         }
 
         Notification::make()
-            ->title($actual ? 'Автопарсинг смет включён' : 'Автопарсинг смет поставлен на паузу')
+            ->title($actual ? 'Автоанализ документов включён' : 'Автоанализ документов поставлен на паузу')
             ->success()
             ->send();
     }

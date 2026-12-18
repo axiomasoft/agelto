@@ -3,8 +3,10 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -13,13 +15,36 @@ OLD, NEW = "a" * 40, "b" * 40
 DOCKER = r'''#!/usr/bin/env bash
 set -eu
 echo "$IMAGE_TAG $*" >> calls
+if [[ $IMAGE_TAG == "$OLD" && -L local/cd/current ]]; then
+    case "$FAULT:$*" in
+        rollback-drain:*" stop scheduler "*|rollback-horizon:*" stop horizon horizon-prepare"|\
+        rollback-app:*"180 app"|rollback-workers:*"180 scheduler "*|\
+        rollback-health:*" ps -q postgres"|rollback-stop:*" stop app-green") exit 42 ;;
+    esac
+fi
 case "$*" in
+    "ps -a -q --filter label=com.docker.compose.project=agelto_prod --filter label=com.docker.compose.service=agelto-supervisor")
+        if [[ $FAULT == supervisor ]]; then echo container; fi
+        if [[ $FAULT == inspect ]]; then exit 1; fi ;;
+    "ps -a -q --filter name=^/agelto-supervisor$")
+        if [[ $FAULT == named-supervisor ]]; then echo container; fi ;;
     *"config --environment")
         echo IMAGE_REGISTRY=ghcr.io/owner
         echo APP_URL=https://example.test ;;
+    *" ps -aq horizon")
+        if [[ $FAULT != missing ]]; then echo horizon; fi ;;
     *" ps -q "*|*" ps -aq "*) echo "${!#}" ;;
+    *" stop horizon horizon-prepare")
+        if [[ $FAULT == disconnect && $IMAGE_TAG == "$NEW" ]]; then
+            touch draining
+            until [[ -f resume ]]; do
+                if (( SECONDS > 10 )); then exit 1; fi
+                sleep 0.02
+            done
+            echo 'drain completed'
+        fi ;;
     "inspect -f "*ExitCode*)
-        if [[ $FAULT == kill && ${!#} == horizon ]]; then echo "exited 137"; else echo "exited 0"; fi ;;
+        if [[ ${!#} == horizon ]]; then echo "$DRAIN_RESULT"; else echo "exited 0"; fi ;;
     "inspect -f {{.Config.Image}} "*) echo "ghcr.io/owner/agelto/app:$OLD" ;;
     "inspect -f "*)
         name=app
@@ -32,7 +57,8 @@ case "$*" in
     "image inspect --format "*postgres:*) echo "$IMAGE_TAG" ;;
     "image inspect --format "*) printf '%s:%064d\n' "$IMAGE_TAG" 0 ;;
     "pull "*) [[ $FAULT != pull ]] ;;
-    *" migrate --force") [[ $FAULT != migration ]] ;;
+    *" migrate --force")
+        if [[ $FAULT == migration || $FAULT == disconnect || $FAULT == rollback-* ]]; then exit 124; fi ;;
     *" process:daemon feed --health") [[ $FAULT != daemon || $IMAGE_TAG != "$NEW" ]] ;;
 esac
 '''
@@ -43,6 +69,7 @@ slot=app
 if [[ -f local/cd/current/green ]]; then slot=app-green; fi
 echo "ingress $slot" >> calls
 if [[ $FAULT == ingress && $slot == app-green ]]; then exit 22; fi
+if [[ $FAULT == rollback-ingress && -L local/cd/current ]]; then exit 22; fi
 printf 'HTTP/2 200\r\nX-Agelto-Slot: %s\r\n' "$slot"
 '''
 
@@ -56,6 +83,8 @@ class Deployment(unittest.TestCase):
         self.state.mkdir(parents=True)
         self.current = self.state / "current"
         self.log = self.root / "calls"
+        self.deploy_log = self.state / f"deploy-{NEW}.log"
+        self.status = self.state / f"deploy-{NEW}.status"
         scripts = self.root / "docker/scripts"
         scripts.mkdir(parents=True)
         for script in ("deploy-prod.sh", "release-deploy.sh"):
@@ -67,23 +96,32 @@ class Deployment(unittest.TestCase):
             (self.root / "bin" / name).write_text(body)
             (self.root / "bin" / name).chmod(0o700)
 
-    def deploy(self, sha=NEW, fault=""):
+    def environment(self, fault, drain_result="exited 0"):
+        return dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}",
+                    FAULT=fault, OLD=OLD, NEW=NEW, DRAIN_RESULT=drain_result)
+
+    def deploy(self, sha=NEW, fault="", drain_result="exited 0"):
         self.log.write_text("")
         result = subprocess.run(["bash", "docker/scripts/deploy-prod.sh", sha], cwd=self.root,
-                                env=dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}",
-                                         FAULT=fault, OLD=OLD, NEW=NEW),
+                                env=self.environment(fault, drain_result),
                                 capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode == 0, not fault, result.stdout + result.stderr)
-        self.last_stderr = result.stderr
+        self.output = result.stdout + result.stderr
+        expected = 124 if fault == "migration" else int(bool(fault))
+        self.assertEqual(result.returncode, expected, self.output)
+        if fault not in ("invalid", "locked"):
+            self.assertEqual((self.state / f"deploy-{sha}.status").read_text(), f"{expected}\n")
+            self.assertEqual(result.stdout, (self.state / f"deploy-{sha}.log").read_text())
         return self.log.read_text()
 
     def test_switch_and_replay(self):
-        log = self.deploy()
+        log = self.deploy(drain_result="exited 143")
         phases = ["pull ghcr.io/owner/agelto/postgres:", "stop scheduler", "stop horizon horizon-prepare",
                   "migrate --force", "180 app-green", "180 scheduler", "exec -T app-green php artisan process:daemon project --health",
                   "ingress app-green"]
         offsets = [log.index(phase) for phase in phases]
         self.assertEqual(sorted(offsets), offsets)
+        self.assertIn("-e PGOPTIONS=-c lock_timeout=10s -c statement_timeout=300000 "
+                      "app timeout 900 php artisan migrate --force", log)
         self.assertEqual((self.current / "sha").read_text().strip(), NEW)
         self.assertEqual((self.current / "previous").read_text().strip(), OLD)
         self.assertNotRegex(self.deploy(), r" stop | migrate | up | pull ")
@@ -91,24 +129,83 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.current.readlink(), Path("app"))
 
     def test_failure_restores_old_release_and_reports_failure(self):
-        for fault in ("kill", "migration", "health", "daemon", "ingress"):
+        for fault in ("migration", "health", "daemon", "ingress"):
             with self.subTest(fault=fault):
                 log = self.deploy(fault=fault)
                 self.assertEqual((self.current / "sha").read_text().strip(), OLD)
-                self.assertIn("Restored", self.last_stderr)
+                self.assertIn("Restored", self.output)
                 self.assertIn("ingress app", log)
                 self.assertRegex(log, OLD + r" compose .* up .* scheduler ")
                 self.assertNotIn("migrate:rollback", log)
-                if fault == "kill":
-                    self.assertNotIn("migrate --force", log)
                 if fault == "migration":
                     self.assertNotRegex(log, NEW + r" compose .* up ")
                 if fault == "ingress":
                     self.assertIn("ingress app-green", log)
 
+    def test_reject_unclean_drain(self):
+        for result in ("exited 1", "exited 137", "exited 255", "running 0", "missing container"):
+            with self.subTest(result=result):
+                log = self.deploy(fault="missing" if result == "missing container" else "drain",
+                                  drain_result=result)
+                self.assertNotIn("migrate --force", log)
+                self.assertIn(f"horizon did not drain: {result}", self.output)
+                self.assertIn(f"Restored {OLD}", self.output)
+
+    def test_rollback_reports_failed_step(self):
+        for fault, step in (("drain", "drain workers"), ("horizon", "drain workers"),
+                            ("app", "start app"), ("workers", "start workers"),
+                            ("health", "health app"), ("ingress", "ingress app"),
+                            ("stop", "stop app-green")):
+            with self.subTest(fault=fault):
+                self.deploy(fault=f"rollback-{fault}")
+                self.assertIn(f"ROLLBACK FAILED: {step}", self.output)
+                self.assertNotIn("Restored", self.output)
+
+    def test_rollback_reports_failed_slot_selection(self):
+        self.deploy(OLD)
+        (self.state / "next").mkdir()
+        self.deploy(fault="rollback-select")
+        self.assertIn("ROLLBACK FAILED: select app", self.output)
+        self.assertNotIn("Restored", self.output)
+
+    def test_disconnect_during_drain_preserves_lock_and_rollback(self):
+        self.status.write_text("0\n")
+        self.deploy_log.write_text("stale log\n")
+        with subprocess.Popen(["bash", "docker/scripts/deploy-prod.sh", NEW], cwd=self.root,
+                              env=self.environment("disconnect"), start_new_session=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as reader:
+            try:
+                self.wait_for(self.root / "draining")
+                os.killpg(reader.pid, signal.SIGHUP)
+                reader.communicate(timeout=3)
+                self.assertEqual(reader.returncode, -signal.SIGHUP)
+                self.assertFalse(self.status.exists())
+                with (self.state / "lock").open("r") as lock:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                (self.root / "resume").touch()
+        self.wait_for(self.status)
+        self.assertEqual(self.status.read_text(), "124\n")
+        output = self.deploy_log.read_text()
+        self.assertNotIn("stale log", output)
+        self.assertIn("drain completed", output)
+        self.assertIn(f"Restored {OLD}", output)
+        self.assertRegex(self.log.read_text(), OLD + r" compose .* up .* scheduler ")
+
+    def wait_for(self, path):
+        deadline = time.monotonic() + 5
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline, f"Timed out waiting for {path}")
+            time.sleep(0.02)
+
     def test_reject_before_drain(self):
         self.assertFalse(self.deploy("latest", "invalid"))
         self.assertNotIn(" stop ", self.deploy(fault="pull"))
+        for fault in ("supervisor", "named-supervisor", "inspect"):
+            with self.subTest(fault=fault):
+                self.assertNotRegex(self.deploy(fault=fault), r" stop | migrate | up | pull ")
+                self.assertIn("agelto-supervisor", self.output)
         with (self.state / "lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertFalse(self.deploy(fault="locked"))

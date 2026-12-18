@@ -6,8 +6,6 @@ namespace App\Settings;
 
 final class PipelineConcurrencySettings extends AgeltoSettings
 {
-    public bool $auto_download_enabled;
-
     public bool $auto_analysis_enabled;
 
     public int $download_max_parallel;
@@ -37,7 +35,6 @@ final class PipelineConcurrencySettings extends AgeltoSettings
     public static function rules(): array
     {
         return [
-            'auto_download_enabled' => ['required', 'boolean'],
             'auto_analysis_enabled' => ['required', 'boolean'],
             'download_max_parallel' => ['required', 'integer', 'min:1', 'max:16'],
             'download_queue_depth' => ['required', 'integer', 'min:0', 'max:100'],

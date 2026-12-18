@@ -37,7 +37,8 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 
 test('all 6 Spatie Settings classes load exact defaults from prc_settings after migrate:fresh', function (): void {
     $concurrency = app(PipelineConcurrencySettings::class);
-    expect($concurrency->auto_download_enabled)->toBeTrue()
+    expect(DB::table('prc_settings')->where('group', PipelineConcurrencySettings::group())
+        ->where('name', 'auto_download_enabled')->exists())->toBeFalse()
         ->and($concurrency->auto_analysis_enabled)->toBeTrue()
         ->and($concurrency->download_max_parallel)->toBe(4)
         ->and($concurrency->prepare_max_parallel)->toBe(3)

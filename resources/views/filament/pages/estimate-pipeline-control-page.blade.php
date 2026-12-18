@@ -10,24 +10,7 @@
             @php($canResume = auth()->user()?->hasPermission(\App\Guards\Admin\Permissions\Procurement\ProcessControlPermission::ResumeScope, panelId: 'admin') ?? false)
             <div class="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                    <div class="text-sm font-medium">Автоскачивание документов</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">
-                        Статус: <span class="font-semibold">{{ $automation['auto_download_enabled'] ? 'Включено' : 'На паузе' }}</span>
-                    </div>
-                </div>
-                <x-filament::button
-                    wire:click="setAutoDownload({{ $automation['auto_download_enabled'] ? 'false' : 'true' }})"
-                    color="{{ $automation['auto_download_enabled'] ? 'success' : 'gray' }}"
-                    size="sm"
-                    :disabled="$automation['auto_download_enabled'] ? ! $canPause : ! $canResume"
-                >
-                    {{ $automation['auto_download_enabled'] ? 'Поставить на паузу' : 'Возобновить' }}
-                </x-filament::button>
-            </div>
-
-            <div class="mt-4 flex flex-wrap items-center justify-between gap-4 border-t pt-4 dark:border-gray-700">
-                <div>
-                    <div class="text-sm font-medium">Автопарсинг смет</div>
+                    <div class="text-sm font-medium">Автоматическая загрузка и анализ документов</div>
                     <div class="text-xs text-gray-500 dark:text-gray-400">
                         Статус: <span class="font-semibold">{{ $automation['auto_analysis_enabled'] ? 'Включено' : 'На паузе' }}</span>
                     </div>

@@ -9,14 +9,13 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class DocumentAccessReadRepository
 {
-    // Read committed switches also at the physical transfer boundary. A long-lived
+    // Read committed settings also at the physical transfer boundary. A long-lived
     // worker's settings instance may predate a pause in another process.
     public const string AUTOMATIC_DOWNLOAD_SQL = <<<'SQL'
-        (SELECT count(*) FROM prc_settings WHERE "group"='pipeline_concurrency'
-            AND name IN ('auto_download_enabled','auto_analysis_enabled')
-            AND payload::text='true') = 2
+        EXISTS (SELECT 1 FROM prc_settings WHERE "group"='pipeline_concurrency'
+            AND name='auto_analysis_enabled' AND payload::text='true')
         AND NOT EXISTS (SELECT 1 FROM prc_control_scopes
-            WHERE scope_key IN ('system','documents','documents:stage:screening') AND desired_mode='paused')
+            WHERE scope_key IN ('system','documents','documents:stage:download') AND desired_mode='paused')
         SQL;
 
     // Download work normally has its own profile run, even for an operator's

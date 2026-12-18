@@ -26,6 +26,6 @@ done
 ## Контроль конвейера
 
 - [CleanupPipeline](../cleanup-pipeline.md) работает по политикам обработчиков. Сначала `php artisan cleanup:run --dry-run`, применение только в рамках согласованной очистки. Учитывай защиту оригиналов и повторяй проверку кандидатов перед удалением.
-- [DocumentBackpressure](document-retention.md#маленький-диск-и-backpressure) ограничивает выдачу download и prepare. Сохраняй возможность разгрузки через screening, extraction, publication и очистку. Проверь паузы, оба флага автоматизации, квоты и очереди до изменения порогов.
+- [DocumentBackpressure](document-retention.md#маленький-диск-и-backpressure) ограничивает выдачу download и prepare. Сохраняй возможность разгрузки через screening, extraction, publication и очистку. Проверь паузы, флаг `auto_analysis_enabled`, квоты и очереди до изменения порогов.
 - [Liveness](process-recovery.md#liveness) проверяй при изменении выдачи, lease и лимитов. Запусти тесты из `tests/Feature/Procurement/Process/Liveness/` через `make core-test-file TEST_FILE=...`. `--alive` допускает degraded, для приёмки нужен `--health`.
 - [AzGuard](../admin-panel.md#авторизация-azguard) проверяет права панели и решения политик. Для новой операции проверь разрешённый и запрещённый сценарии, включая прямой вызов действия.

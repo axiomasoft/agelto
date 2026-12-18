@@ -294,7 +294,7 @@ test('Livewire-мутации на ViewAnalysis, CrawlersTable, IncidentsTable, 
     $crawlersList->callMountedTableAction()->assertForbidden();
     $incidentsList->callMountedTableAction()->assertForbidden();
     $scopesList->callMountedTableAction()->assertForbidden();
-    $pipelinePage->call('toggleAutoDownload')->assertForbidden();
+    $pipelinePage->call('setAutoAnalysis', false)->assertForbidden();
 
     // 2. Возвращаем только права чтения на Analysis (без Update) — approve не выполняется и не меняет review_status.
     $operator->grantPermission(AnalysisPermission::ViewAny);

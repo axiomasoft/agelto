@@ -3,13 +3,13 @@
 Индекс всех запланированных задач. Подробные брифы (бизнес-цель, контекст, требования, распределение между Astra / Opus, критерии приёмки) лежат в отдельных файлах этой папки.
 
 ## В работе прямо сейчас
-- [x] **Довести новый CI до 100% зелёного** — в прогоне `50267982089` (`2901a586`) прошли **все** тесты (`tests 1..4`, `faults 1..2`, `unit`, `kit-contract`, `quality`), `build-security`, `lint`, `phpstan`, `dependencies`, `docs`. (Только `timings` остался `skipped` после `rerun --failed` — это особенность GitHub Actions, при обычном push всё будет зелёным целиком.)
+- [x] **Довести новый CI до 100% зелёного** — в прогоне `50285178233` (`2139b12b`) **100% `success`** по всем джобам (`tests 1..4`, `faults 1..2`, `unit`, `kit-contract`, `quality`, `build-security`, `lint`, `phpstan`, `dependencies`, `docs`, `Workflow contracts`) за **~15 минут**.
 
 ## P0 — Критическая надёжность конвейера
-- [ ] [Liveness & Anti-Starvation тесты в CI и стабильность `process-feeder`](p0-liveness-and-anti-starvation.md)
+- [x] [Liveness & Anti-Starvation тесты в CI и стабильность `process-feeder`](p0-liveness-and-anti-starvation.md) — выпилен `auto_download_enabled`, починен `Seq Scan` в `pendingManualDownloadDocumentIds()` (`39.1s → 77ms`), добавлены 15+ Liveness/Anti-Starvation тестов.
 
 ## P1 — Продакшен-готовность, документация и контрактное покрытие
-- [ ] [Бесшовный Production CD (CI + SSH) и 3-уровневая документация](p1-production-cd-and-3-tier-docs.md)
+- [x] [Бесшовный Production CD (CI + SSH) и 3-уровневая документация](p1-production-cd-and-3-tier-docs.md) — реализован CD по SHA, `deploy-prod.sh` (detached `setsid`, drain `0/143`, `timeout 900` + `PGOPTIONS`, явный `ROLLBACK FAILED`, проверка `agelto-supervisor`), 7 тестов `test_deploy_prod.py`, 3-уровневая документация (`AGENTS.md` / `.agents/guidelines.md` / `docs/dev/`), пройдено ревью **Opus 5.5 High**.
 - [ ] [Углубление Replay / Contract-фикстур ЕИС и AgentHub](p1-eis-agenthub-replay-fixtures.md)
 
 ## P2 — Архитектурная чистота, смежные пакеты и R&D-продукт

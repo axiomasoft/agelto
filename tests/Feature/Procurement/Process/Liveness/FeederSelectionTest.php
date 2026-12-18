@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
 use Illuminate\Database\Events\QueryExecuted;
@@ -66,4 +67,16 @@ test('пустые выборки DocumentFeeder оставляют точки h
         }
     });
     expect(implode(' ', $steps))->toContain('orphans heartbeat pending');
+});
+
+test('поиск ручных загрузок использует частичный индекс вместо обхода истории запусков для каждого документа', function (): void {
+    $repository = app(DocumentWorkRepository::class);
+    $queries = DB::pretend(fn () => $repository->pendingManualDownloadDocumentIds());
+    $query = $queries[array_key_last($queries)];
+
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $plan = implode("\n", array_column(DB::select('EXPLAIN (COSTS OFF) '.$query['query']), 'QUERY PLAN'));
+
+    expect($plan)->toMatch('/prc_(runs_manual_gc|retention_manual)_idx/')
+        ->not->toContain('Seq Scan on prc_process_runs');
 });

@@ -187,16 +187,12 @@ final class PipelineSettingsPage extends Page
             ->id('pipeline_concurrency')
             ->icon(Heroicon::OutlinedQueueList)
             ->schema([
-                Section::make('Автозапуск фидеров')
+                Section::make('Автоматизация документов')
                     ->schema([
-                        Toggle::make('pipeline_concurrency.auto_download_enabled')
-                            ->label('Автоматическое скачивание (DocumentFeeder)')
-                            ->helperText('При детализации сохраняются только ссылки. Автозагрузка файлов требует включённого автоанализа.'),
                         Toggle::make('pipeline_concurrency.auto_analysis_enabled')
-                            ->label('Автоматический анализ и парсинг (AnalysisFeeder)')
-                            ->helperText('Пауза останавливает новые автоматические загрузки. Ручной запуск анализа доступен в документах.'),
-                    ])
-                    ->columns(2),
+                            ->label('Автоматическая загрузка и анализ документов')
+                            ->helperText('Пауза останавливает новые автоматические загрузки и запуск анализа. Ручной запуск анализа доступен в документах.'),
+                    ]),
                 Section::make('Лимиты параллельных слотов пула (живая синхронизация)')
                     ->description('Значения применяются без перезапуска Horizon и не должны превышать (maxProcesses − 1) соответствующего супервизора.')
                     ->schema([
