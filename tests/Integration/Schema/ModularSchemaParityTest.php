@@ -47,8 +47,19 @@ test('adopted llm_* and bh_* tables match fresh package migrations with zero sch
             }
         }
 
-        // Индекс принадлежит Agelto и добавляется поверх схемы пакета миграцией 2026_12_17_110000.
+        // Индексы Agelto поверх схем пакетов (миграции 2026_12_17_110000 и 2026_12_19_100000).
         DB::unprepared('CREATE INDEX prc_bh_artifact_gc_idx ON bh_tasks (artifact_ref) WHERE artifact_ref IS NOT NULL');
+        DB::unprepared('CREATE INDEX llm_calls_failure_call_idx ON llm_provider_calls (failure_code, physical_call_id) WHERE failure_code IS NOT NULL');
+        DB::unprepared(<<<'SQL'
+            CREATE INDEX llm_async_ingest_invalid_idx ON llm_async_operations (physical_call_id)
+            WHERE last_error_code = 'ingest_invalid_input'
+               OR CASE WHEN terminal_receipt_body IS JSON OBJECT THEN
+                   COALESCE(
+                       NULLIF(terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
+                       NULLIF(terminal_receipt_body::jsonb->>'error_code', '')
+                   )
+               END = 'ingest_invalid_input'
+            SQL);
 
         DB::unprepared("SET search_path TO {$origSearchPath}");
 

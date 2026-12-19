@@ -123,11 +123,20 @@ function acceptanceRelay(): string
 /** Instance reconcile daemon с категориями настоящего RecoveryReconciler, один tick. */
 function acceptanceReconcile(): string
 {
-    return '\Tests\Support\ProcessCore\FinalizeFixtures::bind(\App\Enums\Procurement\Process\Core\StageCode::Listing);'
-        .'$daemon = app(\App\Services\Procurement\Process\Daemons\ReconcileDaemon::class);'
-        .'foreach (app(\App\Services\Procurement\Process\Daemons\RecoveryReconciler::class)->categories() as $category) { $daemon->register($category); }'
-        .'$tick = $daemon->tick();'
-        .'return ["processed" => $tick->processed, "error" => $tick->errorCode];';
+    // Контейнер добавляет фоновые категории через afterResolving. Их счётчики не относятся к восстановлению work.
+    return <<<'PHP'
+        \Tests\Support\ProcessCore\FinalizeFixtures::bind(\App\Enums\Procurement\Process\Core\StageCode::Listing);
+        $daemon = new \App\Services\Procurement\Process\Daemons\ReconcileDaemon(
+            app(\App\Services\Procurement\Process\Daemons\DaemonPolicy::class),
+            app(\App\Services\Procurement\Process\Execution\ProcessAuthoritySync::class),
+        );
+        foreach (app(\App\Services\Procurement\Process\Daemons\RecoveryReconciler::class)->categories() as $category) {
+            $daemon->register($category);
+        }
+        $tick = $daemon->tick();
+
+        return ['processed' => $tick->processed, 'error' => $tick->errorCode];
+        PHP;
 }
 
 /**
