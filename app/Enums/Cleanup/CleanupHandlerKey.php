@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enums\Cleanup;
+
+enum CleanupHandlerKey: string
+{
+    case ProcessOutbox = 'process.outbox';
+    case AnalysisStates = 'analysis.states';
+    case AnalysisDrift = 'analysis.drift';
+    case DocumentsBlobs = 'documents.blobs';
+    case DocumentsRepresentations = 'documents.representations';
+    case DocumentsNonEstimates = 'documents.non_estimates';
+    case DocumentsTemporary = 'documents.temporary';
+    case ProcessTransitions = 'process.transitions';
+    case ProcessRaw = 'process.raw';
+    case ProcessStaged = 'process.staged';
+    case AnalysisDiagnostics = 'analysis.diagnostics';
+    case ProxymaRetention = 'proxyma.retention';
+    case LlmCaches = 'llm.caches';
+}

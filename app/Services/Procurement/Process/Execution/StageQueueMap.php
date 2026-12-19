@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Execution;
 
+use App\Dto\Procurement\Process\Execution\QueueName;
 use App\Dto\Procurement\Process\Execution\QueueRoute;
 use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -105,11 +106,10 @@ final readonly class StageQueueMap
         }
 
         $queue = $group['resolver']->forWork($wake->workId);
-        if ($queue !== null && ! in_array($queue, $group['queues'], true)) {
-            throw new \LogicException('Unregistered process delivery queue.');
-        }
 
-        return $queue ?? $this->forStage($wake->stage)->queue;
+        return $queue === null
+            ? $this->forStage($wake->stage)->queue
+            : QueueName::registered($queue, $group['queues'])->value;
     }
 
     /** Маршрут существует у каждой stage: отсутствие — дефект сборки, а не runtime default. */

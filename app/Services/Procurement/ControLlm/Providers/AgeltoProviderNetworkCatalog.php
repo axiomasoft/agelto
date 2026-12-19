@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Providers;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use ControLlm\Errors\UnknownProviderDriver;
 use ControLlm\Infrastructure\Repositories\LlmProviderReadRepository;
@@ -24,7 +25,7 @@ final readonly class AgeltoProviderNetworkCatalog
         $origins = [];
         foreach ($this->configured->active() as $configuration) {
             $baseUrl = is_string($configuration->base_url) ? trim($configuration->base_url) : '';
-            if ($configuration->driver === 'agenthub') {
+            if ($configuration->driver === BuiltinProvider::AgentHub->value) {
                 $hubUrls = $baseUrl !== '' ? [$baseUrl] : [];
                 foreach ($this->agentHubConnections() as $connection) {
                     if (! in_array($connection->origin, $hubUrls, true)) {
@@ -40,8 +41,8 @@ final readonly class AgeltoProviderNetworkCatalog
             }
 
             $origins[$configuration->code] = [match ($configuration->driver) {
-                'openai' => $baseUrl !== '' ? $baseUrl : 'https://api.openai.com',
-                'gemini' => $baseUrl !== '' ? $baseUrl : 'https://generativelanguage.googleapis.com',
+                BuiltinProvider::OpenAi->value => $baseUrl !== '' ? $baseUrl : 'https://api.openai.com',
+                BuiltinProvider::Gemini->value => $baseUrl !== '' ? $baseUrl : 'https://generativelanguage.googleapis.com',
                 'openai_compatible' => $baseUrl !== ''
                     ? $baseUrl : throw new RuntimeException('OpenAI-compatible provider has no configured base URL.'),
                 default => throw new UnknownProviderDriver($configuration->driver),

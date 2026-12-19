@@ -13,6 +13,7 @@ use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Platforms\Eis\EisCatalogRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeStoreRepository;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
@@ -34,12 +35,6 @@ use RuntimeException;
  */
 final readonly class Okpd2NodeSynchronizer
 {
-    /**
-     * Карта живёт по площадкам, а эндпоинт `children.html` — ЕИС-специфика, поэтому синхронизатор
-     * ЕИС знает свою площадку по коду (тот же приём, что `Okpd2NodeSeeder`).
-     */
-    private const string PLATFORM_CODE = 'eis';
-
     public function __construct(
         private Okpd2NodeReadRepository $nodes,
         private Okpd2NodeStoreRepository $store,
@@ -330,11 +325,11 @@ final readonly class Okpd2NodeSynchronizer
 
     private function requirePlatform(): Platform
     {
-        $platform = app(EisCatalogRepository::class)->platform(self::PLATFORM_CODE);
+        $platform = app(EisCatalogRepository::class)->platform(EisDefinition::CODE);
 
         if (! $platform instanceof Platform) {
             throw new RuntimeException(
-                'Пересборка карты ОКПД2: площадка `'.self::PLATFORM_CODE.'` не найдена — '
+                'Пересборка карты ОКПД2: площадка `'.EisDefinition::CODE.'` не найдена — '
                 .'прогоните EisPlatformSeeder.'
             );
         }

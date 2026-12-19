@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Document\Retention;
 
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
@@ -35,7 +36,7 @@ final readonly class DocumentBlobEviction
         }
         TransactionGuard::forbidActive('Document screening retention');
         $overrides = $this->policies->overrides();
-        $originals = $this->policies->get('documents.blobs', $overrides);
+        $originals = $this->policies->get(CleanupHandlerKey::DocumentsBlobs, $overrides);
         if (! $originals->active() || $originals->hours() > 0) {
             return;
         }
@@ -44,7 +45,7 @@ final readonly class DocumentBlobEviction
         if ($candidate === null || ! $this->evict($candidate, $policy) || ! Config::boolean('documents.retention.representations_enabled')) {
             return;
         }
-        $representations = $this->policies->get('documents.non_estimates', $overrides);
+        $representations = $this->policies->get(CleanupHandlerKey::DocumentsNonEstimates, $overrides);
         if (! $representations->active() || $representations->hours() > 0) {
             return;
         }

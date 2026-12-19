@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Procurement\Document\RetentionMode;
 use App\Services\Cleanup\CleanupPolicy;
 use App\Services\Cleanup\CleanupRegistry;
 use Illuminate\Support\Facades\Config;
@@ -29,15 +31,16 @@ final readonly class CleanupPolicyRepository
     }
 
     /** @param array<array-key,mixed>|null $overrides */
-    public function get(string $key, ?array $overrides = null): CleanupPolicy
+    public function get(CleanupHandlerKey|string $key, ?array $overrides = null): CleanupPolicy
     {
+        $key = $key instanceof CleanupHandlerKey ? $key->value : $key;
         $defaults = $this->registry->all()[$key]['defaults'] ?? throw new InvalidArgumentException($key);
-        $defaults['ttl_hours'] = match ($key) {
-            'documents.blobs' => Config::string('documents.retention.policy') === 'after_analysis'
+        $defaults['ttl_hours'] = match (CleanupHandlerKey::tryFrom($key)) {
+            CleanupHandlerKey::DocumentsBlobs => Config::string('documents.retention.policy') === RetentionMode::AfterAnalysis->value
                 ? Config::integer('documents.retention.after_analysis_hours') : 0,
-            'documents.representations' => Config::integer('documents.retention.representation_days') * 24,
-            'documents.temporary' => (int) ceil(Config::integer('documents.temporary_stale_seconds') / 3600),
-            'analysis.diagnostics' => Config::integer('llm.analysis_runtime.retention_days', 30) * 24,
+            CleanupHandlerKey::DocumentsRepresentations => Config::integer('documents.retention.representation_days') * 24,
+            CleanupHandlerKey::DocumentsTemporary => (int) ceil(Config::integer('documents.temporary_stale_seconds') / 3600),
+            CleanupHandlerKey::AnalysisDiagnostics => Config::integer('llm.analysis_runtime.retention_days', 30) * 24,
             default => $defaults['ttl_hours'],
         };
         $override = ($overrides ?? $this->overrides())[$key] ?? [];

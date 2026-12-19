@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document\Storage;
 
+use App\Dto\Procurement\Document\Storage\StorageDomainRef;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Repositories\Procurement\Document\Admission\DocumentHolds;
@@ -283,7 +284,7 @@ final readonly class DocumentBackpressure
 
     private function storageSql(bool $strict): string
     {
-        $where = $strict ? 'TRUE' : "d.domain_key IN (SELECT key FROM configured WHERE ordinal <= 2) OR d.domain_key LIKE 'documents.import:%'";
+        $where = $strict ? 'TRUE' : "d.domain_key IN (SELECT key FROM configured WHERE ordinal <= 2) OR d.domain_key LIKE '".StorageDomainRef::IMPORT_PREFIX."%'";
         $resume = $strict ? ResumeBudget::SQL : '';
 
         return "WITH configured(key,ordinal) AS (VALUES (?::text,1),(?,2),(?,3),(?,4)),

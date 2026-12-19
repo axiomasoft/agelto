@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Delivery\ProcessSupervisor;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Settings\DocumentAcquisitionSettings;
 use Illuminate\Contracts\Config\Repository;
@@ -115,7 +116,7 @@ final class PreparePolicy
         $job = $config->integer('process.queues.prepare.job_timeout');
         $claim = $config->integer('process.stages.prepare.claim_visibility');
         $lease = $config->integer('process.stages.prepare.lease');
-        $horizon = $config->integer('horizon.defaults.supervisor-process-prepare.timeout');
+        $horizon = $config->integer('horizon.defaults.'.ProcessSupervisor::Prepare->value.'.timeout');
         $grace = $this->integer($config, 'kill_grace_seconds', 300);
         if ($slice >= $job || $job >= $claim || $job >= $horizon || $horizon + $grace >= $lease) {
             throw new \InvalidArgumentException('Invalid prepare slice, job, claim or worker shutdown deadlines.');

@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Delivery\ProcessQueue;
 use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 
 /*
@@ -88,17 +90,17 @@ return [
     // проверяет slice < job timeout < Horizon timeout < retry_after < lease. Redis default
     // connection и supervisor-1 остаются для не-Process jobs (notifications/mail).
     'queue_groups' => env('PROCESS_AI_SUBTYPE_QUEUES', false)
-        ? ['extraction' => ExtractionQueueGroup::class]
+        ? [StageCode::Extraction->value => ExtractionQueueGroup::class]
         : [],
     'queues' => [
-        'listing' => ['connection' => 'process_long', 'queue' => 'process-listing', 'job_timeout' => 260],
-        'detail' => ['connection' => 'process_short', 'queue' => 'process-acquisition', 'job_timeout' => 110],
-        'status_refresh' => ['connection' => 'process_short', 'queue' => 'process-acquisition', 'job_timeout' => 110],
-        'download' => ['connection' => 'process_download', 'queue' => 'process-download', 'job_timeout' => 360],
-        'prepare' => ['connection' => 'process_long', 'queue' => 'process-prepare', 'job_timeout' => 260],
-        'screening' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 400],
-        'extraction' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 400],
-        'publication' => ['connection' => 'process_short', 'queue' => 'process-publication', 'job_timeout' => 110],
+        StageCode::Listing->value => ProcessQueue::Listing->route(260),
+        StageCode::Detail->value => ProcessQueue::Acquisition->route(110),
+        StageCode::StatusRefresh->value => ProcessQueue::Acquisition->route(110),
+        StageCode::Download->value => ProcessQueue::Download->route(360),
+        StageCode::Prepare->value => ProcessQueue::Prepare->route(260),
+        StageCode::Screening->value => ProcessQueue::Ai->route(400),
+        StageCode::Extraction->value => ProcessQueue::Ai->route(400),
+        StageCode::Publication->value => ProcessQueue::Publication->route(110),
     ],
 
     // Process daemons: отдельные relay/reconcile/feed процессы, не scheduler. Liveness —

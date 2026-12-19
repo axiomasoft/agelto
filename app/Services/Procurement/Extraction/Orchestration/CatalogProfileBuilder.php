@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\TransportKind;
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Execution\ProviderCodecs;
@@ -191,7 +193,7 @@ final class CatalogProfileBuilder
 
     private static function assertDirectProvider(Provider $provider, ProviderCodecs $codecs): void
     {
-        if ($provider->code === 'agenthub' || $provider->transport_kind === 'agenthub_gateway' || ! $codecs->has($provider->driver)) {
+        if ($provider->code === BuiltinProvider::AgentHub->value || $provider->transport_kind === TransportKind::AgentHubGateway->value || ! $codecs->has($provider->driver)) {
             throw new \InvalidArgumentException('llm.catalog: provider has no activated owning transport.');
         }
     }

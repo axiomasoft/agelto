@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Platforms\Eis\Documents;
 
+use App\Services\Platforms\Eis\EisDefinition;
 use BrowseHub\Configuration\ChallengeProfilesOptions;
 use BrowseHub\Contracts\Challenges\ChallengeProfileProvider;
 use BrowseHub\Domain\Dto\ChallengeMarker;
@@ -24,11 +25,11 @@ final readonly class PlatformChallengeProfileProvider implements ChallengeProfil
         $validator = new ChallengeProfileValidator;
         $profiles = $options->profiles;
 
-        if (! array_key_exists('eis', $profiles)) {
-            $profiles['eis'] = $validator->validate(
+        if (! array_key_exists(EisDefinition::CODE, $profiles)) {
+            $profiles[EisDefinition::CODE] = $validator->validate(
                 new ChallengeProfile(
                     schemaVersion: 1,
-                    profileKey: 'eis',
+                    profileKey: EisDefinition::CODE,
                     bodyPrefixBytes: 8192,
                     cookieSyncDomains: ['zakupki.gov.ru'],
                     sessionCookiePrefixes: ['techaro.lol-anubis-'],

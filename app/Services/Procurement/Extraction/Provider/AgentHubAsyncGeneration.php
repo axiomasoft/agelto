@@ -11,6 +11,8 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ExecutionVia;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -867,7 +869,7 @@ final readonly class AgentHubAsyncGeneration
         $billingMode = $context->billingMode ?? ($context->options['billing_mode'] ?? null);
         $executionVia = $context->options['execution_via'] ?? null;
 
-        return $billingMode === 'subscription_quota' || $executionVia === 'agenthub_cli';
+        return $billingMode === 'subscription_quota' || $executionVia === ExecutionVia::AgentHubCli->value;
     }
 
     public static function isRetryBudgetExhausted(int $attemptedCalls): bool
@@ -1339,14 +1341,14 @@ final readonly class AgentHubAsyncGeneration
 
         if ($failoverOutcome instanceof ResolvedExecutionTarget) {
             $nextContext = AnalysisContextFactory::fromTarget($failoverOutcome);
-            if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $nextContext->provider !== 'agenthub') {
+            if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $nextContext->provider !== BuiltinProvider::AgentHub->value) {
                 return;
             }
             if (! $linkageAlreadyConsumed) {
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
             // При смене аккаунта окно сохраняет контракт rows, даже если цель принимает вложения.
-            if ($this->mapping->effectiveInputMode($run, $workId) === AnalysisInputMode::AttachedDocumentDialogue && $nextContext->provider === 'agenthub'
+            if ($this->mapping->effectiveInputMode($run, $workId) === AnalysisInputMode::AttachedDocumentDialogue && $nextContext->provider === BuiltinProvider::AgentHub->value
                 && ($nextContext->options['input_mode'] ?? null) === AnalysisInputMode::AttachedDocumentDialogue->value
             ) {
                 $attachedKeys = ['attached_schema', 'attached_system', 'attached_user', 'rules_hash', 'attached_schema_name', 'attached_wire_format'];

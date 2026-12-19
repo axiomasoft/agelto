@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Process\Delivery\HorizonRole;
+use App\Enums\Procurement\Process\Delivery\ProcessQueue;
+use App\Enums\Procurement\Process\Delivery\ProcessSupervisor;
 use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Str;
@@ -134,13 +137,13 @@ return [
 
     'waits' => [
         'redis:default' => 60,
-        'process_short:process-acquisition' => 60,
-        'process_short:process-publication' => 60,
-        'process_long:process-listing' => 120,
-        'process_long:process-prepare' => 120,
-        'process_download:process-download' => 120,
-        'process_ai:process-ai' => 120,
-        ...array_fill_keys(array_map(static fn (string $queue): string => 'process_ai:'.$queue, $extractionQueues), 120),
+        ProcessQueue::Acquisition->waitKey() => 60,
+        ProcessQueue::Publication->waitKey() => 60,
+        ProcessQueue::Listing->waitKey() => 120,
+        ProcessQueue::Prepare->waitKey() => 120,
+        ProcessQueue::Download->waitKey() => 120,
+        ProcessQueue::Ai->waitKey() => 120,
+        ...array_fill_keys(array_map(static fn (string $queue): string => ProcessQueue::Ai->connection()->value.':'.$queue, $extractionQueues), 120),
     ],
 
     /*
@@ -262,9 +265,9 @@ return [
         // connection < lease (`StageQueueMap` сверяет цепочку с process.queues). maxProcesses = C+1,
         // authority остаётся ledger. Horizon stop_grace_period >= 370s (max timeout 340 + 30)
         // задаётся compose/deploy и должен покрывать самый долгий supervisor.
-        'supervisor-process-listing' => [
-            'connection' => 'process_long',
-            'queue' => ['process-listing'],
+        ProcessSupervisor::Listing->value => [
+            'connection' => ProcessQueue::Listing->connection()->value,
+            'queue' => [ProcessQueue::Listing->value],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 3,
@@ -276,9 +279,9 @@ return [
             'nice' => 0,
         ],
 
-        'supervisor-process-acquisition' => [
-            'connection' => 'process_short',
-            'queue' => ['process-acquisition'],
+        ProcessSupervisor::Acquisition->value => [
+            'connection' => ProcessQueue::Acquisition->connection()->value,
+            'queue' => [ProcessQueue::Acquisition->value],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 5,
@@ -290,9 +293,9 @@ return [
             'nice' => 0,
         ],
 
-        'supervisor-process-download' => [
-            'connection' => 'process_download',
-            'queue' => ['process-download'],
+        ProcessSupervisor::Download->value => [
+            'connection' => ProcessQueue::Download->connection()->value,
+            'queue' => [ProcessQueue::Download->value],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_DOWNLOAD_MAX_PROCESSES', 10),
@@ -304,9 +307,9 @@ return [
             'nice' => 0,
         ],
 
-        'supervisor-process-prepare' => [
-            'connection' => 'process_long',
-            'queue' => ['process-prepare'],
+        ProcessSupervisor::Prepare->value => [
+            'connection' => ProcessQueue::Prepare->connection()->value,
+            'queue' => [ProcessQueue::Prepare->value],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_PREPARE_MAX_PROCESSES', 8),
@@ -318,9 +321,9 @@ return [
             'nice' => 0,
         ],
 
-        'supervisor-process-ai' => [
-            'connection' => 'process_ai',
-            'queue' => [...$extractionQueues, 'process-ai'],
+        ProcessSupervisor::Ai->value => [
+            'connection' => ProcessQueue::Ai->connection()->value,
+            'queue' => [...$extractionQueues, ProcessQueue::Ai->value],
             'balance' => $extractionQueues !== [] ? 'off' : 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 24),
@@ -332,9 +335,9 @@ return [
             'nice' => 0,
         ],
 
-        'supervisor-process-publication' => [
-            'connection' => 'process_short',
-            'queue' => ['process-publication'],
+        ProcessSupervisor::Publication->value => [
+            'connection' => ProcessQueue::Publication->connection()->value,
+            'queue' => [ProcessQueue::Publication->value],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => (int) env('HORIZON_PUBLICATION_MAX_PROCESSES', 6),
@@ -362,7 +365,7 @@ return [
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
-            'supervisor-process-prepare' => [
+            ProcessSupervisor::Prepare->value => [
                 'maxProcesses' => 0,
             ],
         ],
@@ -374,44 +377,44 @@ return [
         ],
 
         'local-core' => [
-            'supervisor-process-download' => [
+            ProcessSupervisor::Download->value => [
                 'sleep' => 1,
             ],
             // `horizon` container runs with mem_limit=12g and PHP_MEMORY_LIMIT=512M alongside download/listing/publication workers.
-            'supervisor-process-ai' => [
+            ProcessSupervisor::Ai->value => [
                 'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 16),
             ],
             'supervisor-1' => [
                 'maxProcesses' => 3,
             ],
-            'supervisor-process-prepare' => [
+            ProcessSupervisor::Prepare->value => [
                 'maxProcesses' => 0,
             ],
         ],
 
-        'prepare' => [
+        HorizonRole::Prepare->value => [
             'supervisor-1' => [
                 'maxProcesses' => 0,
             ],
-            'supervisor-process-listing' => [
+            ProcessSupervisor::Listing->value => [
                 'maxProcesses' => 0,
             ],
-            'supervisor-process-acquisition' => [
+            ProcessSupervisor::Acquisition->value => [
                 'maxProcesses' => 0,
             ],
-            'supervisor-process-download' => [
+            ProcessSupervisor::Download->value => [
                 'maxProcesses' => 0,
             ],
             // `horizon-prepare` container runs with mem_limit=4g while BoundedToolProcess allows up to 2 GiB per converter child.
-            'supervisor-process-prepare' => [
+            ProcessSupervisor::Prepare->value => [
                 'maxProcesses' => $prepareProcesses,
                 'minProcesses' => $local ? max(1, min(2, $prepareProcesses)) : 1,
                 'sleep' => $local ? 1 : 3,
             ],
-            'supervisor-process-ai' => [
+            ProcessSupervisor::Ai->value => [
                 'maxProcesses' => 0,
             ],
-            'supervisor-process-publication' => [
+            ProcessSupervisor::Publication->value => [
                 'maxProcesses' => 0,
             ],
         ],

@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 
 // Config-only Definition policy, used by validation and explicit catalog sync.
@@ -63,9 +64,9 @@ return [
         'download' => env('EIS_DOWNLOAD_ROUTE_PROFILE', 'eis-download'),
     ],
     // Режим транспорта первичного CSV листинга: `http` или `desktop_browser` (через agelto-desktop-worker + Session-Broker).
-    'listing_transport' => env('EIS_LISTING_TRANSPORT', 'http'),
+    'listing_transport' => env('EIS_LISTING_TRANSPORT', SourceTransport::Http->value),
     // Режим транспорта карточек (HTML-вкладки, viewXml.html, обновление статусов): `http` или `desktop_browser`.
-    'detail_transport' => env('EIS_DETAIL_TRANSPORT', 'http'),
+    'detail_transport' => env('EIS_DETAIL_TRANSPORT', SourceTransport::Http->value),
     // Переключатель формата листинга: `csv` (по умолчанию, до 500 строк/блок) или `rss` (`/epz/order/extendedsearch/rss`).
     'listing_source_mode' => env('EIS_LISTING_SOURCE_MODE', 'csv'),
     // Переключатель источника карточки 44-ФЗ: `html` (4 вкладки), `xml_with_html_fallback` (`printForm/viewXml.html` + fallback на HTML) или `xml`.

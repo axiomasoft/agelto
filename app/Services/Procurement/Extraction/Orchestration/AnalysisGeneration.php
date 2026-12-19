@@ -31,6 +31,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
@@ -321,7 +322,7 @@ final readonly class AnalysisGeneration
             return null;
         }
         $context = $receipt->call->context;
-        if ($context->provider !== 'gemini' || ($context->options['api_surface'] ?? null) !== 'interactions') {
+        if ($context->provider !== BuiltinProvider::Gemini->value || ($context->options['api_surface'] ?? null) !== 'interactions') {
             return null;
         }
 
@@ -401,10 +402,10 @@ final readonly class AnalysisGeneration
 
             throw $denied;
         }
-        $agentHub = $llmContext->provider === 'agenthub';
+        $agentHub = $llmContext->provider === BuiltinProvider::AgentHub->value;
         $trackJournal = $agentHub || $hadSandboxAtEntry;
         $hop = $trackJournal ? ($this->mapping->failoverState($lease->workId, $effectiveScope)['hop_count'] ?? 0) : 0;
-        $isGeminiInteractions = $llmContext->provider === 'gemini'
+        $isGeminiInteractions = $llmContext->provider === BuiltinProvider::Gemini->value
             && ($llmContext->options['api_surface'] ?? null) === 'interactions';
         $interactionScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
         $startedAt = null;
@@ -480,7 +481,7 @@ final readonly class AnalysisGeneration
             $geminiFiles = [];
             $geminiCapabilities = null;
             $actualAttachmentPages = null;
-            if ($llmContext->provider === 'gemini' && $purpose !== TaskPurpose::Screening) {
+            if ($llmContext->provider === BuiltinProvider::Gemini->value && $purpose !== TaskPurpose::Screening) {
                 if (($isGeminiInteractions && ! $run->usesPositionPlan()) || $requiresRawPdfVision) {
                     $geminiCapabilities = $this->geminiCapabilities(
                         $llmContext,
@@ -547,7 +548,7 @@ final readonly class AnalysisGeneration
 
             $inlineFiles = [];
             $openAiCapabilities = null;
-            if ($llmContext->provider === 'openai') {
+            if ($llmContext->provider === BuiltinProvider::OpenAi->value) {
                 $openAiCapabilities = $this->openAiCapabilities($llmContext);
                 if ($purpose !== TaskPurpose::Screening
                     && $requiresRawPdfVision
@@ -833,7 +834,7 @@ final readonly class AnalysisGeneration
         ?int $sliceStart = null,
         ?int $sliceEnd = null,
     ): ?ProviderFileAsset {
-        if ($llmContext->provider !== 'gemini') {
+        if ($llmContext->provider !== BuiltinProvider::Gemini->value) {
             return null;
         }
         if (GeminiGenerateContentClient::isGemini4($llmContext->model) && $llmContext->apiVersion !== 'v1') {
@@ -1287,7 +1288,7 @@ final readonly class AnalysisGeneration
         ?TaskPurpose $purpose = null,
         int $fallbackPageCount = 1,
     ): PricingSnapshot {
-        $compiledSchema = $provider === 'openai'
+        $compiledSchema = $provider === BuiltinProvider::OpenAi->value
             ? (new OpenAiStrictSchemaCompiler)->strictify($generation->schema->definition)
             : $generation->schema->definition;
         $schemaBytes = strlen(CanonicalJson::encode($compiledSchema));

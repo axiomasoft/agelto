@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
@@ -343,8 +344,8 @@ final readonly class AnalysisRunReadRepository
                 'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.thinking_tokens', 'usage.total_tokens')
             ->selectRaw("CASE WHEN coalesce(usage.calls, 0) > 0 THEN coalesce(usage.all_calls_subscription, false)
                 ELSE (coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}') = 'subscription_quota'
-                    OR (recipe_json#>>'{llm,provider}' = 'agenthub' AND coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
-                END AS is_subscription")
+                    OR (recipe_json#>>'{llm,provider}' = ? AND coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
+                END AS is_subscription", [BuiltinProvider::AgentHub->value])
             ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
                     WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN 'superseded'

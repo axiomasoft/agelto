@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\DatasetExample;
@@ -53,7 +54,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
     ): array {
         $attachment = null;
         if ($target->inputMode === 'attached_document_dialogue') {
-            if ($target->account->provider->driver !== 'agenthub') {
+            if ($target->account->provider->driver !== BuiltinProvider::AgentHub->value) {
                 throw new OperationDenied("eval_unsupported_input_mode:{$target->inputMode}");
             }
             $attachment = $this->resolveDocumentAttachment($example->documentVersion);

@@ -108,7 +108,7 @@ final readonly class SourceCatalogSync
     {
         $catalogs = $this->registry->providers();
         if (is_string(config('services.telegram.bot_token')) && config('services.telegram.bot_token') !== '') {
-            $catalogs['telegram'] = new ProviderTargetDefinitions(new ProviderKey('telegram'), [
+            $catalogs[ProviderKey::TELEGRAM] = new ProviderTargetDefinitions(new ProviderKey(ProviderKey::TELEGRAM), [
                 new SourceTargetDefinition('provider:telegram:notification', 'notification', CanonicalOrigin::fromUrl('https://api.telegram.org'), [
                     new RequestProfile('notification.telegram', 5, 10, 10, 65_536, 196_608, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
                 ]),
@@ -118,7 +118,7 @@ final readonly class SourceCatalogSync
             if (isset($catalogs[$key])) {
                 throw new \InvalidArgumentException('Duplicate configured provider catalog: '.$key);
             }
-            if ($key === 'agenthub') {
+            if ($key === ProviderKey::AGENTHUB) {
                 $catalogs[$key] = AgentHubNetwork::targetDefinitions($this->providerFactory, $key, $urls);
 
                 continue;
@@ -162,7 +162,7 @@ final readonly class SourceCatalogSync
                 new RequestProfile('provider.response', 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
                 new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
             ];
-            if (in_array($provider, ['openai', 'gemini'], true)) {
+            if (in_array($provider, [ProviderKey::OPENAI, ProviderKey::GEMINI], true)) {
                 $requestProfiles[] = new RequestProfile('provider.batch', 10, 120, 180, 52_428_800, 52_428_800, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1);
             }
             $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, $requestProfiles, probeUrl: $url.'/');

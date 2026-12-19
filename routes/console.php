@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Telemetry\LogChannel;
 use App\Notifications\PipelineAlert;
 use App\Services\Health\ApplicationReadiness;
@@ -97,7 +98,7 @@ Schedule::command('process:schedule-acquisition')
 
 // Delivery, recovery and document due production belong to durable daemons.
 $cleanupReady = static fn (): bool => $hasTable('cleanup_handler_runs') && $hasTable('prc_settings');
-Schedule::command('cleanup:run --handler=process.outbox --due --apply')
+Schedule::command('cleanup:run --handler='.CleanupHandlerKey::ProcessOutbox->value.' --due --apply')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping(3)

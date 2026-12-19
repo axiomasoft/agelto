@@ -51,7 +51,7 @@ final readonly class TelegramOutbound
                 return app(CallerOutbound::class)->execute($plan, $context,
                     app()->makeWith(CallerGate::class, ['routes' => app(ProfileResolver::class)->outboundRoutes($routes)]),
                     $this->urls ?? new UrlPolicy([$url->origin]), new TransferBudget($profile->maxEntityBytes, $profile->maxEntityBytes), $payload);
-            }, providerKey: new ProviderKey('telegram'), kind: E\OutboundOperationKind::Diagnostic);
+            }, providerKey: new ProviderKey(ProviderKey::TELEGRAM), kind: E\OutboundOperationKind::Diagnostic);
 
         return $result instanceof TransportSucceeded && $result->response->status >= 200 && $result->response->status < 300;
     }

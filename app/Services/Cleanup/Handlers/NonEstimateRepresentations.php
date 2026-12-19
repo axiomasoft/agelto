@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Procurement\Document\EvictedDocumentRepository;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupFailureReport;
@@ -47,7 +48,7 @@ final readonly class NonEstimateRepresentations implements CleanupHandler
                 try {
                     $evicted += (int) $this->eviction->evictRepresentation($row, $context->ttlHours);
                 } catch (\Throwable $error) {
-                    CleanupFailureReport::record('documents.non_estimates', $error);
+                    CleanupFailureReport::record(CleanupHandlerKey::DocumentsNonEstimates->value, $error);
                     $failed++;
                 }
             }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Cleanup\CleanupSignals;
 use App\Repositories\Cleanup\OutboxCleanup;
@@ -26,7 +27,7 @@ final class CleanupStatusCommand extends Command
             $policy = $policies->get($key, $overrides);
             $report[$key] = $signals->read($key, $policy, $now->getTimestamp()) + ['policy' => $policy->toArray()];
             $alarm = $alarm || $report[$key]['alarm'];
-            if ($key === 'process.outbox') {
+            if ($key === CleanupHandlerKey::ProcessOutbox->value) {
                 $report[$key]['effective_batch'] = $catchUp->effective($policy, $now, true)->batch_limit;
                 $report[$key]['outbox'] = $outbox->pressure($now, $policy->hours(), $policy->interval_minutes)
                     + $outbox->capacity($now, $policy->hours(), $policy->interval_minutes)

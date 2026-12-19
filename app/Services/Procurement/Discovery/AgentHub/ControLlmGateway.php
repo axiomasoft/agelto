@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\AgentHub;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Services\Procurement\Analyzers\Estimate\Eval\StandaloneLlmCallRunner;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Discovery\Execution\Admission;
@@ -39,7 +40,7 @@ final class ControLlmGateway implements Gateway
                 excludedTargetIds: array_values(ExecutionTarget::query()->where('id', '<>', $target)->get(['id'])->map(fn (ExecutionTarget $t): string => $t->id)->all()),
             ));
             if (! $resolved instanceof ResolvedExecutionTarget || $resolved->target->id !== $target ||
-                $resolved->account->provider->driver !== 'agenthub' || ! in_array($resolved->inputMode, ['text', 'windowed_structured'], true)) {
+                $resolved->account->provider->driver !== BuiltinProvider::AgentHub->value || ! in_array($resolved->inputMode, ['text', 'windowed_structured'], true)) {
                 throw new DomainException('agenthub_target_unavailable');
             }
             $context = AnalysisContextFactory::withOptions(AnalysisContextFactory::fromTarget($resolved), [

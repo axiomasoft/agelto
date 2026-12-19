@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
 
@@ -27,6 +28,25 @@ final readonly class CleanupRegistry
         }
 
         return $handlers;
+    }
+
+    /**
+     * @param  list<CleanupHandlerKey|string>  $only
+     * @return list<string>
+     */
+    public function keys(array $only = []): array
+    {
+        $registered = array_keys($this->all());
+        if ($only === []) {
+            return $registered;
+        }
+
+        $keys = array_map(static fn (CleanupHandlerKey|string $key): string => $key instanceof CleanupHandlerKey ? $key->value : $key, $only);
+        if (array_diff($keys, $registered) !== []) {
+            throw new InvalidArgumentException('Проверьте обработчик и лимит.');
+        }
+
+        return array_values(array_unique($keys));
     }
 
     public function resolve(string $key): CleanupHandler

@@ -52,7 +52,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
         }
 
         $canonicalOrigin = CanonicalOrigin::fromUrl($origin);
-        $target = $this->targets->targetForCall(null, 'openai', 'provider', $canonicalOrigin->value())
+        $target = $this->targets->targetForCall(null, ProviderKey::OPENAI, 'provider', $canonicalOrigin->value())
             ?? throw new \RuntimeException('OpenAI Costs API target is not configured in prc_source_targets.');
 
         $profile = $this->resolveProfile($target->string('endpoint_policy'));
@@ -90,7 +90,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
             $deadline,
             $deadline,
             probeToken: $probe ? $token : null,
-            providerKey: new ProviderKey('openai'),
+            providerKey: new ProviderKey(ProviderKey::OPENAI),
         ));
 
         try {

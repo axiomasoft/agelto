@@ -31,6 +31,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
@@ -531,7 +532,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
 
     private function shouldRecordSandbox(string $runId, ?PinnedLlmContext $context): bool
     {
-        return $this->journal()->hasSandbox($runId) || $context?->provider === 'agenthub';
+        return $this->journal()->hasSandbox($runId) || $context?->provider === BuiltinProvider::AgentHub->value;
     }
 
     private function recordFailureIfAgentHub(

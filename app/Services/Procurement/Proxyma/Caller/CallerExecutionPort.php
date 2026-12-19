@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network as E;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -126,7 +127,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $targetId = $request->targetId;
         $lease = $context->lease();
         $probe = $lease instanceof OutboundOperationHandle && $lease->kind === E\OutboundOperationKind::Probe;
-        $notification = $source->provider_key === 'telegram' && $source->capability === 'notification'
+        $notification = $source->provider_key === ProviderKey::TELEGRAM && $source->capability === 'notification'
             && $lease instanceof OutboundOperationHandle && $this->records->isCaller($lease->id->value, 'notification.telegram');
         $path = (string) parse_url($plan->url->reveal(), PHP_URL_PATH);
         $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -136,7 +137,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}/(?:receipt|result))$~D", $path) === 1 => 'llm.agenthub.job',
             default => null,
         };
-        $hubService = $source->provider_key === 'agenthub' && $source->capability === 'provider'
+        $hubService = $source->provider_key === ProviderKey::AGENTHUB && $source->capability === 'provider'
             && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
                     && $this->records->isCaller($lease->id->value, $hubReadCaller))
                 || ($lease instanceof OutboundOperationHandle && $plan->method === 'POST' && $path === '/v1/webhooks'
@@ -147,7 +148,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                                 || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path)))))
                         || ($lease->stage === StageCode::Screening
                             && $this->isValidScreeningHubPoll($lease, $plan, $path)))));
-        $billingService = $source->provider_key === 'openai' && $source->capability === 'provider'
+        $billingService = $source->provider_key === ProviderKey::OPENAI && $source->capability === 'provider'
             && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
             && $path === '/v1/organization/costs'
             && $this->records->isCaller($lease->id->value, 'llm.openai.costs');
@@ -164,12 +165,12 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             && (
                 ($this->records->isCaller($lease->id->value, 'eval.standalone')
                     && $this->records->isSending($plan->physicalRequestId->value))
-                || ($source->provider_key === 'agenthub'
+                || ($source->provider_key === ProviderKey::AGENTHUB
                     && $plan->method === 'GET'
                     && $plan->bodyHash === null
                     && preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}(?:/(?:receipt|result))?)$~D", $path) === 1
                     && $this->records->isCaller($lease->id->value, 'eval.agenthub.read'))
-                || ($source->provider_key === 'agenthub'
+                || ($source->provider_key === ProviderKey::AGENTHUB
                     && $plan->method === 'POST'
                     && $plan->bodyHash !== null
                     && $path === '/v1/files'
@@ -441,7 +442,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             };
             $llm = $mapping->effectiveContext($run, $lease->workId, $scope);
             if ($llm != $call->context
-                || $llm->provider !== 'agenthub'
+                || $llm->provider !== BuiltinProvider::AgentHub->value
                 || $operation->string('connection_id') !== ($llm->options['connection_id'] ?? null)) {
                 return false;
             }
@@ -463,7 +464,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
 
     private function resolveDirectBatchCaller(?string $providerKey, OutboundRequestPlan $plan, string $path): ?string
     {
-        if (! in_array($providerKey, ['openai', 'gemini'], true)) {
+        if (! in_array($providerKey, [ProviderKey::OPENAI, ProviderKey::GEMINI], true)) {
             return null;
         }
 
@@ -471,7 +472,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $query = parse_url($rawUrl, PHP_URL_QUERY);
         $hasNoQuery = $query === null && ! str_contains($rawUrl, '?');
 
-        if ($providerKey === 'openai'
+        if ($providerKey === ProviderKey::OPENAI
             && $plan->method === 'POST'
             && $plan->bodyHash !== null
             && $hasNoQuery
@@ -484,12 +485,12 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         }
 
         if ($hasNoQuery) {
-            if (($providerKey === 'openai' && preg_match('~^/v1/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)
-                || ($providerKey === 'gemini' && preg_match('~^/v1(?:beta)?/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)) {
+            if (($providerKey === ProviderKey::OPENAI && preg_match('~^/v1/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)
+                || ($providerKey === ProviderKey::GEMINI && preg_match('~^/v1(?:beta)?/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)) {
                 return 'llm.direct_batch.poll';
             }
 
-            if ($providerKey === 'openai' && preg_match('~^/v1/files/[A-Za-z0-9_-]{1,160}/content$~D', $path) === 1) {
+            if ($providerKey === ProviderKey::OPENAI && preg_match('~^/v1/files/[A-Za-z0-9_-]{1,160}/content$~D', $path) === 1) {
                 return 'llm.direct_batch.download';
             }
 
@@ -505,8 +506,8 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
 
     private function isValidDirectBatchReconcileRequest(string $providerKey, string $path, string $query): bool
     {
-        $isOpenAi = $providerKey === 'openai' && $path === '/v1/batches';
-        $isGemini = $providerKey === 'gemini' && preg_match('~^/v1(?:beta)?/batches$~D', $path) === 1;
+        $isOpenAi = $providerKey === ProviderKey::OPENAI && $path === '/v1/batches';
+        $isGemini = $providerKey === ProviderKey::GEMINI && preg_match('~^/v1(?:beta)?/batches$~D', $path) === 1;
         if (! $isOpenAi && ! $isGemini) {
             return false;
         }

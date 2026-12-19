@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BuiltinProvider;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Configuration\WireOptions;
@@ -34,7 +35,7 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
     #[Override]
     public function key(): string
     {
-        return 'agenthub';
+        return BuiltinProvider::AgentHub->value;
     }
 
     #[Override]

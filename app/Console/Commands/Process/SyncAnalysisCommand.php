@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
@@ -88,7 +89,7 @@ final class SyncAnalysisCommand extends Command
         }
         $providerDefinitions = null;
         if ($hub !== null) {
-            $provider = 'agenthub';
+            $provider = BuiltinProvider::AgentHub->value;
             $account = $hub->account;
             $currency = 'USD';
             $origin = $hub->origin;

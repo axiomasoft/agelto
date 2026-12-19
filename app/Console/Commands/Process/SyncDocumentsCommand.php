@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
-use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Document\Storage\StorageDomainRef;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\DocumentRuntime;
@@ -28,7 +28,8 @@ final class SyncDocumentsCommand extends Command
                 || ! is_int($limits['capacity_bytes'] ?? null) || ! is_int($limits['high_watermark_bytes'] ?? null)) {
                 throw new \InvalidArgumentException('documents.storage.'.$key.': explicit integer capacities required.');
             }
-            $capacity->ensureDomain(ProcessUuid::derived('storage-domain:'.$key), $key, $limits['capacity_bytes'], $limits['high_watermark_bytes']);
+            $domain = StorageDomainRef::configured($key);
+            $capacity->ensureDomain($domain->id, $domain->key, $limits['capacity_bytes'], $limits['high_watermark_bytes']);
         }
         $authority->ensureBaseline();
         foreach ([StageCode::Download, StageCode::Prepare] as $stage) {

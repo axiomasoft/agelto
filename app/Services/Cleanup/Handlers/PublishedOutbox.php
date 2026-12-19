@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Cleanup\CleanupHistory;
 use App\Repositories\Cleanup\OutboxCleanup;
 use App\Services\Cleanup\CleanupContext;
@@ -17,7 +18,7 @@ final readonly class PublishedOutbox implements CleanupHandler
 
     public function run(CleanupContext $context): CleanupResult
     {
-        $reserve = 100 + max(1, (int) ceil(1.5 * $this->history->averageMs('process.outbox')));
+        $reserve = 100 + max(1, (int) ceil(1.5 * $this->history->averageMs(CleanupHandlerKey::ProcessOutbox->value)));
         if (($context->budget?->remainingMs() ?? PHP_INT_MAX) < $reserve) {
             return new CleanupResult(reason: 'partial_budget');
         }

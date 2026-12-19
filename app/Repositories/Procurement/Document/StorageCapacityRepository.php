@@ -6,8 +6,10 @@ namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\StorageCleanupCandidate;
+use App\Dto\Procurement\Document\Storage\StorageDomainRef;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\StorageDomainKey;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
@@ -23,14 +25,15 @@ final readonly class StorageCapacityRepository
     public const int IMPORT_LEASE_SECONDS = 120;
 
     private const string STORED_UPLOAD = "s.work_id IS NULL AND s.operation_id IS NULL AND s.phase = 'prepare'
-        AND EXISTS (SELECT 1 FROM prc_storage_domains d WHERE d.id = s.domain_id AND d.domain_key = 'documents.import:' || s.disk)";
+        AND EXISTS (SELECT 1 FROM prc_storage_domains d WHERE d.id = s.domain_id AND d.domain_key = '".StorageDomainRef::IMPORT_PREFIX."' || s.disk)";
 
     public function __construct(private ProcessTransaction $transactions) {}
 
     /** Explicit provisioning only, never boot-time schema/catalog mutation. */
     public function ensureDomain(ProcessUuid $id, string $key, int $capacity, int $highWatermark): void
     {
-        if (preg_match('/^[a-z][a-z0-9_.:-]{0,95}$/D', $key) !== 1 || $capacity < 1 || $highWatermark < 1 || $highWatermark > $capacity) {
+        StorageDomainRef::validate($key);
+        if ($capacity < 1 || $highWatermark < 1 || $highWatermark > $capacity) {
             throw new \InvalidArgumentException('Invalid storage domain policy.');
         }
         $this->transactions->run(function () use ($id, $key, $capacity, $highWatermark): void {
@@ -62,17 +65,16 @@ final readonly class StorageCapacityRepository
     /** Explicit stored-import provisioning, independent of the reservation-backed upload lifecycle. */
     public function provisionImportDomain(string $disk): ProcessUuid
     {
-        $key = 'documents.import:'.$disk;
-        $domain = ProcessUuid::derived($key);
         // Dotted storage keys are literal array keys.
         $policies = config('documents.storage');
-        $limits = is_array($policies) ? ($policies['documents.originals'] ?? null) : null;
+        $limits = is_array($policies) ? ($policies[StorageDomainKey::Originals->value] ?? null) : null;
         if (! is_array($limits) || ! is_int($limits['capacity_bytes'] ?? null) || ! is_int($limits['high_watermark_bytes'] ?? null)) {
             throw new \LogicException('Missing documents storage policy.');
         }
-        $this->ensureDomain($domain, $key, $limits['capacity_bytes'], $limits['high_watermark_bytes']);
+        $domain = StorageDomainRef::forImport($disk);
+        $this->ensureDomain($domain->id, $domain->key, $limits['capacity_bytes'], $limits['high_watermark_bytes']);
 
-        return $domain;
+        return $domain->id;
     }
 
     public function reserveStoredUpload(string $disk, int $sizeBytes): StorageReservationRequest

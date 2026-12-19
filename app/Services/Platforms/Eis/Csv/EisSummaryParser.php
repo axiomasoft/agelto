@@ -16,6 +16,7 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisSourceClock;
 use App\Services\Procurement\Platform\Contracts\TabularSummaryMapper;
 use Illuminate\Support\Carbon;
@@ -89,7 +90,7 @@ final readonly class EisSummaryParser
         $currency = is_string($rawCurrency) ? trim($rawCurrency) : null;
 
         return new ProcurementSummary(
-            new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue($number)),
+            new SourceIdentity(new PlatformCode(EisDefinition::CODE), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue($number)),
             trim((string) ($mappedItem['title'] ?? $row['Наименование закупки'] ?? '')),
             trim((string) ($mappedItem['sourceStage'] ?? $row['Этап закупки'] ?? '')),
             $published,

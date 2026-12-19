@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Llm;
 
+use App\Enums\Llm\ExecutionVia;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -13,7 +14,7 @@ final readonly class LlmAccountReadRepository
     public function maxAgentHubConcurrency(): ?int
     {
         $max = LlmAccount::query()
-            ->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
+            ->whereIn('execution_via', [ExecutionVia::AgentHubCli->value, ExecutionVia::AgentHubApi->value])
             ->where('locally_enabled', true)
             ->where('is_available_remote', true)
             ->where('status', 'active')

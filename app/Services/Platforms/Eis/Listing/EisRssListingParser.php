@@ -16,6 +16,7 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisXmlLoader;
 
 /**
@@ -133,7 +134,7 @@ final readonly class EisRssListingParser
 
             $summaries[] = new ProcurementSummary(
                 identity: new SourceIdentity(
-                    new PlatformCode('eis'),
+                    new PlatformCode(EisDefinition::CODE),
                     new SourceIdentifierType('registry:44fz'),
                     new SourceIdentifierValue($regNumber),
                 ),

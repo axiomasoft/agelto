@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ExecutionVia;
+use App\Enums\Llm\TransportKind;
 use Carbon\CarbonImmutable;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
@@ -22,7 +25,7 @@ final readonly class ProviderCatalogRepository
             ['code' => $provider],
             [
                 'driver' => $provider,
-                'transport_kind' => $provider === 'agenthub' ? 'agenthub_gateway' : 'direct_api',
+                'transport_kind' => $provider === BuiltinProvider::AgentHub->value ? TransportKind::AgentHubGateway->value : TransportKind::DirectApi->value,
                 'base_url' => $origin,
                 'is_active' => true,
             ],
@@ -38,7 +41,7 @@ final readonly class ProviderCatalogRepository
     {
         $hasAccounts = LlmAccount::query()
             ->where('provider_id', $provider->id)
-            ->where('execution_via', 'direct_api')
+            ->where('execution_via', ExecutionVia::DirectApi->value)
             ->exists();
 
         if (! $hasAccounts) {
@@ -48,7 +51,7 @@ final readonly class ProviderCatalogRepository
         $selectableAccounts = LlmAccount::query()
             ->selectable()
             ->where('provider_id', $provider->id)
-            ->where('execution_via', 'direct_api')
+            ->where('execution_via', ExecutionVia::DirectApi->value)
             ->orderBy('label')
             ->get();
 
@@ -119,7 +122,7 @@ final readonly class ProviderCatalogRepository
     {
         return LlmAccount::query()
             ->with('provider')
-            ->where('execution_via', 'direct_api')
+            ->where('execution_via', ExecutionVia::DirectApi->value)
             ->where(static function ($query) use ($selected): void {
                 $query->where('label', $selected)->orWhere('budget_account_id', $selected);
             })
@@ -158,8 +161,8 @@ final readonly class ProviderCatalogRepository
     {
         return ExecutionTarget::query()->with(['model', 'account.provider'])->selectable()
             ->whereHas('model', fn (Builder $query) => $query->whereNull('eol_date')->orWhereDate('eol_date', '>', today()))
-            ->whereHas('account', fn (Builder $query) => $query->where('execution_via', 'direct_api'))
-            ->whereHas('account.provider', fn (Builder $query) => $query->whereIn('driver', ['openai', 'gemini']));
+            ->whereHas('account', fn (Builder $query) => $query->where('execution_via', ExecutionVia::DirectApi->value))
+            ->whereHas('account.provider', fn (Builder $query) => $query->whereIn('driver', [BuiltinProvider::OpenAi->value, BuiltinProvider::Gemini->value]));
     }
 
     /** @return Collection<int,ExecutionTarget> */
@@ -175,7 +178,7 @@ final readonly class ProviderCatalogRepository
 
     public function lockAgentHub(?string $connection): ?Provider
     {
-        $providerQuery = Provider::on($connection)->where('code', 'agenthub');
+        $providerQuery = Provider::on($connection)->where('code', BuiltinProvider::AgentHub->value);
         $providerQuery->getQuery()->lockForUpdate();
 
         return $providerQuery->first();

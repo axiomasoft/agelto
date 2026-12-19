@@ -8,6 +8,7 @@ use App\Models\Platforms\Eis\EisDetails;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
+use App\Services\Platforms\Eis\EisDefinition;
 use Illuminate\Database\Eloquent\Collection;
 
 final readonly class EisCatalogRepository
@@ -16,7 +17,7 @@ final readonly class EisCatalogRepository
     {
         return Registry::query()
             ->where('code', 'fz44')
-            ->whereHas('platform', static fn ($query) => $query->where('code', 'eis'))
+            ->whereHas('platform', static fn ($query) => $query->where('code', EisDefinition::CODE))
             ->firstOrFail();
     }
 
@@ -24,7 +25,7 @@ final readonly class EisCatalogRepository
     public function activeCrawlers(): Collection
     {
         return Crawler::query()->where('is_active', true)
-            ->whereHas('registry.platform', fn ($query) => $query->where('code', 'eis'))
+            ->whereHas('registry.platform', fn ($query) => $query->where('code', EisDefinition::CODE))
             ->with('registry.platform')->get();
     }
 

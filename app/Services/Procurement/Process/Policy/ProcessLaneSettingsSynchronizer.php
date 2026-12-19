@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Policy;
 
 use App\Enums\Procurement\Process\Core\ManagedLane;
+use App\Enums\Procurement\Process\Delivery\ProcessSupervisor;
 use App\Repositories\Procurement\Process\Authority\LaneSettingsRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -18,12 +19,12 @@ use Spatie\LaravelSettings\Events\SettingsSaved;
  */
 final readonly class ProcessLaneSettingsSynchronizer
 {
-    /** @var array<string, string> settings property => Horizon supervisor key */
+    /** @var array<string, ProcessSupervisor> settings property => Horizon supervisor */
     private const array HORIZON_SUPERVISORS = [
-        'download_max_parallel' => 'supervisor-process-download',
-        'prepare_max_parallel' => 'supervisor-process-prepare',
-        'analysis_max_parallel_documents' => 'supervisor-process-ai',
-        'publication_max_parallel' => 'supervisor-process-publication',
+        'download_max_parallel' => ProcessSupervisor::Download,
+        'prepare_max_parallel' => ProcessSupervisor::Prepare,
+        'analysis_max_parallel_documents' => ProcessSupervisor::Ai,
+        'publication_max_parallel' => ProcessSupervisor::Publication,
     ];
 
     public function __construct(private ProcessTransaction $transaction,
@@ -146,7 +147,7 @@ final readonly class ProcessLaneSettingsSynchronizer
         $errors = [];
 
         foreach (self::HORIZON_SUPERVISORS as $property => $supervisor) {
-            $maxProcesses = config("horizon.defaults.{$supervisor}.maxProcesses");
+            $maxProcesses = config("horizon.defaults.{$supervisor->value}.maxProcesses");
             if (! is_numeric($maxProcesses)) {
                 continue;
             }
@@ -156,7 +157,7 @@ final readonly class ProcessLaneSettingsSynchronizer
 
             if ($value > $maxAllowed) {
                 $errors[$property] = [
-                    "Value {$value} for {$property} must not exceed {$supervisor}.maxProcesses - 1 ({$maxAllowed}).",
+                    "Value {$value} for {$property} must not exceed {$supervisor->value}.maxProcesses - 1 ({$maxAllowed}).",
                 ];
             }
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeoutRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Cleanup\CleanupContext;
@@ -132,9 +133,9 @@ final readonly class OutboxCleanup
                 coalesce(sum(deleted), 0) AS removed,
                 coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms), 0) AS p95
             FROM cleanup_handler_runs
-            WHERE handler='process.outbox' AND status='success'
+            WHERE handler=? AND status='success'
               AND started_at >= ?::timestamptz - interval '24 hours' AND started_at < ?::timestamptz
-            SQL, [$at, $at, min(168, $hours), $at, $at]) ?? throw new \LogicException('Missing outbox capacity');
+            SQL, [$at, $at, min(168, $hours), CleanupHandlerKey::ProcessOutbox->value, $at, $at]) ?? throw new \LogicException('Missing outbox capacity');
 
         return [
             'peak_day' => $stats->int('peak'),

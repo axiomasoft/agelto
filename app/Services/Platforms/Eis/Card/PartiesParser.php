@@ -12,6 +12,7 @@ use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
 use Symfony\Component\DomCrawler\Crawler;
 
@@ -230,9 +231,9 @@ final readonly class PartiesParser
             phone: $this->definition($contact, 'Номер контактного телефона'),
             email: $this->definition($contact, 'Адрес электронной почты'),
             identifiers: $role === ProcurementPartyRole::Customer && $allCodes !== []
-                ? [new OrganizationIdentifierData(platformCode: 'eis', type: 'organization_code', value: $code),
-                    new OrganizationIdentifierData(platformCode: 'eis', type: 'customer_code', value: $allCodes[0])]
-                : [new OrganizationIdentifierData(platformCode: 'eis', type: 'organization_code', value: $code)],
+                ? [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code),
+                    new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $allCodes[0])]
+                : [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code)],
         );
         $person = $this->definition($contact, 'Ответственное должностное лицо');
         $parties = [new PartyData(role: ProcurementPartyRole::Placer, organization: $organization, contactPersonName: $person)];
@@ -245,7 +246,7 @@ final readonly class PartiesParser
                 $parties[] = new PartyData(
                     role: ProcurementPartyRole::Customer,
                     organization: new OrganizationData(fullName: $customerName, identifiers: [
-                        new OrganizationIdentifierData(platformCode: 'eis', type: 'customer_code', value: (string) $customerCode),
+                        new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: (string) $customerCode),
                     ]),
                 );
             }
@@ -264,7 +265,7 @@ final readonly class PartiesParser
         }
 
         $organization = new OrganizationData(fullName: $name, identifiers: [
-            new OrganizationIdentifierData(platformCode: 'eis', type: 'customer_code', value: $codes[0]),
+            new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $codes[0]),
         ]);
 
         return ['parties' => [

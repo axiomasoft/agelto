@@ -17,6 +17,7 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
@@ -443,7 +444,7 @@ final class AnalysisRepository
         $document = LedgerRow::one('SELECT current_version_id FROM prc_documents WHERE id=? FOR UPDATE', [$documentId]);
         $version = LedgerRow::one('SELECT document_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$run->documentVersionId]);
         if ($document?->nullableInt('current_version_id') !== $run->documentVersionId || $version?->int('document_id') !== $documentId
-            || $run->runRole !== AnalysisRunRole::Candidate || $run->generation !== 1 || ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $run->recipe->llm->provider !== 'agenthub')) {
+            || $run->runRole !== AnalysisRunRole::Candidate || $run->generation !== 1 || ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $run->recipe->llm->provider !== BuiltinProvider::AgentHub->value)) {
             throw new \InvalidArgumentException('Invalid candidate source or mode.');
         }
         $this->insertRunLocked($run, $run->expectedAnalysisGeneration);

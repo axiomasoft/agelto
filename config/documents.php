@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Document\StorageDomainKey;
+
 $documentsDisk = env('DOCUMENTS_DISK', 's3');
 
 return [
@@ -62,8 +64,8 @@ return [
     'temporary_directory' => env('PIPELINE_TEMP_DIR', storage_path('app/private/pipeline-tmp')),
 
     'storage' => [
-        'documents.originals' => ['capacity_bytes' => 274877906944, 'high_watermark_bytes' => 219902325555],
-        'documents.temporary' => ['capacity_bytes' => 17179869184, 'high_watermark_bytes' => 13743895347],
+        StorageDomainKey::Originals->value => ['capacity_bytes' => 274877906944, 'high_watermark_bytes' => 219902325555],
+        StorageDomainKey::Temporary->value => ['capacity_bytes' => 17179869184, 'high_watermark_bytes' => 13743895347],
     ],
     'prepare' => [
         'max_ocr_pages' => 300,
@@ -83,16 +85,16 @@ return [
         'tesseract_timeout_seconds' => 60,
         'paddle_bundle' => env('DOCUMENTS_PADDLE_BUNDLE_SHA256'),
         'tools_version' => 'qpdf version 12.2.0 16.7.0+dfsg1 tesseract 5.5.0 pdftotext version 25.03.0 pdfinfo version 25.03.0',
-        'durable_domain' => 'documents.originals',
-        'temporary_domain' => 'documents.temporary',
+        'durable_domain' => StorageDomainKey::Originals->value,
+        'temporary_domain' => StorageDomainKey::Temporary->value,
         'disk' => $documentsDisk,
         'temporary_disk' => 'local',
     ],
     'download' => [
         'max_bytes' => 268435456,
         'revalidation_seconds' => 2592000,
-        'durable_domain' => 'documents.originals',
-        'temporary_domain' => 'documents.temporary',
+        'durable_domain' => StorageDomainKey::Originals->value,
+        'temporary_domain' => StorageDomainKey::Temporary->value,
         'disk' => $documentsDisk,
         'temporary_disk' => 'local',
     ],

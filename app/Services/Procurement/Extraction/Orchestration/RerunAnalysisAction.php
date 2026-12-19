@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\RunKind;
@@ -110,7 +111,7 @@ final readonly class RerunAnalysisAction
         $rawInputMode = $context->options['input_mode'] ?? null;
         $attached = is_string($rawInputMode)
             && $rawInputMode === AnalysisInputMode::AttachedDocumentDialogue->value
-            && $context->provider === 'agenthub';
+            && $context->provider === BuiltinProvider::AgentHub->value;
         $inputMode = $attached
             ? AnalysisInputMode::AttachedDocumentDialogue
             : AnalysisInputMode::WindowedStructured;

@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Enums\Llm\ExecutionVia;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
@@ -111,8 +112,8 @@ final readonly class EscalationTargetSelector
             }
 
             if ($preferSubscription) {
-                $aCli = $a->preferred_execution_via === 'agenthub_cli' ? 0 : 1;
-                $bCli = $b->preferred_execution_via === 'agenthub_cli' ? 0 : 1;
+                $aCli = $a->preferred_execution_via === ExecutionVia::AgentHubCli->value ? 0 : 1;
+                $bCli = $b->preferred_execution_via === ExecutionVia::AgentHubCli->value ? 0 : 1;
                 if ($aCli !== $bCli) {
                     return $aCli <=> $bCli;
                 }

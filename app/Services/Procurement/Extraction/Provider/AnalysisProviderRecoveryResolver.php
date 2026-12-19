@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -76,7 +77,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             || $pinned->recipeHash != $mapping->recipeHash || $pinned->requestEpoch !== $call->authorization->requestEpoch)) {
             throw new ProviderLinkageUnavailable('Pinned provider operation drift.');
         }
-        $async = $call->context->provider === 'agenthub' ? $this->async->get($mapping->physicalCallId) : null;
+        $async = $call->context->provider === BuiltinProvider::AgentHub->value ? $this->async->get($mapping->physicalCallId) : null;
         $directBatchItem = $this->directBatches->findItemByPhysicalCall($mapping->physicalCallId);
         $directBatch = $directBatchItem !== null ? $this->directBatches->findBatch($directBatchItem->batchId) : null;
         $remoteRecovery = false;
@@ -266,7 +267,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             return null;
         }
 
-        return $receipt->call->context->provider === 'agenthub'
+        return $receipt->call->context->provider === BuiltinProvider::AgentHub->value
             ? app(AgentHubAsyncGeneration::class)->knownFailureReason($receipt) : BlockedReason::PolicyReview;
     }
 

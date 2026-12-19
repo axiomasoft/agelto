@@ -41,6 +41,7 @@ use App\Dto\Procurement\Ai\Verification\VerificationContext;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Storage\StorageDomainRef;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
@@ -59,9 +60,11 @@ use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Document\StorageDomainKey;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Estimate\TotalKind;
@@ -1123,7 +1126,8 @@ final class ParseEstimateCommand extends Command
         $capacity = app(StorageCapacityRepository::class);
         $policies = config('documents.storage');
         $ids = [];
-        foreach (['durable' => 'documents.originals', 'temporary' => 'documents.temporary'] as $role => $key) {
+        foreach (['durable' => StorageDomainKey::Originals, 'temporary' => StorageDomainKey::Temporary] as $role => $domain) {
+            $key = $domain->value;
             $existing = $this->evaluation->storageDomain($key);
             if ($existing !== null) {
                 $ids[$role] = new ProcessUuid($existing->string('id'));
@@ -1133,7 +1137,7 @@ final class ParseEstimateCommand extends Command
             $limits = is_array($policies) ? ($policies[$key] ?? null) : null;
             $capacityBytes = is_array($limits) && is_int($limits['capacity_bytes'] ?? null) ? $limits['capacity_bytes'] : 64_000_000;
             $watermarkBytes = is_array($limits) && is_int($limits['high_watermark_bytes'] ?? null) ? $limits['high_watermark_bytes'] : 64_000_000;
-            $id = ProcessUuid::derived('storage-domain:'.$key);
+            $id = StorageDomainRef::configured($domain)->id;
             $capacity->ensureDomain($id, $key, $capacityBytes, $watermarkBytes);
             $ids[$role] = $id;
         }
@@ -1862,7 +1866,7 @@ final class ParseEstimateCommand extends Command
             tasks: new TaskManifest([
                 new TaskSnapshot(TaskPurpose::Rows, $prompt, $schema),
             ]),
-            llm: new PinnedLlmContext('openai', 'default', 'v1', 'gpt-6.2-sol', 'default', [], []),
+            llm: new PinnedLlmContext(BuiltinProvider::OpenAi->value, 'default', 'v1', 'gpt-6.2-sol', 'default', [], []),
             coverage: $coverage,
             currency: 'RUB',
             locale: 'ru-RU',

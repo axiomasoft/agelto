@@ -18,6 +18,7 @@ use App\Models\Procurement\Crawler\Crawler;
 use App\Repositories\Procurement\Crawler\AcquisitionScheduleRepository;
 use App\Repositories\Procurement\Crawler\ListingCoverageRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Procurement\Acquisition\Contracts\CoverageAwareProfilePreparer;
 use App\Services\Procurement\Network\OutboundPolicy;
@@ -39,7 +40,7 @@ final readonly class EisProfilePreparer implements CoverageAwareProfilePreparer
             throw new \InvalidArgumentException('A scoped EIS profile is required.');
         }
         $registry = $profile->registry ?? throw new \InvalidArgumentException('Profile registry is missing.');
-        if ($registry->code !== 'fz44' || $registry->platform?->getAttribute('code') !== 'eis') {
+        if ($registry->code !== 'fz44' || $registry->platform?->getAttribute('code') !== EisDefinition::CODE) {
             throw new \InvalidArgumentException('Unsupported EIS profile registry.');
         }
         if (! $this->canVerifyCoverage() && in_array($kind, [AcquisitionKind::Archive, AcquisitionKind::Delta], true)) {

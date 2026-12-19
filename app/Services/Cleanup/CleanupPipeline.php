@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Cleanup\CleanupHistory;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Cleanup\CleanupSignals;
@@ -27,19 +28,18 @@ final readonly class CleanupPipeline
     ) {}
 
     /**
-     * @param  list<string>  $only
+     * @param  list<CleanupHandlerKey|string>  $only
      * @return array<string,CleanupResult>
      */
     public function run(array $only = [], bool $dryRun = true, bool $due = false, ?int $limit = null): array
     {
-        $keys = array_keys($this->registry->all());
-        if (array_diff($only, $keys) !== [] || ($limit !== null && $limit < 1)) {
+        $keys = $this->registry->keys($only);
+        if ($limit !== null && $limit < 1) {
             throw new InvalidArgumentException('Проверьте обработчик и лимит.');
         }
-        $keys = $only === [] ? $keys : array_values(array_unique($only));
         $groups = [];
         foreach ($keys as $key) {
-            $groups[$key === 'process.outbox' ? 'cleanup.pipeline.process.outbox' : 'cleanup.pipeline'][] = $key;
+            $groups[$key === CleanupHandlerKey::ProcessOutbox->value ? 'cleanup.pipeline.'.$key : 'cleanup.pipeline'][] = $key;
         }
 
         $results = [];
@@ -112,7 +112,7 @@ final readonly class CleanupPipeline
                 if (! $dryRun) {
                     $run ??= $this->history->start($now);
                 }
-                if ($key === 'process.outbox') {
+                if ($key === CleanupHandlerKey::ProcessOutbox->value) {
                     $policy = $this->catchUp->effective($policy, $now, $dryRun);
                 }
                 $context = new CleanupContext($now, $policy->hours(), min($limit ?? PHP_INT_MAX, $policy->batch_limit), $dryRun, $budget, $policy->interval_minutes);

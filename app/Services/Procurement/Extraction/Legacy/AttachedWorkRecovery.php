@@ -19,6 +19,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -105,9 +106,9 @@ final readonly class AttachedWorkRecovery implements StageHandler
             // Старый рецепт проверяем вместе с контекстом, чтобы блокировка попала в телеметрию.
             if (! $run->recipe->supportsLegacyAttachment()
                 || $run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
-                || $llmContext->provider !== 'agenthub') {
+                || $llmContext->provider !== BuiltinProvider::AgentHub->value) {
                 FailureClassifier::record(EstimatePipelineFailure::InvalidRecipeConfiguration);
-                if ($llmContext->provider === 'agenthub' || $this->journal->hasSandbox($run->id->value)) {
+                if ($llmContext->provider === BuiltinProvider::AgentHub->value || $this->journal->hasSandbox($run->id->value)) {
                     $this->recordHandlerEvent(
                         runId: $run->id->value,
                         workId: $lease->workId->value->value,
@@ -632,7 +633,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
 
         $invalidRecipe = $failure instanceof \InvalidArgumentException || $failure instanceof \JsonException;
         if ($invalidRecipe) {
-            if ($llmContext?->provider !== 'agenthub' && ! $this->journal->hasSandbox($run->id->value)) {
+            if ($llmContext?->provider !== BuiltinProvider::AgentHub->value && ! $this->journal->hasSandbox($run->id->value)) {
                 return;
             }
         } elseif ($this->journal->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {

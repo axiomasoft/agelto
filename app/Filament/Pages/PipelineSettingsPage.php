@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Filament\Pages;
 
 use App\Actions\Admin\SavePipelineSettingsAction;
+use App\Enums\Procurement\Document\DownloadTransportMode;
+use App\Enums\Procurement\Process\Delivery\ProcessSupervisor;
 use App\Enums\Telemetry\LogChannel;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Repositories\Procurement\Ai\Execution\TargetOptionsRepository;
@@ -198,7 +200,7 @@ final class PipelineSettingsPage extends Page
                     ->schema([
                         TextInput::make('pipeline_concurrency.download_max_parallel')
                             ->label('Параллельное скачивание (download)')
-                            ->helperText($this->horizonCeilingHelper('supervisor-process-download'))
+                            ->helperText($this->horizonCeilingHelper(ProcessSupervisor::Download))
                             ->numeric()
                             ->integer()
                             ->minValue(1)
@@ -214,7 +216,7 @@ final class PipelineSettingsPage extends Page
                             ->required(),
                         TextInput::make('pipeline_concurrency.prepare_max_parallel')
                             ->label('Параллельная подготовка (prepare)')
-                            ->helperText($this->horizonCeilingHelper('supervisor-process-prepare'))
+                            ->helperText($this->horizonCeilingHelper(ProcessSupervisor::Prepare))
                             ->numeric()
                             ->integer()
                             ->minValue(1)
@@ -222,7 +224,7 @@ final class PipelineSettingsPage extends Page
                             ->required(),
                         TextInput::make('pipeline_concurrency.analysis_max_parallel_documents')
                             ->label('Параллельный анализ документов (analysis*)')
-                            ->helperText($this->horizonCeilingHelper('supervisor-process-ai'))
+                            ->helperText($this->horizonCeilingHelper(ProcessSupervisor::Ai))
                             ->numeric()
                             ->integer()
                             ->minValue(1)
@@ -238,7 +240,7 @@ final class PipelineSettingsPage extends Page
                             ->required(),
                         TextInput::make('pipeline_concurrency.publication_max_parallel')
                             ->label('Параллельная публикация (publication)')
-                            ->helperText($this->horizonCeilingHelper('supervisor-process-publication'))
+                            ->helperText($this->horizonCeilingHelper(ProcessSupervisor::Publication))
                             ->numeric()
                             ->integer()
                             ->minValue(1)
@@ -597,9 +599,9 @@ final class PipelineSettingsPage extends Page
                         Select::make('document_acquisition.eis_download_transport_mode')
                             ->label('Режим транспорта ЕИС')
                             ->options([
-                                'http_then_browser_fallback' => 'HTTP → fallback на desktop-worker',
-                                'http_only' => 'Только HTTP',
-                                'browser_only' => 'Только desktop-worker (браузер)',
+                                DownloadTransportMode::HttpThenBrowserFallback->value => 'HTTP → fallback на desktop-worker',
+                                DownloadTransportMode::HttpOnly->value => 'Только HTTP',
+                                DownloadTransportMode::BrowserOnly->value => 'Только desktop-worker (браузер)',
                             ])
                             ->required(),
                         TextInput::make('document_acquisition.eis_download_route_profile')
@@ -823,17 +825,17 @@ final class PipelineSettingsPage extends Page
             ]);
     }
 
-    private function horizonCeilingHelper(string $supervisor): string
+    private function horizonCeilingHelper(ProcessSupervisor $supervisor): string
     {
-        $maxProcesses = config("horizon.defaults.{$supervisor}.maxProcesses");
+        $maxProcesses = config("horizon.defaults.{$supervisor->value}.maxProcesses");
         if (! is_numeric($maxProcesses)) {
-            return "Супервизор {$supervisor}: потолок maxProcesses не задан.";
+            return "Супервизор {$supervisor->value}: потолок maxProcesses не задан.";
         }
 
         $max = (int) $maxProcesses;
         $allowed = max(1, $max - 1);
 
-        return "Потолок Horizon ({$supervisor}.maxProcesses = {$max}): допустимо ≤ {$allowed}.";
+        return "Потолок Horizon ({$supervisor->value}.maxProcesses = {$max}): допустимо ≤ {$allowed}.";
     }
 
     /** @return array<string, string> */

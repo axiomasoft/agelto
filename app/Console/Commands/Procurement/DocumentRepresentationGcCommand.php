@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Services\Cleanup\CleanupPipeline;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -30,8 +31,8 @@ final class DocumentRepresentationGcCommand extends Command
             return self::FAILURE;
         }
         $nonEstimates = $this->option('non-estimates') === true;
-        $key = $nonEstimates ? 'documents.non_estimates' : 'documents.representations';
-        $result = $pipeline->run([$key], dryRun: ! $apply, limit: $limit)[$key];
+        $key = $nonEstimates ? CleanupHandlerKey::DocumentsNonEstimates : CleanupHandlerKey::DocumentsRepresentations;
+        $result = $pipeline->run([$key], dryRun: ! $apply, limit: $limit)[$key->value];
         $stats = $nonEstimates ? "bytes={$result->bytes} evicted={$result->deleted}" : "archived={$result->archived}";
         $this->line(($apply ? 'apply' : 'dry-run')." eligible={$result->eligible} {$stats} failed={$result->failed}");
 

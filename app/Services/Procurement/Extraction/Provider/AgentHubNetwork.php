@@ -133,7 +133,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
         ?string $contentType = null,
     ): Response {
         TransactionGuard::forbidActive('AgentHub service read');
-        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
+        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
         $profile = $this->registeredProfile($target->string('endpoint_policy'), self::profileCodeFor($connection, $profileCode));
         $url = new SafeUrl($connection->origin.$path);
@@ -157,7 +157,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             ProcessUuid::random(), $token, $probe ? OutboundOperationKind::Probe : OutboundOperationKind::Diagnostic,
             null, $callerCode, ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
             ['system', 'provider:agenthub'], $deadline, $deadline, probeToken: $probe ? $token : null,
-            providerKey: new ProviderKey('agenthub'),
+            providerKey: new ProviderKey(ProviderKey::AGENTHUB),
         ));
         try {
             $context = new OutboundExecutionContext($handle,
@@ -208,7 +208,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
      */
     public static function targetDefinitions(
         AgeltoProviderNetworkCatalog $factory,
-        string $providerKey = 'agenthub',
+        string $providerKey = ProviderKey::AGENTHUB,
         array $extraOrigins = [],
     ): ProviderTargetDefinitions {
         /** @var array<string, array{origin: string, job: RequestProfile, catalog: RequestProfile, extra: array<string, RequestProfile>}> $grouped */
@@ -365,7 +365,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
 
     public function gate(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run, TaskPurpose|string|null $scope = null): AnalysisProviderSendGate
     {
-        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
+        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
 
         return app()->make(AnalysisProviderSendGate::class, [

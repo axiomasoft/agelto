@@ -18,6 +18,7 @@ use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
@@ -148,7 +149,7 @@ final readonly class StandaloneLlmCallRunner
         $inputHash = ContentHash::of($correlationId.':'.$rulesHash.':'.hash('sha256', $userContent).$attachmentFingerprint);
 
         // For AgentHub (especially metered_api), always bind the validated AgentHubPricing cap from connection->pricing.
-        $effectivePricing = $connection->context->provider === 'agenthub'
+        $effectivePricing = $connection->context->provider === BuiltinProvider::AgentHub->value
             ? $connection->pricing
             : ($resolvedPricing ?? $connection->pricing);
 
@@ -175,7 +176,7 @@ final readonly class StandaloneLlmCallRunner
         // Select configured provider route profile BEFORE authorizing or claiming financial send.
         $routes = $this->profileResolver->profile(provider: true);
 
-        $isAgentHub = $connection->context->provider === 'agenthub';
+        $isAgentHub = $connection->context->provider === BuiltinProvider::AgentHub->value;
         $hub = null;
         if ($isAgentHub) {
             $connectionId = $connection->context->options['connection_id'] ?? null;
@@ -852,7 +853,7 @@ final readonly class StandaloneLlmCallRunner
                     $payload,
                 );
             },
-            providerKey: new ProviderKey('agenthub'),
+            providerKey: new ProviderKey(ProviderKey::AGENTHUB),
         );
 
         if (! $outcome instanceof TransportSucceeded) {

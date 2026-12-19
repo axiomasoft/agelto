@@ -45,6 +45,7 @@ use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\ProtocolType;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
@@ -89,7 +90,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
     private function planTabs(DetailRequest $request): array|FetchItemRejected
     {
         $locator = $request->locator;
-        if ($request->registry !== 'fz44' || $request->identity->platform->value !== 'eis'
+        if ($request->registry !== 'fz44' || $request->identity->platform->value !== EisDefinition::CODE
             || $request->identity->type->value !== 'registry:44fz' || $locator?->schemaVersion !== 1
             || ! in_array($locator->codecId, ['eis.card', 'eis.procedure'], true)) {
             throw new \InvalidArgumentException('EIS detail identity/locator mismatch.');
@@ -172,7 +173,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if (in_array($part, ['common-info', 'documents'], true)
             && in_array($this->policy->detailSourceMode, ['xml', 'xml_with_html_fallback'], true)) {
             $resumeHtmlFallback = $this->policy->detailSourceMode === 'xml_with_html_fallback'
-                && $this->policy->detailTransport === 'desktop_browser'
+                && $this->policy->detailTransport === SourceTransport::DesktopBrowser->value
                 && $context instanceof ExecutionContext
                 && $this->desktopTransport !== null
                 && $plans[$part] !== null
@@ -225,7 +226,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         ?ProcessUuid &$desktopTaskId = null,
     ): ResponseEnvelope|FetchDeferred|FetchBlocked {
         $context->tick();
-        $useDesktop = $this->policy->detailTransport === 'desktop_browser'
+        $useDesktop = $this->policy->detailTransport === SourceTransport::DesktopBrowser->value
             && $context instanceof ExecutionContext
             && $this->desktopTransport !== null;
 
@@ -244,7 +245,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $outcome = $this->desktopTransport->fetch(
                 plan: $plan,
                 context: $context,
-                platformCode: 'eis',
+                platformCode: EisDefinition::CODE,
                 routeProfileKey: $request->statusOnly ? $this->policy->statusDesktopRouteProfile : $this->policy->detailDesktopRouteProfile,
                 refererUrl: 'https://zakupki.gov.ru/',
                 expectedFilename: sprintf('eis-%s-%s.%s', $request->identity->value->value, $tab, $ext),

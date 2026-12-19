@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\ExecutionVia;
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use Closure;
 use ControLlm\Configuration\ControLlmOptions;
@@ -228,7 +229,7 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
         $result = $value['result'] ?? null;
         $isSubscriptionCli = $mode === 'subscription_quota'
-            || ($receipt['execution_via'] ?? $value['execution_via'] ?? null) === 'agenthub_cli';
+            || ($receipt['execution_via'] ?? $value['execution_via'] ?? null) === ExecutionVia::AgentHubCli->value;
         $outcome = match (true) {
             $status === 'COMPLETED' && is_string($result)
                 && hash('sha256', $result) === ($receipt['result_sha256'] ?? null) => ReceiptOutcome::Success,

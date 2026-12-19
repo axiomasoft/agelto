@@ -6,6 +6,8 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ExecutionVia;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
@@ -79,7 +81,7 @@ final class AnalysisProviderConnections
 
     public function for(PinnedLlmContext $context): AnalysisProviderConnection
     {
-        if ($context->provider === 'agenthub') {
+        if ($context->provider === BuiltinProvider::AgentHub->value) {
             $id = $context->options['connection_id'] ?? null;
             if (! is_string($id) || ($context->options['failover_policy'] ?? null) !== 'none') {
                 throw new OperationDenied('provider_configuration_hold');
@@ -132,7 +134,7 @@ final class AnalysisProviderConnections
             return;
         }
 
-        if ($context->provider !== 'agenthub' && isset($this->connections[hash('sha256', $context->json)])) {
+        if ($context->provider !== BuiltinProvider::AgentHub->value && isset($this->connections[hash('sha256', $context->json)])) {
             return;
         }
 
@@ -187,7 +189,7 @@ final class AnalysisProviderConnections
         $expectedReuses = is_int($context->options['expected_prefix_reuses'] ?? null)
             ? $context->options['expected_prefix_reuses']
             : 1;
-        $plannedCacheTtl = $context->provider === 'openai' && $expectedReuses >= 2
+        $plannedCacheTtl = $context->provider === BuiltinProvider::OpenAi->value && $expectedReuses >= 2
             ? (is_string($context->options['prompt_cache_ttl'] ?? null) ? $context->options['prompt_cache_ttl'] : '30m')
             : 'none';
         $serviceTier = is_string($context->options['service_tier'] ?? null)
@@ -206,7 +208,7 @@ final class AnalysisProviderConnections
 
         $regionalRaw = $account->provider->connection_config->get('data_residency_multiplier');
         $regionalMultiplier = is_string($regionalRaw) && $regionalRaw !== '' ? $regionalRaw : '1.0';
-        if ($model->vendor === 'openai' && $account->execution_via === 'direct_api') {
+        if ($model->vendor === 'openai' && $account->execution_via === ExecutionVia::DirectApi->value) {
             $budgetSettings = (new SafeLlmSettings)->budget();
             $configuredRegional = $budgetSettings['openai_data_residency_multiplier'];
             if ($configuredRegional !== '') {

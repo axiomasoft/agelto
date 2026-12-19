@@ -25,6 +25,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -213,7 +214,7 @@ final readonly class ScreeningHandler implements StageHandler
         } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             if (! $failure instanceof AgentHubPending && ! $failure instanceof DirectBatchPending) {
                 $llmContext = $this->safeEffectiveContext($run, $lease->workId);
-                if (($this->journal()->hasSandbox($run->id->value) || $llmContext?->provider === 'agenthub')
+                if (($this->journal()->hasSandbox($run->id->value) || $llmContext?->provider === BuiltinProvider::AgentHub->value)
                     && ! $this->journal()->hasRecordedFailure($run->id->value, $lease->attemptId->value)) {
                     $desc = AnalysisSendPolicy::describeFailure($failure);
                     $this->journal()->recordSafely(
@@ -286,7 +287,7 @@ final readonly class ScreeningHandler implements StageHandler
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
             StructuredDisposition::SplitRequired => BlockedReason::ModelResponseIncomplete,
         };
-        if ($blocked !== null && ($this->journal()->hasSandbox($run->id->value) || $receipt->call->context->provider === 'agenthub')) {
+        if ($blocked !== null && ($this->journal()->hasSandbox($run->id->value) || $receipt->call->context->provider === BuiltinProvider::AgentHub->value)) {
             $effort = is_string($receipt->call->context->thinking['effort'] ?? null)
                 ? $receipt->call->context->thinking['effort']
                 : null;

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
+use App\Enums\Procurement\Document\DownloadTransportMode;
+
 final class DocumentAcquisitionSettings extends AgeltoSettings
 {
     public string $eis_download_transport_mode;
@@ -53,7 +55,7 @@ final class DocumentAcquisitionSettings extends AgeltoSettings
     public static function rules(): array
     {
         return [
-            'eis_download_transport_mode' => ['required', 'string', 'in:http_then_browser_fallback,http_only,browser_only'],
+            'eis_download_transport_mode' => ['required', 'string', 'in:'.implode(',', array_column(DownloadTransportMode::cases(), 'value'))],
             'eis_download_route_profile' => ['required', 'string', 'min:1', 'max:128'],
             'eis_http_failures_before_browser_fallback' => ['required', 'integer', 'min:1', 'max:10'],
             'eis_anubis_immediate_browser_fallback' => ['required', 'boolean'],

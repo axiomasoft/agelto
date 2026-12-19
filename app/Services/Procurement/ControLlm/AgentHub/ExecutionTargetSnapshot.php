@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ExecutionVia;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
@@ -37,8 +39,8 @@ final readonly class ExecutionTargetSnapshot
         $effort ??= $target->effectiveDefaultEffort();
         $billingMode = $account->billing_mode;
         $remoteKind = match ($account->execution_via) {
-            'agenthub_cli' => 'cli',
-            'agenthub_api' => 'api',
+            ExecutionVia::AgentHubCli->value => 'cli',
+            ExecutionVia::AgentHubApi->value => 'api',
             default => throw new InvalidArgumentException('Цель AgentHub поддерживает только execution_via agenthub_cli или agenthub_api.'),
         };
         $metered = $billingMode === 'metered_api';
@@ -98,7 +100,7 @@ final readonly class ExecutionTargetSnapshot
         ];
 
         return new PinnedLlmContext(
-            'agenthub',
+            BuiltinProvider::AgentHub->value,
             $account,
             'v1',
             $this->model,

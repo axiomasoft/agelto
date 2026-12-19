@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubProviderDriver;
 use App\Services\Procurement\ControLlm\Prompts\ParsingDictionaryPromptContextProvider;
 use App\Services\Procurement\ControLlm\Rules\AgeltoPurposeAliasResolver;
@@ -76,7 +77,7 @@ final class AgeltoControLlmPlugin implements ExtensionPlugin, WithSlots
             [
                 'slot' => ProviderDriver::class,
                 'id' => 'agelto.agenthub',
-                'key' => 'agenthub',
+                'key' => BuiltinProvider::AgentHub->value,
                 'implementation' => AgentHubProviderDriver::class,
                 'priority' => 10,
             ],

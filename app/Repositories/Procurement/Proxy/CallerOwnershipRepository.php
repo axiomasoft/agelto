@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Proxy;
 
+use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -132,7 +133,7 @@ final readonly class CallerOwnershipRepository
 
     public function telegramSource(string $origin): \stdClass
     {
-        return DB::table('prc_source_targets')->where('provider_key', 'telegram')->where('capability', 'notification')
+        return DB::table('prc_source_targets')->where('provider_key', ProviderKey::TELEGRAM)->where('capability', 'notification')
             ->where('canonical_origin', $origin)->whereNull('retired_at')->sole();
     }
 

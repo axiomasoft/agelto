@@ -38,6 +38,6 @@ return [
         ],
     ],
     'definitions' => [
-        'eis' => EisDefinition::class,
+        EisDefinition::CODE => EisDefinition::class,
     ],
 ];

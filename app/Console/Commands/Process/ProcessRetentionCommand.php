@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Services\Cleanup\CleanupPipeline;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -21,19 +22,26 @@ final class ProcessRetentionCommand extends Command
             return self::INVALID;
         }
 
-        $keys = ['process.transitions', 'process.outbox', 'process.raw', 'process.staged', 'analysis.diagnostics', 'documents.temporary'];
+        $keys = [
+            CleanupHandlerKey::ProcessTransitions,
+            CleanupHandlerKey::ProcessOutbox,
+            CleanupHandlerKey::ProcessRaw,
+            CleanupHandlerKey::ProcessStaged,
+            CleanupHandlerKey::AnalysisDiagnostics,
+            CleanupHandlerKey::DocumentsTemporary,
+        ];
         $published = 0;
         $exit = self::SUCCESS;
         for ($batch = 0; $batch < min(100, $batches) && $keys !== []; $batch++) {
             $results = $pipeline->run($keys, dryRun: false, limit: $limit);
             $keys = [];
             foreach ($results as $key => $result) {
-                if ($key === 'process.outbox') {
+                if ($key === CleanupHandlerKey::ProcessOutbox->value) {
                     $published += $result->deleted;
                 }
                 if ($result->failed > 0) {
                     $exit = self::FAILURE;
-                } elseif (in_array($key, ['process.outbox', 'process.raw'], true) && $result->deleted >= $limit) {
+                } elseif (in_array($key, [CleanupHandlerKey::ProcessOutbox->value, CleanupHandlerKey::ProcessRaw->value], true) && $result->deleted >= $limit) {
                     $keys[] = $key;
                 }
             }

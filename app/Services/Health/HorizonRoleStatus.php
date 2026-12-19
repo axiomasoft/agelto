@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Health;
 
+use App\Enums\Procurement\Process\Delivery\HorizonRole;
+use App\Enums\Procurement\Process\Delivery\ProcessSupervisor;
 use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 
 final readonly class HorizonRoleStatus
 {
     public const array CORE_ENVIRONMENTS = ['production-core', 'staging-core', 'local-core', 'production', 'staging', 'local'];
 
-    public const array PREPARE_ENVIRONMENTS = ['prepare'];
+    public const array PREPARE_ENVIRONMENTS = [HorizonRole::Prepare->value];
 
     public const int STATUS_RUNNING = 0;
 
@@ -26,7 +28,7 @@ final readonly class HorizonRoleStatus
      */
     public static function evaluateRole(array $masters, string $role, ?array $expectedEnvironments = null): int
     {
-        if (! in_array($role, ['core', 'prepare'], true)) {
+        if (HorizonRole::tryFrom($role) === null) {
             return self::STATUS_INACTIVE;
         }
 
@@ -72,7 +74,7 @@ final readonly class HorizonRoleStatus
      */
     public static function allowedEnvironmentsForRole(string $role): array
     {
-        return $role === 'prepare' ? self::PREPARE_ENVIRONMENTS : self::CORE_ENVIRONMENTS;
+        return $role === HorizonRole::Prepare->value ? self::PREPARE_ENVIRONMENTS : self::CORE_ENVIRONMENTS;
     }
 
     public static function hasValidSupervisorsForRole(mixed $supervisors, string $role): bool
@@ -88,13 +90,13 @@ final readonly class HorizonRoleStatus
 
         $hasPrepareSupervisor = false;
         foreach ($names as $name) {
-            if ($name === 'supervisor-process-prepare' || str_ends_with($name, ':supervisor-process-prepare')) {
+            if ($name === ProcessSupervisor::Prepare->value || str_ends_with($name, ':'.ProcessSupervisor::Prepare->value)) {
                 $hasPrepareSupervisor = true;
                 break;
             }
         }
 
-        if ($role === 'prepare') {
+        if ($role === HorizonRole::Prepare->value) {
             return $hasPrepareSupervisor;
         }
 
@@ -113,8 +115,8 @@ final readonly class HorizonRoleStatus
             return self::monolithicMasterIsReady($masters, $configuredEnv);
         }
 
-        return self::evaluateRole($masters, 'core') === self::STATUS_RUNNING
-            && self::evaluateRole($masters, 'prepare') === self::STATUS_RUNNING;
+        return self::evaluateRole($masters, HorizonRole::Core->value) === self::STATUS_RUNNING
+            && self::evaluateRole($masters, HorizonRole::Prepare->value) === self::STATUS_RUNNING;
     }
 
     /**

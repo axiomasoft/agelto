@@ -33,6 +33,8 @@ use Illuminate\Contracts\Config\Repository;
 
 final readonly class EisDefinition implements PlatformDefinitionProvider
 {
+    public const string CODE = 'eis';
+
     public EisPolicy $policy;
 
     private SourceTargetDefinitions $targets;
@@ -51,7 +53,7 @@ final readonly class EisDefinition implements PlatformDefinitionProvider
                 CanonicalOrigin::fromUrl($endpoint->url), [$endpoint->profile],
                 originBudget: $this->policy->originBudget,
                 adapterContract: in_array($capability, ['listing', 'detail'], true)
-                    ? new AdapterContractRef('eis', $capability, '1', '1') : null,
+                    ? new AdapterContractRef(self::CODE, $capability, '1', '1') : null,
                 routeOriginBudget: $this->policy->routeOriginBudget,
                 egressOriginBudget: $this->policy->egressOriginBudget);
         }
@@ -78,14 +80,14 @@ final readonly class EisDefinition implements PlatformDefinitionProvider
                     originBudget: $this->policy->originBudget, routeOriginBudget: $this->policy->routeOriginBudget, egressOriginBudget: $this->policy->egressOriginBudget);
             }
         }
-        $this->targets = new SourceTargetDefinitions('eis', array_values($targets));
+        $this->targets = new SourceTargetDefinitions(self::CODE, array_values($targets));
     }
 
     public function definition(): PlatformDefinition
     {
 
         return new PlatformDefinition(
-            code: new PlatformCode('eis'),
+            code: new PlatformCode(self::CODE),
             version: new AdapterVersion('1'),
             registries: new RegistryDefinitions([new RegistryDefinition('fz44', new SourceIdentifierType('registry:44fz'))]),
             endpoints: $this->policy->endpoints,

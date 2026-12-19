@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Procurement\Document\RepresentationRetentionRepository;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupFailureReport;
@@ -38,7 +39,7 @@ final readonly class Representations implements CleanupHandler
                 try {
                     $retired += (int) $this->eviction->retire($candidate, $days);
                 } catch (\Throwable $error) {
-                    CleanupFailureReport::record('documents.representations', $error);
+                    CleanupFailureReport::record(CleanupHandlerKey::DocumentsRepresentations->value, $error);
                     $failed++;
                 }
             }

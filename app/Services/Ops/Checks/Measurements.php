@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Ops\Checks;
 
+use App\Enums\Procurement\Process\Delivery\HorizonRole;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Health\HorizonRoleStatus;
@@ -62,13 +63,13 @@ final class Measurements implements MeasurementSource
 
         $masters = $repository->all();
         $results = [];
-        foreach (['core', 'prepare'] as $role) {
-            $status = match (HorizonRoleStatus::evaluateRole($masters, $role)) {
+        foreach (HorizonRole::cases() as $role) {
+            $status = match (HorizonRoleStatus::evaluateRole($masters, $role->value)) {
                 HorizonRoleStatus::STATUS_RUNNING => Status::Ok,
                 HorizonRoleStatus::STATUS_PAUSED => Status::Suppressed,
                 default => Status::Breach,
             };
-            $results[] = new CheckResult('T02', 'horizon:'.$role, $at, $status,
+            $results[] = new CheckResult('T02', 'horizon:'.$role->value, $at, $status,
                 $status === Status::Breach ? Severity::Critical : null);
         }
 

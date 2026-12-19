@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Network;
 
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Process\ProxySlotUnavailable;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -91,7 +92,7 @@ final readonly class ProxyPool
             default => null,
         };
 
-        return $transport !== null && config('platforms.'.$row->string('platform').'.'.$transport) === 'desktop_browser';
+        return $transport !== null && config('platforms.'.$row->string('platform').'.'.$transport) === SourceTransport::DesktopBrowser->value;
     }
 
     /** @return list<LedgerRow> */

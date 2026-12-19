@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Cleanup\CleanupRegistry;
 use Illuminate\Console\Attributes\Signature;
@@ -19,7 +20,7 @@ final class RunCleanupCommand extends Command
         $apply = $this->option('apply') === true;
         $only = $this->option('handler');
         $limit = $this->option('limit') === null ? null : filter_var($this->option('limit'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if (($apply && $this->option('dry-run')) || $limit === false || in_array(null, $only, true) || array_diff($only, array_keys($registry->all())) !== []) {
+        if (($apply && $this->option('dry-run')) || $limit === false || in_array(null, $only, true) || array_diff($only, $registry->keys()) !== []) {
             $this->error('Проверьте --handler, --limit и совместимость --apply с --dry-run.');
 
             return self::INVALID;
@@ -29,7 +30,7 @@ final class RunCleanupCommand extends Command
             if ($only !== []) {
                 return self::INVALID;
             }
-            $only = array_diff(array_keys($registry->all()), ['process.outbox']);
+            $only = array_diff($registry->keys(), [CleanupHandlerKey::ProcessOutbox->value]);
             if ($only === []) {
                 return self::SUCCESS;
             }

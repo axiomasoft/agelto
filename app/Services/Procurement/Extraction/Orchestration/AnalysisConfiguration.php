@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\BuiltinProvider;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use ControLlm\Application\Execution\ProviderCodecs;
@@ -86,7 +87,7 @@ final readonly class AnalysisConfiguration
             optional: ['low_speed_seconds', 'request_timeout_seconds'],
         );
         $context = PinnedLlmContext::restore(CanonicalJson::encode($p->object('context')->object));
-        if ($context->provider === 'agenthub' || ! $codecs->has($context->provider)) {
+        if ($context->provider === BuiltinProvider::AgentHub->value || ! $codecs->has($context->provider)) {
             throw new \InvalidArgumentException('llm.profiles_json: provider has no activated owning transport.');
         }
         CatalogProfileBuilder::assertAllowedForNewWork($context->model);

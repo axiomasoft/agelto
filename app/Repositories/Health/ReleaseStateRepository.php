@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Health;
 
+use App\Enums\Llm\BuiltinProvider;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
@@ -23,8 +24,8 @@ final readonly class ReleaseStateRepository
         $registry = $eis instanceof Platform
             ? Registry::query()->where('platform_id', $eis->id)->where('code', 'fz44')->first()
             : null;
-        $gemini = Provider::query()->where('code', 'gemini')->first();
-        $openai = Provider::query()->where('code', 'openai')->first();
+        $gemini = Provider::query()->where('code', BuiltinProvider::Gemini->value)->first();
+        $openai = Provider::query()->where('code', BuiltinProvider::OpenAi->value)->first();
 
         return Platform::query()->where('code', Platform::TRAINING_CODE)->exists()
             && $eis instanceof Platform

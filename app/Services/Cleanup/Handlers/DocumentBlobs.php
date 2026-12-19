@@ -6,6 +6,7 @@ namespace App\Services\Cleanup\Handlers;
 
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Cleanup\BlobSweep;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
@@ -102,7 +103,7 @@ final readonly class DocumentBlobs implements CleanupHandler
                     $skipped++;
                 }
             } catch (\Throwable $error) {
-                CleanupFailureReport::record('documents.blobs', $error, $blob->id);
+                CleanupFailureReport::record(CleanupHandlerKey::DocumentsBlobs->value, $error, $blob->id);
                 Cache::put($retry, $error::class, 300);
                 $failed++;
             }

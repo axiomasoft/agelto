@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
@@ -22,22 +23,6 @@ use Illuminate\Support\Facades\DB;
 /** Runtime rows are keyed by work and exact physical call, without an expiry. */
 final readonly class ProviderRecoverySchedule
 {
-    // AgentHub can look up a job by physical id. Never infer absence of that key from a missing async row.
-    private const string MISSING = <<<'SQL'
-        m.recovery_active AND m.expected_input_hash=w.input_hash
-        AND m.physical_call_id::text=w.checkpoint->'provider_recovery_plan'->>'physical_call_id'
-        AND c.logical_request_id=m.logical_request_id AND c.owner_attempt_id=m.attempt_id
-        AND c.request_epoch=q.request_epoch AND m.recipe_hash=q.recipe_hash
-        AND c.send_claimed_at IS NOT NULL AND c.outcome='unknown'
-        AND c.receipt_state='unknown' AND c.receipt_hash IS NULL
-        AND q.state IN ('unknown','abandoned_unknown') AND q.idempotency_key IS NULL
-        AND q.consumer_correlation_id=w.id::text
-        AND q.context_json->>'provider'<>'agenthub'
-        AND a.physical_call_id IS NULL AND i.physical_call_id IS NULL
-        AND b.state IN ('settled','released')
-        AND (b.upper_bound=0 OR b.settled_amount>0 OR c.cost_actual=0)
-        SQL;
-
     private const string EVIDENCE = <<<'SQL'
         encode(sha256(convert_to(jsonb_build_array(
             w.generation,w.checkpoint_seq,w.checkpoint->'provider_recovery_plan',
@@ -70,7 +55,7 @@ final readonly class ProviderRecoverySchedule
     public function blocked(int $limit, ?array &$cursor): array
     {
         $joins = self::JOINS;
-        $missing = self::MISSING;
+        $missing = self::missingPredicate();
         $hash = self::EVIDENCE;
         $rows = LedgerRow::all(<<<SQL
             WITH candidates AS (
@@ -197,7 +182,7 @@ final readonly class ProviderRecoverySchedule
         ProviderEvidenceRetention::protectLocked($physical);
         if ($failure === null) {
             $joins = self::JOINS;
-            $missing = self::MISSING;
+            $missing = self::missingPredicate();
             $hash = self::EVIDENCE;
             DB::update(<<<SQL
                 UPDATE prc_work_runtime_states s SET payload=payload || jsonb_build_object(
@@ -225,7 +210,7 @@ final readonly class ProviderRecoverySchedule
     public function evidence(WorkId $work, ProviderRecoveryPlan $plan): ?LedgerRow
     {
         $joins = self::JOINS;
-        $missing = self::MISSING;
+        $missing = self::missingPredicate();
         $hash = self::EVIDENCE;
 
         return LedgerRow::one(<<<SQL
@@ -256,5 +241,26 @@ final readonly class ProviderRecoverySchedule
             FROM observation
             SQL, [$work->value->value, $plan->physicalCallId->value, $plan->logicalRequestId->value,
             $plan->requestEpoch, MissingLinkage::VERSION]);
+    }
+
+    // AgentHub can look up a job by physical id. Never infer absence of that key from a missing async row.
+    private static function missingPredicate(): string
+    {
+        $agentHub = BuiltinProvider::AgentHub->value;
+
+        return <<<SQL
+            m.recovery_active AND m.expected_input_hash=w.input_hash
+            AND m.physical_call_id::text=w.checkpoint->'provider_recovery_plan'->>'physical_call_id'
+            AND c.logical_request_id=m.logical_request_id AND c.owner_attempt_id=m.attempt_id
+            AND c.request_epoch=q.request_epoch AND m.recipe_hash=q.recipe_hash
+            AND c.send_claimed_at IS NOT NULL AND c.outcome='unknown'
+            AND c.receipt_state='unknown' AND c.receipt_hash IS NULL
+            AND q.state IN ('unknown','abandoned_unknown') AND q.idempotency_key IS NULL
+            AND q.consumer_correlation_id=w.id::text
+            AND q.context_json->>'provider'<>'{$agentHub}'
+            AND a.physical_call_id IS NULL AND i.physical_call_id IS NULL
+            AND b.state IN ('settled','released')
+            AND (b.upper_bound=0 OR b.settled_amount>0 OR c.cost_actual=0)
+            SQL;
     }
 }

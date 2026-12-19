@@ -8,6 +8,7 @@ use App\Dto\Procurement\Platform\Definition\EndpointCatalog;
 use App\Dto\Procurement\Platform\Definition\EndpointDefinition;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use DateTimeZone;
 use Illuminate\Contracts\Config\Repository;
@@ -177,8 +178,8 @@ final readonly class EisPolicy
         }
         $this->stageRouteProfiles = $resolvedProfiles;
 
-        $listingTransport = $root['listing_transport'] ?? 'http';
-        if (! is_string($listingTransport) || ! in_array($listingTransport, ['http', 'desktop_browser'], true)) {
+        $listingTransport = $root['listing_transport'] ?? SourceTransport::Http->value;
+        if (! is_string($listingTransport) || SourceTransport::tryFrom($listingTransport) === null) {
             throw new InvalidPlatformDefinition('platforms.eis.listing_transport: expected http or desktop_browser.');
         }
         $this->listingTransport = $listingTransport;
@@ -215,8 +216,8 @@ final readonly class EisPolicy
         }
         $this->listingDesktopAllowDirect = $allowDirect;
 
-        $detailTransport = $root['detail_transport'] ?? 'http';
-        if (! is_string($detailTransport) || ! in_array($detailTransport, ['http', 'desktop_browser'], true)) {
+        $detailTransport = $root['detail_transport'] ?? SourceTransport::Http->value;
+        if (! is_string($detailTransport) || SourceTransport::tryFrom($detailTransport) === null) {
             throw new InvalidPlatformDefinition('platforms.eis.detail_transport: expected http or desktop_browser.');
         }
         $this->detailTransport = $detailTransport;

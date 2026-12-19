@@ -41,6 +41,7 @@ use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Enums\Procurement\Platform\TerminalProof;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
@@ -128,7 +129,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             throw new \InvalidArgumentException('Unfiltered listing comparison requires a diagnostic operation.');
         }
         $plan = $this->plan($request);
-        $useDesktop = $this->policy->listingTransport === 'desktop_browser'
+        $useDesktop = $this->policy->listingTransport === SourceTransport::DesktopBrowser->value
             && $context instanceof ExecutionContext
             && $this->desktopTransport !== null;
 
@@ -148,7 +149,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             $outcome = $this->desktopTransport->fetch(
                 plan: $plan,
                 context: $context,
-                platformCode: 'eis',
+                platformCode: EisDefinition::CODE,
                 routeProfileKey: $this->policy->listingDesktopRouteProfile,
                 refererUrl: 'https://zakupki.gov.ru/',
                 expectedFilename: sprintf('eis-listing-%s-r%d.%s', $cursor->day, $cursor->firstRow, $ext),

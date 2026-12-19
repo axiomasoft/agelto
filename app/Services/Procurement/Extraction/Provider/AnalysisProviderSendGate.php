@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -99,7 +100,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         };
         $llm = $this->mapping->effectiveContext($run, $lease->workId, $serviceScope);
         $path = parse_url($plan->url->reveal(), PHP_URL_PATH);
-        if ($llm->provider !== 'agenthub' || $plan->targetId != $this->target
+        if ($llm->provider !== BuiltinProvider::AgentHub->value || $plan->targetId != $this->target
             || ! $this->urlPolicy->allows($plan->url)) {
             throw new OperationDenied('consumer_operation_drift');
         }
@@ -436,8 +437,8 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $path = is_string($path) ? $path : '';
 
         return match ($context->provider) {
-            'openai' => 'responses',
-            'gemini' => (in_array($wire->operation->identity->purpose, [
+            BuiltinProvider::OpenAi->value => 'responses',
+            BuiltinProvider::Gemini->value => (in_array($wire->operation->identity->purpose, [
                 OperationPurpose::FileUpload,
                 OperationPurpose::CacheCreate,
                 OperationPurpose::CacheRefresh,

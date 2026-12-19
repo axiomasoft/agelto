@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Enums\Procurement\Process\Delivery\HorizonRole;
 use App\Services\Health\HorizonRoleStatus;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -27,65 +28,61 @@ final class HorizonRoleStatusCommand extends Command
 
         $expectedEnvironments = $this->resolveExpectedEnvironments($role);
         if ($expectedEnvironments === null) {
-            $this->components->error("Horizon environment does not match role [{$role}].");
+            $this->components->error("Horizon environment does not match role [{$role->value}].");
 
             return self::INVALID;
         }
 
         $status = HorizonRoleStatus::evaluateRole(
             $masterSupervisorRepository->all(),
-            $role,
+            $role->value,
             $expectedEnvironments,
         );
 
         if ($status === HorizonRoleStatus::STATUS_RUNNING) {
-            $this->components->info("Horizon role [{$role}] is running.");
+            $this->components->info("Horizon role [{$role->value}] is running.");
 
             return self::SUCCESS;
         }
 
         if ($status === HorizonRoleStatus::STATUS_PAUSED) {
-            $this->components->warn("Horizon role [{$role}] is paused.");
+            $this->components->warn("Horizon role [{$role->value}] is paused.");
 
             return HorizonRoleStatus::STATUS_PAUSED;
         }
 
-        $this->components->error("Horizon role [{$role}] has no active running supervisor.");
+        $this->components->error("Horizon role [{$role->value}] has no active running supervisor.");
 
         return HorizonRoleStatus::STATUS_INACTIVE;
     }
 
-    private function resolveRole(): ?string
+    private function resolveRole(): ?HorizonRole
     {
         $option = $this->option('role');
         if (is_string($option) && trim($option) !== '') {
-            $normalized = strtolower(trim($option));
-
-            return in_array($normalized, ['core', 'prepare'], true) ? $normalized : null;
+            return HorizonRole::tryFrom(strtolower(trim($option)));
         }
 
         $envRole = config('horizon.role');
         if (is_string($envRole) && trim($envRole) !== '') {
-            $normalized = strtolower(trim($envRole));
-
-            return in_array($normalized, ['core', 'prepare'], true) ? $normalized : null;
+            return HorizonRole::tryFrom(strtolower(trim($envRole)));
         }
 
         $horizonEnv = config('horizon.env');
-        if ($horizonEnv === 'prepare') {
-            return 'prepare';
+        if ($horizonEnv === HorizonRole::Prepare->value) {
+            return HorizonRole::Prepare;
         }
         if (is_string($horizonEnv) && in_array($horizonEnv, HorizonRoleStatus::CORE_ENVIRONMENTS, true)) {
-            return 'core';
+            return HorizonRole::Core;
         }
 
         return null;
     }
 
     /** @return non-empty-list<string>|null */
-    private function resolveExpectedEnvironments(string $role): ?array
+    private function resolveExpectedEnvironments(HorizonRole $role): ?array
     {
-        $allowedForRole = HorizonRoleStatus::allowedEnvironmentsForRole($role);
+        $allowedForRole = HorizonRoleStatus::allowedEnvironmentsForRole($role->value);
 
         $explicitEnv = $this->option('environment');
         if (is_string($explicitEnv) && trim($explicitEnv) !== '') {

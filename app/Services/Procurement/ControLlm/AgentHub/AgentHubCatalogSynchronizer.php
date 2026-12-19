@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ExecutionVia;
 use App\Services\Procurement\ControLlm\AgentHub\Contracts\AgentHubCatalogTransport;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
@@ -90,10 +92,10 @@ final readonly class AgentHubCatalogSynchronizer
             observedAt: $observedAt,
             targets: $accepted,
             budgetAccount: $resolvedBudget,
-            providerCode: 'agenthub',
+            providerCode: BuiltinProvider::AgentHub->value,
             watermarkKey: 'agenthub_catalog',
-            cliExecutionVia: 'agenthub_cli',
-            apiExecutionVia: 'agenthub_api',
+            cliExecutionVia: ExecutionVia::AgentHubCli->value,
+            apiExecutionVia: ExecutionVia::AgentHubApi->value,
             meteredPricingValidator: static function (array $pricing): void {
                 AgentHubPricing::metered($pricing);
             },

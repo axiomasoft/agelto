@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Process\Delivery\ProcessConnection;
+use App\Enums\Procurement\Process\Delivery\ProcessQueue;
 use App\Support\SecretValue;
 
 $secret = [SecretValue::class, 'resolve'];
@@ -84,37 +86,37 @@ return [
         // retry_after каждой connection покрывает самый долгий job своих lanes и остаётся выше
         // Horizon timeout supervisor'ов. `StageQueueMap` сверяет эти числа с process.queues и lease;
         // after_commit не нужен: wake публикует relay из durable outbox, а не job из транзакции.
-        'process_short' => [
+        ProcessConnection::Short->value => [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
-            'queue' => 'process-acquisition',
+            'queue' => ProcessQueue::Acquisition->value,
             'retry_after' => 210,
             'block_for' => null,
             'after_commit' => false,
         ],
 
-        'process_long' => [
+        ProcessConnection::Long->value => [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
-            'queue' => 'process-listing',
+            'queue' => ProcessQueue::Listing->value,
             'retry_after' => 390,
             'block_for' => null,
             'after_commit' => false,
         ],
 
-        'process_download' => [
+        ProcessConnection::Download->value => [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
-            'queue' => 'process-download',
+            'queue' => ProcessQueue::Download->value,
             'retry_after' => 420,
             'block_for' => null,
             'after_commit' => false,
         ],
 
-        'process_ai' => [
+        ProcessConnection::Ai->value => [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
-            'queue' => 'process-ai',
+            'queue' => ProcessQueue::Ai->value,
             'retry_after' => 480,
             'block_for' => null,
             'after_commit' => false,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Services\Cleanup\CleanupPipeline;
@@ -40,10 +41,11 @@ final class DocumentBlobGcCommand extends Command
 
             return self::INVALID;
         }
-        $hours = $override === null ? $policies->get('documents.blobs')->hours()
+        $key = CleanupHandlerKey::DocumentsBlobs;
+        $hours = $override === null ? $policies->get($key)->hours()
             : ($mode === RetentionMode::AfterAnalysis ? $hours : 0);
         $result = $apply
-            ? $pipeline->run(['documents.blobs'], dryRun: false, limit: $limit)['documents.blobs']
+            ? $pipeline->run([$key], dryRun: false, limit: $limit)[$key->value]
             : $blobs->preview($mode, $hours);
         $this->line(($apply ? 'apply' : 'dry-run')." policy={$mode->value} eligible={$result->eligible} bytes={$result->bytes} evicted={$result->deleted} skipped={$result->skipped} failed={$result->failed} orphans={$result->orphans}");
 

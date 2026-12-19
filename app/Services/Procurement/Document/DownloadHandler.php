@@ -31,6 +31,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\DownloadTransportMode;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -60,7 +61,11 @@ use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
-/** Source access ends at verified immutable bytes. Publication is exclusively WorkFinalizer's job. */
+/**
+ * Source access ends at verified immutable bytes. Publication is exclusively WorkFinalizer's job.
+ *
+ * @phpstan-type AcquisitionSettings array{transportMode: ?DownloadTransportMode, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}
+ */
 final readonly class DownloadHandler implements StageHandler
 {
     private const int MAX_VARNISH_EMPTY_RETRIES = 3;
@@ -109,11 +114,11 @@ final readonly class DownloadHandler implements StageHandler
             return $desktopOutcome;
         }
 
-        if ($settings['transportMode'] === 'browser_only') {
+        if ($settings['transportMode'] === DownloadTransportMode::BrowserOnly) {
             return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
         }
 
-        if ($settings['transportMode'] === 'http_then_browser_fallback' && $progress->desktopTaskId !== null) {
+        if ($settings['transportMode'] === DownloadTransportMode::HttpThenBrowserFallback && $progress->desktopTaskId !== null) {
             $pending = $this->awaitPendingDesktopTask($progress, $execution);
             if ($pending !== null) {
                 return $pending;
@@ -462,7 +467,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      */
     private function handleVarnishEmpty(
         DownloadInput $input,
@@ -502,7 +507,7 @@ final readonly class DownloadHandler implements StageHandler
             );
         }
 
-        if ($settings['transportMode'] === 'http_then_browser_fallback') {
+        if ($settings['transportMode'] === DownloadTransportMode::HttpThenBrowserFallback) {
             return $this->escalateToBrowser($input, $plan, $nextProgress, $execution, $settings['routeProfileKey']);
         }
 
@@ -517,7 +522,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      */
     private function handleAntibotChallenge(
         DownloadInput $input,
@@ -531,7 +536,7 @@ final readonly class DownloadHandler implements StageHandler
             'reason' => 'antibot_challenge_detected',
         ]);
 
-        if ($settings['challengeImmediate'] && $settings['transportMode'] === 'http_then_browser_fallback') {
+        if ($settings['challengeImmediate'] && $settings['transportMode'] === DownloadTransportMode::HttpThenBrowserFallback) {
             return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
         }
 
@@ -542,7 +547,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      */
     private function handleWafStatus(
         DownloadInput $input,
@@ -565,7 +570,7 @@ final readonly class DownloadHandler implements StageHandler
         $execution->checkpoint($nextProgress);
 
         if ($nextFailures >= $settings['maxHttpFailures']) {
-            if ($settings['transportMode'] === 'http_then_browser_fallback') {
+            if ($settings['transportMode'] === DownloadTransportMode::HttpThenBrowserFallback) {
                 return $this->escalateToBrowser($input, $plan, $nextProgress, $execution, $settings['routeProfileKey']);
             }
 
@@ -626,7 +631,7 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
-    /** @param array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} $settings */
+    /** @param AcquisitionSettings $settings */
     private function handleDesktopTaskIfPresent(
         DownloadInput $input,
         DocumentHead $head,
@@ -713,7 +718,7 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
-    /** @param array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} $settings */
+    /** @param AcquisitionSettings $settings */
     private function consumeDesktopUploadedTask(
         DownloadInput $input,
         DocumentHead $head,
@@ -913,7 +918,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /**
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      * @param  resource|null  $stagingStream
      * @param  array<string, string>  $sessionCookies
      *
@@ -1060,7 +1065,7 @@ final readonly class DownloadHandler implements StageHandler
 
     /**
      * @param  resource  $stagingStream
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      */
     private function finalizeStagedStream(
         DocumentHead $head,
@@ -1461,7 +1466,7 @@ final readonly class DownloadHandler implements StageHandler
 
     /**
      * @param  resource  $stream
-     * @param  array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string}  $settings
+     * @param  AcquisitionSettings  $settings
      * @return array{0: string|StageOutcome, 1: string}
      */
     private function detectSafeMime(
@@ -1621,14 +1626,14 @@ final readonly class DownloadHandler implements StageHandler
         return $code !== null && $code !== '' ? new PlatformCode($code) : null;
     }
 
-    /** @return array{transportMode: string, maxHttpFailures: int, challengeImmediate: bool, routeProfileKey: string} */
+    /** @return AcquisitionSettings */
     private function acquisitionSettings(): array
     {
         try {
             $settings = app(DocumentAcquisitionSettings::class);
 
             return [
-                'transportMode' => $settings->eis_download_transport_mode,
+                'transportMode' => DownloadTransportMode::tryFrom($settings->eis_download_transport_mode),
                 'maxHttpFailures' => $settings->eis_http_failures_before_browser_fallback,
                 'challengeImmediate' => $settings->eis_anubis_immediate_browser_fallback,
                 'routeProfileKey' => $settings->eis_download_route_profile,
@@ -1638,7 +1643,7 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         return [
-            'transportMode' => 'http_then_browser_fallback',
+            'transportMode' => DownloadTransportMode::HttpThenBrowserFallback,
             'maxHttpFailures' => 3,
             'challengeImmediate' => true,
             'routeProfileKey' => config()->string('outbound.routing.default_profile', 'default'),

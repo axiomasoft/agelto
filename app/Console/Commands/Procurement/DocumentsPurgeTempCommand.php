@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Support\Files\PipelineTemporaryFile;
@@ -17,9 +18,10 @@ final class DocumentsPurgeTempCommand extends Command
 {
     public function handle(CleanupPipeline $pipeline, CleanupPolicyRepository $policies): int
     {
+        $key = CleanupHandlerKey::DocumentsTemporary;
         $override = $this->option('seconds');
         if (! is_string($override) || trim($override) === '') {
-            $result = $pipeline->run(['documents.temporary'], dryRun: false)['documents.temporary'];
+            $result = $pipeline->run([$key], dryRun: false)[$key->value];
             if ($result->status() !== 'success') {
                 return self::FAILURE;
             }
@@ -32,7 +34,7 @@ final class DocumentsPurgeTempCommand extends Command
 
                 return self::INVALID;
             }
-            $policy = $policies->get('documents.temporary');
+            $policy = $policies->get($key);
             if (! $policy->active()) {
                 return self::FAILURE;
             }

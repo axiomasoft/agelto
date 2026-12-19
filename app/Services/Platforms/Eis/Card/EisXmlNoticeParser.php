@@ -15,6 +15,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisXmlLoader;
 
 /**
@@ -328,7 +329,7 @@ final readonly class EisXmlNoticeParser
                 $identifiers = [];
                 if ($regNum !== null) {
                     $identifiers[] = new OrganizationIdentifierData(
-                        platformCode: 'eis',
+                        platformCode: EisDefinition::CODE,
                         type: 'organization_code',
                         value: $regNum,
                     );
