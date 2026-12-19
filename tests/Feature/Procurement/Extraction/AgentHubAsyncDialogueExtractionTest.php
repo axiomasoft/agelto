@@ -51,6 +51,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
@@ -79,6 +80,7 @@ use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
+use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -99,6 +101,8 @@ use ControLlm\Infrastructure\Eloquent\Prompt;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Opis\JsonSchema\CompliantValidator;
 use Tests\Support\ProcessCore\AgentHubFixtures;
@@ -757,6 +761,79 @@ test('регистрация первого запроса после двух �
         $wire->stop();
     }
 });
+
+test('AgentHub записывает один неизвестный исход без повтора отправки и пробуждения', function (string $case, string $reason): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        app(WorkFinalizer::class)->finish($lease, agentHubDialogueExtract($run, $lease));
+        $execution = app(ExecutionContextFactory::class)->open(FinalizeFixtures::rerun($work));
+        $operation = DB::table('llm_async_operations');
+        $physical = $operation->soleValue('physical_call_id');
+        $call = app(RequestRepository::class)->get($physical);
+        $receipt = agentHubDialogueReceipt($physical, $operation->selectRaw("encode(request_sha256, 'hex') as hash")->sole()->hash, 'result');
+        $operation->update([
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+            'poll_attempts' => 7,
+            ...match ($case) {
+                'poll' => ['idempotency_key' => ProcessUuid::random()->value],
+                'timeout' => ['deadline_at' => DB::raw("clock_timestamp() - interval '1 second'"), 'last_error_code' => null],
+                'receipt' => ['remote_status' => 'completed', 'terminal_receipt_body' => '{}'],
+                'result' => [
+                    'remote_status' => 'completed', 'terminal_receipt_body' => CanonicalJson::encode($receipt),
+                    'deadline_at' => DB::raw("clock_timestamp() - interval '6 minutes'"), 'last_error_code' => 'result_unavailable',
+                ],
+            },
+        ]);
+        $states = app(PipelineRunStateRepository::class);
+        $states->putCallInteraction($physical, '{"recovery_attempts":3}');
+        $snapshot = static fn (): array => [
+            DB::scalar('SELECT to_jsonb(c) FROM llm_provider_calls c WHERE physical_call_id = ?', [$physical]),
+            DB::scalar('SELECT to_jsonb(op) FROM llm_async_operations op WHERE physical_call_id = ?', [$physical]),
+            DB::scalar('SELECT to_jsonb(a) FROM prc_process_attempts a WHERE id = ?', [$execution->lease()->attemptId->value]),
+            DB::table('prc_process_outbox')->count(),
+            agentHubRequestPaths($wire),
+        ];
+        $before = $snapshot();
+        $async = app(AgentHubAsyncGeneration::class);
+        $hub = $async->connection($run);
+        $sandbox = app(AnalysisAttemptJournal::class)->sandbox();
+        $dir = $sandbox->absoluteDirectory($sandbox->findRelativePathOnDisk($run->id->value));
+        $journal = $dir.'/journal.jsonl';
+        $offset = count(file($journal));
+        $context = ['physical_call_id' => $physical, 'unknown_reason' => $reason, 'remote_job_id' => AgentHubFixtures::JOB];
+        if ($case === 'timeout') {
+            $context += ['last_error_code' => null, 'poll_attempts' => 7];
+        }
+        Http::fake();
+        Log::spy()->shouldReceive('warning')->once()->with('process.agenthub_unknown_classified', $context)
+            ->andReturnUsing(static function () use ($states, $physical, $reason, $journal, $offset): void {
+                expect(CanonicalJson::decodeAssocObject($states->getCallInteraction($physical)))
+                    ->toMatchArray(['unknown_reason' => $reason, 'recovery_attempts' => 3])
+                    ->and(file($journal))->toHaveCount($offset);
+            });
+
+        expect(fn () => (new ReflectionMethod($async, 'poll'))->invoke($async, $execution, $hub, $call, $run, 'rows', 2))
+            ->toThrow(OperationDenied::class, 'provider_result_unknown');
+        Http::assertSentCount(0);
+        expect($snapshot())->toBe($before);
+        $entries = array_slice(file($journal), $offset);
+        expect($entries)->toHaveCount(1)
+            ->and(CanonicalJson::decodeAssocObject($entries[0]))->toMatchArray([
+                'outcome' => 'unknown', 'physical_call_id' => $physical, 'error_code' => $reason,
+                'purpose' => 'rows', 'failover_hop' => 2,
+            ]);
+    } finally {
+        $wire->stop();
+    }
+})->with([
+    ['poll', 'identity_mismatch'],
+    ['timeout', 'execution_timeout'],
+    ['receipt', 'identity_mismatch'],
+    ['result', 'result_unavailable'],
+]);
 
 test('по истечении срока ожидания задания ledger сохраняет резерв с неизвестным исходом', function (): void {
     $wire = new WireFixture;

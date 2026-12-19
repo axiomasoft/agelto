@@ -437,6 +437,44 @@ final readonly class AgentHubAsyncGeneration
         $this->defer($this->operation($operation->physicalCallId));
     }
 
+    private function recordUnknown(
+        AnalysisRunSnapshot $run,
+        ExecutionContext $execution,
+        ProviderCall $call,
+        ?string $purpose,
+        int $hop,
+        ?string $job,
+        string $reason,
+        string $summary,
+        ?ProviderRow $expiredOperation = null,
+    ): void {
+        $physical = $call->authorization->physicalCallId;
+        $this->recordRecoveryState($physical, incrementAttempts: false, unknownReason: $reason);
+        $context = [
+            'physical_call_id' => $physical,
+            'unknown_reason' => $reason,
+            'remote_job_id' => $job,
+        ];
+        if ($expiredOperation !== null) {
+            $context['last_error_code'] = $expiredOperation->nullableString('last_error_code');
+            $context['poll_attempts'] = $expiredOperation->int('poll_attempts');
+        }
+        LogChannel::Process->warning('process.agenthub_unknown_classified', $context);
+        $this->recordContextEvent(
+            run: $run,
+            execution: $execution,
+            llmContext: $call->context,
+            outcome: 'unknown',
+            purpose: $purpose,
+            physicalCallId: $physical,
+            remoteJobId: $job,
+            finishedAt: gmdate('c'),
+            errorCode: $reason,
+            errorSummary: $summary,
+            failoverHop: $hop,
+        );
+    }
+
     private function poll(
         ExecutionContext $execution,
         AgeltoAgentHubConnection $hub,
@@ -450,24 +488,10 @@ final readonly class AgentHubAsyncGeneration
         $operation = $this->operation($physical);
         $knownJob = $operation->nullableString('remote_job_id');
         if ($operation->string('connection_id') !== $hub->id || $operation->string('idempotency_key') !== $physical) {
-            $this->recordRecoveryState($physical, unknownReason: 'identity_mismatch');
-            LogChannel::Process->warning('process.agenthub_unknown_classified', [
-                'physical_call_id' => $physical,
-                'unknown_reason' => 'identity_mismatch',
-                'remote_job_id' => $knownJob,
-            ]);
-            $this->recordContextEvent(
-                run: $run,
-                execution: $execution,
-                llmContext: $call->context,
-                outcome: 'unknown',
-                purpose: $purpose,
-                physicalCallId: $physical,
-                remoteJobId: $knownJob,
-                finishedAt: gmdate('c'),
-                errorCode: 'identity_mismatch',
-                errorSummary: 'Async operation identity mismatch during poll',
-                failoverHop: $hop,
+            $this->recordUnknown(
+                $run, $execution, $call, $purpose, $hop, $knownJob,
+                reason: 'identity_mismatch',
+                summary: 'Async operation identity mismatch during poll',
             );
 
             throw new OperationDenied('provider_result_unknown');
@@ -475,26 +499,11 @@ final readonly class AgentHubAsyncGeneration
         if (! $this->operations->canRecoverInWork($operation)) {
             $lastError = $operation->nullableString('last_error_code');
             $subReason = self::classifyUnknownSubReason($operation);
-            $this->recordRecoveryState($physical, unknownReason: $subReason);
-            LogChannel::Process->warning('process.agenthub_unknown_classified', [
-                'physical_call_id' => $physical,
-                'unknown_reason' => $subReason,
-                'remote_job_id' => $knownJob,
-                'last_error_code' => $lastError,
-                'poll_attempts' => $operation->int('poll_attempts'),
-            ]);
-            $this->recordContextEvent(
-                run: $run,
-                execution: $execution,
-                llmContext: $call->context,
-                outcome: 'unknown',
-                purpose: $purpose,
-                physicalCallId: $physical,
-                remoteJobId: $knownJob,
-                finishedAt: gmdate('c'),
-                errorCode: $subReason,
-                errorSummary: 'AgentHub wait timeout exceeded ('.$subReason.')'.($lastError !== null ? '; last_error_code='.$lastError : ''),
-                failoverHop: $hop,
+            $this->recordUnknown(
+                $run, $execution, $call, $purpose, $hop, $knownJob,
+                reason: $subReason,
+                summary: 'AgentHub wait timeout exceeded ('.$subReason.')'.($lastError !== null ? '; last_error_code='.$lastError : ''),
+                expiredOperation: $operation,
             );
 
             throw new OperationDenied('provider_result_unknown');
@@ -618,24 +627,10 @@ final readonly class AgentHubAsyncGeneration
         try {
             $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
         } catch (OperationDenied $denied) {
-            $this->recordRecoveryState($physical, unknownReason: 'identity_mismatch');
-            LogChannel::Process->warning('process.agenthub_unknown_classified', [
-                'physical_call_id' => $physical,
-                'unknown_reason' => 'identity_mismatch',
-                'remote_job_id' => $job,
-            ]);
-            $this->recordContextEvent(
-                run: $run,
-                execution: $execution,
-                llmContext: $call->context,
-                outcome: 'unknown',
-                purpose: $purpose,
-                physicalCallId: $physical,
-                remoteJobId: $job,
-                finishedAt: gmdate('c'),
-                errorCode: 'identity_mismatch',
-                errorSummary: 'Terminal receipt identity verification failed',
-                failoverHop: $hop,
+            $this->recordUnknown(
+                $run, $execution, $call, $purpose, $hop, $job,
+                reason: 'identity_mismatch',
+                summary: 'Terminal receipt identity verification failed',
             );
 
             throw $denied;
@@ -648,24 +643,10 @@ final readonly class AgentHubAsyncGeneration
         $resultRetriesExpired = $operation->bool('evidence_expired') && $operation->nullableString('last_error_code') === 'result_unavailable';
         if ($status === AsyncOperationStatus::Completed) {
             if ($resultRetriesExpired) {
-                $this->recordRecoveryState($physical, unknownReason: 'result_unavailable');
-                LogChannel::Process->warning('process.agenthub_unknown_classified', [
-                    'physical_call_id' => $physical,
-                    'unknown_reason' => 'result_unavailable',
-                    'remote_job_id' => $job,
-                ]);
-                $this->recordContextEvent(
-                    run: $run,
-                    execution: $execution,
-                    llmContext: $call->context,
-                    outcome: 'unknown',
-                    purpose: $purpose,
-                    physicalCallId: $physical,
-                    remoteJobId: $job,
-                    finishedAt: gmdate('c'),
-                    errorCode: 'result_unavailable',
-                    errorSummary: 'AgentHub result fetch retries expired (evidence_expired)',
-                    failoverHop: $hop,
+                $this->recordUnknown(
+                    $run, $execution, $call, $purpose, $hop, $job,
+                    reason: 'result_unavailable',
+                    summary: 'AgentHub result fetch retries expired (evidence_expired)',
                 );
 
                 throw new OperationDenied('provider_result_unknown');

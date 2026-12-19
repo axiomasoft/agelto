@@ -42,7 +42,7 @@ final readonly class EscalationTargetSelector
         ?PrepareRoutingMetrics $metrics,
         int $documentVersionId,
     ): ?PinnedLlmContext {
-        $resolver = $this->resolver();
+        $resolver = AnalysisRoutingLookup::resolver($this->resolver);
         if ($resolver === null || ! $this->hasCatalog()) {
             return null;
         }
@@ -132,19 +132,6 @@ final readonly class EscalationTargetSelector
         });
 
         return $policies;
-    }
-
-    private function resolver(): ?SmartTargetResolver
-    {
-        if ($this->resolver !== null) {
-            return $this->resolver;
-        }
-
-        $container = Container::getInstance();
-
-        return $container->bound(SmartTargetResolver::class)
-            ? $container->make(SmartTargetResolver::class)
-            : null;
     }
 
     private function hasCatalog(): bool

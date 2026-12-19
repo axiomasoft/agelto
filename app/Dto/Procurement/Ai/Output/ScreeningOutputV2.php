@@ -68,23 +68,13 @@ final class ScreeningOutputV2 extends Data implements StructurallyValidatable
     {
         $data = $payload instanceof Arrayable ? $payload->toArray() : $payload;
 
-        if (array_key_exists('summary', $data)) {
-            $data['summary'] = ScreeningValueNormalizer::requiredText($data['summary'], maximumLength: 1000, field: 'summary');
-        }
-
-        if (array_key_exists('tags', $data)) {
-            $data['tags'] = ScreeningValueNormalizer::tags($data['tags']);
-        }
+        $data = ScreeningValueNormalizer::commonFields($data);
 
         if (array_key_exists('detected_signals', $data)) {
             $data['detected_signals'] = ScreeningValueNormalizer::signals($data['detected_signals']);
         }
 
-        if (array_key_exists('classification_note', $data)) {
-            $data['classification_note'] = ScreeningValueNormalizer::optionalText($data['classification_note'], maximumLength: 500, field: 'classification note');
-        }
-
-        return parent::validateAndCreate($data);
+        return parent::validateAndCreate(ScreeningValueNormalizer::classificationNote($data));
     }
 
     /**

@@ -42,19 +42,9 @@ final class LegacyScreeningResult extends Data implements StructurallyValidatabl
     {
         $data = $payload instanceof Arrayable ? $payload->toArray() : $payload;
 
-        if (array_key_exists('summary', $data)) {
-            $data['summary'] = ScreeningValueNormalizer::requiredText($data['summary'], maximumLength: 1000, field: 'summary');
-        }
+        $data = ScreeningValueNormalizer::commonFields($data);
 
-        if (array_key_exists('tags', $data)) {
-            $data['tags'] = ScreeningValueNormalizer::tags($data['tags']);
-        }
-
-        if (array_key_exists('classification_note', $data)) {
-            $data['classification_note'] = ScreeningValueNormalizer::optionalText($data['classification_note'], maximumLength: 500, field: 'classification note');
-        }
-
-        return parent::validateAndCreate($data);
+        return parent::validateAndCreate(ScreeningValueNormalizer::classificationNote($data));
     }
 
     /**
@@ -63,30 +53,13 @@ final class LegacyScreeningResult extends Data implements StructurallyValidatabl
     public static function rules(ValidationContext $context): array
     {
         return [
-            'document_type' => ['required'],
-            'confidence' => ['required', 'numeric', 'between:0,1'],
-            'summary' => ['required', 'string', 'min:1', 'max:1000'],
-            'estimate_cardinality' => ['required'],
-            'tags' => ['present', 'array', 'max:12'],
-            'tags.*' => ['required', 'string', 'min:1', 'max:64'],
+            ...ScreeningBaseRulesV1::RULES,
             'classification_note' => ['nullable', 'string', 'min:1', 'max:500'],
         ];
     }
 
     public function structuralError(): ?string
     {
-        if ($this->document_type === AiDocumentType::Estimate && $this->estimate_cardinality === EstimateCardinality::None) {
-            return 'Screening estimate must have single, multiple, or unknown estimate cardinality.';
-        }
-
-        if ($this->document_type !== AiDocumentType::Estimate && in_array($this->estimate_cardinality, [EstimateCardinality::Single, EstimateCardinality::Multiple], strict: true)) {
-            return 'Screening single or multiple estimate cardinality requires document_type=estimate.';
-        }
-
-        if ($this->document_type !== AiDocumentType::Unknown && $this->document_type !== AiDocumentType::Estimate && $this->estimate_cardinality !== EstimateCardinality::None) {
-            return 'Known non-estimate screening types must have estimate_cardinality=none.';
-        }
-
-        return null;
+        return ScreeningBaseRulesV1::cardinalityError($this->document_type, $this->estimate_cardinality);
     }
 }

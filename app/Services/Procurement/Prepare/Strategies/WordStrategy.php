@@ -86,7 +86,7 @@ final readonly class WordStrategy implements PreparationStrategy
                 return PreparationResult::Unprocessable;
             }
 
-            if (! $this->acceptsPdfFile($localOutput)) {
+            if (! PreparedRepresentationHelper::acceptsPdfFile($localOutput)) {
                 PreparedRepresentationHelper::markUnprocessable(
                     $this->markUnprocessable,
                     $document,
@@ -97,55 +97,15 @@ final readonly class WordStrategy implements PreparationStrategy
                 return PreparationResult::Unprocessable;
             }
 
-            $preparedPath = PreparedRepresentationHelper::preparedPath($version, 'pdf');
-            $pdfStream = fopen($localOutput, 'rb');
-
-            if (! is_resource($pdfStream)) {
-                throw new RuntimeException("Не удалось открыть PDF после конвертации: {$localOutput}");
-            }
-
-            try {
-                $this->writer->writeStream(
-                    disk: $disk,
-                    version: $version,
-                    kind: RepresentationKind::Pdf,
-                    path: $preparedPath,
-                    stream: $pdfStream,
-                    attributes: [
-                        'storage_path' => $preparedPath,
-                        'disk' => $diskName,
-                        'size_bytes' => (int) filesize($localOutput),
-                        'mime' => 'application/pdf',
-                        'meta' => [
-                            'tool' => 'libreoffice',
-                            'tool_version' => $this->converter->version(deadlineAt: $deadlineAt),
-                        ],
-                        'generated_at' => now(),
-                    ],
-                );
-            } finally {
-                fclose($pdfStream);
-            }
+            PreparedRepresentationHelper::writePdf($this->writer, $disk, $version, $diskName, $localOutput, fn (): array => [
+                'tool' => 'libreoffice',
+                'tool_version' => $this->converter->version(deadlineAt: $deadlineAt),
+            ]);
 
             return PreparationResult::ReadyForScreening;
         } finally {
             @unlink($localInput);
             PipelineTemporaryFile::deleteDirectory($outputDir);
         }
-    }
-
-    private function acceptsPdfFile(string $path): bool
-    {
-        if (is_link($path) || ! is_file($path)) {
-            return false;
-        }
-
-        $size = @filesize($path);
-
-        if (! is_int($size) || $size <= 0) {
-            return false;
-        }
-
-        return @file_get_contents($path, false, null, 0, 4) === '%PDF';
     }
 }

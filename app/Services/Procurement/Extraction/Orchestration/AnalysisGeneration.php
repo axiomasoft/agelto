@@ -89,7 +89,6 @@ use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Domain\Enums\ProviderErrorKind;
 use ControLlm\Domain\Enums\ReceiptOutcome;
 use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
@@ -1727,7 +1726,7 @@ final readonly class AnalysisGeneration
         array $headers,
         ?ExecutionContext $execution = null,
     ): bool {
-        $resolver = $this->resolveSmartResolver();
+        $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
         $classification = $resolver?->classifyProviderError(
             providerCode: $context->provider,
             httpStatus: $receipt->status,
@@ -1750,7 +1749,7 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('context_length_exceeded');
         }
 
-        $account = $this->findCatalogAccount($context);
+        $account = AnalysisRoutingLookup::account($this->catalog, $context);
         if ($resolver === null || $account === null) {
             return false;
         }
@@ -1855,8 +1854,8 @@ final readonly class AnalysisGeneration
 
     private function confirmSmartResolverLaunch(PinnedLlmContext $context): void
     {
-        $resolver = $this->resolveSmartResolver();
-        $account = $this->findCatalogAccount($context);
+        $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
+        $account = AnalysisRoutingLookup::account($this->catalog, $context);
         if ($resolver === null || $account === null) {
             return;
         }
@@ -1869,7 +1868,7 @@ final readonly class AnalysisGeneration
         ExecutionLease $lease,
         TaskPurpose $purpose,
     ): PinnedLlmContext {
-        $resolver = $this->resolveSmartResolver();
+        $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
         if ($resolver === null) {
             throw new OperationDenied('provider_configuration_hold');
         }
@@ -1904,29 +1903,6 @@ final readonly class AnalysisGeneration
         );
 
         return $pinned;
-    }
-
-    private function resolveSmartResolver(): ?SmartTargetResolver
-    {
-        if ($this->smartResolver !== null) {
-            return $this->smartResolver;
-        }
-
-        $container = Container::getInstance();
-
-        return $container->bound(SmartTargetResolver::class)
-            ? $container->make(SmartTargetResolver::class)
-            : null;
-    }
-
-    private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
-    {
-        $container = Container::getInstance();
-        if (! $container->bound('db')) {
-            return null;
-        }
-
-        return $this->catalog->account($context);
     }
 
     /**
@@ -1969,7 +1945,7 @@ final readonly class AnalysisGeneration
         }
         if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
             if (! $handledByResolver) {
-                $this->resolveSmartResolver()?->handleBilledErrorReceipt($receipt);
+                AnalysisRoutingLookup::resolver($this->smartResolver)?->handleBilledErrorReceipt($receipt);
             }
 
             throw new OperationDenied('provider_error_review');
@@ -2050,7 +2026,7 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('column_mapper_route_missing');
         }
 
-        $resolver = $this->resolveSmartResolver();
+        $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
         if ($resolver === null) {
             return;
         }

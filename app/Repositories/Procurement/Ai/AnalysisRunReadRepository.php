@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -47,51 +48,23 @@ final readonly class AnalysisRunReadRepository
     {
         $builder = $query instanceof Relation ? $query->getQuery() : $query;
 
-        $failedSub = DB::table('prc_process_work as w')
+        $work = DB::table('prc_process_work as w')
             ->whereRaw('('.self::WORK_LINK.')')
-            ->whereIn('w.state', ['failed_item', 'blocked'])
-            ->leftJoinLateral(
-                DB::table('prc_analysis_llm_requests as m')
-                    ->whereColumn('m.work_id', 'w.id')
-                    ->orderByDesc('m.id')
-                    ->limit(1)
-                    ->select('m.physical_call_id'),
-                'last_req',
-            )
-            ->leftJoin('llm_provider_calls as c', 'c.physical_call_id', '=', 'last_req.physical_call_id')
-            ->leftJoin('llm_async_operations as op', 'op.physical_call_id', '=', 'last_req.physical_call_id')
-            ->leftJoinLateral(
-                DB::table('prc_process_attempts as att_fail')
-                    ->whereColumn('att_fail.work_id', 'w.id')
-                    ->whereNotNull('att_fail.error_code')
-                    ->orderByDesc('att_fail.finished_at')
-                    ->orderByDesc('att_fail.id')
-                    ->limit(1)
-                    ->select('att_fail.error_code'),
-                'att',
-            )
+            ->whereIn('w.state', ['failed_item', 'blocked']);
+
+        $failedSub = WorkFailureSql::joinEvidence($work)
             ->orderByRaw("CASE w.state WHEN 'blocked' THEN 0 ELSE 1 END")
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
-            ->selectRaw("
+            ->selectRaw('
                 w.id::text AS failed_work_id,
                 w.stage AS failed_work_stage,
                 w.state AS failed_work_state,
                 w.reason_code AS failed_work_reason,
                 w.last_error_code AS failed_work_last_error,
-                COALESCE(
-                    NULLIF(c.failure_code, ''),
-                    CASE WHEN op.terminal_receipt_body IS NOT NULL AND op.terminal_receipt_body IS JSON OBJECT THEN
-                        COALESCE(
-                            NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
-                            NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
-                        )
-                    END,
-                    NULLIF(op.last_error_code, ''),
-                    NULLIF(att.error_code, '')
-                ) AS llm_error_detail
-            ");
+                '.WorkFailureSql::ERROR_CODE_EXPR.' AS llm_error_detail
+            ');
 
         $needsReviewSql = "(
             (

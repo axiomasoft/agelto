@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Analysis;
+use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
@@ -16,19 +17,6 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class AnalysisReadRepository
 {
-    private const string EFFECTIVE_RUN_WORK_LINK = "(
-        w.analysis_run_id = r.id
-        OR EXISTS (SELECT 1 FROM prc_analysis_windows aw WHERE aw.id = w.analysis_window_id AND aw.run_id = r.id)
-        OR (
-            r.run_role = 'default'
-            AND w.stage = 'screening'
-            AND w.document_version_id = r.document_version_id
-            AND w.input_revision = r.expected_analysis_generation
-            AND w.input_payload->>'screening_recipe_hash' = encode(r.recipe_hash, 'hex')
-            AND w.input_payload->>'representation_hash' = encode(r.representation_hash, 'hex')
-        )
-    )";
-
     private const string PROBLEMATIC_WORK_PREDICATE = "(
         w.state IN ('blocked', 'failed_item')
         OR (
@@ -91,32 +79,14 @@ final readonly class AnalysisReadRepository
      */
     public function withProblemTelemetry(Builder $query): Builder
     {
-        $issueSub = DB::table('prc_document_versions as dv')
+        $work = DB::table('prc_document_versions as dv')
             ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
             ->join('prc_process_work as w', static function (JoinClause $join): void {
                 $join->on(DB::raw('1'), '=', DB::raw('1'))
-                    ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
-            })
-            ->leftJoinLateral(
-                DB::table('prc_analysis_llm_requests as m')
-                    ->whereColumn('m.work_id', 'w.id')
-                    ->orderByDesc('m.id')
-                    ->limit(1)
-                    ->select('m.physical_call_id'),
-                'last_req',
-            )
-            ->leftJoin('llm_provider_calls as c', 'c.physical_call_id', '=', 'last_req.physical_call_id')
-            ->leftJoin('llm_async_operations as op', 'op.physical_call_id', '=', 'last_req.physical_call_id')
-            ->leftJoinLateral(
-                DB::table('prc_process_attempts as att_fail')
-                    ->whereColumn('att_fail.work_id', 'w.id')
-                    ->whereNotNull('att_fail.error_code')
-                    ->orderByDesc('att_fail.finished_at')
-                    ->orderByDesc('att_fail.id')
-                    ->limit(1)
-                    ->select('att_fail.error_code'),
-                'att',
-            )
+                    ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
+            });
+
+        $issueSub = WorkFailureSql::joinEvidence($work)
             ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
             ->whereNull('prc_ai_analyses.superseded_at')
             ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE)
@@ -124,7 +94,7 @@ final readonly class AnalysisReadRepository
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
-            ->selectRaw("
+            ->selectRaw('
                 w.id::text AS failed_work_id,
                 w.stage AS failed_work_stage,
                 w.state AS failed_work_state,
@@ -132,17 +102,7 @@ final readonly class AnalysisReadRepository
                 w.last_error_code AS failed_work_last_error,
                 w.updated_at AS failed_work_updated_at,
                 r.id::text AS effective_run_id,
-                COALESCE(
-                    NULLIF(c.failure_code, ''),
-                    CASE WHEN op.terminal_receipt_body IS NOT NULL AND op.terminal_receipt_body IS JSON OBJECT THEN
-                        COALESCE(
-                            NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
-                            NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
-                        )
-                    END,
-                    NULLIF(op.last_error_code, ''),
-                    NULLIF(att.error_code, '')
-                ) AS llm_error_detail,
+                '.WorkFailureSql::ERROR_CODE_EXPR." AS llm_error_detail,
                 EXISTS (
                     SELECT 1
                     FROM prc_analysis_llm_requests m2
@@ -188,7 +148,7 @@ final readonly class AnalysisReadRepository
                     ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
                     ->join('prc_process_work as w', static function (JoinClause $join): void {
                         $join->on(DB::raw('1'), '=', DB::raw('1'))
-                            ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
+                            ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
                     })
                     ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
                     ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE);
@@ -216,7 +176,7 @@ final readonly class AnalysisReadRepository
                     ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
                     ->join('prc_process_work as w', static function (JoinClause $join): void {
                         $join->on(DB::raw('1'), '=', DB::raw('1'))
-                            ->whereRaw(self::EFFECTIVE_RUN_WORK_LINK);
+                            ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
                     })
                     ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
                     ->whereIn('w.state', ['blocked', 'failed_item']);

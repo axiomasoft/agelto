@@ -17,6 +17,7 @@ use App\Exceptions\Procurement\Ai\DirectBatchPending;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Batch\DirectBatchRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRoutingLookup;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -31,10 +32,8 @@ use ControLlm\Domain\Dto\Requests\ProviderCall;
 use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Enums\ReceiptOutcome;
 use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use Illuminate\Container\Container;
 use Illuminate\Support\Str;
 
 /**
@@ -217,7 +216,7 @@ final readonly class DirectBatchCoordinator
                 return null;
 
             case ReceiptOutcome::BilledError:
-                $this->resolveSmartResolver()?->handleBilledErrorReceipt($receipt);
+                AnalysisRoutingLookup::resolver($this->smartResolver)?->handleBilledErrorReceipt($receipt);
                 $this->coordinator->consumeAgentHubLinkage($lease, $receipt, execution: $execution);
                 $this->markConsumed($itemId);
 
@@ -249,39 +248,16 @@ final readonly class DirectBatchCoordinator
 
     private function confirmSmartResolverSuccess(PinnedLlmContext $context): void
     {
-        $resolver = $this->resolveSmartResolver();
+        $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
         if ($resolver === null) {
             return;
         }
 
-        $account = $this->findCatalogAccount($context);
+        $account = AnalysisRoutingLookup::account($this->catalog, $context);
         if ($account === null) {
             return;
         }
 
         $resolver->confirmLaunch($account->label, $context->model);
-    }
-
-    private function resolveSmartResolver(): ?SmartTargetResolver
-    {
-        if ($this->smartResolver !== null) {
-            return $this->smartResolver;
-        }
-
-        $container = Container::getInstance();
-
-        return $container->bound(SmartTargetResolver::class)
-            ? $container->make(SmartTargetResolver::class)
-            : null;
-    }
-
-    private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
-    {
-        $container = Container::getInstance();
-        if (! $container->bound('db')) {
-            return null;
-        }
-
-        return $this->catalog->account($context);
     }
 }

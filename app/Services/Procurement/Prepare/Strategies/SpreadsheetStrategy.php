@@ -154,16 +154,17 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
 
             $durationMs = (int) round((microtime(as_float: true) - $startedAt) * 1000);
 
-            if (! $this->acceptsPdfFile($localOutput)) {
+            if (! PreparedRepresentationHelper::acceptsPdfFile($localOutput)) {
                 return false;
             }
 
-            $this->storePdfRepresentation($version, $disk, $diskName, $localOutput, [
+            $meta = [
                 'tool' => 'phpspreadsheet+mpdf',
                 'tool_version' => InstalledVersions::getPrettyVersion('phpoffice/phpspreadsheet'),
                 'duration_ms' => $durationMs,
                 'source_kind' => $version->extension,
-            ]);
+            ];
+            PreparedRepresentationHelper::writePdf($this->writer, $disk, $version, $diskName, $localOutput, static fn (): array => $meta);
 
             return true;
         } finally {
@@ -184,66 +185,19 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
                 return false;
             }
 
-            if (! $this->acceptsPdfFile($localOutput)) {
+            if (! PreparedRepresentationHelper::acceptsPdfFile($localOutput)) {
                 return false;
             }
 
-            $this->storePdfRepresentation($version, $disk, $diskName, $localOutput, [
+            $meta = [
                 'tool' => 'libreoffice',
                 'tool_version' => $this->converter->version(deadlineAt: $deadlineAt),
-            ]);
+            ];
+            PreparedRepresentationHelper::writePdf($this->writer, $disk, $version, $diskName, $localOutput, static fn (): array => $meta);
 
             return true;
         } finally {
             PipelineTemporaryFile::deleteDirectory($outputDir);
-        }
-    }
-
-    private function acceptsPdfFile(string $path): bool
-    {
-        if (is_link($path) || ! is_file($path)) {
-            return false;
-        }
-
-        $size = @filesize($path);
-
-        if (! is_int($size) || $size <= 0) {
-            return false;
-        }
-
-        return @file_get_contents($path, false, null, 0, 4) === '%PDF';
-    }
-
-    /**
-     * @param  array<string, mixed>  $meta
-     */
-    private function storePdfRepresentation(DocumentVersion $version, Filesystem $disk, string $diskName, string $localOutput, array $meta): void
-    {
-        $preparedPath = PreparedRepresentationHelper::preparedPath($version, 'pdf');
-        $pdfStream = fopen($localOutput, 'rb');
-
-        if (! is_resource($pdfStream)) {
-            throw new RuntimeException("Не удалось открыть PDF после конвертации: {$localOutput}");
-        }
-
-        try {
-            $this->writer->writeStream(
-                disk: $disk,
-                version: $version,
-                kind: RepresentationKind::Pdf,
-                path: $preparedPath,
-                stream: $pdfStream,
-                attributes: [
-                    'storage_path' => $preparedPath,
-                    'disk' => $diskName,
-                    'size_bytes' => (int) filesize($localOutput),
-                    'mime' => 'application/pdf',
-                    'meta' => $meta,
-                    'generated_at' => now(),
-                ],
-            );
-        } finally {
-            fclose($pdfStream);
         }
     }
 

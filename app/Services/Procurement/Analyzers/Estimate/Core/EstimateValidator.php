@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\Estimate\Core;
 
 use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
-use App\Dto\Procurement\Ai\Verification\VerifiableModifier;
 use App\Dto\Procurement\Ai\Verification\VerifiablePassport;
-use App\Dto\Procurement\Ai\Verification\VerifiableResource;
 use App\Dto\Procurement\Ai\Verification\VerifiableRow;
 use App\Dto\Procurement\Ai\Verification\VerifiableTotal;
 use App\Dto\Procurement\Ai\Verification\VerificationContext;
@@ -37,7 +35,7 @@ final readonly class EstimateValidator
      */
     public function validate(int $rowsExpected, array $rows, ?EstimateTotalsBlock $totals): ValidationReport
     {
-        $verifiableRows = array_map($this->mapRow(...), $rows);
+        $verifiableRows = array_map(VerifiableRow::fromEstimateRow(...), $rows);
         $verifiableTotals = $totals !== null ? $this->flattenTotals($totals) : [];
 
         $estimate = new VerifiableEstimate(
@@ -61,66 +59,6 @@ final readonly class EstimateValidator
             rowReasons: $result->rowReasons,
             rowNotes: $result->rowNotes,
             notes: $result->notes,
-        );
-    }
-
-    private function mapRow(EstimateRow $row): VerifiableRow
-    {
-        $attrs = $row->attributes;
-        $modifiers = [];
-        foreach ($attrs->modifiers ?? [] as $modifier) {
-            $modifiers[] = new VerifiableModifier(
-                value: $modifier->value,
-                code: $modifier->code,
-                kind: $modifier->kind,
-                name: $modifier->name,
-            );
-        }
-
-        $resources = [];
-        foreach ($row->resources as $resource) {
-            $resources[] = new VerifiableResource(
-                resourceType: $resource->resource_type,
-                name: $resource->name,
-                code: $resource->code,
-                unit: $resource->unit,
-                quantity: $resource->quantity,
-                priceBase: $resource->price_base,
-                priceCurr: $resource->price_curr,
-                indexCode: $resource->index_code,
-                indexValue: $resource->index_value,
-                isDeductible: $resource->is_deductible,
-                transportCost: $resource->transport_cost,
-                zsrCost: $resource->zsr_cost,
-            );
-        }
-
-        return new VerifiableRow(
-            rowIndex: $row->row_index,
-            rowType: $row->row_type,
-            name: $row->name,
-            sourcePositionNumber: $row->source_position_number,
-            code: $row->code,
-            unit: $row->unit,
-            quantity: $row->quantity,
-            unitPriceBase: $row->unit_price_base,
-            unitPriceCurr: $row->unit_price_curr,
-            totalPriceBase: $row->total_price_base,
-            totalPriceCurr: $row->total_price_curr,
-            indexCode: $row->index_code,
-            indexValue: $row->index_value,
-            sectionTitle: $row->section_title,
-            workTypeName: $row->work_type_name,
-            isDeductible: $attrs->is_deductible ?? false,
-            vorFormula: $attrs?->vor_formula,
-            vorProjectLink: $attrs?->vor_project_link,
-            equipmentTransportCost: $attrs?->equipment_transport_cost,
-            equipmentZsrCost: $attrs?->equipment_zsr_cost,
-            modifiers: $modifiers,
-            resources: $resources,
-            ks3SinceStart: $attrs?->amount_since_start,
-            ks3SinceYearStart: $attrs?->amount_since_year_start,
-            ks3ReportingPeriod: $attrs?->amount_reporting_period,
         );
     }
 

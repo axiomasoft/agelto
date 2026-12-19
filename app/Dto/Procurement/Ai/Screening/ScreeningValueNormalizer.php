@@ -10,6 +10,36 @@ use Normalizer;
 /** Shared canonicalization for provider and stored screening evidence. */
 final class ScreeningValueNormalizer
 {
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    public static function commonFields(array $data): array
+    {
+        if (array_key_exists('summary', $data)) {
+            $data['summary'] = self::requiredText($data['summary'], maximumLength: 1000, field: 'summary');
+        }
+
+        if (array_key_exists('tags', $data)) {
+            $data['tags'] = self::tags($data['tags']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    public static function classificationNote(array $data): array
+    {
+        if (array_key_exists('classification_note', $data)) {
+            $data['classification_note'] = self::optionalText($data['classification_note'], maximumLength: 500, field: 'classification note');
+        }
+
+        return $data;
+    }
+
     public static function requiredText(mixed $value, int $maximumLength, string $field): string
     {
         if (! is_string($value)) {

@@ -52,7 +52,7 @@ test('периметр ядра собран правилом вычитания
     $classes = coreClassesOfContract();
 
     $names = array_column($classes, 'class');
-    expect($classes)->toHaveCount(212)
+    expect($classes)->toHaveCount(213)
         ->and($names)->toContain(
             'App\Models\Llm\ParsingDictionary',
             'App\Repositories\Llm\AgentHubProviderRepository',
@@ -76,6 +76,7 @@ test('периметр ядра собран правилом вычитания
             'App\Services\Procurement\Extraction\Batch\DirectBatchSendGate',
             'App\Services\Procurement\Extraction\Batch\DirectBatchTransport',
             'App\Services\Procurement\Extraction\Batch\DirectBatchWireStorage',
+            'App\Services\Procurement\Extraction\Orchestration\AnalysisRoutingLookup',
             'App\Services\Procurement\Extraction\Orchestration\AnalysisStageRouter',
             'App\Services\Procurement\Extraction\Orchestration\EstimateExtractionHandler',
             'App\Services\Procurement\Extraction\Publication\EstimatePublicationHandler',
