@@ -70,6 +70,7 @@ final class DocumentInfolist
                         default => 'Скачать',
                     })
                     ->url(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record))
+                    ->color('primary')
                     ->openUrlInNewTab()->placeholder('—'),
                 TextEntry::make('pending_analysis')->label('Запуск анализа')->badge()
                     ->state('В очереди')
@@ -95,6 +96,7 @@ final class DocumentInfolist
                 TextEntry::make('filename')->label('Сохранённая копия в Agelto')
                     ->state(fn (Document $record): ?string => $record->downloadableVersion()?->filename)
                     ->url(fn (Document $record): ?string => $record->downloadableVersion() === null ? null : DocumentResource::downloadUrl($record))
+                    ->color('primary')
                     ->visible(fn (Document $record): bool => $record->downloadableVersion() !== null),
                 TextEntry::make('size')->label('Размер файла, байт')->numeric()
                     ->state(fn (Document $record): ?int => $record->downloadableVersion()?->size_bytes)
