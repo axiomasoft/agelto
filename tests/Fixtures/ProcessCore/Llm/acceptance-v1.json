@@ -176,19 +176,19 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Screening/ScreeningResult.php",
-            "sha256": "d03e75f315ffed84d1a329bbe1871f359a02b0d5abcb352bcb256307da6cca15",
+            "sha256": "41ef8999b9b47191b628a56c3a0fa78a84a49204ac521300a14caeef80594eb7",
             "original_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e",
             "before_polish_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e"
         },
         {
             "path": "app/Dto/Procurement/Ai/Screening/ScreeningValueNormalizer.php",
-            "sha256": "57a3e0f5ee68dc10797f5a47428672e2308b280a4fd720fd6ad4d043e364c0d4",
+            "sha256": "1dc58aa3fb71cbbd3be9b0396a9d308dfa228912b1b2b688ef496e84eec95f74",
             "original_sha256": "f21db0543fa90c6edde80877994abde164096f537bd45c8ac1e4967aa541bfcd",
             "before_polish_sha256": "f21db0543fa90c6edde80877994abde164096f537bd45c8ac1e4967aa541bfcd"
         },
         {
             "path": "app/Dto/Procurement/Ai/Screening/StoredScreeningResult.php",
-            "sha256": "8d6a0dbbf28fd06d70494bff4fca18b0c4156aac40b0ad2b6761f99994f04a7c"
+            "sha256": "de1fac3f11b422b3c3680a76d65e34544c1fa94de955fb83521c9aabb12874a1"
         },
         {
             "path": "app/Dto/Procurement/Ai/Screening/ScreeningCompleted.php",
@@ -223,7 +223,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "5125ebfffa32bd35a332cab4a159f63ccdb8434c912a6c8187f98ffe9d1591a0"
+            "sha256": "b1c5e11d7caad04d6642fdaa78d28e8972fe40466162ca1b49174b8118897c6d"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Execution/ReceiptStore.php",
@@ -274,7 +274,7 @@
         },
         {
             "path": "app/Services/Procurement/ControLlm/Prompts/PromptContextGenerator.php",
-            "sha256": "271b580a563c2eb3ba5309a89516ef2dd8c5b1fc4999a12700d52d17df8ffb4c",
+            "sha256": "e37c91d307d922687c71817eee87989a77fbed51c681c7ae069824a6286a00a0",
             "original_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce",
             "before_polish_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce"
         },
@@ -288,16 +288,16 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "a937389c920cbc2ce37083171bf633dca4031b366b9caeef94fbbb314a044b0e"
+            "sha256": "fbeab427c24f00bd5049daa8c81fc3be627ed382b0cf5b6669025060bdf6fe11"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "cb8288610f9f4f9c5a8797bc0cf6aa8cefee2e2384c9d7558442005fd3583184",
+            "sha256": "6960f9344ff2f0c12c238be77ddaefe2a42aa9542edf9de8efc26d00147b8e76",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "a7d976ff362508239dd07802c24057c39e9ee9cce7a47150a044855bf77c4f0f",
+            "sha256": "b33c770c9f2eecdce6a1437af7a89a808e0467d2c57e7982efd1c5d1fced7b5f",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
@@ -647,7 +647,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
-            "sha256": "2b70f40d3d26a50457695dc2520d75e6b2df1a2db034d320443f4e8dc6f03a64",
+            "sha256": "64636f231c740167edbed845a0f9ff449799011f44c54541a3928a5964457f53",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AnalysisRecipeTest.php",
             "original_sha256": "e11353a2d0268cbfc644ea9a14786d2d38220a3f6c7774aa2d0bee27957d0708",
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"

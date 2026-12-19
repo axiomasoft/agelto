@@ -25,11 +25,17 @@ use App\Services\Ops\Delivery\OpsIncidentNotification;
 use App\Services\Ops\IncidentLifecycle;
 use App\Settings\OpsSupervisorSettings;
 use Carbon\CarbonImmutable;
+use Filament\Facades\Filament;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Console\Scheduling\Schedule;
 use Livewire\Livewire;
 
 require_once __DIR__.'/Fixtures.php';
+
+beforeEach(function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    Filament::bootCurrentPanel();
+});
 
 it('skips both scheduled jobs by default and enables them for shadow checks', function (): void {
     $jobs = collect(app(Schedule::class)->events())->filter(fn ($job) => str_contains((string) $job->command, 'ops:'));
@@ -54,13 +60,13 @@ it('shows deliveries without addresses, signs operator acknowledgement and audit
     opsDiskTick(CarbonImmutable::now()->subMinute(), 5, new Policy(Mode::Live));
     $incident = Incident::query()->sole();
 
-    Livewire::test(OpsIncidents::class)->assertCanSeeTableRecords([$incident])
+    Livewire::test(OpsIncidents::class)->assertOk()->assertCanSeeTableRecords([$incident])
         ->assertTableActionHidden('resolve', $incident)
         ->mountTableAction('history', $incident)
         ->assertMountedActionModalSee(['opened', 'mail', 'pending'])
         ->assertMountedActionModalDontSee('ops@example.test');
 
-    Livewire::test(OpsIncidents::class)->callTableAction('ack', $incident, data: ['reason' => 'Принято token=secret'])
+    Livewire::test(OpsIncidents::class)->assertOk()->callTableAction('ack', $incident, data: ['reason' => 'Принято token=secret'])
         ->assertNotified('Инцидент принят');
     $incident->refresh();
     expect($incident->state)->toBe(State::Open)->and($incident->acknowledged_at)->not->toBeNull()
@@ -85,7 +91,7 @@ it('rejects direct calls without grants, tampered versions and revoked access', 
     $actor->assignRole(OperatorRole::class);
     expect(fn () => $lifecycle->act($actor, OperatorAction::Resolve, $incident->id, 1, 'Тест'))
         ->toThrow(AuthorizationException::class);
-    Livewire::test(OpsIncidents::class)->callTableAction('ack', $incident, data: ['expected_version' => '1.fake', 'reason' => 'Тест']);
+    Livewire::test(OpsIncidents::class)->assertOk()->callTableAction('ack', $incident, data: ['expected_version' => '1.fake', 'reason' => 'Тест']);
     $mounted = Livewire::test(OpsIncidents::class)->mountTableAction('ack', $incident);
     $actor->removeRole(OperatorRole::class);
     $mounted->callMountedTableAction()->assertForbidden();
@@ -110,7 +116,7 @@ it('resolves once and plans recovery only for accepted alerts', function (): voi
     $lifecycle = app(IncidentLifecycle::class);
     expect($lifecycle->act($actor, OperatorAction::Resolve, $incident->id, 0, 'Устарело'))->toBeFalse()
         ->and(fn () => $lifecycle->act($actor, OperatorAction::Resolve, $incident->id, 1, '  '))->toThrow(InvalidArgumentException::class);
-    Livewire::test(OpsIncidents::class)->callTableAction('resolve', $incident, data: ['reason' => 'Проверено вручную'])
+    Livewire::test(OpsIncidents::class)->assertOk()->callTableAction('resolve', $incident, data: ['reason' => 'Проверено вручную'])
         ->assertNotified('Инцидент закрыт');
     $incident->refresh();
     $event = Event::query()->where('event_type', 'resolved')->sole();

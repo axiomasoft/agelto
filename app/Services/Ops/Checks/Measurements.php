@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 
-final class Measurements
+final class Measurements implements MeasurementSource
 {
     /** @return list<CheckResult> */
     public function collect(Checker $checker, CarbonImmutable $at, Policy $policy, ?int $expectedSince): array

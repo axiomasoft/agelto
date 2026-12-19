@@ -2505,7 +2505,7 @@ test('P0.6: HybridExcelTrack сохраняет 4-6 знаков unit_price_curr
 test('Track 2a сохраняет координаты манифеста после нормализации ответа Rust', function (int $case, int $count): void {
     config(['ai.prepare.rust_excel_prepare_enabled' => true]);
     $result = app(TextGridRenderer::class)->tryRustExcelPrepare(
-        base_path("tests/Fixtures/Procurement/Extraction/rim-{$case}.xlsx"), 'xlsx',
+        resource_path("corpus/estimates/samples/EST-XLSX-RIM-{$case}.xlsx"), 'xlsx',
     );
     expect($result['status'])->toBe('ok');
     $prepared = $result['rendered'];

@@ -64,14 +64,19 @@ function stableMissingLinkage(string $physical): void
 
 test('closed missing linkage leaves work untouched and wakes on late receipt without another send', function (): void {
     $this->requests->abandon($this->call, 'fixture', 'maximum', true);
-    $before = ExecutionFixtures::work($this->work);
+    // PostgreSQL отдаёт bytea как новый stream при каждом чтении. Сравниваем всю строку по содержимому.
+    $snapshot = fn (): string => DB::table('prc_process_work as w')
+        ->selectRaw('to_jsonb(w)::text AS snapshot')
+        ->where('w.id', $this->work->value->value)
+        ->sole()->snapshot;
+    $before = $snapshot();
     stableMissingLinkage($this->physical->value);
     $row = $this->stateRow->sole();
     $state = json_decode($row->payload, true, flags: JSON_THROW_ON_ERROR);
     expect($state['reason_code'])->toBe('missing_linkage')
         ->and($state['mode'])->toBe('cold')
         ->and($state['checks_since_progress'])->toBe(3)
-        ->and(ExecutionFixtures::work($this->work))->toEqual($before);
+        ->and($snapshot())->toBe($before);
     app()->forgetInstance(RecoveryReconciler::class);
     expect(app(RecoveryReconciler::class)->recoverBlockedProvider())->toBe(0)
         ->and($this->stateRow->sole())->toEqual($row);

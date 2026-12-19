@@ -28,6 +28,7 @@ enum ProcessControlPermission: string
     case RetryFailedItem = 'process_control.retry_failed_item';
     case AcknowledgeIncident = 'process_control.acknowledge_incident';
     case DashboardPageView = 'pages.dashboard';
+    case OpsIncidentsPageView = 'pages.process_control';
     case EstimatePipelineControlPageView = 'pages.estimate-pipeline-control';
     case FinalPromptPageView = 'pages.final-prompt';
     case NetworkRouteProfilesPageView = 'pages.network-route-profiles';

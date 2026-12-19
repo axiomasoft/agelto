@@ -523,6 +523,9 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
         let _ = axum::serve(listener, mock_app).await;
     });
 
+    // Hold the first non-critical probe until readiness has been observed.
+    let barrier = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = barrier.local_addr().unwrap().port();
     let dir = TempDir::new().unwrap();
     let mut cfg = base_config(
         &dir,
@@ -541,13 +544,15 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
             CheckConfig {
                 name: "json_probe".to_string(),
                 critical: false,
-                interval_secs: 1,
-                timeout_ms: 2000,
+                // Keep the first result observable for the entire assertion window.
+                interval_secs: 60,
+                timeout_ms: 15000,
                 kind: CheckKind::Command {
                     command: vec![
                         "python3".to_string(),
                         "-c".to_string(),
-                        "import json; print(json.dumps({'ok': True, 'count': 3}))".to_string(),
+                        "import json, socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); s.recv(1); print(json.dumps({'ok': True, 'count': 3}))".to_string(),
+                        port.to_string(),
                     ],
                     working_dir: None,
                     parse_json: true,
@@ -574,6 +579,10 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
     let base_url = format!("http://{}", sup.addr);
     let bin = env!("CARGO_BIN_EXE_agelto-supervisor");
 
+    let (release, _) = tokio::time::timeout(Duration::from_secs(5), barrier.accept())
+        .await
+        .expect("json_probe did not reach the barrier")
+        .unwrap();
     wait_until(Duration::from_secs(5), || async {
         client
             .get(format!("{base_url}/readyz"))
@@ -583,16 +592,37 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
     })
     .await;
 
-    let health: Value = client
-        .get(format!("{base_url}/healthz"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(health["checks"]["json_probe"]["details"]["count"], 3);
-    assert_eq!(health["checks"]["tmp_disk"]["ok"], true);
+    let snapshot = || async {
+        let health: Value = client
+            .get(format!("{base_url}/healthz"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        health["checks"].clone()
+    };
+    let mut checks = snapshot().await;
+    assert!(checks["json_probe"]["last_checked_epoch_ms"].is_null());
+    drop(release);
+
+    let completed = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut poll = tokio::time::interval(Duration::from_millis(25));
+        loop {
+            poll.tick().await;
+            checks = snapshot().await;
+            if checks["json_probe"]["last_checked_epoch_ms"].is_u64() {
+                break;
+            }
+        }
+    })
+    .await;
+    let probe = &checks["json_probe"];
+    assert!(completed.is_ok(), "json_probe timed out: {probe}");
+    assert_eq!(probe["ok"], true, "first json_probe failed: {probe}");
+    assert_eq!(probe["details"]["count"], 3, "{probe}");
+    assert_eq!(checks["tmp_disk"]["ok"], true);
 
     // CLI probe --live and --ready when healthy
     assert!(

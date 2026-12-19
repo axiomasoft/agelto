@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Ops\CheckSlot;
 use App\Models\Ops\Delivery;
@@ -9,6 +10,7 @@ use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
 use App\Models\Ops\Subscription;
 use App\Services\Ops\Checks\Measurements;
+use App\Services\Ops\Checks\MeasurementSource;
 use App\Services\Ops\Checks\Rules;
 use App\Services\Ops\CheckSlots;
 use App\Services\Ops\Data\Channel;
@@ -19,6 +21,7 @@ use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Severity;
 use App\Services\Ops\Data\State;
 use App\Services\Ops\Data\Status;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Settings\OpsSupervisorSettings;
 use Carbon\CarbonImmutable;
@@ -212,6 +215,17 @@ it('pings only after commit of completed slots, excluding dry runs and duplicate
     $settings = new OpsSupervisorSettings;
     $settings->mode = 'shadow';
     $settings->save();
+    $at = CheckSlots::now()->startOfMinute();
+    $clock = Mockery::mock(ProcessClock::class);
+    $clock->shouldReceive('dbNow')->andReturn(new DbInstant($at));
+    app()->instance(ProcessClock::class, $clock);
+    app()->instance(MeasurementSource::class, new class implements MeasurementSource
+    {
+        public function collect(Checker $checker, CarbonImmutable $at, Policy $policy, ?int $expectedSince): array
+        {
+            return [new CheckResult('T02', $checker->value, $at, Status::Ok)];
+        }
+    });
     Artisan::call('ops:supervise --dry-run');
     Http::assertNothingSent();
 
@@ -228,8 +242,22 @@ it('pings only after commit of completed slots, excluding dry runs and duplicate
     Http::assertSentCount(1);
     expect(CheckSlot::query()->where('status', 'completed')->count())->toBe(count(Checker::cases()));
     Artisan::call('ops:supervise --due');
-    // The database clock can cross a minute boundary between the two commands.
-    Http::assertSentCount(CheckSlot::query()->where('status', 'completed')->count() > count(Checker::cases()) ? 2 : 1);
+    Http::assertSentCount(1);
+    expect(CheckSlot::query()->count())->toBe(count(Checker::cases()));
+});
+
+it('withholds the heartbeat when Horizon is unavailable', function (): void {
+    config(['ops.dead_man_url' => 'https://monitor.test/complete']);
+    Http::fake(['monitor.test/*' => Http::response()]);
+    $settings = new OpsSupervisorSettings;
+    $settings->mode = 'shadow';
+    $settings->save();
+
+    Artisan::call('ops:supervise --due');
+    $slot = CheckSlot::query()->where('checker', Checker::Horizon->value)->sole();
+    expect($slot->status)->toBe('completed')
+        ->and(array_column($slot->results, 'status'))->toBe([Status::Unknown->value]);
+    Http::assertNothingSent();
 });
 
 it('keeps pending and open incidents through unknown until two consecutive valid recoveries', function (int $free): void {

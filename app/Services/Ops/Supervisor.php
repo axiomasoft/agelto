@@ -4,22 +4,25 @@ declare(strict_types=1);
 
 namespace App\Services\Ops;
 
-use App\Services\Ops\Checks\Measurements;
+use App\Services\Ops\Checks\MeasurementSource;
 use App\Services\Ops\Data\Checker;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\LeaseBudget;
 use App\Services\Ops\Data\Policy;
 use App\Services\Ops\Data\Slot;
 use App\Services\Ops\Data\Status;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Support\Time\Monotonic;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 final readonly class Supervisor
 {
     public function __construct(
+        private ProcessClock $clock,
         private CheckSlots $slots,
-        private Measurements $measurements,
+        private MeasurementSource $measurements,
         private DeadManSwitch $heartbeat,
     ) {}
 
@@ -27,7 +30,7 @@ final readonly class Supervisor
     public function run(string $environment, Policy $policy, bool $dryRun): array
     {
         $started = Monotonic::seconds();
-        $at = CheckSlots::now();
+        $at = CarbonImmutable::instance($this->clock->dbNow()->value);
         $report = [];
         $lostLease = false;
 

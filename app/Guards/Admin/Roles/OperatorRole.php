@@ -141,6 +141,7 @@ final class OperatorRole extends BaseRole
             ProcessControlPermission::CancelRun,
             ProcessControlPermission::AcknowledgeIncident,
             ProcessControlPermission::DashboardPageView,
+            ProcessControlPermission::OpsIncidentsPageView,
             ProcessControlPermission::EstimatePipelineControlPageView,
             ProcessControlPermission::FinalPromptPageView,
             ProcessControlPermission::NetworkRouteProfilesPageView,

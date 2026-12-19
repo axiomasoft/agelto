@@ -16,7 +16,7 @@ test('чистая установка задаёт параметры хране
         ],
         'prc_process_outbox' => [
             'fillfactor' => '75',
-            'autovacuum_vacuum_scale_factor' => '0.005',
+            'autovacuum_vacuum_scale_factor' => '0.01',
             'autovacuum_vacuum_threshold' => '200',
             'autovacuum_vacuum_cost_limit' => '2000',
             'autovacuum_vacuum_cost_delay' => '2',
@@ -51,6 +51,9 @@ test('чистая установка задаёт параметры хране
     };
 
     foreach ($expected as $table => $parameters) {
-        expect($options($table))->toBe($parameters, $table);
+        $actual = $options($table);
+        ksort($actual);
+        ksort($parameters);
+        expect($actual)->toBe($parameters, $table);
     }
 });

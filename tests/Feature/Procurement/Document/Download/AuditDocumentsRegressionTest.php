@@ -269,12 +269,24 @@ sys.exit(23)', $orphanPidFile],
             ->and($signalCaught?->getMessage())->toBe('page_ocr_error')
             ->and($signalCaught?->exitCode)->toBe(-6);
 
-        // Быстрый процесс (<20мс) создаёт два файла в рабочей директории сверх tmpBytes и сразу завершается с кодом 0.
+        // Проверяем суммарный размер двух файлов в чистом каталоге. Завершаем запись и выходим
+        // штатно, даже если supervisor заметил превышение и запросил остановку до выхода Python.
+        $workspace = $dir.'/tmp-limit';
+        mkdir($workspace, 0700);
         $caught = null;
         try {
             $tool->run(
-                ['python3', '-c', 'import os, sys; open(os.path.join(sys.argv[1], "a.bin"), "wb").write(b"x" * 600); open(os.path.join(sys.argv[1], "b.bin"), "wb").write(b"y" * 600)', $dir],
-                $dir,
+                ['python3', '-c', <<<'PYTHON'
+                    import os, signal
+
+                    with open("a.bin", "wb") as first:
+                        first.write(b"x" * 600)
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                    with open("b.bin", "wb") as second:
+                        second.write(b"y" * 600)
+                    os._exit(0)
+                    PYTHON],
+                $workspace,
                 ToolContext::make(),
                 hrtime(true) / 1e9 + 10,
                 tmpBytes: 1000,
@@ -285,7 +297,9 @@ sys.exit(23)', $orphanPidFile],
         expect($caught)->toBeInstanceOf(ToolFailed::class)
             ->and($caught?->getMessage())->toBe('page_ocr_error')
             ->and($caught?->reason)->toBe('tmp_limit')
-            ->and($caught?->exitCode)->toBe(0);
+            ->and($caught?->exitCode)->toBe(0)
+            ->and(filesize($workspace.'/a.bin'))->toBe(600)
+            ->and(filesize($workspace.'/b.bin'))->toBe(600);
 
         // Дочерний процесс уходит в новую сессию os.setsid(), но supervisor находит его через /proc и убивает.
         $pidFile = $dir.'/detached.pid';

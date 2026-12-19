@@ -22,7 +22,7 @@ test('AzGuard обнаруживает доменные права admin, рол
     $catalog = PanelDiscovery::resolve($recipe, app(), null);
 
     expect($catalog->enums)->toHaveCount(32)
-        ->and($catalog->definitions)->toHaveCount(251)
+        ->and($catalog->definitions)->toHaveCount(252)
         ->and($catalog->roles)->toEqualCanonicalizing([AnalystRole::class, OperatorRole::class, SuperAdminRole::class]);
 
     $compiled = app(AzGuard::class)->panel('admin')->catalog();
