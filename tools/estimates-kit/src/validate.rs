@@ -39,6 +39,19 @@ pub struct ValidationIssue {
     pub actual: Option<String>,
 }
 
+impl ValidationIssue {
+    fn plain(code: &str, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            path: path.into(),
+            message: message.into(),
+            source_ref: None,
+            expected: None,
+            actual: None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ValidationDiagnostic {
     pub rule: String,
@@ -194,14 +207,11 @@ pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> Validatio
     };
 
     let Some(estimates) = estimates_opt else {
-        errors.push(ValidationIssue {
-            code: "missing_estimates_array".into(),
-            path: "/".into(),
-            message: "Expected top-level 'estimates' (canonical), 'e' (compact), or 'payload.{estimates,e}' array".into(),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            "missing_estimates_array",
+            "/",
+            "Expected top-level 'estimates' (canonical), 'e' (compact), or 'payload.{estimates,e}' array",
+        ));
         return ValidationReport {
             ok: false,
             detected_format,
@@ -214,14 +224,11 @@ pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> Validatio
 
     if estimates.is_empty() {
         if mode != ValidationMode::Slice {
-            errors.push(ValidationIssue {
-                code: "empty_estimates_array".into(),
-                path: est_prefix.into(),
-                message: "Estimates array must contain at least one estimate".into(),
-                source_ref: None,
-                expected: None,
-                actual: None,
-            });
+            errors.push(ValidationIssue::plain(
+                "empty_estimates_array",
+                est_prefix,
+                "Estimates array must contain at least one estimate",
+            ));
         }
         return ValidationReport {
             ok: errors.is_empty(),
@@ -266,14 +273,11 @@ pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> Validatio
                     }
                 }
                 _ => {
-                    errors.push(ValidationIssue {
-                        code: "invalid_estimate_ordinal".into(),
-                        path: format!("{est_path}/{ord_key}"),
-                        message: "Estimate ordinal must be integer in range 1..=32767".into(),
-                        source_ref: None,
-                        expected: None,
-                        actual: None,
-                    });
+                    errors.push(ValidationIssue::plain(
+                        "invalid_estimate_ordinal",
+                        format!("{est_path}/{ord_key}"),
+                        "Estimate ordinal must be integer in range 1..=32767",
+                    ));
                 }
             }
         }
@@ -340,26 +344,20 @@ pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> Validatio
 
         let rows_key = if is_compact { "r" } else { "rows" };
         let Some(rows) = est.get(rows_key).and_then(Value::as_array) else {
-            errors.push(ValidationIssue {
-                code: "missing_rows".into(),
-                path: est_path,
-                message: format!("Estimate missing '{rows_key}' array"),
-                source_ref: None,
-                expected: None,
-                actual: None,
-            });
+            errors.push(ValidationIssue::plain(
+                "missing_rows",
+                est_path,
+                format!("Estimate missing '{rows_key}' array"),
+            ));
             continue;
         };
 
         if rows.is_empty() && mode == ValidationMode::Full {
-            errors.push(ValidationIssue {
-                code: "empty_estimate_rows".into(),
-                path: format!("{est_path}/{rows_key}"),
-                message: "Estimate rows array cannot be empty in full mode".into(),
-                source_ref: None,
-                expected: None,
-                actual: None,
-            });
+            errors.push(ValidationIssue::plain(
+                "empty_estimate_rows",
+                format!("{est_path}/{rows_key}"),
+                "Estimate rows array cannot be empty in full mode",
+            ));
         }
 
         let mut seen_indexes = HashSet::new();
@@ -713,14 +711,11 @@ pub fn validate_value_with_mode(root: &Value, mode: ValidationMode) -> Validatio
     }
 
     if mode == ValidationMode::Repair && !has_non_empty_estimate {
-        errors.push(ValidationIssue {
-            code: "empty_estimate".into(),
-            path: est_prefix.into(),
-            message: "Estimate has no rows, totals, or total_amount".into(),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            "empty_estimate",
+            est_prefix,
+            "Estimate has no rows, totals, or total_amount",
+        ));
     }
 
     ValidationReport {
@@ -798,18 +793,11 @@ fn check_no_null_bytes(val: &Value, path: &str, errors: &mut Vec<ValidationIssue
     match val {
         Value::String(s) => {
             if s.contains('\0') {
-                errors.push(ValidationIssue {
-                    code: "null_byte_in_string".into(),
-                    path: if path.is_empty() {
-                        "/".into()
-                    } else {
-                        path.to_string()
-                    },
-                    message: "String value contains forbidden NUL byte".into(),
-                    source_ref: None,
-                    expected: None,
-                    actual: None,
-                });
+                errors.push(ValidationIssue::plain(
+                    "null_byte_in_string",
+                    if path.is_empty() { "/" } else { path },
+                    "String value contains forbidden NUL byte",
+                ));
             }
         }
         Value::Array(items) => {
@@ -820,14 +808,11 @@ fn check_no_null_bytes(val: &Value, path: &str, errors: &mut Vec<ValidationIssue
         Value::Object(map) => {
             for (k, v) in map {
                 if k.contains('\0') {
-                    errors.push(ValidationIssue {
-                        code: "null_byte_in_string".into(),
-                        path: format!("{path}/{k}"),
-                        message: "Object key contains forbidden NUL byte".into(),
-                        source_ref: None,
-                        expected: None,
-                        actual: None,
-                    });
+                    errors.push(ValidationIssue::plain(
+                        "null_byte_in_string",
+                        format!("{path}/{k}"),
+                        "Object key contains forbidden NUL byte",
+                    ));
                 }
                 check_no_null_bytes(v, &format!("{path}/{k}"), errors);
             }
@@ -851,14 +836,11 @@ fn validate_int_range_pair(
         Some(v) if !v.is_null() => match v.as_i64() {
             Some(n) if (min..=max).contains(&n) => Some(n),
             _ => {
-                errors.push(ValidationIssue {
-                    code: code.into(),
-                    path: format!("{est_path}/{field_name}"),
-                    message: format!("Expected integer in range {min}..={max}"),
-                    source_ref: None,
-                    expected: None,
-                    actual: None,
-                });
+                errors.push(ValidationIssue::plain(
+                    code,
+                    format!("{est_path}/{field_name}"),
+                    format!("Expected integer in range {min}..={max}"),
+                ));
                 None
             }
         },
@@ -868,14 +850,11 @@ fn validate_int_range_pair(
         Some(v) if !v.is_null() => match v.as_i64() {
             Some(n) if (min..=max).contains(&n) => Some(n),
             _ => {
-                errors.push(ValidationIssue {
-                    code: code.into(),
-                    path: est_path.to_string(),
-                    message: format!("Expected range end integer in range {min}..={max}"),
-                    source_ref: None,
-                    expected: None,
-                    actual: None,
-                });
+                errors.push(ValidationIssue::plain(
+                    code,
+                    est_path,
+                    format!("Expected range end integer in range {min}..={max}"),
+                ));
                 None
             }
         },
@@ -884,14 +863,11 @@ fn validate_int_range_pair(
     if let (Some(s), Some(e)) = (parsed_start, parsed_end)
         && e < s
     {
-        errors.push(ValidationIssue {
-            code: code.into(),
-            path: est_path.to_string(),
-            message: format!("Range end ({e}) must be >= start ({s})"),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            code,
+            est_path,
+            format!("Range end ({e}) must be >= start ({s})"),
+        ));
     }
 }
 
@@ -906,14 +882,11 @@ fn validate_passport(
         && !us_val.is_null()
         && !matches!(us_val.as_i64(), Some(1 | 1000))
     {
-        errors.push(ValidationIssue {
-            code: "invalid_unit_scale_rub".into(),
-            path: format!("{path}/{us_key}"),
-            message: "unit_scale_rub must be 1 or 1000".into(),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            "invalid_unit_scale_rub",
+            format!("{path}/{us_key}"),
+            "unit_scale_rub must be 1 or 1000",
+        ));
     }
 
     let by_key = if is_compact { "by" } else { "base_year" };
@@ -921,14 +894,11 @@ fn validate_passport(
         && !by_val.is_null()
         && !by_val.as_i64().is_some_and(|y| (1900..=2100).contains(&y))
     {
-        errors.push(ValidationIssue {
-            code: "invalid_base_year".into(),
-            path: format!("{path}/{by_key}"),
-            message: "base_year must be in range 1900..=2100".into(),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            "invalid_base_year",
+            format!("{path}/{by_key}"),
+            "base_year must be in range 1900..=2100",
+        ));
     }
 
     let re_key = if is_compact { "re" } else { "rows_expected" };
@@ -938,14 +908,11 @@ fn validate_passport(
             .as_i64()
             .is_some_and(|n| (0..=2_147_483_647).contains(&n))
     {
-        errors.push(ValidationIssue {
-            code: "invalid_rows_expected".into(),
-            path: format!("{path}/{re_key}"),
-            message: "rows_expected must be integer in range 0..=2147483647".into(),
-            source_ref: None,
-            expected: None,
-            actual: None,
-        });
+        errors.push(ValidationIssue::plain(
+            "invalid_rows_expected",
+            format!("{path}/{re_key}"),
+            "rows_expected must be integer in range 0..=2147483647",
+        ));
     }
 
     let vr_key = if is_compact { "vr" } else { "vat_rate" };
@@ -1307,14 +1274,11 @@ fn validate_totals_tree(
             && !ch_val.is_null()
             && !ch_val.as_i64().is_some_and(|c| (1..=32_767).contains(&c))
         {
-            errors.push(ValidationIssue {
-                code: "invalid_totals_chapter".into(),
-                path: format!("{totals_path}/{idx}/{ch_key}"),
-                message: "Totals chapter_number must be integer in range 1..=32767".into(),
-                source_ref: None,
-                expected: None,
-                actual: None,
-            });
+            errors.push(ValidationIssue::plain(
+                "invalid_totals_chapter",
+                format!("{totals_path}/{idx}/{ch_key}"),
+                "Totals chapter_number must be integer in range 1..=32767",
+            ));
         }
         if let Some(id_str) = id {
             if !ids.insert(id_str.clone()) {

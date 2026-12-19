@@ -1323,16 +1323,18 @@ fn parse_xlsx_container(
     Ok(parsed_sheets)
 }
 
-fn parse_xlsx_shared_strings<R: Read + Seek>(
+fn optional_xlsx_part<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     index: &mut ZipPreflightIndex,
     config: &ExcelPrepareConfig,
     base_dir: &str,
     rels: &HashMap<String, RelationshipTarget>,
-) -> std::result::Result<Vec<String>, InternalError> {
+    rel_type: &'static str,
+    default_name: &'static str,
+) -> std::result::Result<Option<Vec<u8>>, InternalError> {
     let target = rels
         .values()
-        .find(|r| r.rel_type.ends_with("/sharedStrings"))
+        .find(|r| r.rel_type.ends_with(rel_type))
         .and_then(|r| {
             if r.external {
                 None
@@ -1342,17 +1344,38 @@ fn parse_xlsx_shared_strings<R: Read + Seek>(
         })
         .unwrap_or_else(|| {
             if base_dir.is_empty() {
-                "sharedStrings.xml".to_owned()
+                default_name.to_owned()
             } else {
-                format!("{base_dir}/sharedStrings.xml")
+                format!("{base_dir}/{default_name}")
             }
         });
 
     let Some(actual) = index.actual_name(&target).map(str::to_owned) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
 
-    let bytes = index.read_entry_bytes(zip, &actual, config, false)?;
+    Ok(Some(index.read_entry_bytes(zip, &actual, config, false)?))
+}
+
+fn parse_xlsx_shared_strings<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    index: &mut ZipPreflightIndex,
+    config: &ExcelPrepareConfig,
+    base_dir: &str,
+    rels: &HashMap<String, RelationshipTarget>,
+) -> std::result::Result<Vec<String>, InternalError> {
+    let Some(bytes) = optional_xlsx_part(
+        zip,
+        index,
+        config,
+        base_dir,
+        rels,
+        "/sharedStrings",
+        "sharedStrings.xml",
+    )?
+    else {
+        return Ok(Vec::new());
+    };
     let xml = decode_xml_to_utf8(&bytes);
     let mut reader = XmlReader::from_str(xml.as_ref());
     reader.config_mut().trim_text(false);
@@ -1477,29 +1500,11 @@ fn parse_xlsx_styles<R: Read + Seek>(
     base_dir: &str,
     rels: &HashMap<String, RelationshipTarget>,
 ) -> std::result::Result<Vec<bool>, InternalError> {
-    let target = rels
-        .values()
-        .find(|r| r.rel_type.ends_with("/styles"))
-        .and_then(|r| {
-            if r.external {
-                None
-            } else {
-                resolve_zip_relative_target(base_dir, &r.target)
-            }
-        })
-        .unwrap_or_else(|| {
-            if base_dir.is_empty() {
-                "styles.xml".to_owned()
-            } else {
-                format!("{base_dir}/styles.xml")
-            }
-        });
-
-    let Some(actual) = index.actual_name(&target).map(str::to_owned) else {
+    let Some(bytes) =
+        optional_xlsx_part(zip, index, config, base_dir, rels, "/styles", "styles.xml")?
+    else {
         return Ok(Vec::new());
     };
-
-    let bytes = index.read_entry_bytes(zip, &actual, config, false)?;
     let xml = decode_xml_to_utf8(&bytes);
     let mut reader = XmlReader::from_str(xml.as_ref());
     let mut buf = Vec::new();
@@ -1509,26 +1514,10 @@ fn parse_xlsx_styles<R: Read + Seek>(
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
-                "cellXfs" => in_cell_xfs = true,
-                "numFmt" => {
-                    if let (Some(id_s), Some(code)) = (
-                        attr_by_local_name(e, "numFmtId")?,
-                        attr_by_local_name(e, "formatCode")?,
-                    ) && let Ok(id) = id_s.parse::<u32>()
-                    {
-                        custom_num_fmts.insert(id, code);
-                    }
-                }
-                "xf" if in_cell_xfs => {
-                    let num_fmt_id = attr_by_local_name(e, "numFmtId")?
-                        .and_then(|v| v.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    cell_xf_num_fmt_ids.push(num_fmt_id);
-                }
-                _ => {}
-            },
-            Ok(Event::Empty(ref e)) => match e.local_name().as_ref() {
+            Ok(Event::Start(ref e)) if e.local_name().as_ref() == "cellXfs" => {
+                in_cell_xfs = true;
+            }
+            Ok(Event::Start(ref e) | Event::Empty(ref e)) => match e.local_name().as_ref() {
                 "numFmt" => {
                     if let (Some(id_s), Some(code)) = (
                         attr_by_local_name(e, "numFmtId")?,
@@ -1620,6 +1609,22 @@ struct ParsedWorksheetXml {
     cell_types: BTreeMap<(u32, u32), &'static str>,
 }
 
+fn count_cell(
+    counter: &mut usize,
+    max_cells: usize,
+    sheet_path: &str,
+) -> Result<(), InternalError> {
+    *counter += 1;
+    if *counter > max_cells {
+        return Err(InternalError::limit(
+            "max_cells",
+            format!("Превышен лимит ячеек на листе {sheet_path}."),
+            false,
+        ));
+    }
+    Ok(())
+}
+
 fn parse_xlsx_worksheet_xml(
     bytes: &[u8],
     shared_strings: &[String],
@@ -1656,28 +1661,29 @@ fn parse_xlsx_worksheet_xml(
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
-                "row" => {
-                    if let Some(r_attr) = attr_by_local_name(e, "r")?
-                        && let Ok(r_num) = r_attr.parse::<u32>()
-                        && r_num > 0
-                    {
-                        current_row = r_num;
-                    } else {
-                        current_row = current_row.saturating_add(1);
-                    }
-                    total_rows = total_rows.max(current_row as usize);
-                    current_col = 0;
+            Ok(Event::Start(ref e) | Event::Empty(ref e)) if e.local_name().as_ref() == "row" => {
+                if let Some(r_attr) = attr_by_local_name(e, "r")?
+                    && let Ok(r_num) = r_attr.parse::<u32>()
+                    && r_num > 0
+                {
+                    current_row = r_num;
+                } else {
+                    current_row = current_row.saturating_add(1);
                 }
+                total_rows = total_rows.max(current_row as usize);
+                current_col = 0;
+            }
+            Ok(Event::Start(ref e) | Event::Empty(ref e))
+                if e.local_name().as_ref() == "mergeCell" =>
+            {
+                if let Some(ref_str) = attr_by_local_name(e, "ref")? {
+                    let range = parse_a1_range(&ref_str)?;
+                    merges.push(range);
+                }
+            }
+            Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
                 "c" => {
-                    cell_nodes += 1;
-                    if cell_nodes > max_cells {
-                        return Err(InternalError::limit(
-                            "max_cells",
-                            format!("Превышен лимит ячеек на листе {sheet_path}."),
-                            false,
-                        ));
-                    }
+                    count_cell(&mut cell_nodes, max_cells, sheet_path)?;
                     let coord = match attr_by_local_name(e, "r")? {
                         Some(ref_str) if !ref_str.is_empty() => {
                             let (r, c) = parse_a1_coord(&ref_str).map_err(|_| {
@@ -1727,52 +1733,19 @@ fn parse_xlsx_worksheet_xml(
                     in_f = true;
                     f_buf.clear();
                 }
-                "mergeCell" => {
-                    if let Some(ref_str) = attr_by_local_name(e, "ref")? {
-                        let range = parse_a1_range(&ref_str)?;
-                        merges.push(range);
-                    }
-                }
                 _ => {}
             },
-            Ok(Event::Empty(ref e)) => match e.local_name().as_ref() {
-                "row" => {
-                    if let Some(r_attr) = attr_by_local_name(e, "r")?
-                        && let Ok(r_num) = r_attr.parse::<u32>()
-                        && r_num > 0
-                    {
-                        current_row = r_num;
-                    } else {
-                        current_row = current_row.saturating_add(1);
-                    }
-                    total_rows = total_rows.max(current_row as usize);
-                    current_col = 0;
+            Ok(Event::Empty(ref e)) if e.local_name().as_ref() == "c" => {
+                count_cell(&mut cell_nodes, max_cells, sheet_path)?;
+                // Unlike a start tag, an empty cell with an invalid reference advances one column.
+                if let Some(ref_str) = attr_by_local_name(e, "r")?
+                    && let Ok((_, c)) = parse_a1_coord(&ref_str)
+                {
+                    current_col = c;
+                } else {
+                    current_col = current_col.saturating_add(1);
                 }
-                "c" => {
-                    cell_nodes += 1;
-                    if cell_nodes > max_cells {
-                        return Err(InternalError::limit(
-                            "max_cells",
-                            format!("Превышен лимит ячеек на листе {sheet_path}."),
-                            false,
-                        ));
-                    }
-                    if let Some(ref_str) = attr_by_local_name(e, "r")?
-                        && let Ok((_, c)) = parse_a1_coord(&ref_str)
-                    {
-                        current_col = c;
-                    } else {
-                        current_col = current_col.saturating_add(1);
-                    }
-                }
-                "mergeCell" => {
-                    if let Some(ref_str) = attr_by_local_name(e, "ref")? {
-                        let range = parse_a1_range(&ref_str)?;
-                        merges.push(range);
-                    }
-                }
-                _ => {}
-            },
+            }
             Ok(Event::Text(ref t)) => {
                 if in_v {
                     v_buf.push_str(&t.xml10_content());
