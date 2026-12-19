@@ -4,15 +4,9 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Acquisition\Fetch\FetchBlocked;
 use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
-use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\DownloadProgress;
-use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
-use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
-use App\Dto\Procurement\Document\Storage\BlobReference;
-use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
-use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
@@ -51,7 +45,6 @@ use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -340,7 +333,7 @@ test('Content-Disposition декодирует не-UTF-8 Windows-1251 имя ф
         ->and($outcome->result->metadata->filename)->toBe('Договор.pdf');
 });
 
-test('DownloadStageCodec сохраняет detectedExtension, DownloadProgress поля и preCataloguedBlob', function (): void {
+test('DownloadStageCodec читает пустой checkpoint и сохраняет поля DownloadProgress', function (): void {
     $codec = new DownloadStageCodec;
     $legacyCheckpoint = $codec->decodeCheckpoint(new VersionedPayload('{}', 1));
     expect($legacyCheckpoint)->toEqual(new DownloadProgress);
@@ -356,38 +349,6 @@ test('DownloadStageCodec сохраняет detectedExtension, DownloadProgress 
         ignoredFailedDesktopTaskId: '01900000-0000-7000-8000-000000000001',
     );
     expect($codec->decodeCheckpoint($codec->encodeCheckpoint($retryProgress)))->toEqual($retryProgress);
-
-    $blob = new BlobReference(
-        LedgerFixtures::uuid(),
-        LedgerFixtures::uuid(),
-        ContentHash::of('abc'),
-        'local',
-        'blobs/test',
-        3,
-    );
-    $result = new DownloadResult(
-        new DocumentHead(10, 2, 1),
-        new VerifiedArtifact(
-            new StorageReservationRequest(
-                LedgerFixtures::uuid(),
-                LedgerFixtures::uuid(),
-                LedgerFixtures::uuid(),
-                1,
-                1024,
-                StoragePhase::Download,
-                'local',
-            ),
-            ContentHash::of('abc'),
-            3,
-        ),
-        new SourceDocumentMetadata('doc.bin', 'application/download', '"e1"', detectedExtension: 'xlsx'),
-        preCataloguedBlob: $blob,
-    );
-
-    $decoded = $codec->decodeResult($codec->encodeResult($result));
-    expect($decoded)->toEqual($result)
-        ->and($decoded->metadata->detectedExtension)->toBe('xlsx')
-        ->and($decoded->preCataloguedBlob)->toEqual($blob);
 });
 
 test('ProfileResolver::profileByKey и RuntimeDownloadHandler используют eis-download профиль когда он задан', function (): void {
@@ -723,36 +684,6 @@ test('GSFX ZIP с Properties.txt и Data.xml после 8 KiB и ошибочн�
 
     expect($outcome)->toBeInstanceOf(StageSucceeded::class)
         ->and($outcome->result->metadata->detectedExtension)->toBe('gsfx');
-});
-
-test('DownloadStageCodec декодирует исторические v1 результаты без detected_extension как null', function (): void {
-    $codec = new DownloadStageCodec;
-    $legacyPayload = json_encode([
-        'document' => 10,
-        'generation' => 2,
-        'version' => 1,
-        'reservation' => LedgerFixtures::uuid()->value,
-        'domain' => LedgerFixtures::uuid()->value,
-        'token' => LedgerFixtures::uuid()->value,
-        'owner_generation' => 1,
-        'ceiling' => 1024,
-        'phase' => StoragePhase::Download->value,
-        'disk' => 'local',
-        'work' => null,
-        'attempt' => null,
-        'operation' => null,
-        'hash' => ContentHash::of('abc')->hex,
-        'bytes' => 3,
-        'filename' => 'legacy.pdf',
-        'mime' => 'application/pdf',
-        'etag' => '"v1"',
-        'last_modified' => null,
-    ], JSON_THROW_ON_ERROR);
-
-    $decoded = $codec->decodeResult(new VersionedPayload($legacyPayload, 1));
-    expect($decoded)->toBeInstanceOf(DownloadResult::class)
-        ->and($decoded->metadata->detectedExtension)->toBeNull()
-        ->and($decoded->metadata->filename)->toBe('legacy.pdf');
 });
 
 test('DocumentFetchPlan допускает таймаут 300s и отклоняет 301s, а CatalogDocumentAccess передаёт refererUrl закупки', function (): void {

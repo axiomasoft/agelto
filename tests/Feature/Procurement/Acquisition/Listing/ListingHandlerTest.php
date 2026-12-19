@@ -13,13 +13,11 @@ use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Platform\TerminalProof;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\EisListingSource;
 use App\Services\Procurement\Acquisition\Listing\ListingHandler;
-use App\Services\Procurement\Acquisition\Listing\ListingStageCodec;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
@@ -88,7 +86,7 @@ test('actual handler maps invalid CSV to blocked without cursor summary or succe
         ->and(DB::table('prc_crawl_blocks')->value('terminal_proof'))->toBeNull();
 });
 
-test('valid handler result roundtrips a closed codec and publishes full source-date precision', function (): void {
+test('valid handler result publishes full source-date precision', function (): void {
     F::bind();
     $run = F::run();
     $outbound = new RecordingOutbound([new TransportSucceeded(listingFixtureResponse(listingFixtureBody(42, 1)))]);
@@ -101,15 +99,6 @@ test('valid handler result roundtrips a closed codec and publishes full source-d
     if (! $outcome instanceof StageSucceeded || ! $outcome->result instanceof ListingResult) {
         throw new LogicException('Missing listing result');
     }
-    $codec = new ListingStageCodec;
-    $payload = $codec->encodeResult($outcome->result);
-    expect($codec->encodeResult($codec->decodeResult($payload))->json)->toBe($payload->json);
-    $invalid = json_decode($payload->json ?? '', true, flags: JSON_THROW_ON_ERROR);
-    if (! is_array($invalid)) {
-        throw new LogicException('Invalid fixture payload');
-    }
-    $invalid['surprise'] = 1;
-    expect(fn () => $codec->decodeResult(new VersionedPayload(json_encode($invalid, JSON_THROW_ON_ERROR), $payload->schemaVersion)))->toThrow(InvalidArgumentException::class);
     app(WorkFinalizer::class)->finish($lease, $outcome);
     expect(DB::table('prc_procurements')->value('source_identity_value'))->toBe('42')
         ->and(DB::table('prc_procurements')->value('source_updated_has_day_precision'))->toBeTrue()

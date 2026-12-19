@@ -27,7 +27,6 @@ use App\Services\Procurement\Extraction\Orchestration\ExtractionStageCodec;
 use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use App\Services\Procurement\Extraction\Orchestration\Repair\RepairBudget;
 use App\Services\Procurement\Extraction\Publication\AssembledRepairPlanner;
-use App\Services\Procurement\Extraction\Publication\PublicationStageCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Errors\OperationDenied;
@@ -44,10 +43,6 @@ test('ключ отдельной работы зависит от покрыт�
         ->not->toBe(AssembledRepairRepository::proposal($updated, 'slice:0', 1, $payload))
         ->not->toBe(AssembledRepairRepository::proposal($base, 'slice:1', 1, $payload));
     $codec = new ProcessPayloadCodec;
-    $stage = new PublicationStageCodec;
-    $review = new PublicationCompleted($run, $recipe, 1, $base->digest, $plan);
-    expect($stage->encodeResult($base)->schemaVersion)->toBe(1)
-        ->and($stage->decodeResult($stage->encodeResult($review)))->toEqual($review);
     foreach ([
         [new PublicationInput($run, $recipe, 1), new PublicationInput($run, $recipe, 1, $key)],
         [new ExtractionWindowInput($run, 'pages:0', $recipe), new ExtractionWindowInput($run, 'pages:0', $recipe, $key)],
@@ -96,10 +91,9 @@ test('строковое окно не разрешает правки сосе�
 });
 
 test('изменение лимита допускает первичный результат, неизвестный исход требует сверки', function (): void {
-    $codec = new ExtractionStageCodec;
     $key = ContentHash::of('repair');
     $denied = new RepairDeclined($key, 'budget_cap_exceeded');
-    expect($codec->decodeResult($codec->encodeResult($denied)))->toEqual($denied)
+    expect($denied->reason)->toBe('budget_cap_exceeded')
         ->and(fn () => new RepairDeclined($key, 'provider_result_unknown'))->toThrow(InvalidArgumentException::class);
 });
 

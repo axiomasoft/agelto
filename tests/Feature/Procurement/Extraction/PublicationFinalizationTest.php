@@ -24,7 +24,6 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
-use App\Services\Procurement\Extraction\Publication\PublicationStageCodec;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use ControLlm\Errors\OperationDenied;
@@ -77,8 +76,7 @@ test('complete accepted chunks publish normalized estimates and all depth five f
         DB::disableQueryLog();
         DB::flushQueryLog();
     }
-    $codec = new PublicationStageCodec;
-    expect($codec->decodeResult($codec->encodeResult($outcome->result)))->toEqual($outcome->result);
+
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('succeeded')
         ->and(app(WorkFinalizer::class)->finish($lease, $outcome)->status->value)->toBe('lost_ownership')
         ->and(DB::table('prc_analysis_runs')->value('publication_status'))->toBe('published')

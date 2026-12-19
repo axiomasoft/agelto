@@ -12,25 +12,13 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
-use App\Dto\Procurement\Process\Outcomes\StageBlocked;
-use App\Dto\Procurement\Process\Outcomes\StageDeferred;
-use App\Dto\Procurement\Process\Outcomes\StageFailedItem;
-use App\Dto\Procurement\Process\Outcomes\StageOutcome;
-use App\Dto\Procurement\Process\Outcomes\StagePartial;
-use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use Tests\Support\ProcessCore\ContractFixtures as F;
-use Tests\Support\ProcessCore\FixtureStageCheckpoint;
-use Tests\Support\ProcessCore\FixtureStageResult;
 
 test('codec сохраняет восемь closed inputs и canonical identity независимо от порядка JSON полей', function (): void {
     $id = F::id();
@@ -63,35 +51,10 @@ test('codec сохраняет восемь closed inputs и canonical identity 
     expect((new WorkIdentity(new StatusRefreshInput(12, 3, $hash, 'adapter-1')))->key()->hex)->not->toBe($keys[2]);
 });
 
-test('codec roundtrip сохраняет все пять outcome variants и их явную семантику', function (): void {
-    $codec = F::codec();
-    $outcomes = [
-        new StageSucceeded(new FixtureStageResult(F::artifact())),
-        new StagePartial(new FixtureStageCheckpoint(4), new MissingParts(['next_page'])),
-        new StageDeferred(DeferralReason::NoRoute, new RetryAt(new DateTimeImmutable('2026-10-24T15:00:00.123456+03:00'))),
-        new StageBlocked(BlockedReason::HandlerFaultLimit),
-        new StageFailedItem(ItemFailureReason::ContractRejected, F::artifact()),
-    ];
-    foreach ($outcomes as $outcome) {
-        $encoded = $codec->encodeOutcome($outcome);
-        expect($codec->decodeOutcome($encoded))->toEqual($outcome);
-    }
-    expect($codec->encodeOutcome($outcomes[2])->json)->toBe('{"variant":"deferred","reason":"no_route","retry_at":"2026-10-24T12:00:00.123456Z"}');
-    foreach (DeferralReason::cases() as $reason) {
-        $outcome = new StageDeferred($reason, $outcomes[2]->retryAt);
-        expect($codec->decodeOutcome($codec->encodeOutcome($outcome)))->toEqual($outcome);
-    }
-    foreach (BlockedReason::cases() as $reason) {
-        $outcome = new StageBlocked($reason);
-        expect($codec->decodeOutcome($codec->encodeOutcome($outcome)))->toEqual($outcome);
-    }
-});
-
 test('codec отклоняет absent required payload и unsupported schema versions', function (): void {
     $codec = F::codec();
     foreach ([new VersionedPayload(null, null), new VersionedPayload('{}', 2)] as $payload) {
         expect(fn () => $codec->decodeInput($payload))->toThrow(InvalidArgumentException::class);
-        expect(fn () => $codec->decodeOutcome($payload))->toThrow(InvalidArgumentException::class);
     }
     expect($codec->decodeCheckpoint(new VersionedPayload(null, null)))->toBeNull()
         ->and($codec->encodeCheckpoint(null))->toEqual(new VersionedPayload(null, null));
@@ -115,21 +78,7 @@ test('codec отвергает malformed JSON unknown поля variants и scala
     'bad hash' => '{"stage":"prepare","document_version_id":16,"preparation_recipe_hash":"bad"}',
 ]);
 
-test('closed outcomes отвергают неизвестные handler variants и несогласованные поля', function (string $json): void {
-    expect(fn () => F::codec()->decodeOutcome(new VersionedPayload($json, 1)))->toThrow(InvalidArgumentException::class);
-})->with([
-    '{"variant":"cancelled"}', '{"variant":"superseded"}', '{"variant":"success"}',
-    '{"variant":"blocked","reason":"provider_result_unknown","due_at":"2099-01-01"}',
-    '{"variant":"deferred","reason":"no_usable_route","retry_at":"2026-10-24T12:00:00.000000Z"}',
-    '{"variant":"deferred","reason":"no_route","retry_at":"2026-02-30T12:00:00.000000Z"}',
-    '{"variant":"deferred","reason":"no_route","retry_at":null}',
-    '{"variant":"blocked","reason":"not_registered"}',
-    '{"variant":"partial","checkpoint":null,"missing":[]}',
-    '{"variant":"succeeded","result":true}',
-]);
-
-test('encoding неизвестного PHP variant не становится success или произвольным payload', function (): void {
-    $outcome = new class implements StageOutcome {};
+test('codec отклоняет неизвестный PHP variant входа', function (): void {
     $input = new class implements WorkInput
     {
         public function stage(): StageCode
@@ -137,7 +86,6 @@ test('encoding неизвестного PHP variant не становится su
             return StageCode::Listing;
         }
     };
-    expect(fn () => F::codec()->encodeOutcome($outcome))->toThrow(InvalidArgumentException::class);
     expect(fn () => F::codec()->encodeInput($input))->toThrow(InvalidArgumentException::class);
 });
 

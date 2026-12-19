@@ -95,20 +95,4 @@ final readonly class PayloadReader
 
         return $value;
     }
-
-    /** @return non-empty-list<string> */
-    public function strings(string $key): array
-    {
-        $value = $this->fields[$key] ?? null;
-        if (! is_array($value) || ! array_is_list($value) || $value === []) {
-            throw new \InvalidArgumentException('Expected nonempty string list: '.$key);
-        }
-        foreach ($value as $part) {
-            if (! is_string($part)) {
-                throw new \InvalidArgumentException('Expected string list member: '.$key);
-            }
-        }
-
-        return $value;
-    }
 }

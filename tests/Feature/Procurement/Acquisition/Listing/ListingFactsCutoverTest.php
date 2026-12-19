@@ -5,8 +5,6 @@ declare(strict_types=1);
 use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummary;
 use App\Dto\Procurement\Acquisition\Listing\ListingFacts;
-use App\Dto\Procurement\Acquisition\Listing\ListingResult;
-use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\ProcurementSnapshotData;
 use App\Models\Platforms\Eis\EisDetails;
 use App\Models\Procurement\Platform\Registry;
@@ -15,8 +13,6 @@ use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Platforms\Eis\Csv\EisSummaryParser;
 use App\Services\Platforms\Eis\EisSourceClock;
-use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
-use App\Services\Procurement\Acquisition\Listing\ListingStageCodec;
 use Illuminate\Support\Carbon;
 use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\ListingFixtures as F;
@@ -33,12 +29,7 @@ test('listing cutover retains procedure bidding dates customer label and typed s
         'Наименование Заказчика' => 'ГБУ Тест', 'Идентификационный код закупки (ИКЗ)' => '243773601234512345100100001',
     ]);
     expect($summary->facts)->toBeInstanceOf(ListingFacts::class);
-    $codec = new ListingStageCodec(app(DetailValueCodec::class));
-    $result = new ListingResult(app(ListingStoreRepository::class)->task($f['input']), F::page([$summary]));
-    $encoded = $codec->encodeResult($result);
-    $decoded = $codec->decodeResult($encoded);
-    expect($codec->encodeResult($decoded)->json)->toBe($encoded->json);
-    F::finish($f['work'], $f['input'], $decoded->page);
+    F::finish($f['work'], $f['input'], F::page([$summary]));
     $p = Procurement::query()->sole();
     expect($p->source_identity_value)->toBe('00042')
         ->and($p->procedure_type)->toBe('electronic_auction')->and($p->procedure_type_raw)->toBe('Электронный аукцион')
@@ -60,7 +51,7 @@ test('daily update precision denotes source-day instants while publication dates
         ->and($exact->updatedAt->format(DATE_ATOM))->toBe('2026-03-01T21:00:00+00:00');
 })->group('acquisition-operations', 'listing-partition-coverage');
 
-test('source-day upper bound survives codec and fenced publication across DST without a fixed 24 hour assumption', function (string $date, string $day, int $hours): void {
+test('source-day upper bound survives fenced publication across DST without a fixed 24 hour assumption', function (string $date, string $day, int $hours): void {
     F::bind();
     $f = F::run($day);
     $summary = (new EisSummaryParser(new EisSourceClock('Europe/Berlin')))->parse([
@@ -68,22 +59,9 @@ test('source-day upper bound survives codec and fenced publication across DST wi
         'Начальная (максимальная) цена контракта' => '1',
     ]);
     expect($summary->updatedBefore->getTimestamp() - $summary->updatedAt->getTimestamp())->toBe($hours * 3600);
-    $codec = new ListingStageCodec(app(DetailValueCodec::class));
-    $payload = $codec->encodeResult(new ListingResult(app(ListingStoreRepository::class)->task($f['input']), F::page([$summary])));
-    expect($payload->schemaVersion)->toBe(3);
-    $decoded = $codec->decodeResult($payload);
-    expect($decoded->page->summaries->items[0]->updatedBefore)->toEqual($summary->updatedBefore);
-    F::finish($f['work'], $f['input'], $decoded->page);
+    F::finish($f['work'], $f['input'], F::page([$summary]));
     $p = Procurement::query()->sole();
     expect($p->source_updated_before->getTimestamp() - $p->source_updated_at->getTimestamp())->toBe($hours * 3600);
-    $data = json_decode($payload->json, true, flags: JSON_THROW_ON_ERROR);
-    $data['summaries'][0]['updatedBefore'] = $data['summaries'][0]['updated'];
-    expect(fn () => $codec->decodeResult(new VersionedPayload(json_encode($data, JSON_THROW_ON_ERROR), 3)))
-        ->toThrow(InvalidArgumentException::class);
-    unset($data['summaries'][0]['updatedBefore']);
-    expect(fn () => $codec->decodeResult(new VersionedPayload(json_encode($data, JSON_THROW_ON_ERROR), 3)))
-        ->toThrow(InvalidArgumentException::class);
-    expect(fn () => $codec->decodeResult(new VersionedPayload($payload->json, 2)))->toThrow(InvalidArgumentException::class);
 })->with(['short day' => ['29.03.2026', '2026-03-29', 23], 'long day' => ['25.10.2026', '2026-10-25', 25]])->group('acquisition-operations', 'listing-partition-coverage');
 
 test('listing metadata patches only declared extension fields and keeps the published common-info snapshot', function (): void {
@@ -106,7 +84,7 @@ test('listing metadata patches only declared extension fields and keeps the publ
         ->and($revision?->snapshot['extension']['hasCommonInfo'])->toBeTrue();
 })->group('acquisition-operations', 'listing-partition-coverage', 'platform-extension-ownership');
 
-test('listing facts reject unknown extension fields mismatched types and malformed codec payloads', function (): void {
+test('listing facts reject unknown extension fields and mismatched types', function (): void {
     $patch = new EisDetailExtension(ikz: 'value');
     expect(fn () => new ListingFacts(extension: $patch, extensionFields: ['unknown']))->toThrow(InvalidArgumentException::class);
     expect(fn () => new ListingFacts(extension: $patch, extensionFields: ['ikz', 'ikz']))->toThrow(InvalidArgumentException::class);
@@ -116,20 +94,6 @@ test('listing facts reject unknown extension fields mismatched types and malform
     expect(fn () => new ListingFacts(fields: ['customerName', 'customerName']))->toThrow(InvalidArgumentException::class);
     expect(fn () => (new ListingFacts(extension: $patch, extensionFields: ['ikz']))->mergeExtension(new stdClass))
         ->toThrow(InvalidArgumentException::class);
-    F::bind();
-    $f = F::run();
-    $base = F::summary('00044');
-    $s = new ProcurementSummary($base->identity, $base->title, $base->sourceStage, $base->publishedAt, $base->updatedAt,
-        $base->fingerprint, facts: new ListingFacts(customerName: 'customer'));
-    $codec = new ListingStageCodec(app(DetailValueCodec::class));
-    $payload = $codec->encodeResult(new ListingResult(app(ListingStoreRepository::class)->task($f['input']), F::page([$s])));
-    $data = json_decode($payload->json, true, flags: JSON_THROW_ON_ERROR);
-    $facts = json_decode($data['summaries'][0]['facts'], true, flags: JSON_THROW_ON_ERROR);
-    $facts['value']['unexpected'] = null;
-    $data['summaries'][0]['facts'] = json_encode($facts, JSON_THROW_ON_ERROR);
-    expect(fn () => $codec->decodeResult(new VersionedPayload(json_encode($data, JSON_THROW_ON_ERROR), $payload->schemaVersion)))
-        ->toThrow(InvalidArgumentException::class);
-    expect(fn () => $codec->decodeResult(new VersionedPayload($payload->json, 1)))->toThrow(InvalidArgumentException::class);
 })->group('acquisition-operations', 'listing-partition-coverage', 'platform-extension-ownership');
 
 test('missing listing columns preserve prior facts while explicitly empty columns clear only those facts', function (): void {

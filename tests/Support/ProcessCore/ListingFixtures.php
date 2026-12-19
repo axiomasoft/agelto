@@ -37,7 +37,6 @@ use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Platforms\Eis\EisListingPartitioner;
-use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
 use App\Services\Procurement\Acquisition\Listing\ListingStageCodec;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
@@ -55,7 +54,7 @@ final class ListingFixtures
     public static function bindLocal(): void
     {
         ExecutionFixtures::registerHandler(StageCode::Listing);
-        app(StageRegistry::class)->bindFinalization(StageCode::Listing, new ListingStageCodec(app(DetailValueCodec::class)), app(ListingFinalizer::class));
+        app(StageRegistry::class)->bindFinalization(StageCode::Listing, new ListingStageCodec, app(ListingFinalizer::class));
     }
 
     /** @return array{run: ProcessUuid, crawl: ProcessUuid, work: WorkId, input: ListingInput, stream: ContentHash} */

@@ -5,13 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
-use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
-use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
-use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
@@ -180,53 +176,6 @@ final class ScreeningStageCodec implements StagePayloadCodec
         }
 
         return $decoded;
-    }
-
-    public function encodeResult(ValidatedStageResult $result): VersionedPayload
-    {
-        if (! $result instanceof ScreeningCompleted) {
-            throw new \InvalidArgumentException('Unexpected screening result.');
-        }
-
-        $payload = [
-            'run_id' => $result->runId->value,
-            'work_id' => $result->sourceWorkId->value->value,
-            'result' => $result->result->toArray(),
-        ];
-        if ($result->deterministicNative) {
-            $payload['deterministic_native'] = true;
-        }
-        if ($result->hybridExcel) {
-            $payload['hybrid_excel'] = true;
-        }
-
-        return new VersionedPayload(CanonicalJson::encode($payload), 1);
-    }
-
-    public function decodeResult(VersionedPayload $payload): ValidatedStageResult
-    {
-        if ($payload->schemaVersion !== 1) {
-            throw new \InvalidArgumentException('Unsupported screening result codec.');
-        }
-        $r = $this->reader($payload);
-        $allowed = [
-            'run_id',
-            'work_id',
-            'result',
-            ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : []),
-            ...(property_exists($r->object, 'hybrid_excel') ? ['hybrid_excel'] : []),
-        ];
-        $r->keys($allowed);
-        $deterministicNative = property_exists($r->object, 'deterministic_native') && $r->object->deterministic_native === true;
-        $hybridExcel = property_exists($r->object, 'hybrid_excel') && $r->object->hybrid_excel === true;
-
-        return new ScreeningCompleted(
-            runId: new ProcessUuid($r->string('run_id')),
-            sourceWorkId: new WorkId(new ProcessUuid($r->string('work_id'))),
-            result: (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)),
-            deterministicNative: $deterministicNative,
-            hybridExcel: $hybridExcel,
-        );
     }
 
     private function reader(VersionedPayload $payload): PayloadReader

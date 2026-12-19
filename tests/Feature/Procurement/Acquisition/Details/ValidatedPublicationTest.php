@@ -12,7 +12,6 @@ use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\Duration;
-use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Procurement\Crawler\ListingFinalizer;
@@ -22,7 +21,6 @@ use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Listing\ListingStageCodec;
-use App\Services\Procurement\Acquisition\Orchestration\ValidatedAcquisitionCodec;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -63,8 +61,7 @@ test('acquisition publishes only a current complete validation receipt and uses 
         $registry = Registry::factory()->create(['platform_id' => $platform, 'code' => 'fz44']);
         ExecutionFixtures::authority([StageCode::Listing]);
         ExecutionFixtures::registerHandler(StageCode::Listing);
-        $codec = new ValidatedAcquisitionCodec(new ListingStageCodec);
-        app(StageRegistry::class)->bindFinalization(StageCode::Listing, $codec,
+        app(StageRegistry::class)->bindFinalization(StageCode::Listing, new ListingStageCodec,
             new ValidatedAcquisitionFinalizer(app(ListingFinalizer::class), app(AdapterHealthRepository::class)));
         $run = ListingFixtures::run(registry: $registry);
         // The fixture work factory is deliberately generic; pin the real request platform.
@@ -87,12 +84,6 @@ test('acquisition publishes only a current complete validation receipt and uses 
             expect(DB::table('prc_outbound_operations')->sole()->kind)->toBe('probe')
                 ->and(DB::table('prc_outbound_operations')->sole()->state)->toBe('closed');
         }
-        $encoded = $codec->encodeResult($outcome->result);
-        expect($codec->decodeResult($encoded))->toEqual($outcome->result);
-        $bad = json_decode($encoded->json, true, flags: JSON_THROW_ON_ERROR);
-        $bad['receipt']['surprise'] = 1;
-        expect(fn () => $codec->decodeResult(new VersionedPayload(json_encode($bad, JSON_THROW_ON_ERROR), 1)))
-            ->toThrow(InvalidArgumentException::class);
         if ($reset) {
             DB::table('prc_adapter_health')->increment('health_epoch');
         }

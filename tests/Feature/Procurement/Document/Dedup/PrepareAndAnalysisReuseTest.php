@@ -200,11 +200,6 @@ test('PrepareReuseService переиспользует завершённое п
     expect($outcome)->toBeInstanceOf(StageSucceeded::class)
         ->and($outcome->result)->toBeInstanceOf(ReusedPreparedDocument::class);
 
-    // PrepareStageCodec roundtrip check
-    $codec = new PrepareStageCodec;
-    $roundtrip = $codec->decodeResult($codec->encodeResult($outcome->result));
-    expect($roundtrip)->toEqual($outcome->result);
-
     app(WorkFinalizer::class)->finish($lease, $outcome);
 
     $repr2 = DB::table('prc_document_representations')->where('document_version_id', $rev2->id)->sole();

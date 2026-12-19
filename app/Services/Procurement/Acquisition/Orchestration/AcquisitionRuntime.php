@@ -45,11 +45,11 @@ final readonly class AcquisitionRuntime
         foreach ([StageCode::Listing, StageCode::Detail, StageCode::StatusRefresh] as $stage) {
             $registry->register($stage, self::VERSION);
             [$codec, $finalizer] = match ($stage) {
-                StageCode::Listing => [new ListingStageCodec($values), app(ListingFinalizer::class)],
+                StageCode::Listing => [new ListingStageCodec, app(ListingFinalizer::class)],
                 StageCode::Detail => [new DetailStageCodec($values), app(DetailFinalizer::class)],
                 StageCode::StatusRefresh => [new StatusStageCodec($values), app(StatusFinalizer::class)],
             };
-            $registry->bindFinalization($stage, new ValidatedAcquisitionCodec($codec),
+            $registry->bindFinalization($stage, $codec,
                 new ValidatedAcquisitionFinalizer($finalizer, app(AdapterHealthRepository::class)));
             $registry->bindHandler($stage, app()->makeWith(AcquisitionHandler::class, ['stage' => $stage]));
         }

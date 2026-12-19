@@ -770,10 +770,6 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
         ->and($rootDoc->refresh()->status)->toBe(DocumentStatus::Expanded)
         ->and(DB::table('prc_process_work')->where('id', $rootWork->value->value)->value('state'))->toBe('succeeded');
 
-    // Verify codec roundtrip for ExpandedArchiveResult.
-    $codec = new PrepareStageCodec;
-    expect($codec->decodeResult($codec->encodeResult($level1Outcome->result)))->toEqual($level1Outcome->result);
-
     $level1Children = DocumentVersion::query()
         ->where('parent_version_id', $rootRevision->id)
         ->orderBy('child_ordinal')
@@ -839,9 +835,6 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
         ->and($level3Doc->unprocessable_reason)->toBe(UnprocessableReason::ArchiveDepthExceeded)
         ->and(DB::table('prc_process_work')->where('id', $level3WorkId)->value('state'))->toBe('succeeded')
         ->and(DB::table('prc_process_work')->where('id', $level3WorkId)->value('item_failures'))->toBe(0);
-
-    // Verify codec roundtrip for UnprocessableDocumentResult.
-    expect($codec->decodeResult($codec->encodeResult($level3Outcome->result)))->toEqual($level3Outcome->result);
 
     // --- Grandchild PDF executes through live PrepareHandler to status = prepared ---
     $pdfWorkId = (string) DB::table('prc_process_work')

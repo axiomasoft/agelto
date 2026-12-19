@@ -16,30 +16,17 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
-use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
-use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\StageDeferred;
-use App\Dto\Procurement\Process\Outcomes\StageFailedItem;
-use App\Dto\Procurement\Process\Outcomes\StageOutcome;
-use App\Dto\Procurement\Process\Outcomes\StagePartial;
-use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
-use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
-use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 
@@ -168,40 +155,6 @@ final class ProcessPayloadCodec
             $this->decodeProgress($reader->object('stage_progress')),
             $this->decodeRecovery($reader->object('provider_recovery_plan')),
         );
-    }
-
-    public function encodeOutcome(StageOutcome $outcome): VersionedPayload
-    {
-        return $this->payload(match (true) {
-            $outcome instanceof StageSucceeded => ['variant' => 'succeeded', 'result' => $this->encodeResult($outcome->result)],
-            $outcome instanceof StagePartial => ['variant' => 'partial', 'checkpoint' => $this->encodeProgress($outcome->checkpoint), 'missing' => $outcome->missing->values],
-            $outcome instanceof StageDeferred => ['variant' => 'deferred', 'reason' => $outcome->reason->value, 'retry_at' => $outcome->retryAt->value->format('Y-m-d\TH:i:s.u\Z')],
-            $outcome instanceof StageBlocked => ['variant' => 'blocked', 'reason' => $outcome->reason->value],
-            $outcome instanceof StageFailedItem => ['variant' => 'failed_item', 'reason' => $outcome->reason->value, 'evidence' => $this->artifact($outcome->evidence)],
-            default => throw new \InvalidArgumentException('Unknown StageOutcome variant.'),
-        });
-    }
-
-    public function decodeOutcome(VersionedPayload $payload): StageOutcome
-    {
-        $reader = $this->required($payload);
-        $variant = $reader->string('variant');
-        $reader->keys(match ($variant) {
-            'succeeded' => ['variant', 'result'],
-            'partial' => ['variant', 'checkpoint', 'missing'],
-            'deferred' => ['variant', 'reason', 'retry_at'],
-            'blocked' => ['variant', 'reason'],
-            'failed_item' => ['variant', 'reason', 'evidence'],
-            default => throw new \InvalidArgumentException('Unknown StageOutcome variant.'),
-        });
-
-        return match ($variant) {
-            'succeeded' => new StageSucceeded($this->decodeResult($reader->object('result'))),
-            'partial' => new StagePartial($this->decodeProgress($reader->object('checkpoint')), new MissingParts($reader->strings('missing'))),
-            'deferred' => new StageDeferred(DeferralReason::tryFrom($reader->string('reason')) ?? throw new \InvalidArgumentException('Unknown deferral reason.'), $this->retryAt($reader->string('retry_at'))),
-            'blocked' => new StageBlocked(BlockedReason::tryFrom($reader->string('reason')) ?? throw new \InvalidArgumentException('Unknown blocked reason.')),
-            'failed_item' => new StageFailedItem(ItemFailureReason::tryFrom($reader->string('reason')) ?? throw new \InvalidArgumentException('Unknown item failure reason.'), $this->decodeArtifact($reader->object('evidence'))),
-        };
     }
 
     /** Lane cursor v1: пустой cursor — `{}` (DDL default), иначе last_cohort + last_stage_by_cohort. */
@@ -365,52 +318,12 @@ final class ProcessPayloadCodec
         return $progress;
     }
 
-    /** @return array{stage: string, payload: \stdClass, schema_version: int} */
-    private function encodeResult(ValidatedStageResult $result): array
-    {
-        return $this->stagePayload($result->stage(), $this->codec($result->stage())->encodeResult($result));
-    }
-
-    private function decodeResult(PayloadReader $reader): ValidatedStageResult
-    {
-        [$stage, $payload] = $this->readStagePayload($reader);
-        $result = $this->codec($stage)->decodeResult($payload);
-        if ($result->stage() !== $stage) {
-            throw new \InvalidArgumentException('Decoded result stage mismatch.');
-        }
-
-        return $result;
-    }
-
     /** @return array{StageCode, VersionedPayload} */
     private function readStagePayload(PayloadReader $reader): array
     {
         $reader->keys(['stage', 'payload', 'schema_version']);
 
         return [$this->stage($reader->string('stage')), new VersionedPayload(json_encode($reader->object('payload')->object, JSON_THROW_ON_ERROR), $reader->integer('schema_version'))];
-    }
-
-    private function retryAt(string $instant): RetryAt
-    {
-        $value = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u\Z', $instant, new \DateTimeZone('UTC'));
-        if ($value === false || $value->format('Y-m-d\TH:i:s.u\Z') !== $instant) {
-            throw new \InvalidArgumentException('Retry instant must be a valid canonical UTC timestamp.');
-        }
-
-        return new RetryAt($value);
-    }
-
-    /** @return array{disk: string, key: string, sha256: string} */
-    private function artifact(ArtifactRef $artifact): array
-    {
-        return ['disk' => $artifact->disk, 'key' => $artifact->key, 'sha256' => $artifact->sha256->hex];
-    }
-
-    private function decodeArtifact(PayloadReader $reader): ArtifactRef
-    {
-        $reader->keys(['disk', 'key', 'sha256']);
-
-        return new ArtifactRef($reader->string('disk'), $reader->string('key'), new ContentHash($reader->string('sha256')));
     }
 
     /** @return array<string, mixed> */

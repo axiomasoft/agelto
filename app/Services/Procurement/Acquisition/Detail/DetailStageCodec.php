@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Acquisition\Detail;
 
 use App\Dto\Procurement\Acquisition\Detail\DetailProgress;
-use App\Dto\Procurement\Acquisition\Detail\DetailResult;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Process\Infrastructure\StagePayloadCodec;
@@ -40,25 +38,6 @@ final readonly class DetailStageCodec implements StagePayloadCodec
         $value = $this->decode($payload);
         if (! $value instanceof DetailProgress) {
             throw new \InvalidArgumentException('Detail progress required.');
-        }
-
-        return $value;
-    }
-
-    public function encodeResult(ValidatedStageResult $result): VersionedPayload
-    {
-        if (! $result instanceof DetailResult) {
-            throw new \InvalidArgumentException('Detail result required.');
-        }
-
-        return new VersionedPayload($this->values->encode($result), 1);
-    }
-
-    public function decodeResult(VersionedPayload $payload): ValidatedStageResult
-    {
-        $value = $this->decode($payload);
-        if (! $value instanceof DetailResult) {
-            throw new \InvalidArgumentException('Detail result required.');
         }
 
         return $value;

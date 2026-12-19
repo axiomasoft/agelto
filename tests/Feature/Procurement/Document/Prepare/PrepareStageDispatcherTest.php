@@ -31,7 +31,6 @@ use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\DocumentFormat;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -53,7 +52,6 @@ use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PrepareHandler;
-use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
@@ -274,47 +272,6 @@ test('PrepareStageDispatcher разворачивает архив через Ar
     expect(DB::table('prc_documents')->where('id', $docId)->value('status'))->toBe('expanded')
         ->and($childIds)->toHaveCount(1)
         ->and(DB::table('prc_process_work')->where('stage', StageCode::Prepare->value)->count())->toBe(2);
-});
-
-test('PrepareStageCodec корректно сериализует и десериализует расширенный PreparedDocument', function (): void {
-    $f = new PrepareFixtures('%PDF-fixture');
-    $tools = new StubPdfTools(1);
-    $deliveries = 0;
-    do {
-        $ctx = $f->context();
-        $outcome = $f->handler($tools)->execute($f->input, $ctx);
-        $deliveries++;
-        app(WorkFinalizer::class)->finish($ctx->lease(), $outcome);
-    } while ($outcome instanceof StagePartial && $deliveries < 5);
-
-    /** @var PreparedDocument $base */
-    $base = $outcome->result;
-    $extended = new PreparedDocument(
-        head: $base->head,
-        manifest: $base->manifest,
-        text: $base->text,
-        kind: RepresentationKind::TextGrid,
-        mime: 'text/tab-separated-values',
-        meta: ['sheets' => 2, 'has_smeta_ru_source_sheets' => true],
-        coverageUnit: CoverageUnit::Row,
-        expandedChildDocumentIds: [11, 22],
-        coverageTotal: 42,
-        pageCount: null,
-        tokenEstimate: 300,
-        toolVersion: 'phpspreadsheet',
-    );
-
-    $codec = new PrepareStageCodec;
-    $decoded = $codec->decodeResult($codec->encodeResult($extended));
-    expect($decoded)->toBeInstanceOf(PreparedDocument::class)
-        ->and($decoded->kind)->toBe(RepresentationKind::TextGrid)
-        ->and($decoded->mime)->toBe('text/tab-separated-values')
-        ->and($decoded->meta)->toBe(['sheets' => 2, 'has_smeta_ru_source_sheets' => true])
-        ->and($decoded->coverageUnit)->toBe(CoverageUnit::Row)
-        ->and($decoded->expandedChildDocumentIds)->toBe([11, 22])
-        ->and($decoded->coverageTotal)->toBe(42)
-        ->and($decoded->tokenEstimate)->toBe(300)
-        ->and($decoded->toolVersion)->toBe('phpspreadsheet');
 });
 
 test('PrepareStageDispatcher записывает PDF-метрики качества (ocr_page_ratio, proved_blank_pages, avg_chars_per_page) в meta', function (): void {

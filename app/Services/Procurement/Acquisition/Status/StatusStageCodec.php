@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Acquisition\Status;
 
 use App\Dto\Procurement\Acquisition\Control\StatusProgress;
-use App\Dto\Procurement\Acquisition\Control\StatusResult;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -41,25 +39,6 @@ final readonly class StatusStageCodec implements StagePayloadCodec
         $value = $this->decode($payload);
         if (! $value instanceof StatusProgress) {
             throw new \InvalidArgumentException('Status progress required.');
-        }
-
-        return $value;
-    }
-
-    public function encodeResult(ValidatedStageResult $result): VersionedPayload
-    {
-        if (! $result instanceof StatusResult) {
-            throw new \InvalidArgumentException('Status result required.');
-        }
-
-        return new VersionedPayload($this->values->encode($result), 1);
-    }
-
-    public function decodeResult(VersionedPayload $payload): ValidatedStageResult
-    {
-        $value = $this->decode($payload);
-        if (! $value instanceof StatusResult) {
-            throw new \InvalidArgumentException('Status result required.');
         }
 
         return $value;

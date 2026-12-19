@@ -27,6 +27,7 @@ use App\Support\Files\PipelineTemporaryFile;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Assert;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -41,8 +42,7 @@ test('восстановление члена архива проверяет в
     config()->set('documents.prepare.durable_domain', 'prepare:'.$domain->value);
     config()->set('documents.prepare.temporary_domain', 'prepare-tmp:'.$tmp->value);
     ExecutionFixtures::authority([StageCode::Prepare]);
-    $codec = new PrepareStageCodec;
-    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, $codec, app(PrepareFinalizer::class));
+    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
 
     $bytes = 'original content';
     $path = PipelineTemporaryFile::create(prefix: 'member_restore_', extension: 'zip');
@@ -95,8 +95,8 @@ test('восстановление члена архива проверяет в
     $ctx = app(ExecutionContextFactory::class)->open(FinalizeFixtures::running(new WorkId($workId)));
     $input = new PrepareInput($archive->id, app(PreparePolicy::class)->hash);
     $outcome = app(PrepareHandler::class)->execute($input, $ctx);
-    expect($outcome)->toBeInstanceOf(StageSucceeded::class)
-        ->and($codec->decodeResult($codec->encodeResult($outcome->result)))->toEqual(new RestoredArchiveMember($archive->id))
+    Assert::assertInstanceOf(StageSucceeded::class, $outcome);
+    expect($outcome->result)->toEqual(new RestoredArchiveMember($archive->id))
         ->and(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->status)->toBe(CompletionStatus::Applied)
         ->and(Storage::disk($blob->disk)->get($blob->objectKey))->toBe($bytes)
         ->and(DB::table('prc_document_blobs')->where('id', $blob->id->value)->value('deletion_marked_at'))->toBeNull()

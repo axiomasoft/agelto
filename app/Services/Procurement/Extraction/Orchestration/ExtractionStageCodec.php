@@ -4,15 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
-use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
-use App\Dto\Procurement\Ai\Extraction\RepairDeclined;
 use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
-use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
@@ -245,90 +241,5 @@ final class ExtractionStageCodec implements StagePayloadCodec
         }
 
         return $result;
-    }
-
-    public function encodeResult(ValidatedStageResult $result): VersionedPayload
-    {
-        if ($result instanceof RepairDeclined) {
-            return new VersionedPayload(CanonicalJson::encode(['repair_key' => $result->repairKey->hex, 'reason' => $result->reason]), 4);
-        }
-        if ($result instanceof DocumentExtractionCompleted) {
-            if ($result->reaskAttempts === 0 && $result->reaskReason === null
-                && $result->needsReview === null && $result->branchReason === null && $result->secondOpinion === null) {
-                return new VersionedPayload(CanonicalJson::encode([
-                    'physical_call_id' => $result->physicalCallId->value, 'remote_job_id' => $result->remoteJobId->value,
-                    'source_hash' => $result->sourceHash->hex, 'output_hash' => $result->outputHash->hex, 'canonical_json' => $result->canonicalJson,
-                ]), 2);
-            }
-
-            return new VersionedPayload(CanonicalJson::encode([
-                'physical_call_id' => $result->physicalCallId->value,
-                'remote_job_id' => $result->remoteJobId->value,
-                'source_hash' => $result->sourceHash->hex,
-                'output_hash' => $result->outputHash->hex,
-                'canonical_json' => $result->canonicalJson,
-                'reask_attempts' => $result->reaskAttempts,
-                'reask_reason' => $result->reaskReason,
-                'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
-                ...($result->needsReview !== null ? ['needs_review' => $result->needsReview] : []),
-                ...($result->branchReason !== null ? ['branch_reason' => $result->branchReason] : []),
-                ...($result->secondOpinion !== null ? ['second_opinion' => $result->secondOpinion] : []),
-            ]), 3);
-        }
-        if (! $result instanceof ExtractionCompleted) {
-            throw new \InvalidArgumentException('Unexpected extraction result.');
-        }
-
-        return new VersionedPayload($result->checkpoint->json(), 1);
-    }
-
-    public function decodeResult(VersionedPayload $payload): ValidatedStageResult
-    {
-        if ($payload->schemaVersion === 4 && $payload->json !== null) {
-            $r = PayloadReader::json($payload->json);
-            $r->keys(['repair_key', 'reason']);
-
-            return new RepairDeclined(new ContentHash($r->string('repair_key')), $r->string('reason'));
-        }
-        if ($payload->schemaVersion === 2 && $payload->json !== null) {
-            $r = PayloadReader::json($payload->json);
-            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json']);
-
-            return new DocumentExtractionCompleted(new ProcessUuid($r->string('physical_call_id')), new ProcessUuid($r->string('remote_job_id')),
-                new ContentHash($r->string('source_hash')), new ContentHash($r->string('output_hash')), $r->string('canonical_json'));
-        }
-        if ($payload->schemaVersion === 3 && $payload->json !== null) {
-            $r = PayloadReader::json($payload->json);
-            $optionalV3 = array_values(array_filter(
-                ['needs_review', 'branch_reason', 'second_opinion'],
-                static fn (string $k): bool => property_exists($r->object, $k),
-            ));
-            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json', 'reask_attempts', 'reask_reason', 'cumulative_reask_cost_usd', ...$optionalV3]);
-
-            $needsReview = property_exists($r->object, 'needs_review') && is_bool($r->object->needs_review) ? $r->object->needs_review : null;
-            $branchReason = property_exists($r->object, 'branch_reason') && ! $r->isNull('branch_reason') ? $r->string('branch_reason') : null;
-            $secondOpinion = property_exists($r->object, 'second_opinion') && $r->object->second_opinion instanceof \stdClass
-                ? CanonicalJson::decodeAssocObject(CanonicalJson::encode($r->object('second_opinion')->object))
-                : null;
-
-            return new DocumentExtractionCompleted(
-                physicalCallId: new ProcessUuid($r->string('physical_call_id')),
-                remoteJobId: new ProcessUuid($r->string('remote_job_id')),
-                sourceHash: new ContentHash($r->string('source_hash')),
-                outputHash: new ContentHash($r->string('output_hash')),
-                canonicalJson: $r->string('canonical_json'),
-                reaskAttempts: $r->integer('reask_attempts'),
-                reaskReason: is_string($r->object->reask_reason) ? $r->object->reask_reason : null,
-                cumulativeReaskCostUsd: $r->string('cumulative_reask_cost_usd'),
-                needsReview: $needsReview,
-                branchReason: $branchReason,
-                secondOpinion: $secondOpinion,
-            );
-        }
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported extraction result codec.');
-        }
-
-        return new ExtractionCompleted(ExtractionCheckpoint::restore($payload->json));
     }
 }

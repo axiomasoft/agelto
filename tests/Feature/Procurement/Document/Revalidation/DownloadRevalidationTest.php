@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
@@ -24,7 +25,6 @@ use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\DocumentRevalidator;
-use App\Services\Procurement\Document\DownloadStageCodec;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -32,6 +32,7 @@ use BrowseHub\Database\SchemaTables;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Assert;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
@@ -115,8 +116,6 @@ test('same bytes затем A B A сохраняют revisions blobs validators 
         [$input, $work, $context] = $f->running($head, $intent);
         $outcome = $f->handler()->execute($input, $context);
         expect($outcome)->toBeInstanceOf(StageSucceeded::class);
-        $codec = new DownloadStageCodec;
-        expect($codec->decodeResult($codec->encodeResult($outcome->result)))->toEqual($outcome->result);
         expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->state)->toBe(WorkState::Succeeded);
     }
     expect(DB::table('prc_document_versions')->count())->toBe(3)
@@ -277,10 +276,9 @@ test('смена ссылки после HTTP до публикации повт
     $this->wire->respond('/document', P32_PDF, headers: ['Content-Type' => 'application/pdf']);
     [$input, $work, $context] = $f->running();
     $outcome = $handler->execute($input, $context);
-    expect($outcome)->toBeInstanceOf(StageSucceeded::class);
-    $codec = app(DownloadStageCodec::class);
-    $result = $codec->decodeResult($codec->encodeResult($outcome->result));
-    expect($result->accessDescriptorVersion)->toBe(1);
+    Assert::assertInstanceOf(StageSucceeded::class, $outcome);
+    Assert::assertInstanceOf(DownloadResult::class, $outcome->result);
+    expect($outcome->result->accessDescriptorVersion)->toBe(1);
 
     $f->path = '/replacement';
     DB::table('prc_documents')->where('id', $input->documentId)->update([
@@ -288,7 +286,7 @@ test('смена ссылки после HTTP до публикации повт
         'access_descriptor_version' => 2,
     ]);
     $finalizer = app(WorkFinalizer::class);
-    expect($finalizer->finish($context->lease(), new StageSucceeded($result))->state)->toBe(WorkState::Deferred)
+    expect($finalizer->finish($context->lease(), $outcome)->state)->toBe(WorkState::Deferred)
         ->and(DB::table('prc_document_versions')->count())->toBe(0)
         ->and(DB::table('prc_process_work')->where('id', $work->value->value)->value('item_failures'))->toBe(0)
         ->and(DB::table('prc_operation_intents')->where('id', $input->acquisitionIntentId->value)->value('state'))->toBe('active');
