@@ -253,33 +253,24 @@ final readonly class AnalysisRunReadRepository
         }
 
         if ($normalized === 'ingest_invalid_input') {
-            $query->where(static function (Builder|QueryBuilder $nested) use ($alias): void {
+            $invalidCalls = DB::table('llm_provider_calls')
+                ->select('physical_call_id')
+                ->where('failure_code', 'ingest_invalid_input')
+                ->unionAll(DB::table('llm_async_operations as op')
+                    ->select('op.physical_call_id')
+                    ->where('op.last_error_code', 'ingest_invalid_input')
+                    ->orWhereRaw(WorkFailureSql::RECEIPT_ERROR_EXPR." = 'ingest_invalid_input'"));
+
+            $invalidWork = DB::table('prc_analysis_llm_requests')
+                ->select('work_id')
+                ->whereIn('physical_call_id', $invalidCalls);
+
+            $query->where(static function (Builder|QueryBuilder $nested) use ($alias, $invalidWork): void {
                 $nested->where("{$alias}.last_error_code", 'ingest_invalid_input')
-                    ->orWhereExists(static function (QueryBuilder $attemptQuery) use ($alias): void {
-                        $attemptQuery->selectRaw('1')
-                            ->from('prc_process_attempts as pa')
-                            ->whereColumn('pa.work_id', "{$alias}.id")
-                            ->where('pa.error_code', 'ingest_invalid_input');
-                    })
-                    ->orWhereExists(static function (QueryBuilder $callQuery) use ($alias): void {
-                        $callQuery->selectRaw('1')
-                            ->from('prc_analysis_llm_requests as m')
-                            ->join('llm_provider_calls as c', 'c.physical_call_id', '=', 'm.physical_call_id')
-                            ->leftJoin('llm_async_operations as op', 'op.physical_call_id', '=', 'm.physical_call_id')
-                            ->whereColumn('m.work_id', "{$alias}.id")
-                            ->whereRaw("
-                                c.failure_code = 'ingest_invalid_input'
-                                OR op.last_error_code = 'ingest_invalid_input'
-                                OR (
-                                    op.terminal_receipt_body IS NOT NULL
-                                    AND op.terminal_receipt_body IS JSON OBJECT
-                                    AND COALESCE(
-                                        NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
-                                        NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
-                                    ) = 'ingest_invalid_input'
-                                )
-                            ");
-                    });
+                    ->orWhereIn("{$alias}.id", DB::table('prc_process_attempts')
+                        ->select('work_id')
+                        ->where('error_code', 'ingest_invalid_input'))
+                    ->orWhereIn("{$alias}.id", $invalidWork);
             });
 
             return;

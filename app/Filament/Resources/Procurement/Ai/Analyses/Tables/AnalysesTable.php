@@ -28,6 +28,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -55,6 +56,7 @@ class AnalysesTable
             : null;
 
         return $table
+            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->withOnly('documentVersion.document'))
             ->recordUrl($viewUrl)
             ->recordAction(null)
             ->columns([
@@ -185,7 +187,12 @@ class AnalysesTable
                 Filter::make('problematic')
                     ->label('Проблемные / Нераспарсенные')
                     ->toggle()
-                    ->query(static function (Builder $query): Builder {
+                    ->query(static function (Builder $query, HasTable $livewire): Builder {
+                        // Любая выбранная причина уже ограничивает выборку проблемными анализами.
+                        if (filled(self::filterValue($livewire->getTableFilterState('blocked_reason') ?? []))) {
+                            return $query;
+                        }
+
                         /** @var Builder<Analysis> $query */
                         return app(AnalysisReadRepository::class)->filterProblematic($query);
                     }),

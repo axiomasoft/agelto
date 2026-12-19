@@ -9,30 +9,37 @@ use Illuminate\Support\Facades\DB;
 
 final class WorkFailureSql
 {
-    public const string WORK_RUN_LINK = "(
-        w.analysis_run_id = r.id
-        OR EXISTS (SELECT 1 FROM prc_analysis_windows aw WHERE aw.id = w.analysis_window_id AND aw.run_id = r.id)
-        OR (
-            r.run_role = 'default'
-            AND w.stage = 'screening'
-            AND w.document_version_id = r.document_version_id
-            AND w.input_revision = r.expected_analysis_generation
-            AND w.input_payload->>'screening_recipe_hash' = encode(r.recipe_hash, 'hex')
-            AND w.input_payload->>'representation_hash' = encode(r.representation_hash, 'hex')
-        )
+    // PostgreSQL может объединить три индекса задач через BitmapOr, если сначала получить окна прогона.
+    public const string RUN_WINDOW_IDS = 'ARRAY(SELECT aw.id FROM prc_analysis_windows aw WHERE aw.run_id = r.id)';
+
+    public const string SCREENING_LINK = "(
+        r.run_role = 'default'
+        AND w.stage = 'screening'
+        AND w.document_version_id = r.document_version_id
+        AND w.input_revision = r.expected_analysis_generation
+        AND w.input_payload->>'screening_recipe_hash' = encode(r.recipe_hash, 'hex')
+        AND w.input_payload->>'representation_hash' = encode(r.representation_hash, 'hex')
     )";
 
+    public const string WORK_RUN_LINK = '(
+        w.analysis_run_id = r.id
+        OR w.analysis_window_id = ANY('.self::RUN_WINDOW_IDS.')
+        OR '.self::SCREENING_LINK.'
+    )';
+
+    public const string RECEIPT_ERROR_EXPR = "CASE WHEN op.terminal_receipt_body IS JSON OBJECT THEN
+        COALESCE(
+            NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
+            NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
+        )
+    END";
+
     public const string ERROR_CODE_EXPR = "COALESCE(
-                    NULLIF(c.failure_code, ''),
-                    CASE WHEN op.terminal_receipt_body IS NOT NULL AND op.terminal_receipt_body IS JSON OBJECT THEN
-                        COALESCE(
-                            NULLIF(op.terminal_receipt_body::jsonb->'attempts'->-1->>'error_code', ''),
-                            NULLIF(op.terminal_receipt_body::jsonb->>'error_code', '')
-                        )
-                    END,
-                    NULLIF(op.last_error_code, ''),
-                    NULLIF(att.error_code, '')
-                )";
+        NULLIF(c.failure_code, ''),
+        ".self::RECEIPT_ERROR_EXPR.",
+        NULLIF(op.last_error_code, ''),
+        NULLIF(att.error_code, '')
+    )";
 
     /** Requires work alias w. Reserves m, last_req, c, op, att_fail and att. */
     public static function joinEvidence(Builder $work): Builder

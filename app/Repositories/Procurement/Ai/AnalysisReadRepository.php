@@ -8,7 +8,7 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 
@@ -26,7 +26,7 @@ final readonly class AnalysisReadRepository
             AND NOT EXISTS (
                 SELECT 1
                 FROM prc_process_work w_active
-                WHERE (w_active.analysis_run_id = r.id OR EXISTS (SELECT 1 FROM prc_analysis_windows aw2 WHERE aw2.id = w_active.analysis_window_id AND aw2.run_id = r.id))
+                WHERE (w_active.analysis_run_id = r.id OR w_active.analysis_window_id = ANY(".WorkFailureSql::RUN_WINDOW_IDS."))
                   AND w_active.stage IN ('extraction', 'publication')
                   AND w_active.state IN ('ready', 'admitted', 'running', 'deferred', 'succeeded')
             )
@@ -71,22 +71,29 @@ final readonly class AnalysisReadRepository
     }
 
     /**
-     * Enriches `prc_ai_analyses` rows with the active/latest blocked/failed execution state
-     * and provider/AgentHub error detail in a single lateral join (zero N+1 queries).
+     * Загружаем детали ошибок после пагинации, отдельно от фильтрации и подсчёта строк.
      *
      * @param  Builder<Analysis>  $query
      * @return Builder<Analysis>
      */
     public function withProblemTelemetry(Builder $query): Builder
     {
+        return $query->afterQuery(function (mixed $records): void {
+            // pluck() также вызывает afterQuery, но возвращает коллекцию значений.
+            if ($records instanceof Collection && $records->isNotEmpty()) {
+                $this->loadProblemTelemetry($records);
+            }
+        });
+    }
+
+    /** @param Collection<int, Analysis> $records */
+    private function loadProblemTelemetry(Collection $records): void
+    {
         $work = DB::table('prc_document_versions as dv')
             ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
             ->join('prc_process_work as w', static function (JoinClause $join): void {
-                $join->on(DB::raw('1'), '=', DB::raw('1'))
-                    ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
-            });
-
-        $issueSub = WorkFailureSql::joinEvidence($work)
+                $join->whereRaw(WorkFailureSql::WORK_RUN_LINK);
+            })
             ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
             ->whereNull('prc_ai_analyses.superseded_at')
             ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE)
@@ -94,6 +101,10 @@ final readonly class AnalysisReadRepository
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
+            ->select(['w.id', 'w.stage', 'w.state', 'w.reason_code', 'w.last_error_code', 'w.updated_at', 'r.id as run_id']);
+
+        // Только для выбранной задачи читаем попытки и ответы провайдера.
+        $issueSub = WorkFailureSql::joinEvidence(DB::query()->fromSub($work, 'w'))
             ->selectRaw('
                 w.id::text AS failed_work_id,
                 w.stage AS failed_work_stage,
@@ -101,35 +112,30 @@ final readonly class AnalysisReadRepository
                 w.reason_code AS failed_work_reason,
                 w.last_error_code AS failed_work_last_error,
                 w.updated_at AS failed_work_updated_at,
-                r.id::text AS effective_run_id,
+                w.run_id::text AS effective_run_id,
                 '.WorkFailureSql::ERROR_CODE_EXPR." AS llm_error_detail,
                 EXISTS (
                     SELECT 1
                     FROM prc_analysis_llm_requests m2
                     JOIN llm_provider_calls c2 ON c2.physical_call_id = m2.physical_call_id
                     JOIN llm_provider_requests q2 ON q2.logical_request_id = c2.logical_request_id
-                    WHERE m2.analysis_run_id = r.id
+                    WHERE m2.analysis_run_id = w.run_id
                       AND (q2.state IN ('sending', 'unknown') OR c2.outcome = 'unknown')
                 ) AS has_unresolved_provider
             ");
 
-        if ($query->getQuery()->columns === null) {
-            $query->select('prc_ai_analyses.*');
-        }
-
-        return $query
+        $issues = DB::table('prc_ai_analyses')
+            ->whereIn('prc_ai_analyses.id', $records->modelKeys())
             ->leftJoinLateral($issueSub, 'exec_issue')
-            ->addSelect([
-                'exec_issue.failed_work_id',
-                'exec_issue.failed_work_stage',
-                'exec_issue.failed_work_state',
-                'exec_issue.failed_work_reason',
-                'exec_issue.failed_work_last_error',
-                'exec_issue.failed_work_updated_at',
-                'exec_issue.effective_run_id',
-                'exec_issue.llm_error_detail',
-                'exec_issue.has_unresolved_provider',
-            ]);
+            ->get(['prc_ai_analyses.id', 'exec_issue.*'])
+            ->keyBy('id');
+
+        foreach ($records as $record) {
+            $issue = $issues->get($record->id);
+            if ($issue !== null) {
+                $record->setRawAttributes($record->getAttributes() + (array) $issue, sync: true);
+            }
+        }
     }
 
     /**
@@ -140,49 +146,55 @@ final readonly class AnalysisReadRepository
      */
     public function filterProblematic(Builder $query): Builder
     {
-        return $query
-            ->whereNull('prc_ai_analyses.superseded_at')
-            ->whereExists(static function (QueryBuilder $sub): void {
-                $sub->selectRaw('1')
-                    ->from('prc_document_versions as dv')
-                    ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
-                    ->join('prc_process_work as w', static function (JoinClause $join): void {
-                        $join->on(DB::raw('1'), '=', DB::raw('1'))
-                            ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
-                    })
-                    ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
-                    ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE);
-            });
+        return $this->filterWork($query, null);
     }
 
     /**
-     * Filters active problematic analyses by blocked reason or hub error detail (`ingest_invalid_input`, etc.).
-     *
      * @param  Builder<Analysis>  $query
      * @return Builder<Analysis>
      */
     public function filterBlockedReason(Builder $query, string $reason): Builder
     {
-        $normalized = trim($reason);
-        if ($normalized === '') {
-            return $query;
+        $reason = trim($reason);
+
+        return $reason === '' ? $query : $this->filterWork($query, $reason);
+    }
+
+    /**
+     * Для фильтра строим множество подходящих прогонов один раз на запрос.
+     * Поиск начинается с проблемных задач и учитывает прямую связь, окно и входные данные screening.
+     *
+     * @param  Builder<Analysis>  $query
+     * @return Builder<Analysis>
+     */
+    private function filterWork(Builder $query, ?string $reason): Builder
+    {
+        $links = DB::query()->selectRaw('w.analysis_run_id AS run_id')->whereNotNull('w.analysis_run_id')
+            ->unionAll(DB::table('prc_analysis_windows as aw')->select('aw.run_id')->whereColumn('aw.id', 'w.analysis_window_id'))
+            ->unionAll(DB::table('prc_analysis_runs as r')->select('r.id')->whereRaw(WorkFailureSql::SCREENING_LINK));
+
+        $effective = DB::table('prc_ai_analyses as a')
+            ->join('prc_document_versions as v', 'v.id', '=', 'a.document_version_id')
+            ->whereNull('a.superseded_at')
+            ->selectRaw('a.id, COALESCE(v.current_analysis_run_id, a.analysis_run_id) AS run_id, v.published_analysis_run_id');
+
+        $matches = DB::table('prc_process_work as w')
+            ->joinLateral($links, 'linked')
+            ->join('prc_analysis_runs as r', 'r.id', '=', 'linked.run_id')
+            ->joinSub($effective, 'dv', 'dv.run_id', '=', 'r.id')
+            ->whereRaw("(w.analysis_run_id IS NOT NULL OR w.analysis_window_id IS NOT NULL OR w.stage = 'screening')")
+            ->select('dv.id')
+            ->distinct();
+
+        if ($reason === null) {
+            $matches->whereIn('w.state', ['blocked', 'failed_item', 'cancelled'])
+                ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE);
+        } else {
+            $matches->whereIn('w.state', ['blocked', 'failed_item']);
+            AnalysisRunReadRepository::applyWorkReasonFilter($matches, $reason);
         }
 
-        return $query
-            ->whereNull('prc_ai_analyses.superseded_at')
-            ->whereExists(static function (QueryBuilder $sub) use ($normalized): void {
-                $sub->selectRaw('1')
-                    ->from('prc_document_versions as dv')
-                    ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('COALESCE(dv.current_analysis_run_id, prc_ai_analyses.analysis_run_id)'))
-                    ->join('prc_process_work as w', static function (JoinClause $join): void {
-                        $join->on(DB::raw('1'), '=', DB::raw('1'))
-                            ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
-                    })
-                    ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
-                    ->whereIn('w.state', ['blocked', 'failed_item']);
-
-                AnalysisRunReadRepository::applyWorkReasonFilter($sub, $normalized);
-            });
+        return $query->whereIn('prc_ai_analyses.id', $matches);
     }
 
     /**

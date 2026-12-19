@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "c39b9a2469f68b9887e5f16df492896076ef215869bf463a126da5c0981bd787",
+            "migration_sha256": "baf26179ced3ce4cbd2a0631ecff1bca7535061dc6ed7f9ebeffdcef4acf62f0",
             "ddl_sha256": "ea1dc08a1fcd48db30ee99a8b779939de9615e37fe090d5176d1c33ee75902f7",
             "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
             "projection_sha256": "5d6ee32534c009f293f3ccb845e70fd443287a28dcd01fcab388d8bf8c247073"
@@ -1201,6 +1201,13 @@
             "action": "keep",
             "owner_item": "W2",
             "reason": "Порог autovacuum для очереди Process Outbox."
+        },
+        {
+            "path": "database/migrations/2026_12_19_100000_index_analysis_problem_filters.php",
+            "sha256": "b934b7a41a233947bcdd0926847c0b02cc62b1810fe3916f4990db0d96f713d5",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Индексы для поиска проблемных анализов и ошибок провайдера в панели."
         }
     ],
     "baseline": {
@@ -4660,6 +4667,12 @@
                 ],
                 "indexes": [
                     {
+                        "schemaname": "public",
+                        "tablename": "llm_async_operations",
+                        "indexname": "llm_async_ingest_invalid_idx",
+                        "indexdef": "CREATE INDEX llm_async_ingest_invalid_idx ON public.llm_async_operations USING btree (physical_call_id) WHERE ((last_error_code = 'ingest_invalid_input'::text) OR (\nCASE\n    WHEN (terminal_receipt_body IS JSON OBJECT) THEN COALESCE(NULLIF(((((terminal_receipt_body)::jsonb -> 'attempts'::text) -> '-1'::integer) ->> 'error_code'::text), ''::text), NULLIF(((terminal_receipt_body)::jsonb ->> 'error_code'::text), ''::text))\n    ELSE NULL::text\nEND = 'ingest_invalid_input'::text))"
+                    },
+                    {
                         "indexdef": "CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)",
                         "indexname": "llm_async_operations_idempotency_key_key",
                         "schemaname": "public",
@@ -7448,6 +7461,12 @@
                     }
                 ],
                 "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "llm_provider_calls",
+                        "indexname": "llm_calls_failure_call_idx",
+                        "indexdef": "CREATE INDEX llm_calls_failure_call_idx ON public.llm_provider_calls USING btree (failure_code, physical_call_id) WHERE (failure_code IS NOT NULL)"
+                    },
                     {
                         "indexdef": "CREATE INDEX llm_provider_calls_account_idx ON public.llm_provider_calls USING btree (account_id, logical_request_id)",
                         "indexname": "llm_provider_calls_account_idx",
@@ -22321,6 +22340,12 @@
                         "tablename": "prc_process_attempts"
                     },
                     {
+                        "schemaname": "public",
+                        "tablename": "prc_process_attempts",
+                        "indexname": "prc_attempts_error_work_idx",
+                        "indexdef": "CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)"
+                    },
+                    {
                         "indexdef": "CREATE INDEX prc_process_attempts_adapter_live ON public.prc_process_attempts USING btree (adapter_health_id, adapter_health_epoch) WHERE ((finished_at IS NULL) AND (adapter_health_id IS NOT NULL))",
                         "indexname": "prc_process_attempts_adapter_live",
                         "schemaname": "public",
@@ -25133,6 +25158,12 @@
                         "tablename": "prc_process_work",
                         "indexname": "prc_process_work_work_key_unique",
                         "indexdef": "CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_process_work",
+                        "indexname": "prc_work_analysis_problem_idx",
+                        "indexdef": "CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))"
                     },
                     {
                         "schemaname": "public",
@@ -41683,7 +41714,8 @@
                 "CREATE INDEX prc_work_intent_retention_idx ON prc_process_work (intent_id) WHERE intent_id IS NOT NULL",
                 "CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))",
                 "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))",
-                "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
+                "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)",
+                "CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -41829,7 +41861,8 @@
                 "CREATE INDEX prc_process_attempts_fault_idx ON prc_process_attempts (handler_version, fault_signature, finished_at) WHERE fault_signature IS NOT NULL;",
                 "CREATE INDEX prc_process_attempts_work_fault_idx ON prc_process_attempts(work_id,handler_version) WHERE fault_signature IS NOT NULL AND finished_at IS NOT NULL;",
                 "CREATE INDEX prc_process_attempts_fault_policy_pending_idx ON prc_process_attempts (finished_at,id) WHERE fault_signature IS NOT NULL AND fault_policy_checked_at IS NULL;",
-                "CREATE INDEX prc_process_attempts_adapter_live ON prc_process_attempts(adapter_health_id, adapter_health_epoch) WHERE finished_at IS NULL AND adapter_health_id IS NOT NULL"
+                "CREATE INDEX prc_process_attempts_adapter_live ON prc_process_attempts(adapter_health_id, adapter_health_epoch) WHERE finished_at IS NULL AND adapter_health_id IS NOT NULL",
+                "CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },
@@ -44327,7 +44360,8 @@
                 "CREATE UNIQUE INDEX llm_provider_calls_receipt_id_key ON public.llm_provider_calls USING btree (receipt_id)",
                 "CREATE UNIQUE INDEX llm_provider_calls_receipt_upload_key_key ON public.llm_provider_calls USING btree (receipt_upload_key)",
                 "CREATE UNIQUE INDEX llm_provider_calls_reservation_id_key ON public.llm_provider_calls USING btree (reservation_id)",
-                "CREATE INDEX llm_provider_calls_send_time_idx ON public.llm_provider_calls USING btree (COALESCE(sent_at, send_claimed_at))"
+                "CREATE INDEX llm_provider_calls_send_time_idx ON public.llm_provider_calls USING btree (COALESCE(sent_at, send_claimed_at))",
+                "CREATE INDEX llm_calls_failure_call_idx ON public.llm_provider_calls USING btree (failure_code, physical_call_id) WHERE (failure_code IS NOT NULL)"
             ],
             "contract": "documents-ai#s01,s04,s05,s06,s08,s09,s10"
         },

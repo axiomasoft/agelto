@@ -234,6 +234,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_18_130000_create_ops_supervisor.php` | keep | Проверки, инциденты и доставка уведомлений Ops. |
 | `2026_12_18_130100_create_ops_supervisor_settings.php` | keep | Начальные настройки наблюдения Ops. |
 | `2026_12_18_180000_tune_process_outbox_autovacuum.php` | keep | Порог autovacuum для очереди Process Outbox. |
+| `2026_12_19_100000_index_analysis_problem_filters.php` | keep | Индексы для поиска проблемных анализов и ошибок провайдера в панели. |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
@@ -560,6 +561,7 @@ Indexes:
 - `CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))`
 - `CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))`
 - `CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)`
+- `CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))`
 
 #### prc_process_attempts
 
@@ -600,6 +602,7 @@ Indexes:
 - `CREATE INDEX prc_process_attempts_work_fault_idx ON prc_process_attempts(work_id,handler_version) WHERE fault_signature IS NOT NULL AND finished_at IS NOT NULL;`
 - `CREATE INDEX prc_process_attempts_fault_policy_pending_idx ON prc_process_attempts (finished_at,id) WHERE fault_signature IS NOT NULL AND fault_policy_checked_at IS NULL;`
 - `CREATE INDEX prc_process_attempts_adapter_live ON prc_process_attempts(adapter_health_id, adapter_health_epoch) WHERE finished_at IS NULL AND adapter_health_id IS NOT NULL`
+- `CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)`
 
 #### prc_admission_groups
 
@@ -1411,6 +1414,7 @@ Indexes:
 - `CREATE UNIQUE INDEX llm_provider_calls_receipt_upload_key_key ON public.llm_provider_calls USING btree (receipt_upload_key)`
 - `CREATE UNIQUE INDEX llm_provider_calls_reservation_id_key ON public.llm_provider_calls USING btree (reservation_id)`
 - `CREATE INDEX llm_provider_calls_send_time_idx ON public.llm_provider_calls USING btree (COALESCE(sent_at, send_claimed_at))`
+- `CREATE INDEX llm_calls_failure_call_idx ON public.llm_provider_calls USING btree (failure_code, physical_call_id) WHERE (failure_code IS NOT NULL)`
 
 #### prc_analysis_llm_requests
 
@@ -2374,6 +2378,7 @@ Constraints:
 - `llm_async_operations_terminal_receipt_body_check`: `CHECK ((octet_length(terminal_receipt_body) <= 1048576))`
 
 Indexes:
+- `llm_async_ingest_invalid_idx`: `CREATE INDEX llm_async_ingest_invalid_idx ON public.llm_async_operations USING btree (physical_call_id) WHERE ((last_error_code = 'ingest_invalid_input'::text) OR ( CASE WHEN (terminal_receipt_body IS JSON OBJECT) THEN COALESCE(NULLIF(((((terminal_receipt_body)::jsonb -> 'attempts'::text) -> '-1'::integer) ->> 'error_code'::text), ''::text), NULLIF(((terminal_receipt_body)::jsonb ->> 'error_code'::text), ''::text)) ELSE NULL::text END = 'ingest_invalid_input'::text))`
 - `llm_async_operations_idempotency_key_key`: `CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)`
 - `llm_async_operations_pkey`: `CREATE UNIQUE INDEX llm_async_operations_pkey ON public.llm_async_operations USING btree (physical_call_id)`
 - `llm_async_operations_poll_idx`: `CREATE INDEX llm_async_operations_poll_idx ON public.llm_async_operations USING btree (remote_status, next_poll_at) WHERE (remote_status = ANY (ARRAY['submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text]))`
@@ -2826,6 +2831,7 @@ Constraints:
 - `llm_provider_calls_wire_fingerprint_check`: `CHECK ((octet_length(wire_fingerprint) = 32))`
 
 Indexes:
+- `llm_calls_failure_call_idx`: `CREATE INDEX llm_calls_failure_call_idx ON public.llm_provider_calls USING btree (failure_code, physical_call_id) WHERE (failure_code IS NOT NULL)`
 - `llm_provider_calls_account_idx`: `CREATE INDEX llm_provider_calls_account_idx ON public.llm_provider_calls USING btree (account_id, logical_request_id)`
 - `llm_provider_calls_logical_request_id_ordinal_key`: `CREATE UNIQUE INDEX llm_provider_calls_logical_request_id_ordinal_key ON public.llm_provider_calls USING btree (logical_request_id, ordinal)`
 - `llm_provider_calls_physical_call_id_logical_request_id_key`: `CREATE UNIQUE INDEX llm_provider_calls_physical_call_id_logical_request_id_key ON public.llm_provider_calls USING btree (physical_call_id, logical_request_id)`
@@ -5218,6 +5224,7 @@ Constraints:
 
 Indexes:
 - `prc_attempt_work_pair`: `CREATE UNIQUE INDEX prc_attempt_work_pair ON public.prc_process_attempts USING btree (id, work_id)`
+- `prc_attempts_error_work_idx`: `CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)`
 - `prc_process_attempts_adapter_live`: `CREATE INDEX prc_process_attempts_adapter_live ON public.prc_process_attempts USING btree (adapter_health_id, adapter_health_epoch) WHERE ((finished_at IS NULL) AND (adapter_health_id IS NOT NULL))`
 - `prc_process_attempts_fault_idx`: `CREATE INDEX prc_process_attempts_fault_idx ON public.prc_process_attempts USING btree (handler_version, fault_signature, finished_at) WHERE (fault_signature IS NOT NULL)`
 - `prc_process_attempts_fault_policy_pending_idx`: `CREATE INDEX prc_process_attempts_fault_policy_pending_idx ON public.prc_process_attempts USING btree (finished_at, id) WHERE ((fault_signature IS NOT NULL) AND (fault_policy_checked_at IS NULL))`
@@ -5682,6 +5689,7 @@ Indexes:
 - `prc_process_work_run_idx`: `CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)`
 - `prc_process_work_updated_idx`: `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `prc_process_work_work_key_unique`: `CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)`
+- `prc_work_analysis_problem_idx`: `CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))`
 - `prc_work_intent_retention_idx`: `CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)`
 - `prc_work_priority_idx`: `CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))`
 - `prc_work_proxy_queue_idx`: `CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))`
