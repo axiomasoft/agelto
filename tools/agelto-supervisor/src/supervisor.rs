@@ -99,6 +99,28 @@ enum RotationResult {
     },
 }
 
+impl RotationResult {
+    fn promoted(
+        svc: &ServiceConfig,
+        blue: ManagedChild,
+        green: ManagedChild,
+        (health, error_code): (ServiceHealth, Option<String>),
+    ) -> Self {
+        let next_rotation_at = jittered_max_runtime(svc).map(|d| Instant::now() + d);
+        Self::Promoted {
+            green: ActiveInstance {
+                managed: green,
+                last_progress: Instant::now(),
+                tick_started_at: None,
+                next_rotation_at,
+            },
+            blue,
+            health,
+            error_code,
+        }
+    }
+}
+
 pub struct SupervisorContext {
     pub socket_path: PathBuf,
     pub rss_poll_ms: u64,
@@ -314,18 +336,7 @@ async fn rotate_blue_green(
                         return RotationResult::Shutdown { blue: blue.managed, green: Some(green) };
                     }
                     _ = &mut sleep => {
-                        let next_rot = jittered_max_runtime(svc).map(|d| Instant::now() + d);
-                        return RotationResult::Promoted {
-                            green: ActiveInstance {
-                                managed: green,
-                                last_progress: Instant::now(),
-                                tick_started_at: None,
-                                next_rotation_at: next_rot,
-                            },
-                            blue: blue.managed,
-                            health: ServiceHealth::Healthy,
-                            error_code: None,
-                        };
+                        return RotationResult::promoted(svc, blue.managed, green, (ServiceHealth::Healthy, None));
                     }
                     status = green.child.wait() => {
                         kill_process_group_now(green_pid);
@@ -414,23 +425,7 @@ async fn rotate_blue_green(
                             };
                         };
                         if evt.pid == green_pid && (evt.event == "ready" || evt.event == "tick_done") {
-                            let health = if evt.error_code.is_some() {
-                                ServiceHealth::Degraded
-                            } else {
-                                ServiceHealth::Healthy
-                            };
-                            let next_rot = jittered_max_runtime(svc).map(|d| Instant::now() + d);
-                            return RotationResult::Promoted {
-                                green: ActiveInstance {
-                                    managed: green,
-                                    last_progress: Instant::now(),
-                                    tick_started_at: None,
-                                    next_rotation_at: next_rot,
-                                },
-                                blue: blue.managed,
-                                health,
-                                error_code: evt.error_code,
-                            };
+                            return RotationResult::promoted(svc, blue.managed, green, health_from_event(&evt));
                         }
                         apply_event_for_pid(&svc.name, &mut blue, &evt, state).await;
                     }

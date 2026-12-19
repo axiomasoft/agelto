@@ -160,7 +160,8 @@ test('PrepareStageDispatcher маршрутизирует GSFX, GGE и ARPS в s
         ->and(DB::table('prc_operation_intents')->where('stage', StageCode::Screening->value)->where('subject_id', (string) $f->input->documentVersionId)->count())->toBe(1);
 })->with(['gsfx', 'gge', 'arps']);
 
-test('PrepareStageDispatcher маршрутизирует XLSX через 2-ступенчатый фильтр в text_grid с workbook_manifest и CoverageUnit::Row', function (): void {
+test('PrepareStageDispatcher маршрутизирует XLSX через 2-ступенчатый фильтр в text_grid с workbook_manifest и CoverageUnit::Row', function (string $tool): void {
+    config(['ai.prepare.rust_excel_prepare_enabled' => $tool === 'agelto-estimates-kit']);
     $spreadsheet = new Spreadsheet;
     $sheet = $spreadsheet->getActiveSheet();
     $sheet->setTitle('Смета');
@@ -197,6 +198,7 @@ test('PrepareStageDispatcher маршрутизирует XLSX через 2-ст
 
     expect(DB::table('prc_documents')->where('id', $documentId)->value('status'))->toBe('prepared')
         ->and($rep->kind)->toBe(RepresentationKind::TextGrid->value)
+        ->and($meta['tool'])->toBe($tool)
         ->and($coverage['unit'])->toBe('row')
         ->and($coverage['source_units'])->toBe(2)
         ->and($meta['has_smeta_ru_source_sheets'])->toBeTrue()
@@ -204,7 +206,7 @@ test('PrepareStageDispatcher маршрутизирует XLSX через 2-ст
         ->and($meta['workbook_manifest']['visible_sheets'][0]['name'])->toBe('Смета')
         ->and($textGrid)->toContain('## SHEET: Смета', "2\tМонтаж\t1500")
         ->and($textGrid)->not->toContain('RV_DATA', '## SHEET: Source');
-});
+})->with(['phpspreadsheet', 'agelto-estimates-kit']);
 
 test('PrepareStageDispatcher маршрутизирует RTF/DOCX через WordPrepareStrategy в text', function (): void {
     $tools = FakePrepareTools::instance();
@@ -225,6 +227,9 @@ test('PrepareStageDispatcher маршрутизирует RTF/DOCX через Wo
         ->and($document->unprocessable_reason)->toBeNull()
         ->and($document->last_error)->toBeNull()
         ->and($repWord->kind)->toBe(RepresentationKind::Text->value)
+        ->and(json_decode($repWord->meta, true, flags: JSON_THROW_ON_ERROR))->toMatchArray([
+            'tool' => 'libreoffice+pdftotext', 'source_format' => 'rtf', 'page_count' => 1,
+        ])
         ->and(Storage::disk($repWord->disk)->get($repWord->storage_path))->toContain('[page:1]', 'Текст договора');
 });
 
@@ -616,6 +621,9 @@ test('SpreadsheetPrepareStrategy использует LibreOffice fallback пр�
     $repBig = DB::table('prc_document_representations')->where('document_version_id', $fBig->input->documentVersionId)->where('range_key', 'complete')->first();
     expect(DB::table('prc_documents')->where('id', $docBigId)->value('status'))->toBe('prepared')
         ->and($repBig->kind)->toBe(RepresentationKind::Text->value)
+        ->and(json_decode($repBig->meta, true, flags: JSON_THROW_ON_ERROR))->toMatchArray([
+            'tool' => 'libreoffice+pdftotext', 'fallback_from' => 'xlsx', 'page_count' => 1,
+        ])
         ->and(Storage::disk($repBig->disk)->get($repBig->storage_path))->toContain('LibreOffice fallback text');
 });
 
@@ -1481,7 +1489,7 @@ test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled обрабаты�
             $binDir,
             'agelto-estimates-kit',
             0,
-            '{"ok":true,"text":"## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Смета\n1\tНаименование\n2\tКабель АВВГ","sheets":1,"rows":2,"hidden_structured_sheets":["Source"],"workbook_manifest":{"visible_sheets":[{"name":"Смета","rows":2,"cols":1,"sheet_state":"visible"}],"candidate_row_candidates":{"total_candidate_rows":1,"total_priced_rows":0,"total_quantity_rows":0,"sheets":[]}}}',
+            '{"ok":true,"text":"## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Смета\n1\tНаименование\n2\tКабель АВВГ","sheets":1,"rows":2,"hidden_structured_sheets":["Source"],"workbook_manifest":{"visible_sheets":[{"name":"Смета","rows":2,"cols":1,"sheet_state":"visible"}]}}',
         );
 
         config([
@@ -1503,7 +1511,8 @@ test('SpreadsheetPrepareStrategy с rust_excel_prepare_enabled обрабаты�
         $meta = json_decode($rep->meta, true, flags: JSON_THROW_ON_ERROR);
         expect($rep->kind)->toBe(RepresentationKind::TextGrid->value)
             ->and($meta['tool'])->toBe('agelto-estimates-kit')
-            ->and($meta['workbook_manifest']['candidate_row_candidates']['total_candidate_rows'])->toBe(1);
+            ->and($meta['workbook_manifest']['visible_sheets'][0]['name'])->toBe('Смета')
+            ->and($meta['workbook_manifest'])->not->toHaveKey('candidate_row_candidates');
     } finally {
         array_map(static fn (string $f) => @unlink($f), glob($binDir.'/*') ?: []);
         @rmdir($binDir);

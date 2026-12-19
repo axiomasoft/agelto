@@ -781,10 +781,10 @@ test('КС-3: две ненумерованные именованные стр�
         ->and($blankParsed['totals'][0]['amount'])->toBeNull();
 });
 
-test('РИМ #600 и #602 проходят excel-prepare и Track 2a без эскалации', function (int $case, int $physical, int $count, int $sections, string $total): void {
+test('РИМ #600 и #602 проходят excel-prepare и Track 2a без эскалации', function (int $case, int $rows, int $count, int $sections, string $total): void {
     $prepared = CompletenessFixture::prepare($case);
     $manifest = PositionManifest::fromMeta($prepared, hash('sha256', $prepared['text']));
-    expect($prepared['candidate_row_candidates']['sheets'][0]['candidate_physical_rows'])->toBe($physical)
+    expect($prepared['rows'])->toBe($rows)
         ->and($manifest->confidence)->toBe('exact')
         ->and($manifest->entries)->toHaveCount($count)
         ->and(PositionManifestBuilder::grid($prepared['text'])->fields())->toEqual($manifest->fields());
@@ -811,7 +811,7 @@ test('РИМ #600 и #602 проходят excel-prepare и Track 2a без эс
         ->and($items[0]['nr_amount'])->toBe('90.00')
         ->and($items[0]['sp_amount'])->toBe('60.00')
         ->and($manifest->missing(array_column($items, 'source_location')))->toBe([]);
-})->with([[600, 348, 34, 4, '16436442.21'], [602, 663, 118, 3, '52756334.52']]);
+})->with([[600, 561, 34, 4, '16436442.21'], [602, 1295, 118, 3, '52756334.52']]);
 
 test('РИМ проверяет ПЗ плюс НР и СП после закрытия, включая последнюю незакрытую позицию', function (): void {
     $rows = [

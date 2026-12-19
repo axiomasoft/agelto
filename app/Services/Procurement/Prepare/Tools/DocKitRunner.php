@@ -115,7 +115,7 @@ final readonly class DocKitRunner
 
     /**
      * Single-pass Rust ZIP/XML security preflight, normalized TextGrid, workbook_manifest,
-     * and candidate_row_candidates for Excel/ODS/XLSB workbooks.
+     * and position_manifest for Excel/ODS/XLSB workbooks.
      *
      * @param  array{exact_ci?: list<string>, regex_patterns?: list<string>, smeta_ru_sheets?: list<string>}|null  $filterRules
      * @return array<string, mixed>|DocKitFailure

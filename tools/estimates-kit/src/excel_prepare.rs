@@ -29,7 +29,6 @@ const MAX_SHEET_VALUE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XLSX_ROW: u32 = 1_048_576;
 const MAX_XLSX_COL: u32 = 16_384;
 const MAX_RAW_CELLS_JSON_BYTES: usize = 1_572_864;
-const MAX_CANDIDATE_ROW_LIST: usize = 20_000;
 
 const DEFAULT_EXACT_CI: &[&str] = &[
     "RV_DATA",
@@ -137,28 +136,6 @@ pub struct SheetPreviewMeta {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct CandidateSheetSummary {
-    pub sheet: String,
-    pub non_empty_rows: usize,
-    pub candidate_rows: usize,
-    pub candidate_physical_rows: usize,
-    pub priced_rows: usize,
-    pub quantity_rows: usize,
-    pub header_rows: usize,
-    pub total_rows: usize,
-    pub excel_rows: Vec<u32>,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CandidateRowCandidates {
-    pub total_candidate_rows: usize,
-    pub total_priced_rows: usize,
-    pub total_quantity_rows: usize,
-    pub sheets: Vec<CandidateSheetSummary>,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct WorkbookManifest {
     pub visible_sheets: Vec<VisibleSheetMeta>,
     pub hidden_structured_sheets: Vec<String>,
@@ -166,7 +143,6 @@ pub struct WorkbookManifest {
     pub has_smeta_ru_source_sheets: bool,
     pub preserved_smeta_ru_fallback: bool,
     pub previews: Vec<SheetPreviewMeta>,
-    pub candidate_row_candidates: CandidateRowCandidates,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -214,7 +190,6 @@ pub struct ExcelPrepareSuccess {
     pub hidden_structured_sheets: Vec<String>,
     pub workbook_manifest: WorkbookManifest,
     pub position_manifest: serde_json::Value,
-    pub candidate_row_candidates: CandidateRowCandidates,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_cells: Option<RawCellsIndex>,
 }
@@ -3268,10 +3243,6 @@ fn build_prepare_outcome(
 
     let mut visible_sheets_meta = Vec::with_capacity(kept_indices.len());
     let mut previews = Vec::new();
-    let mut candidate_sheets = Vec::with_capacity(kept_indices.len());
-    let mut total_candidate_rows = 0usize;
-    let mut total_priced_rows = 0usize;
-    let mut total_quantity_rows = 0usize;
 
     for (kept_pos, &idx) in kept_indices.iter().enumerate() {
         let sheet = &prepared_cache[idx];
@@ -3365,20 +3336,7 @@ fn build_prepare_outcome(
                 tail_rows,
             });
         }
-
-        let cand = classify_candidate_rows(sheet);
-        total_candidate_rows += cand.candidate_rows;
-        total_priced_rows += cand.priced_rows;
-        total_quantity_rows += cand.quantity_rows;
-        candidate_sheets.push(cand);
     }
-
-    let candidate_row_candidates = CandidateRowCandidates {
-        total_candidate_rows,
-        total_priced_rows,
-        total_quantity_rows,
-        sheets: candidate_sheets,
-    };
 
     let raw_cells = if config.include_raw_cells {
         Some(build_raw_cells_index(&prepared_cache, &kept_indices))
@@ -3393,7 +3351,6 @@ fn build_prepare_outcome(
         has_smeta_ru_source_sheets,
         preserved_smeta_ru_fallback,
         previews,
-        candidate_row_candidates: candidate_row_candidates.clone(),
     };
 
     let text = out_lines.join("\n");
@@ -3405,236 +3362,8 @@ fn build_prepare_outcome(
         rows: total_rows,
         hidden_structured_sheets,
         workbook_manifest,
-        candidate_row_candidates,
         raw_cells,
     })))
-}
-
-// Это метрика плотности листа. Ресурсы и затраты одной позиции РИМ
-// могут дать десятки кандидатов, поэтому их нельзя переносить в rows_expected.
-fn classify_candidate_rows(sheet: &PreparedSheet) -> CandidateSheetSummary {
-    let mut candidate_rows = 0usize;
-    let mut priced_rows = 0usize;
-    let mut quantity_rows = 0usize;
-    let mut header_rows = 0usize;
-    let mut total_rows = 0usize;
-    let mut excel_rows = Vec::new();
-    let mut truncated = false;
-
-    for (&excel_row, row_values) in &sheet.rows {
-        let non_empty: Vec<&str> = row_values
-            .values()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if non_empty.is_empty() {
-            continue;
-        }
-
-        if is_column_numbering_row(&non_empty) {
-            header_rows += 1;
-            continue;
-        }
-
-        let joined_lower = non_empty.join(" ").to_lowercase();
-        if is_total_or_summary_text(&joined_lower) {
-            total_rows += 1;
-            continue;
-        }
-        if is_metadata_or_signature_text(&joined_lower) {
-            continue;
-        }
-
-        let mut numeric_count = 0usize;
-        let mut decimal_or_large_numeric_count = 0usize;
-        let mut has_descriptive_text = false;
-        let mut has_unit_hint = false;
-
-        for val in &non_empty {
-            if let Some(num) = parse_loose_number(val) {
-                numeric_count += 1;
-                if num.fract().abs() > 1e-9 || num >= 20.0 {
-                    decimal_or_large_numeric_count += 1;
-                }
-            } else {
-                let char_len = val.chars().count();
-                let has_alpha = val.chars().any(char::is_alphabetic);
-                if has_alpha && is_unit_token(val) {
-                    has_unit_hint = true;
-                } else if has_alpha && char_len >= 5 && !is_code_token(val) {
-                    has_descriptive_text = true;
-                }
-            }
-        }
-
-        if is_table_header_text(&joined_lower, decimal_or_large_numeric_count) {
-            header_rows += 1;
-            continue;
-        }
-
-        if has_descriptive_text && (numeric_count >= 2 || (numeric_count == 1 && has_unit_hint)) {
-            candidate_rows += 1;
-            if numeric_count >= 2 {
-                priced_rows += 1;
-            } else {
-                quantity_rows += 1;
-            }
-            if excel_rows.len() < MAX_CANDIDATE_ROW_LIST {
-                excel_rows.push(excel_row);
-            } else {
-                truncated = true;
-            }
-        }
-    }
-
-    CandidateSheetSummary {
-        sheet: sheet.name.clone(),
-        non_empty_rows: sheet.rows.len(),
-        candidate_rows,
-        candidate_physical_rows: candidate_rows,
-        priced_rows,
-        quantity_rows,
-        header_rows,
-        total_rows,
-        excel_rows,
-        truncated,
-    }
-}
-
-fn is_column_numbering_row(cells: &[&str]) -> bool {
-    if cells.len() < 3 {
-        return false;
-    }
-    let mut seq = 0usize;
-    let mut prev: Option<i64> = None;
-    for cell in cells {
-        let Ok(n) = cell.parse::<i64>() else {
-            return false;
-        };
-        if !(1..=30).contains(&n) {
-            return false;
-        }
-        if let Some(p) = prev
-            && n != p + 1
-        {
-            return false;
-        }
-        prev = Some(n);
-        seq += 1;
-    }
-    seq >= 3
-}
-
-fn is_total_or_summary_text(lower: &str) -> bool {
-    let trimmed = lower.trim_start();
-    trimmed.starts_with("итого ")
-        || trimmed == "итого"
-        || trimmed.starts_with("итого:")
-        || trimmed.starts_with("всего ")
-        || trimmed == "всего"
-        || trimmed.starts_with("всего:")
-        || trimmed.contains("итого по разделу")
-        || trimmed.contains("итого по подразделу")
-        || trimmed.contains("итого по смете")
-        || trimmed.contains("всего по смете")
-        || trimmed.contains("всего с учетом ндс")
-        || trimmed.contains("всего с ндс")
-        || trimmed.starts_with("в том числе")
-        || trimmed.starts_with("в т.ч.")
-        || trimmed.starts_with("ндс ")
-        || trimmed.starts_with("налог на добавленную стоимость")
-}
-
-fn is_metadata_or_signature_text(lower: &str) -> bool {
-    let trimmed = lower.trim_start();
-    trimmed.starts_with("составил")
-        || trimmed.starts_with("проверил")
-        || trimmed.starts_with("утверждаю")
-        || trimmed.starts_with("согласовано")
-        || trimmed.starts_with("заказчик:")
-        || trimmed.starts_with("подрядчик:")
-        || trimmed.starts_with("наименование стройки")
-        || trimmed.starts_with("наименование объекта")
-        || trimmed.starts_with("локальный сметный расчет")
-        || trimmed.starts_with("локальная смета")
-        || trimmed.starts_with("основание:")
-        || trimmed.starts_with("дата составления")
-}
-
-fn is_table_header_text(lower: &str, decimal_or_large_numeric_count: usize) -> bool {
-    if decimal_or_large_numeric_count > 0 {
-        return false;
-    }
-    let cues = [
-        "наименование",
-        "ед. изм",
-        "единица измерения",
-        "количество",
-        "кол-во",
-        "цена",
-        "стоимость",
-        "всего",
-        "шифр",
-        "обоснование",
-        "№ п/п",
-    ];
-    let hits = cues.iter().filter(|cue| lower.contains(*cue)).count();
-    hits >= 2
-}
-
-fn parse_loose_number(raw: &str) -> Option<f64> {
-    let cleaned = raw
-        .trim()
-        .replace([' ', '\u{00A0}', '\u{202F}'], "")
-        .replace(',', ".");
-    if cleaned.is_empty() || cleaned == "-" || cleaned == "+" {
-        return None;
-    }
-    let v = cleaned.parse::<f64>().ok()?;
-    v.is_finite().then_some(v)
-}
-
-fn is_unit_token(val: &str) -> bool {
-    let lower = val.trim().to_lowercase();
-    lower.chars().count() <= 16
-        && matches!(
-            lower.as_str(),
-            "шт" | "шт."
-                | "м"
-                | "м2"
-                | "м²"
-                | "м3"
-                | "м³"
-                | "т"
-                | "кг"
-                | "г"
-                | "л"
-                | "компл"
-                | "компл."
-                | "усл. ед"
-                | "маш.-ч"
-                | "чел.-ч"
-                | "чел.-час"
-                | "100 м2"
-                | "100 м3"
-                | "1000 шт"
-                | "100 шт"
-                | "1 т"
-                | "пог. м"
-                | "п.м."
-                | "ед"
-                | "руб"
-                | "%"
-        )
-}
-
-fn is_code_token(val: &str) -> bool {
-    let t = val.trim();
-    t.chars().count() <= 28
-        && !t.contains(' ')
-        && t.bytes().any(|b| b.is_ascii_digit())
-        && t.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'/'))
 }
 
 fn build_raw_cells_index(prepared: &[PreparedSheet], kept_indices: &[usize]) -> RawCellsIndex {
@@ -4029,21 +3758,19 @@ mod tests {
     fn rim_physical_rows_are_not_logical_positions() {
         let fixtures =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/corpus/estimates/samples");
-        for (case, physical, positions) in [(600, 348, 34), (602, 663, 118)] {
+        for (case, rows, positions) in [(600, 561, 34), (602, 1295, 118)] {
             let path = fixtures.join(format!("EST-XLSX-RIM-{case}.xlsx"));
             let PrepareOutcome::Ok(ok) = prepare_workbook(&path, &default_config()) else {
                 panic!("could not prepare #{case}");
             };
-            let sheet = &ok.candidate_row_candidates.sheets[0];
-            assert_eq!(sheet.candidate_rows, physical);
-            assert_eq!(sheet.candidate_physical_rows, physical);
+            assert_eq!(ok.rows, rows);
             assert_eq!(ok.position_manifest["confidence"], "exact");
             assert_eq!(ok.position_manifest["total_positions"], positions);
         }
     }
 
     #[test]
-    fn escaped_v1_preserves_exact_decimals_merges_and_candidate_counts() {
+    fn escaped_v1_preserves_exact_decimals_merges_and_formulas() {
         let dir = TempDirGuard::new("xlsx-exact");
         let path = dir.0.join("exact.xlsx");
         let sheet_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -4072,8 +3799,13 @@ mod tests {
             ok.text
                 .contains("4\tУстройство перегородок\tшт\t10\t99999999999999.99\t20")
         );
-        assert_eq!(ok.candidate_row_candidates.total_candidate_rows, 1);
-        assert_eq!(ok.candidate_row_candidates.sheets[0].excel_rows, vec![4]);
+        let json = serde_json::to_value(&ok).unwrap();
+        assert!(json.get("candidate_row_candidates").is_none());
+        assert!(
+            json["workbook_manifest"]
+                .get("candidate_row_candidates")
+                .is_none()
+        );
         let raw_cells = ok.raw_cells.unwrap();
         assert_eq!(raw_cells.total_formula_cells, 1);
         assert!(

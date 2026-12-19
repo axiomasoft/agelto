@@ -35,6 +35,26 @@ pub struct ServiceStatus {
     pub stalls_total: u64,
 }
 
+impl ServiceStatus {
+    fn starting(name: String, critical: bool) -> Self {
+        Self {
+            name,
+            critical,
+            health: ServiceHealth::Starting,
+            active_pid: None,
+            rss_bytes: 0,
+            uptime_secs: 0,
+            last_event: None,
+            last_error_code: None,
+            last_progress_epoch_ms: None,
+            restarts_total: 0,
+            rotations_total: 0,
+            rotation_failures_total: 0,
+            stalls_total: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckStatus {
     pub name: String,
@@ -69,42 +89,14 @@ impl SupervisorState {
         for svc in &cfg.services {
             services.insert(
                 svc.name.clone(),
-                ServiceStatus {
-                    name: svc.name.clone(),
-                    critical: svc.critical,
-                    health: ServiceHealth::Starting,
-                    active_pid: None,
-                    rss_bytes: 0,
-                    uptime_secs: 0,
-                    last_event: None,
-                    last_error_code: None,
-                    last_progress_epoch_ms: None,
-                    restarts_total: 0,
-                    rotations_total: 0,
-                    rotation_failures_total: 0,
-                    stalls_total: 0,
-                },
+                ServiceStatus::starting(svc.name.clone(), svc.critical),
             );
         }
         for hb in &cfg.heartbeats {
             let display_name = hb.display_name().to_string();
             services.insert(
                 display_name.clone(),
-                ServiceStatus {
-                    name: display_name,
-                    critical: hb.critical,
-                    health: ServiceHealth::Starting,
-                    active_pid: None,
-                    rss_bytes: 0,
-                    uptime_secs: 0,
-                    last_event: None,
-                    last_error_code: None,
-                    last_progress_epoch_ms: None,
-                    restarts_total: 0,
-                    rotations_total: 0,
-                    rotation_failures_total: 0,
-                    stalls_total: 0,
-                },
+                ServiceStatus::starting(display_name, hb.critical),
             );
         }
         let mut checks = BTreeMap::new();
