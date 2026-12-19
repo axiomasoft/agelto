@@ -14,7 +14,7 @@
 - [x] [Бесшовный Production CD (CI + SSH) и 3-уровневая документация](p1-production-cd-and-3-tier-docs.md) — реализован CD по SHA, `deploy-prod.sh` (detached `setsid`, drain `0/143`, `timeout 900` + `PGOPTIONS`, явный `ROLLBACK FAILED`, проверка `agelto-supervisor`), 7 тестов `test_deploy_prod.py`, 3-уровневая документация (`AGENTS.md` / `.agents/guidelines.md` / `docs/dev/`), пройдено ревью **Opus 5.5 High**.
 - [x] [Углубление Replay / Contract-фикстур ЕИС и AgentHub](p1-eis-agenthub-replay-fixtures.md) — расширено с 15 до 58 replay-сценариев (ЕИС/AgentHub ошибки, таймауты, 429/503, битые ответы, antibot/challenge, webhook/polling, ADR 0011), обновлена `docs/dev/ci.md`.
 - [x] [Минимальный стек MCP для экономии токенов (Read-Only PostgreSQL + Context7)](p1-mcp-stack-postgres-context7.md) — установлены `@bytebase/dbhub@2.2.0` (строго RO роль `agelto_mcp_ro` на `127.0.0.1:55435/agelto`) и `@upstash/context7-mcp@4.9.14`, подключены в Codex и Antigravity (+4 инструмента).
-- [ ] [Разбор и исправление 126 ошибок `ToolCleanupUnconfirmed` в Cleanup](p1-tool-cleanup-unconfirmed-root-cause.md) — выявлено в Wave 4 / ревью Opus 5.5 High; разделить 3 причины исключения, устранить утечку/повторы очистки и проверить срок хранения `documents.blobs`.
+- [x] [126 ошибок `ToolCleanupUnconfirmed` в Cleanup](p1-tool-cleanup-unconfirmed-root-cause.md) — исправлены состав образа и проверка запуска супервизора. Изолированно проверено 21 вложение из 12 ZIP. Для возобновления сверки на стенде нужна выкладка нового образа.
 
 ## P2 — Архитектурная чистота, смежные пакеты и R&D-продукт
 - [ ] [Декомпозиция оставшихся god-классов (`app/`, Пакеты B2–B4)](p2-god-classes-decomposition.md)

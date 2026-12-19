@@ -90,6 +90,16 @@ test('Spatie сохраняет политику одного обработчи
         ->and(DB::table('cleanup_runs')->count())->toBe(1);
 })->with([['ttl', 12, 12], ['ttl', 0, 0], ['immediate', 12, 0]]);
 
+test('срок documents.blobs зависит от режима хранения и явного переопределения', function (): void {
+    $policies = app(CleanupPolicyRepository::class);
+    config(['documents.retention.policy' => 'combined', 'documents.retention.after_analysis_hours' => 1]);
+    expect($policies->get('documents.blobs', [])->hours())->toBe(0)
+        ->and($policies->get('documents.blobs', ['documents.blobs' => ['ttl_hours' => 12]])->hours())->toBe(12);
+
+    config(['documents.retention.policy' => 'after_analysis']);
+    expect($policies->get('documents.blobs', [])->hours())->toBe(1);
+});
+
 test('отключение и блокировка не допускают запуска', function (): void {
     $policies = app(CleanupPolicyRepository::class);
     $pipeline = app(CleanupPipeline::class);

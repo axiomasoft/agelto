@@ -27,6 +27,7 @@ use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Streams\BoundedStreamException;
 use App\Support\Streams\BoundedStreamHasher;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -84,7 +85,14 @@ final readonly class ArchiveMemberVerification
             $cleanupConfirmed = false;
 
             throw $failure;
-        } catch (ArchiveValidationException|ArchiveUnsupportedException|ArchivePasswordProtectedException|OperationBudgetExceeded|ToolUnavailable|BoundedStreamException|PolicyUnavailableException|MissingSettings|QueryException) {
+        } catch (ToolUnavailable $error) {
+            Log::warning('cleanup.archive_verification_unavailable', [
+                'blob_id' => $candidate->blob->id->value,
+                'reason' => $error->getMessage() === 'tool_supervisor_unavailable' ? 'tool_supervisor_unavailable' : 'archive_tool_unavailable',
+            ]);
+
+            return false;
+        } catch (ArchiveValidationException|ArchiveUnsupportedException|ArchivePasswordProtectedException|OperationBudgetExceeded|BoundedStreamException|PolicyUnavailableException|MissingSettings|QueryException) {
             return false;
         } finally {
             if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($workspace)) {

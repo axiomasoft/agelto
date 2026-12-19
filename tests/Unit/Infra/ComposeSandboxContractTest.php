@@ -8,6 +8,14 @@ use Illuminate\Support\Facades\Context;
 use Laravel\Horizon\ProvisioningPlan;
 use Symfony\Component\Yaml\Yaml;
 
+test('образ планировщика содержит инструменты для проверки вложений до очистки', function (): void {
+    $dockerfile = file_get_contents(base_path('docker/php/Dockerfile'));
+    $base = explode('FROM app-base AS development', $dockerfile, 2)[0];
+    expect($base)->toMatch('/apt-get install [^&]*\bpython3\b/')
+        ->toMatch('/apt-get install [^&]*\b7zip\b/')
+        ->toMatch('/apt-get install [^&]*\bunar\b/');
+});
+
 test('docker-compose.yml и docker-compose.prod.yml разделяют horizon и Zero-Secrets horizon-prepare с depends_on redis-cache и minio', function (): void {
     $dev = Yaml::parseFile(base_path('docker-compose.yml'));
     $prod = Yaml::parseFile(base_path('docker-compose.prod.yml'));

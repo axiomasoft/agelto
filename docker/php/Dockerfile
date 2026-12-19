@@ -23,9 +23,12 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
 
 # `apt-get upgrade` takes Debian security fixes released after the pinned base digest, so
 # the Trivy gate only reports vulnerabilities that have no fixed package yet.
+# Scheduled and post-screening blob eviction verify archive members in app and
+# Horizon too. Even ZIP listing runs under the Python supervisor.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     curl \
+    python3 7zip unar \
     poppler-utils \
     qpdf \
     libicu-dev \
@@ -34,6 +37,8 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && docker-php-ext-install -j"$(nproc)" intl pdo_pgsql pgsql bcmath pcntl \
     && apt-mark manual $(apt-cache depends libicu-dev libpq-dev | awk '/Depends:/{print $2}' | grep -E '^lib(icu|pq)[0-9]') \
     && apt-get purge -y --auto-remove libicu-dev libpq-dev \
+    && python3 -c 'import ctypes, fcntl, resource, subprocess' \
+    && command -v 7z && command -v lsar && command -v unar \
     && if ! php -m | grep -qi '^redis$'; then pecl install redis-6.3.0 && docker-php-ext-enable redis; fi \
     && if ! php -m | grep -qi '^gd$'; then install-php-extensions gd; fi \
     && if ! php -m | grep -qi '^zstd$'; then install-php-extensions zstd; fi \
@@ -118,10 +123,6 @@ COPY docker/php/conf.d/pcov.ini /usr/local/etc/php/conf.d/pcov.ini
 USER root
 
 FROM development AS development-analysis
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 qpdf \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
 
 FROM development AS development-prepare
 RUN --mount=type=bind,source=docker/php/install-prepare-tools.sh,target=/tmp/install-prepare-tools.sh \

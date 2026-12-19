@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare\Tools;
 
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Prepare\ToolCleanupReason;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -15,6 +16,7 @@ use App\Support\Telemetry\TraceId;
 use App\Support\Time\Monotonic;
 use Closure;
 use RuntimeException;
+use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 /** No shell, alarms or heartbeat fork. The independent wrapper enforces the hard wall bound. */
@@ -67,6 +69,13 @@ final readonly class BoundedToolProcess
         if ($seconds <= 0) {
             throw new ToolFailed('page_timeout', reason: 'page_timeout');
         }
+        // A missing interpreter can look like a started process exiting 127 without a receipt.
+        // Only a pre-launch check can prove that no supervisor was started.
+        $python = (new ExecutableFinder)->find('python3');
+        $supervisor = __DIR__.'/tool_supervisor.py';
+        if ($python === null || ! is_file($supervisor) || ! is_readable($supervisor)) {
+            throw new ToolUnavailable('tool_supervisor_unavailable');
+        }
         $controlDir = PipelineTemporaryFile::createDirectory('tool_ctl_');
         $toolId = 'tool-'.bin2hex(random_bytes(8));
         $receipt = $controlDir.'/'.$toolId;
@@ -102,6 +111,7 @@ final readonly class BoundedToolProcess
 
             throw new RuntimeException("Unable to publish tool active marker: {$workspaceActive}");
         }
+        $markerPublished = Monotonic::nanoseconds();
         file_put_contents($receipt.'.active', 'supervised');
         $options = $inputPath === null ? [] : ["--input-file={$inputPath}"];
         $options[] = "--max-output-bytes={$maxOutputBytes}";
@@ -114,7 +124,7 @@ final readonly class BoundedToolProcess
             $options[] = "--ro-dir={$dir}";
         }
         $process = new Process(
-            ['python3', __DIR__.'/tool_supervisor.py', $receipt, (string) $seconds,
+            [$python, $supervisor, $receipt, (string) $seconds,
                 (string) $tmpBytes, (string) $memoryBytes, (string) $cpuSeconds, ...$options, ...$command],
             $directory,
             $this->supervisorEnv($directory, $proofToken),
@@ -124,6 +134,7 @@ final readonly class BoundedToolProcess
         $interrupted = null;
         $status = null;
         $started = false;
+        $supervisorPid = null;
         $releaseStartupHandoff = static function () use (&$startupHandle): void {
             if (is_resource($startupHandle)) {
                 flock($startupHandle, LOCK_UN);
@@ -135,6 +146,7 @@ final readonly class BoundedToolProcess
             try {
                 $process->start();
                 $started = true;
+                $supervisorPid = $process->getPid();
                 while (! is_file($startedFile) && $this->running($process)) {
                     $execution?->tick();
                     usleep(5000);
@@ -167,30 +179,23 @@ final readonly class BoundedToolProcess
                             usleep(20000);
                         }
                     }
-                    $unconfirmedMessage = null;
                     $stillRunning = $this->running($process);
-                    if ($stillRunning || ! is_file($receipt)) {
-                        $unconfirmedMessage = 'Converter group stop/reap is unconfirmed; retain tmp reservation.';
-                    } else {
+                    $receiptExists = is_file($receipt);
+                    if (! $stillRunning && $receiptExists && ! is_link($receipt)) {
                         try {
                             $process->wait();
                         } catch (\Throwable) {
                         }
                         try {
-                            $decoded = json_decode((string) file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
+                            $decoded = json_decode((string) @file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
                             $status = is_array($decoded) ? $decoded : null;
                         } catch (\JsonException) {
                             $status = null;
                         }
-                        if (! is_array($status)
-                            || ($status['stopped'] ?? null) !== true
-                            || ! is_string($status['token'] ?? null)
-                            || ! hash_equals($proofToken, $status['token'])
-                            || is_file($receipt.'.active')) {
-                            $unconfirmedMessage = 'Converter group is not confirmed stopped.';
-                        }
                     }
-                    if ($unconfirmedMessage !== null) {
+                    $failure = ToolCleanupReason::detect($stillRunning, $receiptExists, $status, $proofToken,
+                        file_exists($receipt.'.active') || is_link($receipt.'.active'));
+                    if ($failure !== null) {
                         $cleanupControl = false;
                         // If the supervisor itself already exited unconfirmed, keep explicit marker;
                         // while the supervisor is still running, its own flock() holds the workspace.
@@ -201,7 +206,12 @@ final readonly class BoundedToolProcess
                             }
                         }
                         if ($interrupted === null) {
-                            throw new ToolCleanupUnconfirmed($unconfirmedMessage);
+                            throw new ToolCleanupUnconfirmed(
+                                'Converter group is not confirmed stopped.',
+                                $failure,
+                                $supervisorPid,
+                                intdiv(Monotonic::nanoseconds() - $markerPublished, 1_000_000),
+                            );
                         }
                     } elseif (is_file($workspaceActive) && (is_file($workspaceStopReceipt) || (! is_file($supervisorLock) && ! is_file($startedFile)))) {
                         @unlink($workspaceActive);

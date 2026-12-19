@@ -102,7 +102,7 @@ final readonly class DocumentBlobs implements CleanupHandler
                     $skipped++;
                 }
             } catch (\Throwable $error) {
-                CleanupFailureReport::record('documents.blobs', $error);
+                CleanupFailureReport::record('documents.blobs', $error, $blob->id);
                 Cache::put($retry, $error::class, 300);
                 $failed++;
             }

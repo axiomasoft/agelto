@@ -47,6 +47,7 @@ use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -282,18 +283,30 @@ test('отказ пробного восстановления защищает 
     }
     $workspace = PipelineTemporaryFile::createDirectory('nested_retention_test_');
     $originalRoot = config('documents.temporary_directory');
+    $path = getenv('PATH');
     try {
         config()->set('documents.temporary_directory', $workspace);
+        if ($scenario === 'missing_python') {
+            Log::spy();
+            putenv('PATH='.$workspace);
+        }
         expect(app(DocumentBlobEviction::class)->evict($candidate, $policy))->toBeFalse()
             ->and(DB::table('prc_document_versions')->where('parent_version_id', $f->archive->id)->count())->toBe(1)
             ->and(DB::table('prc_process_work')->count())->toBe(0)
-            ->and(glob($workspace.'/archive_verification_*'))->toBe([]);
+            ->and(glob($workspace.'/*'))->toBe([]);
+        if ($scenario === 'missing_python') {
+            Log::shouldHaveReceived('warning')->once()->with('cleanup.archive_verification_unavailable', [
+                'blob_id' => $candidate->blob->id->value,
+                'reason' => 'tool_supervisor_unavailable',
+            ]);
+        }
     } finally {
+        putenv($path === false ? 'PATH' : 'PATH='.$path);
         config()->set('documents.temporary_directory', $originalRoot);
         PipelineTemporaryFile::deleteDirectory($workspace);
     }
     $f->assertRetained();
-})->with(['invalid', 'different_hash', 'different_size', 'missing_path', 'file_limit', 'missing_settings']);
+})->with(['invalid', 'different_hash', 'different_size', 'missing_path', 'file_limit', 'missing_settings', 'missing_python']);
 
 test('после очистки вложения плановая перепроверка не заменяет единственную версию архива', function (): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
