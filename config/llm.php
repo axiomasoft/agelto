@@ -68,7 +68,7 @@ return [
     ],
 
     'direct_batch' => [
-        'enabled' => (bool) env('LLM_DIRECT_BATCH_ENABLED', false),
+        'enabled' => filter_var(env('LLM_DIRECT_BATCH_ENABLED', false), FILTER_VALIDATE_BOOL),
         'allowed_purposes' => ['screening', 'discovery', 'rows'],
         'max_items' => max(1, min(1000, (int) env('LLM_DIRECT_BATCH_MAX_ITEMS', 50))),
         'max_openai_bytes' => max(1024, min(48_000_000, (int) env('LLM_DIRECT_BATCH_MAX_OPENAI_BYTES', 8_000_000))),

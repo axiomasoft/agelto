@@ -42,20 +42,6 @@ use Illuminate\Support\Str;
  */
 final readonly class DirectBatchCoordinator
 {
-    private const int DEFAULT_COLLECT_WINDOW_SECONDS = 15;
-
-    private const int DEFAULT_POLL_INTERVAL_SECONDS = 15;
-
-    private const int DEFAULT_MAX_ACTIVE_BATCHES_PER_ACCOUNT = 4;
-
-    private const int DEFAULT_OPENAI_PROVIDER_DEADLINE_SECONDS = 86_400;
-
-    private const int DEFAULT_GEMINI_PROVIDER_DEADLINE_SECONDS = 172_800;
-
-    private const int DEFAULT_RECONCILE_DEADLINE_SECONDS = 3_600;
-
-    private const int DEFAULT_FINANCIAL_GRACE_SECONDS = 14_400;
-
     public function __construct(
         private DirectBatchPolicy $policy,
         private DirectBatchWireStorage $wires,
@@ -91,14 +77,10 @@ final readonly class DirectBatchCoordinator
             ? $connection->periodId
             : $this->finance->currentPeriod(account: $plan->context->account, currency: $plan->pricing->currency);
 
-        $providerDeadlineSeconds = $compatibilityKey->provider === 'openai'
-            ? $this->configInt('openai_provider_deadline_seconds', self::DEFAULT_OPENAI_PROVIDER_DEADLINE_SECONDS, 60)
-            : $this->configInt('gemini_provider_deadline_seconds', self::DEFAULT_GEMINI_PROVIDER_DEADLINE_SECONDS, 60);
-        $reconcileGrace = $this->configInt('reconcile_deadline_seconds', self::DEFAULT_RECONCILE_DEADLINE_SECONDS, 60);
-        $financialGrace = $this->configInt('financial_recovery_grace_seconds', self::DEFAULT_FINANCIAL_GRACE_SECONDS, 60);
-        $workWaitDeadlineSeconds = $providerDeadlineSeconds + $reconcileGrace;
-        $financialRecoveryDeadlineSeconds = $workWaitDeadlineSeconds + $financialGrace;
-        $maxActiveBatchesPerAccount = $this->configInt('max_active_batches_per_account', self::DEFAULT_MAX_ACTIVE_BATCHES_PER_ACCOUNT, 1);
+        $providerDeadlineSeconds = $this->policy->providerDeadlineSeconds($compatibilityKey->provider);
+        $workWaitDeadlineSeconds = $providerDeadlineSeconds + $this->policy->reconcileDeadlineSeconds;
+        $financialRecoveryDeadlineSeconds = $workWaitDeadlineSeconds + $this->policy->financialRecoveryGraceSeconds;
+        $maxActiveBatchesPerAccount = $this->policy->maxActiveBatchesPerAccount;
 
         $this->coordinator->authorize(
             lease: $lease,
@@ -153,7 +135,7 @@ final readonly class DirectBatchCoordinator
 
         throw new DirectBatchPending(new StageDeferred(
             DeferralReason::WaitingRemoteJob,
-            new RetryAt($execution->dbNow()->value->modify('+'.$this->deferSeconds().' seconds')),
+            new RetryAt($execution->dbNow()->value->modify('+'.$this->policy->deferSeconds().' seconds')),
         ));
     }
 
@@ -192,7 +174,7 @@ final readonly class DirectBatchCoordinator
             DirectBatchItemFinancialState::Queued, DirectBatchItemFinancialState::Claimed => throw new DirectBatchPending(
                 new StageDeferred(
                     DeferralReason::WaitingRemoteJob,
-                    new RetryAt($execution->dbNow()->value->modify('+'.$this->deferSeconds().' seconds')),
+                    new RetryAt($execution->dbNow()->value->modify('+'.$this->policy->deferSeconds().' seconds')),
                 ),
             ),
             DirectBatchItemFinancialState::NotSent => $this->pinKnownRetryAndConsumeItem($execution, $call, $item->id),
@@ -301,21 +283,5 @@ final readonly class DirectBatchCoordinator
         }
 
         return $this->catalog->account($context);
-    }
-
-    private function deferSeconds(): int
-    {
-        $collectWindow = $this->configInt('collect_window_seconds', self::DEFAULT_COLLECT_WINDOW_SECONDS, 0);
-        $pollInterval = $this->configInt('poll_interval_seconds', self::DEFAULT_POLL_INTERVAL_SECONDS, 1);
-
-        return max(5, $collectWindow + $pollInterval);
-    }
-
-    private function configInt(string $key, int $default, int $min): int
-    {
-        $config = config('llm.direct_batch', []);
-        $raw = is_array($config) ? ($config[$key] ?? null) : null;
-
-        return is_int($raw) ? max($min, $raw) : $default;
     }
 }

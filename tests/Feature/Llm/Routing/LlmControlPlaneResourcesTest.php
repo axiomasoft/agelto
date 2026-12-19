@@ -482,7 +482,11 @@ test('PipelineSettingsPage рендерит все 6 вкладок, синхр�
         ->assertSee('Скачивание и архивы')
         ->assertSee('Бюджет и лимиты')
         ->assertSee('Алерты и диагностика')
+        ->assertSet('data.estimate_parsing.api_window_pages', 10)
+        ->call('save')
+        ->assertHasFormErrors(['estimate_parsing.api_window_pages'])
         ->fillForm([
+            'estimate_parsing.api_window_pages' => 8,
             'pipeline_concurrency.auto_analysis_enabled' => false,
             'pipeline_concurrency.download_max_parallel' => 6,
             'pipeline_concurrency.prepare_max_parallel' => 5,
@@ -595,6 +599,8 @@ test('PipelineSettingsPage проверяет права на save/reset, дел
     expect(fn () => $unauthorizedPage->save())->toThrow(HttpException::class);
 
     actingAsOperator();
+
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8])->save();
 
     // 2. Concurrent tabs: Tab A saves budget_limits.unknown_exposure_cap_usd = '7.50';
     //    Tab B (opened before Tab A saved) saves llm_routing.max_failover_hops = 5 without overwriting Tab A!
@@ -986,6 +992,7 @@ test('LlmModelForm ограничивает schema_version=2 и валидиру
 
     // #10b: PipelineSettingsPage preserves exact round-trip representation for stored VAT floats (0.07500000001) without false conflict!
     $parsing = app(EstimateParsingSettings::class);
+    $parsing->api_window_pages = 8;
     $parsing->allowed_vat_rates = [0.0, 0.07500000001, 0.2];
     $parsing->save();
     app()->forgetInstance(EstimateParsingSettings::class);

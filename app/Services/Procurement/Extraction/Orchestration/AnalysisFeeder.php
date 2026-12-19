@@ -283,9 +283,9 @@ final class AnalysisFeeder implements ReconcileCategory
     private function extractionWindowPages(): int
     {
         try {
-            return max(3, min(8, app(EstimateParsingSettings::class)->api_window_pages));
+            return max(3, min(EstimateParsingSettings::MAX_API_WINDOW_PAGES, app(EstimateParsingSettings::class)->api_window_pages));
         } catch (MissingSettings) {
-            return 8;
+            return EstimateParsingSettings::MAX_API_WINDOW_PAGES;
         } catch (QueryException $failure) {
             throw new PolicyUnavailableException('Unable to read extraction window pages from database.', previous: $failure);
         }

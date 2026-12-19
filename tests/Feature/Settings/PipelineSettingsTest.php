@@ -7,8 +7,10 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Authority\InvariantRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Document\AutomaticDownloadPolicy;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
 use App\Services\Procurement\Process\Diagnostics\RedisMemoryInspector;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
@@ -84,9 +86,6 @@ test('all 6 Spatie Settings classes load exact defaults from prc_settings after 
         ->and($parsing->enable_content_hash_reuse)->toBeTrue()
         ->and($parsing->enable_sibling_format_dedup)->toBeTrue()
         ->and($parsing->api_window_pages)->toBe(10)
-        ->and($parsing->api_window_overlap_pages)->toBe(1)
-        ->and($parsing->attached_dialogue_max_pages)->toBe(120)
-        ->and($parsing->max_estimates_per_document)->toBe(20)
         ->and($parsing->pdf_vision_ocr_ratio_threshold)->toBe(0.50)
         ->and($parsing->default_vat_rate)->toBe(0.22)
         ->and($parsing->allowed_vat_rates)->toBe([0.22, 0.20, 0.10, 0.07, 0.05, 0.0])
@@ -136,21 +135,55 @@ test('all 6 Spatie Settings classes load exact defaults from prc_settings after 
     $alerting = app(AlertingAndDiagnosticsSettings::class);
     expect($alerting->telegram_alerts_enabled)->toBeTrue()
         ->and($alerting->alert_antispam_minutes)->toBe(60)
-        ->and($alerting->analysis_stuck_minutes)->toBe(30)
-        ->and($alerting->checkpoint_stuck_minutes)->toBe(60)
-        ->and($alerting->document_stuck_minutes)->toBe(60)
-        ->and($alerting->backlog_threshold)->toBe(200)
-        ->and($alerting->failure_rate_window_hours)->toBe(1)
-        ->and($alerting->failure_rate_threshold_percent)->toBe(50.0)
-        ->and($alerting->no_completions_minutes)->toBe(120)
-        ->and($alerting->model_eol_warn_days)->toBe(30)
         ->and($alerting->ca_cert_expiry_warn_days)->toBe(60)
         ->and($alerting->ca_cert_expiry_critical_days)->toBe(14)
-        ->and($alerting->quota_exhaustion_warn_percent)->toBe(85)
-        ->and($alerting->unknown_spike_threshold)->toBe(20)
-        ->and($alerting->unprocessable_spike_threshold)->toBe(5)
-        ->and($alerting->estimate_mismatch_threshold)->toBe(5);
+        ->and($alerting->quota_exhaustion_warn_percent)->toBe(85);
 });
+
+test('legacy settings rows survive saving the supported fields and stay out of exports', function (): void {
+    $parsing = app(EstimateParsingSettings::class);
+    $parsing->api_window_pages = 3;
+    $parsing->save();
+    $alerting = app(AlertingAndDiagnosticsSettings::class);
+    $alerting->save();
+
+    foreach ([$parsing, $alerting] as $settings) {
+        $stored = DB::table('prc_settings')->where('group', $settings::group())->pluck('payload', 'name')->all();
+        $legacy = array_diff_key($stored, $settings->toArray());
+        $expected = $settings instanceof EstimateParsingSettings
+            ? ['api_window_overlap_pages' => 1, 'attached_dialogue_max_pages' => 120, 'max_estimates_per_document' => 20]
+            : ['analysis_stuck_minutes' => 30, 'checkpoint_stuck_minutes' => 60, 'document_stuck_minutes' => 60,
+                'backlog_threshold' => 200, 'failure_rate_window_hours' => 1, 'failure_rate_threshold_percent' => 50,
+                'no_completions_minutes' => 120, 'model_eol_warn_days' => 30, 'unknown_spike_threshold' => 20,
+                'unprocessable_spike_threshold' => 5, 'estimate_mismatch_threshold' => 5];
+        expect($legacy)->toEqual($expected)
+            ->and(array_intersect_key($settings::rules(), $legacy))->toBe([]);
+    }
+});
+
+test('estimate window accepts only 3 to 8 pages on save', function (int $pages): void {
+    $settings = app(EstimateParsingSettings::class);
+    $settings->api_window_pages = $pages;
+    if ($pages < 3 || $pages > 8) {
+        expect(fn () => $settings->save())->toThrow(ValidationException::class);
+
+        return;
+    }
+    $settings->save();
+    expect((new EstimateParsingSettings)->api_window_pages)->toBe($pages);
+})->with([2, 3, 8, 9, 10, 30]);
+
+test('initial transfers obey both the lane and the cap while source demand adds the buffer', function (int $parallel, int $cap): void {
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+    config()->set('documents.backpressure.initial_source_buffer', 3);
+    app(PipelineConcurrencySettings::class)->fill([
+        'download_max_parallel' => $parallel, 'feeder_batch_limit' => 11, 'analysis_max_parallel_documents' => 13,
+    ])->save();
+
+    $limit = app(AutomaticDownloadPolicy::class)->initialDemandLimit();
+    expect($limit)->toBe($cap + 3)
+        ->and(app(DocumentBackpressure::class)->snapshot($limit, shadow: true, report: true)->batchLimit)->toBe($cap);
+})->with([[2, 2], [7, 4]]);
 
 test('editing PipelineConcurrencySettings triggers SettingsSaved and updates prc_process_lanes in a transaction', function (): void {
     app(ProcessAuthoritySync::class)->ensureBaseline();
@@ -240,6 +273,8 @@ test('all 6 Settings rules() validate defaults and reject invalid values', funct
         AlertingAndDiagnosticsSettings::class,
     ];
 
+    // The historical migration seeds 10 pages, which is read as 8 and must be corrected before saving.
+    app(EstimateParsingSettings::class)->api_window_pages = 8;
     foreach ($classes as $class) {
         $instance = app($class);
         $validator = Validator::make($instance->toArray(), $class::rules());
@@ -468,16 +503,19 @@ test('identical re-save and feeder_batch_limit-only edits preserve policy_versio
 
 test('EstimateParsingSettings normalizes allowed_vat_rates lists to floats and rejects invalid lists via save()', function (): void {
     $parsing = app(EstimateParsingSettings::class);
+    $parsing->api_window_pages = 8;
     $parsing->allowed_vat_rates = ['vat' => 0.22];
     expect(fn () => $parsing->save())->toThrow(ValidationException::class);
 
     ProcessSettingsReset::forgetAll();
     $parsing = app(EstimateParsingSettings::class);
+    $parsing->api_window_pages = 8;
     $parsing->allowed_vat_rates = ['not-a-number'];
     expect(fn () => $parsing->save())->toThrow(ValidationException::class);
 
     ProcessSettingsReset::forgetAll();
     $parsing = app(EstimateParsingSettings::class);
+    $parsing->api_window_pages = 8;
     $parsing->allowed_vat_rates = ['0.22', 0.2, 0];
     $parsing->save();
 

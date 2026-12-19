@@ -492,35 +492,15 @@ final class PipelineSettingsPage extends Page
                             ->label('Кросс-форматная дедупликация в архиве'),
                     ])
                     ->columns(2),
-                Section::make('Окна, вложения и Vision')
+                Section::make('Окна и Vision')
                     ->schema([
                         TextInput::make('estimate_parsing.api_window_pages')
-                            ->label('Размер окна Direct API (страниц)')
+                            ->label('Размер окна извлечения (страниц)')
+                            ->helperText('От 3 до 8 страниц. Перекрытие всегда составляет одну страницу.')
                             ->numeric()
                             ->integer()
                             ->minValue(3)
-                            ->maxValue(30)
-                            ->required(),
-                        TextInput::make('estimate_parsing.api_window_overlap_pages')
-                            ->label('Перекрытие окон (страниц)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(0)
-                            ->maxValue(3)
-                            ->required(),
-                        TextInput::make('estimate_parsing.attached_dialogue_max_pages')
-                            ->label('Порог резки PDF перед AgentHub (страниц)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(10)
-                            ->maxValue(500)
-                            ->required(),
-                        TextInput::make('estimate_parsing.max_estimates_per_document')
-                            ->label('Макс. смет в одном томе')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(1)
-                            ->maxValue(100)
+                            ->maxValue(EstimateParsingSettings::MAX_API_WINDOW_PAGES)
                             ->required(),
                         TextInput::make('estimate_parsing.pdf_vision_ocr_ratio_threshold')
                             ->label('Порог доли OCR-страниц для PDF Vision')
@@ -815,64 +795,8 @@ final class PipelineSettingsPage extends Page
                             ->required(),
                     ])
                     ->columns(2),
-                Section::make('Пороги зависания, очередей и качества')
+                Section::make('Сертификаты и квоты')
                     ->schema([
-                        TextInput::make('alerting_diagnostics.analysis_stuck_minutes')
-                            ->label('Зависание скрининга (мин)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(5)
-                            ->maxValue(240)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.checkpoint_stuck_minutes')
-                            ->label('Зависание чекпоинта extraction (мин)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(10)
-                            ->maxValue(360)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.document_stuck_minutes')
-                            ->label('Зависание документа (мин)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(10)
-                            ->maxValue(720)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.backlog_threshold')
-                            ->label('Порог роста backlog (задач)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(10)
-                            ->maxValue(10000)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.failure_rate_window_hours')
-                            ->label('Окно расчёта доли ошибок (часов)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(1)
-                            ->maxValue(24)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.failure_rate_threshold_percent')
-                            ->label('Порог доли ошибок (%)')
-                            ->numeric()
-                            ->minValue(5)
-                            ->maxValue(100)
-                            ->step(0.5)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.no_completions_minutes')
-                            ->label('Простой без завершений при backlog (мин)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(15)
-                            ->maxValue(1440)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.model_eol_warn_days')
-                            ->label('Предупреждение EOL моделей (дней)')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(7)
-                            ->maxValue(180)
-                            ->required(),
                         TextInput::make('alerting_diagnostics.ca_cert_expiry_warn_days')
                             ->label('Предупреждение срока НУЦ/CA (дней)')
                             ->numeric()
@@ -893,27 +817,6 @@ final class PipelineSettingsPage extends Page
                             ->integer()
                             ->minValue(50)
                             ->maxValue(99)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.unknown_spike_threshold')
-                            ->label('Всплеск unknown за сутки')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(5)
-                            ->maxValue(500)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.unprocessable_spike_threshold')
-                            ->label('Всплеск unprocessable за сутки')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(1)
-                            ->maxValue(500)
-                            ->required(),
-                        TextInput::make('alerting_diagnostics.estimate_mismatch_threshold')
-                            ->label('Всплеск расхождений арифметики смет')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(1)
-                            ->maxValue(500)
                             ->required(),
                     ])
                     ->columns(2),

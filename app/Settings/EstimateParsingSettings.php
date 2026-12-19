@@ -15,6 +15,8 @@ final class EstimateParsingSettings extends AgeltoSettings
      */
     public const int MAX_REASKS_PER_DOCUMENT_CEILING = 1;
 
+    public const int MAX_API_WINDOW_PAGES = 8;
+
     public int $screening_preview_head_pages;
 
     public int $screening_preview_tail_pages;
@@ -36,12 +38,6 @@ final class EstimateParsingSettings extends AgeltoSettings
     public bool $enable_sibling_format_dedup;
 
     public int $api_window_pages;
-
-    public int $api_window_overlap_pages;
-
-    public int $attached_dialogue_max_pages;
-
-    public int $max_estimates_per_document;
 
     public float $pdf_vision_ocr_ratio_threshold;
 
@@ -97,10 +93,7 @@ final class EstimateParsingSettings extends AgeltoSettings
             'hybrid_excel_mapper_enabled' => ['required', 'boolean'],
             'enable_content_hash_reuse' => ['required', 'boolean'],
             'enable_sibling_format_dedup' => ['required', 'boolean'],
-            'api_window_pages' => ['required', 'integer', 'min:3', 'max:30'],
-            'api_window_overlap_pages' => ['required', 'integer', 'min:0', 'max:3'],
-            'attached_dialogue_max_pages' => ['required', 'integer', 'min:10', 'max:500'],
-            'max_estimates_per_document' => ['required', 'integer', 'min:1', 'max:100'],
+            'api_window_pages' => ['required', 'integer', 'min:3', 'max:'.self::MAX_API_WINDOW_PAGES],
             'pdf_vision_ocr_ratio_threshold' => ['required', 'numeric', 'min:0.05', 'max:1.0'],
             'default_vat_rate' => ['required', 'numeric', 'min:0', 'max:0.30'],
             'allowed_vat_rates' => ['required', 'array', 'list', 'min:1'],

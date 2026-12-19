@@ -221,6 +221,45 @@ test('DirectBatchCompatibilityKey каноничен, исключает сек�
         ->and($withSecret->contextJson)->not->toContain('sk-secret');
 });
 
+test('DirectBatchPolicy ограничивает числовые настройки после runtime-замены', function (
+    int $items, int $chunk, int $bytes, int $expectedItems, int $expectedChunk, int $openAi, int $gemini,
+): void {
+    config()->set('llm.direct_batch.max_items', $items);
+    config()->set('llm.direct_batch.settlement_chunk_size', $chunk);
+    $policy = new DirectBatchPolicy(['max_openai_bytes' => (string) $bytes, 'max_gemini_bytes' => (string) $bytes]);
+
+    expect($policy->maxItems)->toBe($expectedItems)
+        ->and($policy->settlementChunkSize)->toBe($expectedChunk)
+        ->and($policy->maxOpenAiBytes)->toBe($openAi)
+        ->and($policy->maxGeminiBytes)->toBe($gemini);
+})->with([
+    [0, 0, 1023, 1, 1, 1024, 1024],
+    [1, 1, 1024, 1, 1, 1024, 1024],
+    [1000, 100, 7_500_001, 1000, 100, 7_500_001, 7_500_000],
+    [1001, 101, 48_000_001, 1000, 100, 48_000_000, 7_500_000],
+]);
+
+test('DirectBatchPolicy отделяет отсрочку работы от потолка опроса и требует явного допуска', function (): void {
+    config()->set('llm.direct_batch.enabled', true);
+    config()->set('llm.direct_batch.poll_interval_seconds', '60');
+    $wire = batchTestOpenAiWire();
+    $policy = new DirectBatchPolicy(['enabled' => true, 'collect_window_seconds' => '15', 'max_poll_interval_seconds' => '5']);
+    expect($policy->isEligible($wire))->toBeTrue()
+        ->and($policy->deferSeconds())->toBe(75)
+        ->and($policy->backoffSeconds(0))->toBe(5)
+        ->and($policy->backoffSeconds(11))->toBe(5)
+        ->and((new DirectBatchPolicy([]))->isEligible($wire))->toBeFalse()
+        ->and((new DirectBatchPolicy(['enabled' => 'true']))->isEligible($wire))->toBeFalse()
+        ->and((new DirectBatchPolicy(['enabled' => true, 'allowed_purposes' => null]))->isEligible($wire))->toBeFalse()
+        ->and((new DirectBatchPolicy(['enabled' => true, 'allowed_purposes' => []]))->isEligible($wire))->toBeFalse();
+
+    $policy = new DirectBatchPolicy(['collect_window_seconds' => -1, 'poll_interval_seconds' => 0, 'max_poll_interval_seconds' => 2000]);
+    expect($policy->deferSeconds())->toBe(5)
+        ->and($policy->backoffSeconds(-1))->toBe(1)
+        ->and($policy->backoffSeconds(10))->toBe(1024)
+        ->and($policy->backoffSeconds(11))->toBe(1024);
+});
+
 test('DirectBatchPolicy применяет все правила допуска и вычисляет promptFamily', function (): void {
     $disabled = new DirectBatchPolicy(['enabled' => false]);
     $wire = batchTestOpenAiWire();

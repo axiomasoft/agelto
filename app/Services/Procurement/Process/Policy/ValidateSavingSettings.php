@@ -33,7 +33,6 @@ final readonly class ValidateSavingSettings
         Validator::make($event->properties->all(), $event->settings::rules())->validate();
 
         if ($event->settings instanceof EstimateParsingSettings) {
-            $this->validateEstimateParsingBounds($event->properties);
             $this->normalizeEstimateParsingProperties($event->properties);
         }
 
@@ -47,21 +46,6 @@ final readonly class ValidateSavingSettings
 
         if ($event->settings instanceof PipelineConcurrencySettings) {
             $this->synchronizer->validateAgainstHorizon($event->settings);
-        }
-    }
-
-    /** @param Collection<string, mixed> $properties */
-    private function validateEstimateParsingBounds(Collection $properties): void
-    {
-        $windowPages = $properties->get('api_window_pages');
-        $overlapPages = $properties->get('api_window_overlap_pages');
-
-        if (is_numeric($windowPages) && is_numeric($overlapPages) && (int) $overlapPages >= (int) $windowPages) {
-            throw ValidationException::withMessages([
-                'api_window_overlap_pages' => [
-                    'Перекрытие окон (api_window_overlap_pages) должно быть строго меньше размера окна (api_window_pages).',
-                ],
-            ]);
         }
     }
 

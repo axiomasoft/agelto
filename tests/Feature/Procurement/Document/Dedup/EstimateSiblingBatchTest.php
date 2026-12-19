@@ -256,6 +256,7 @@ test('при отключении дедупликации удалённый и
     ]);
 
     $settings = app(EstimateParsingSettings::class);
+    $settings->api_window_pages = 8;
     $settings->enable_sibling_format_dedup = false;
     $settings->save();
     app()->forgetInstance(EstimateParsingSettings::class);

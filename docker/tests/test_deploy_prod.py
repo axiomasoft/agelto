@@ -147,7 +147,8 @@ class Deployment(unittest.TestCase):
     def test_switch_and_replay(self):
         log = self.deploy(drain_result="exited 143")
         phases = ["pull ghcr.io/owner/agelto/postgres:", "stop scheduler", "stop horizon horizon-prepare",
-                  "migrate --force", "180 app-green", "180 scheduler", "exec -T app-green php artisan process:daemon project --health",
+                  "migrate --force", "settings:clear-cache", "180 app-green", "180 scheduler",
+                  "exec -T app-green php artisan process:daemon project --health",
                   "ingress app-green"]
         offsets = [log.index(phase) for phase in phases]
         self.assertEqual(sorted(offsets), offsets)
@@ -166,6 +167,8 @@ class Deployment(unittest.TestCase):
                 self.assertEqual((self.current / "sha").read_text().strip(), OLD)
                 self.assertIn("Restored", self.output)
                 self.assertIn("ingress app", log)
+                self.assertRegex(log, OLD + r" compose .* settings:clear-cache")
+                self.assertLess(log.rindex("settings:clear-cache"), log.rindex("180 scheduler"))
                 self.assertRegex(log, OLD + r" compose .* up .* scheduler ")
                 self.assertNotIn("migrate:rollback", log)
                 if fault == "migration":

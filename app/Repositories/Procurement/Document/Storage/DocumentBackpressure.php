@@ -38,7 +38,7 @@ final readonly class DocumentBackpressure
         }
         try {
             $started = hrtime(true);
-            $snapshot = $this->snapshot(4 + AutomaticDownloadPolicy::sourceBuffer(), shadow: true, report: true);
+            $snapshot = $this->snapshot(AutomaticDownloadPolicy::INITIAL_TRANSFER_CAP + AutomaticDownloadPolicy::sourceBuffer(), shadow: true, report: true);
             $total = $snapshot->prepared + $snapshot->operator + $snapshot->awaitingResume;
             $context = [
                 'snapshot' => $snapshot->id, 'db_ms' => $snapshot->dbMillis,
@@ -77,7 +77,7 @@ final readonly class DocumentBackpressure
         if (! Config::boolean('documents.backpressure.classified')) {
             return $this->snapshot($initialLimit);
         }
-        $sourceLimit = 4 + AutomaticDownloadPolicy::sourceBuffer();
+        $sourceLimit = AutomaticDownloadPolicy::INITIAL_TRANSFER_CAP + AutomaticDownloadPolicy::sourceBuffer();
         $seconds = Config::integer('process.daemons.feed.tick_seconds');
         if ($seconds < 1 || DB::transactionLevel() > 0) {
             return $this->snapshot($sourceLimit);
@@ -172,7 +172,8 @@ final readonly class DocumentBackpressure
             }
         }
         if ($classified || $initialLimit > 0) {
-            $sql .= ", (SELECT least(4, min(payload::text::int)) FROM prc_settings
+            $cap = AutomaticDownloadPolicy::INITIAL_TRANSFER_CAP;
+            $sql .= ", (SELECT least($cap, min(payload::text::int)) FROM prc_settings
                 WHERE \"group\"='pipeline_concurrency'
                 AND name IN ('download_max_parallel','analysis_max_parallel_documents','feeder_batch_limit')) AS batch_limit";
         }

@@ -17,19 +17,104 @@ use InvalidArgumentException;
 use JsonException;
 
 /**
- * Политика допуска запросов в DirectBatch и расчёт ключа совместимости.
+ * Допуск, лимиты и таймеры DirectBatch на момент создания политики.
  */
 final readonly class DirectBatchPolicy
 {
-    private const int DEFAULT_MAX_OPENAI_BYTES = 8_000_000;
-
-    private const int DEFAULT_MAX_GEMINI_BYTES = 4_000_000;
+    private bool $enabled;
 
     /** @var list<string> */
-    private const array DEFAULT_ALLOWED_PURPOSES = ['screening', 'discovery', 'rows'];
+    private array $allowedPurposes;
+
+    public int $maxItems;
+
+    public int $maxOpenAiBytes;
+
+    public int $maxGeminiBytes;
+
+    public int $maxActiveBatchesPerAccount;
+
+    public int $collectWindowSeconds;
+
+    private int $pollIntervalSeconds;
+
+    private int $maxPollIntervalSeconds;
+
+    private int $openAiDeadlineSeconds;
+
+    private int $geminiDeadlineSeconds;
+
+    public int $reconcileClockSkewSeconds;
+
+    public int $reconcileMaxPages;
+
+    public int $reconcileDeadlineSeconds;
+
+    public int $financialRecoveryGraceSeconds;
+
+    public int $processorLeaseSeconds;
+
+    /** @var int<1, 100> */
+    public int $settlementChunkSize;
 
     /** @param array<string, mixed>|null $configOverride */
-    public function __construct(private ?array $configOverride = null) {}
+    public function __construct(?array $configOverride = null)
+    {
+        $loaded = config('llm.direct_batch', []);
+        $config = is_array($loaded) ? $loaded : [];
+        // A partial override must opt in even if the global configuration enables sending.
+        $this->enabled = (($configOverride ?? $config)['enabled'] ?? false) === true;
+        $config = array_replace($config, $configOverride ?? []);
+        $purposes = array_key_exists('allowed_purposes', $config) ? $config['allowed_purposes'] : ['screening', 'discovery', 'rows'];
+        $this->allowedPurposes = is_array($purposes)
+            ? array_values(array_filter($purposes, static fn (mixed $item): bool => is_string($item) && $item !== ''))
+            : [];
+
+        $int = static function (string $key, int $default) use ($config): int {
+            $value = $config[$key] ?? $default;
+
+            return is_int($value) || (is_string($value) && is_numeric($value)) ? (int) $value : $default;
+        };
+        $this->maxItems = max(1, min(1000, $int('max_items', 50)));
+        $this->maxOpenAiBytes = max(1024, min(48_000_000, $int('max_openai_bytes', 8_000_000)));
+        $this->maxGeminiBytes = max(1024, min(7_500_000, $int('max_gemini_bytes', 4_000_000)));
+        $this->maxActiveBatchesPerAccount = max(1, $int('max_active_batches_per_account', 4));
+        $this->collectWindowSeconds = max(0, $int('collect_window_seconds', 15));
+        $this->pollIntervalSeconds = max(1, $int('poll_interval_seconds', 15));
+        $this->maxPollIntervalSeconds = max(5, $int('max_poll_interval_seconds', 300));
+        $this->openAiDeadlineSeconds = max(60, $int('openai_provider_deadline_seconds', 86_400));
+        $this->geminiDeadlineSeconds = max(60, $int('gemini_provider_deadline_seconds', 172_800));
+        $this->reconcileClockSkewSeconds = max(0, $int('reconcile_clock_skew_seconds', 300));
+        $this->reconcileMaxPages = max(1, $int('reconcile_max_pages', 20));
+        $this->reconcileDeadlineSeconds = max(60, $int('reconcile_deadline_seconds', 3600));
+        $this->financialRecoveryGraceSeconds = max(60, $int('financial_recovery_grace_seconds', 14_400));
+        $this->processorLeaseSeconds = max(15, $int('processor_lease_seconds', 120));
+        $this->settlementChunkSize = max(1, min(100, $int('settlement_chunk_size', 25)));
+
+        if ($this->pollIntervalSeconds > $this->maxPollIntervalSeconds) {
+            logger()->warning('direct_batch.poll_exceeds_max_poll', [
+                'poll_interval_seconds' => $this->pollIntervalSeconds,
+                'max_poll_interval_seconds' => $this->maxPollIntervalSeconds,
+            ]);
+        }
+    }
+
+    public function providerDeadlineSeconds(string $provider): int
+    {
+        return $provider === 'openai' ? $this->openAiDeadlineSeconds : $this->geminiDeadlineSeconds;
+    }
+
+    public function deferSeconds(): int
+    {
+        return max(5, $this->collectWindowSeconds + $this->pollIntervalSeconds);
+    }
+
+    public function backoffSeconds(int $attempts): int
+    {
+        $shift = min(10, max(0, $attempts));
+
+        return min($this->maxPollIntervalSeconds, $this->pollIntervalSeconds * (1 << $shift));
+    }
 
     public function isEligible(ProviderWireRequest $wire): bool
     {
@@ -46,7 +131,7 @@ final readonly class DirectBatchPolicy
 
     public function denialReason(ProviderWireRequest $wire): ?string
     {
-        if (! $this->isEnabled()) {
+        if (! $this->enabled) {
             return 'direct_batch_disabled';
         }
 
@@ -61,7 +146,7 @@ final readonly class DirectBatchPolicy
         $rawPurpose = $generation?->purpose;
         $purposeString = $rawPurpose instanceof LlmPurpose ? $rawPurpose->value : (is_string($rawPurpose) ? $rawPurpose : null);
         $taskPurpose = $purposeString !== null ? TaskPurpose::tryFrom($purposeString) : null;
-        if ($taskPurpose === null || ! in_array($taskPurpose->value, $this->allowedPurposes(), true)) {
+        if ($taskPurpose === null || ! in_array($taskPurpose->value, $this->allowedPurposes, true)) {
             return 'unsupported_purpose';
         }
 
@@ -102,7 +187,7 @@ final readonly class DirectBatchPolicy
             return 'tier_multiplier_required';
         }
 
-        $maxBytes = $context->provider === 'openai' ? $this->maxOpenAiBytes() : $this->maxGeminiBytes();
+        $maxBytes = $context->provider === 'openai' ? $this->maxOpenAiBytes : $this->maxGeminiBytes;
         if (strlen($wire->body) > $maxBytes) {
             return 'wire_bytes_exceeded';
         }
@@ -149,57 +234,5 @@ final readonly class DirectBatchPolicy
             contextJson: $context->json,
             promptFamily: $this->promptFamily($wire, $promptKey),
         );
-    }
-
-    private function isEnabled(): bool
-    {
-        $config = $this->config();
-
-        return ($config['enabled'] ?? false) === true;
-    }
-
-    /** @return list<string> */
-    private function allowedPurposes(): array
-    {
-        $raw = $this->config()['allowed_purposes'] ?? self::DEFAULT_ALLOWED_PURPOSES;
-        if (! is_array($raw)) {
-            return self::DEFAULT_ALLOWED_PURPOSES;
-        }
-
-        $purposes = [];
-        foreach ($raw as $item) {
-            if (is_string($item) && $item !== '') {
-                $purposes[] = $item;
-            }
-        }
-
-        return $purposes;
-    }
-
-    private function maxOpenAiBytes(): int
-    {
-        $raw = $this->config()['max_openai_bytes'] ?? self::DEFAULT_MAX_OPENAI_BYTES;
-
-        return is_int($raw) ? max(1024, min(48_000_000, $raw)) : self::DEFAULT_MAX_OPENAI_BYTES;
-    }
-
-    private function maxGeminiBytes(): int
-    {
-        $raw = $this->config()['max_gemini_bytes'] ?? self::DEFAULT_MAX_GEMINI_BYTES;
-
-        return is_int($raw) ? max(1024, min(7_500_000, $raw)) : self::DEFAULT_MAX_GEMINI_BYTES;
-    }
-
-    /** @return array<string, mixed> */
-    private function config(): array
-    {
-        if ($this->configOverride !== null) {
-            return $this->configOverride;
-        }
-
-        $loaded = config('llm.direct_batch', []);
-
-        /** @var array<string, mixed> */
-        return is_array($loaded) ? $loaded : [];
     }
 }

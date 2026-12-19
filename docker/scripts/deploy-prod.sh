@@ -64,6 +64,11 @@ start() {
     "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 "$@"
 }
 
+clear_settings_cache() {
+    # Serialized settings may have a different set of properties in either release.
+    "${compose[@]}" run --rm -T --no-deps --pull never app timeout 60 php artisan settings:clear-cache
+}
+
 drain() {
     # Compose sends SIGTERM and honours each stop_grace_period (450s for Horizon).
     "${compose[@]}" stop scheduler "${daemons[@]}" || return 1
@@ -155,6 +160,7 @@ rollback() {
     export IMAGE_TAG="$previous"
     select_slot "$active" || fail "ROLLBACK FAILED: select $active"
     drain || fail 'ROLLBACK FAILED: drain workers'
+    clear_settings_cache || fail 'ROLLBACK FAILED: clear settings cache'
     start "$active" || fail "ROLLBACK FAILED: start $active"
     start "${workers[@]}" || fail 'ROLLBACK FAILED: start workers'
     health "$active" || fail "ROLLBACK FAILED: health $active"
@@ -172,6 +178,7 @@ verify_drain
 "${compose[@]}" run --rm -T --no-deps --pull never \
     -e PGOPTIONS='-c lock_timeout=10s -c statement_timeout=300000' \
     app timeout 900 php artisan migrate --force
+clear_settings_cache
 start "$next"
 start "${workers[@]}"
 health "$next"

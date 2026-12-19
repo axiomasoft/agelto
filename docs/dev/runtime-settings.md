@@ -63,7 +63,9 @@ sequenceDiagram
   проверяет потолок.
 - **Кэш.** Настройки кэшируются в Redis (`SETTINGS_CACHE_ENABLED`, по умолчанию включён,
   `SETTINGS_CACHE_STORE`=`redis`); локальный memo выключен, поэтому долгоживущие воркеры и демоны
-  видят правку сразу.
+  видят правку сразу. При выпуске и откате CD выполняет `php artisan settings:clear-cache`
+  перед запуском воркеров, чтобы перечитать новый состав полей. Старые строки
+  `prc_settings` остаются для отката и не попадают в форму.
 - **Права.** Страница и страница «Управление парсингом смет» доступны ролям «Оператор» и
   «Супер-администратор» (`ProcessControlPermission::PipelineSettingsPageView`); аналитик их не видит.
 - **Аудит.** Каждое сохранение пишет в журнал `process` событие `settings.pipeline_updated` с
@@ -89,7 +91,7 @@ sequenceDiagram
 | `publication_max_parallel` | Параллельных публикаций (lane `publication`) | 2 | 1…8 | `ProcessLaneSettingsSynchronizer` |
 | `max_concurrent_windows_per_document` | Окон одного документа в работе одновременно (защита от монополизации) | 2 | 1…8 | `AdmissionRepository` |
 | `max_concurrent_candidates_per_document` | Кандидатов «другой моделью» на документ | 5 | 1…10 | не читается: действует `LLM_MAX_CONCURRENT_CANDIDATES_PER_DOCUMENT` (5) |
-| `feeder_batch_limit` | Размер порции фидера | 25 | 5…200 | не читается |
+| `feeder_batch_limit` | Размер порции фидера | 25 | 5…200 | `AutomaticDownloadPolicy`, `DocumentBackpressure` |
 
 ### Маршрутизация LLM
 
@@ -124,6 +126,10 @@ sequenceDiagram
 
 Группа `estimate_parsing`, класс `EstimateParsingSettings`.
 
+`AnalysisFeeder` ограничивает окно диапазоном 3…8 страниц и задаёт перекрытие в одну страницу.
+При отсутствии настроек он берёт 8 страниц. Сохранённые 9…30 страниц, включая 10 из начальной
+миграции, читаются как 8 без перезаписи БД. Для сохранения формы выберите значение от 3 до 8.
+
 | Параметр | Что задаёт | По умолчанию | Диапазон | Читает |
 |:--|:--|:--|:--|:--|
 | `screening_preview_head_pages` | Страниц PDF с начала для скрининга | 4 | 1…20 | `ScreeningPreviewBuilder` |
@@ -136,10 +142,7 @@ sequenceDiagram
 | `hybrid_excel_mapper_enabled` | Трек 2a: гибридный Excel | вкл | вкл/выкл | `ComplexityGuard`, `HybridExcelTrack` |
 | `enable_content_hash_reuse` | Повторное использование по содержимому (уровни A и B) | вкл | вкл/выкл | `PrepareReuseService`, `AnalysisReuseService` |
 | `enable_sibling_format_dedup` | Дедупликация одного файла в разных форматах | вкл | вкл/выкл | `ProcurementSiblingDeduplicator` |
-| `api_window_pages` | Размер окна при чтении PDF через API | 10 | 3…30 | не читается |
-| `api_window_overlap_pages` | Перекрытие окон | 1 | 0…3 | не читается |
-| `attached_dialogue_max_pages` | Порог резки PDF перед отправкой в AgentHub | 120 | 10…500 | не читается |
-| `max_estimates_per_document` | Максимум смет в одном томе | 20 | 1…100 | не читается: действует `AI_EXTRACTION_MAX_ESTIMATES_PER_DOCUMENT` (20) |
+| `api_window_pages` | Размер окна извлечения в страницах | 10 в БД, фактически 8 | 3…8 | `AnalysisFeeder` |
 | `pdf_vision_ocr_ratio_threshold` | Доля OCR-страниц, после которой PDF читает модель «глазами» | 0.50 | 0.05…1.0 | `ComplexityGuard` |
 | `default_vat_rate` | Базовая ставка НДС | 0.22 | 0…0.30 | не читается |
 | `allowed_vat_rates` | Допустимые ставки НДС | 0.22; 0.20; 0.10; 0.07; 0.05; 0.00 | список, ставки 0…0.30 | не читается |
@@ -200,24 +203,17 @@ sequenceDiagram
 
 Группа `alerting_diagnostics`, класс `AlertingAndDiagnosticsSettings`.
 
+Пороги зависания, очередей, доли ошибок и всплесков задаёт `process.diagnostic_thresholds`.
+Для предупреждений о выводе моделей из эксплуатации действует `ai.model_eol_warn_days`.
+Эти пороги задаются через окружение сервера.
+
 | Параметр | Что задаёт | По умолчанию | Диапазон | Читает |
 |:--|:--|:--|:--|:--|
 | `telegram_alerts_enabled` | Отправлять алерты в Telegram | вкл | вкл/выкл | `PipelineAlert` |
-| `alert_antispam_minutes` | Окно дедупликации алертов | 60 | 5…1440 | не читается: действует `AI_PIPELINE_ALERT_ANTISPAM_MINUTES` (60) |
-| `analysis_stuck_minutes` | Скрининг считается зависшим, мин | 30 | 5…240 | не читается: `AI_PIPELINE_ANALYSIS_STUCK_MINUTES` (30) |
-| `checkpoint_stuck_minutes` | Извлечение без чекпоинта, мин | 60 | 10…360 | не читается: `AI_PIPELINE_CHECKPOINT_STUCK_MINUTES` (60) |
-| `document_stuck_minutes` | Документ в стадии слишком долго, мин | 60 | 10…720 | не читается: `AI_PIPELINE_DOCUMENT_STUCK_MINUTES` (60) |
-| `backlog_threshold` | Очередь документов в стадиях, шт | 200 | 10…10000 | не читается: `process.diagnostic_thresholds.backlog_threshold` (200) |
-| `failure_rate_window_hours` | Окно доли ошибок, ч | 1 | 1…24 | не читается: `process.diagnostic_thresholds` (1) |
-| `failure_rate_threshold_percent` | Порог доли ошибок, % | 50.0 | 5…100 | не читается: `process.diagnostic_thresholds` (50) |
-| `no_completions_minutes` | Простой без завершений при очереди, мин | 120 | 15…1440 | не читается: `process.diagnostic_thresholds` (120) |
-| `model_eol_warn_days` | За сколько дней предупреждать о выводе модели | 30 | 7…180 | не читается: `AI_MODEL_EOL_WARN_DAYS` (30) |
+| `alert_antispam_minutes` | Окно дедупликации алертов | 60 | 5…1440 | `PipelineAlert` для отдельных уведомлений, для общей рассылки приоритет у `AI_PIPELINE_ALERT_ANTISPAM_MINUTES` |
 | `ca_cert_expiry_warn_days` | Предупреждение о сроке корневых сертификатов, дней | 60 | 14…180 | `PlatformCertificateCheck` |
 | `ca_cert_expiry_critical_days` | Критический срок сертификатов, дней | 14 | ≥ 1, < `ca_cert_expiry_warn_days` | `PlatformCertificateCheck` |
 | `quota_exhaustion_warn_percent` | Алерт при исчерпании квот 5h/7d, % | 85 | 50…99 | `SafeLlmSettings` |
-| `unknown_spike_threshold` | Всплеск документов `unknown` за сутки | 20 | 5…500 | не читается: `AI_PIPELINE_UNKNOWN_SPIKE_THRESHOLD` (20) |
-| `unprocessable_spike_threshold` | Всплеск `unprocessable` за сутки | 5 | 1…500 | не читается: `AI_PIPELINE_UNPROCESSABLE_SPIKE_THRESHOLD` (5) |
-| `estimate_mismatch_threshold` | Всплеск расхождений арифметики | 5 | 1…500 | не читается: `AI_PIPELINE_ESTIMATE_MISMATCH_THRESHOLD` (5) |
 
 ## Как добавить настройку
 

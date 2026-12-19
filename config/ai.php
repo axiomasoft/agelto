@@ -173,13 +173,10 @@ return [
     |
     | `dataset_version` — дефолтная метка `prc_ai_eval_runs.dataset_version`, когда `estimate:eval:run`
     | вызван без `--dataset-version` (владелец меняет по факту снапшота golden-датасета).
-    | Live synchronous eval is Unsupported until it has a registered durable owning gate.
-    | The remaining iteration setting is retained solely for offline historical reports.
     |
     */
     'eval' => [
         'dataset_version' => env('AI_EVAL_DATASET_VERSION', 'v1'),
-        'max_orchestrator_iterations' => (int) env('AI_EVAL_MAX_ORCHESTRATOR_ITERATIONS', 200),
     ],
 
     /*

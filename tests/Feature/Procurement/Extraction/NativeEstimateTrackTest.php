@@ -899,7 +899,7 @@ test('ScreeningHandler возобновляет и потребляет pinned p
         }
     });
 
-    app(EstimateParsingSettings::class)->fill(['deterministic_native_enabled' => false])->save();
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8, 'deterministic_native_enabled' => false])->save();
     $prepareFixture = new PrepareFixtures(buildSampleGsfxZipBytes(), metadata: new SourceDocumentMetadata('pinned-op.gsfx', 'application/zip'));
     $finalizer = app(WorkFinalizer::class);
     $contexts = app(ExecutionContextFactory::class);
@@ -925,7 +925,7 @@ test('ScreeningHandler возобновляет и потребляет pinned p
     expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1);
 
     // Now flip deterministic_native_enabled=true BEFORE resuming!
-    app(EstimateParsingSettings::class)->fill(['deterministic_native_enabled' => true])->save();
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8, 'deterministic_native_enabled' => true])->save();
 
     $lease3 = FinalizeFixtures::running($work);
     expect($lease3->checkpoint->providerRecoveryPlan)->toBeInstanceOf(ProviderRecoveryPlan::class);
@@ -949,7 +949,7 @@ test('ScreeningHandler возобновляет и потребляет pinned p
     ScreeningRuntimeFixtures::bind();
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
-    app(EstimateParsingSettings::class)->fill(['deterministic_native_enabled' => true])->save();
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8, 'deterministic_native_enabled' => true])->save();
 
     $base = AiFixtures::recipe();
     $legacySchema = new CanonicalSchema((new JsonSchemaGenerator)->generate(LegacyScreeningResult::class, canonical: true));
@@ -1018,7 +1018,7 @@ test('ScreeningFinalizer и Publication завершают Track 1 native даж
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
-    app(EstimateParsingSettings::class)->fill(['deterministic_native_enabled' => true])->save();
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8, 'deterministic_native_enabled' => true])->save();
 
     $prepareFixture = new PrepareFixtures(buildSampleGsfxZipBytes(), metadata: new SourceDocumentMetadata('flip-off.gsfx', 'application/zip'));
     $finalizer = app(WorkFinalizer::class);
@@ -1042,7 +1042,7 @@ test('ScreeningFinalizer и Publication завершают Track 1 native даж
     }
 
     // Flip deterministic_native_enabled OFF AFTER native screening checkpoint committed!
-    app(EstimateParsingSettings::class)->fill(['deterministic_native_enabled' => false])->save();
+    app(EstimateParsingSettings::class)->fill(['api_window_pages' => 8, 'deterministic_native_enabled' => false])->save();
 
     // Tick 3: Screening finalization must honor accepted native checkpoint and emit PublicationInput!
     $lease3 = FinalizeFixtures::running($work);

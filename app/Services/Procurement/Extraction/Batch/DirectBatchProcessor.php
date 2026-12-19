@@ -48,29 +48,8 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
 {
     private const int DEFAULT_ACTIONABLE_LIMIT = 10;
 
-    private const int DEFAULT_MAX_ITEMS = 50;
-
-    private const int DEFAULT_MAX_OPENAI_BYTES = 8_000_000;
-
-    private const int DEFAULT_MAX_GEMINI_BYTES = 4_000_000;
-
-    private const int DEFAULT_COLLECT_WINDOW_SECONDS = 15;
-
-    private const int DEFAULT_POLL_INTERVAL_SECONDS = 15;
-
-    private const int DEFAULT_MAX_POLL_INTERVAL_SECONDS = 300;
-
-    private const int DEFAULT_RECONCILE_CLOCK_SKEW_SECONDS = 300;
-
-    private const int DEFAULT_RECONCILE_MAX_PAGES = 20;
-
-    private const int DEFAULT_RECONCILE_DEADLINE_SECONDS = 3_600;
-
-    private const int DEFAULT_PROCESSOR_LEASE_SECONDS = 120;
-
-    private const int DEFAULT_SETTLEMENT_CHUNK_SIZE = 25;
-
     public function __construct(
+        private DirectBatchPolicy $policy,
         private DirectBatchRepository $batches,
         private DirectBatchWireStorage $wires,
         private DirectBatchTransport $transport,
@@ -99,7 +78,7 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             DaemonStopRequested::checkpoint($heartbeat);
 
             $token = (string) Str::uuid();
-            $leaseSeconds = $this->configInt('processor_lease_seconds', self::DEFAULT_PROCESSOR_LEASE_SECONDS, 15);
+            $leaseSeconds = $this->policy->processorLeaseSeconds;
             $batch = $this->batches->claimProcessorLease($collectingId, $token, $leaseSeconds);
             if ($batch === null) {
                 continue;
@@ -118,17 +97,17 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
         DaemonStopRequested::checkpoint($heartbeat);
 
         $processed += $this->batches->sealDueCollecting(
-            maxItems: $this->configInt('max_items', self::DEFAULT_MAX_ITEMS, 1, 1000),
-            maxOpenAiBytes: $this->configInt('max_openai_bytes', self::DEFAULT_MAX_OPENAI_BYTES, 1024, 48_000_000),
-            maxGeminiBytes: $this->configInt('max_gemini_bytes', self::DEFAULT_MAX_GEMINI_BYTES, 1024, 7_500_000),
-            collectWindowSeconds: $this->configInt('collect_window_seconds', self::DEFAULT_COLLECT_WINDOW_SECONDS, 0),
+            maxItems: $this->policy->maxItems,
+            maxOpenAiBytes: $this->policy->maxOpenAiBytes,
+            maxGeminiBytes: $this->policy->maxGeminiBytes,
+            collectWindowSeconds: $this->policy->collectWindowSeconds,
         );
 
         foreach ($this->batches->nextActionableBatchIds(self::DEFAULT_ACTIONABLE_LIMIT) as $batchId) {
             DaemonStopRequested::checkpoint($heartbeat);
 
             $token = (string) Str::uuid();
-            $leaseSeconds = $this->configInt('processor_lease_seconds', self::DEFAULT_PROCESSOR_LEASE_SECONDS, 15);
+            $leaseSeconds = $this->policy->processorLeaseSeconds;
             $batch = $this->batches->claimProcessorLease($batchId, $token, $leaseSeconds);
             if ($batch === null) {
                 continue;
@@ -681,7 +660,7 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             static fn (DirectBatchItemRecord $left, DirectBatchItemRecord $right): int => strcmp($left->physicalCallId, $right->physicalCallId),
         );
 
-        $chunkSize = max(1, $this->configInt('settlement_chunk_size', self::DEFAULT_SETTLEMENT_CHUNK_SIZE, 1, 100));
+        $chunkSize = $this->policy->settlementChunkSize;
         $anyUnknown = false;
 
         foreach (array_chunk($items, $chunkSize) as $chunk) {
@@ -777,8 +756,8 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             return;
         }
 
-        $maxPages = $this->configInt('reconcile_max_pages', self::DEFAULT_RECONCILE_MAX_PAGES, 1);
-        $skewSeconds = $this->configInt('reconcile_clock_skew_seconds', self::DEFAULT_RECONCILE_CLOCK_SKEW_SECONDS, 0);
+        $maxPages = $this->policy->reconcileMaxPages;
+        $skewSeconds = $this->policy->reconcileClockSkewSeconds;
         $submitStartedTs = $batch->submitStartedAt !== null
             ? (new DateTimeImmutable($batch->submitStartedAt))->getTimestamp()
             : (new DateTimeImmutable($batch->createdAt))->getTimestamp();
@@ -1316,7 +1295,7 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             ], true),
         ));
 
-        $chunkSize = max(1, $this->configInt('settlement_chunk_size', self::DEFAULT_SETTLEMENT_CHUNK_SIZE, 1, 100));
+        $chunkSize = $this->policy->settlementChunkSize;
         foreach (array_chunk($unsettled, $chunkSize) as $chunk) {
             DaemonStopRequested::checkpoint($heartbeat);
 
@@ -1854,17 +1833,14 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
     private function isPastReconcileDeadline(DirectBatchRecord $batch): bool
     {
         $anchor = new DateTimeImmutable($batch->submittedAt ?? $batch->submitStartedAt ?? $batch->createdAt);
-        $seconds = $this->configInt('reconcile_deadline_seconds', self::DEFAULT_RECONCILE_DEADLINE_SECONDS, 60);
+        $seconds = $this->policy->reconcileDeadlineSeconds;
 
         return $this->clock->dbNow()->value >= $anchor->modify("+{$seconds} seconds");
     }
 
     private function nextBackoffAt(int $attempts): DateTimeImmutable
     {
-        $base = $this->configInt('poll_interval_seconds', self::DEFAULT_POLL_INTERVAL_SECONDS, 1);
-        $max = $this->configInt('max_poll_interval_seconds', self::DEFAULT_MAX_POLL_INTERVAL_SECONDS, 5);
-        $shift = min(10, max(0, $attempts));
-        $delay = min($max, $base * (1 << $shift));
+        $delay = $this->policy->backoffSeconds($attempts);
 
         return $this->clock->dbNow()->value->modify("+{$delay} seconds");
     }
@@ -1911,14 +1887,5 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             consumerCorrelationId: $batchId,
             maxPhysicalAttempts: 1,
         );
-    }
-
-    private function configInt(string $key, int $default, int $min, ?int $max = null): int
-    {
-        $config = config('llm.direct_batch', []);
-        $raw = is_array($config) ? ($config[$key] ?? null) : null;
-        $value = is_int($raw) ? max($min, $raw) : $default;
-
-        return $max !== null ? min($max, $value) : $value;
     }
 }

@@ -11,6 +11,9 @@ use Psr\Log\LoggerInterface;
 
 final readonly class AutomaticDownloadPolicy
 {
+    /** Cap primary transfers independently of lane size so the prepare/screening buffer cannot fund more downloads. */
+    public const int INITIAL_TRANSFER_CAP = 4;
+
     public function __construct(private LoggerInterface $logger, private DocumentAccessReadRepository $reads = new DocumentAccessReadRepository) {}
 
     public function enabled(): bool
@@ -34,7 +37,7 @@ final readonly class AutomaticDownloadPolicy
     {
         $settings = $this->settings();
 
-        return $settings === null ? 0 : max(0, min(min(4, $settings->download_max_parallel) + self::sourceBuffer(),
+        return $settings === null ? 0 : max(0, min(min(self::INITIAL_TRANSFER_CAP, $settings->download_max_parallel) + self::sourceBuffer(),
             $settings->analysis_max_parallel_documents, $settings->feeder_batch_limit));
     }
 
