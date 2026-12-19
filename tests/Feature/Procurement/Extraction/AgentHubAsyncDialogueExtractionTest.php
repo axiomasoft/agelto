@@ -75,6 +75,7 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
+use App\Services\Procurement\Extraction\Provider\Async\AgentHubPolling;
 use App\Services\Procurement\Extraction\Provider\PreparedReference;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
@@ -815,7 +816,7 @@ test('AgentHub записывает один неизвестный исход �
                     ->and(file($journal))->toHaveCount($offset);
             });
 
-        expect(fn () => (new ReflectionMethod($async, 'poll'))->invoke($async, $execution, $hub, $call, $run, 'rows', 2))
+        expect(fn () => app(AgentHubPolling::class)->poll($execution, $hub, $call, $run, 'rows', 2))
             ->toThrow(OperationDenied::class, 'provider_result_unknown');
         Http::assertSentCount(0);
         expect($snapshot())->toBe($before);

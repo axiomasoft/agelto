@@ -7,20 +7,26 @@
 - [x] **Пакет B1:** `EstimateArithmeticVerifier.php` сокращён с **5 378 до 297 строк** (28 доменных классов в 6 модулях, `6e60b80c`).
 - [x] **Доменная чистка:** `AzGuard Permissions/Policies` разнесены по доменам, сняты все исключения из `DirectorySizeGuardTest`, `PHPStan max = 0` (`c0e2ae04`).
 
-## Оставшиеся пакеты (исполнитель: GPT-6.3 Astra, по одному PR)
-- [ ] **Пакет B2:**
-  - `DeterministicSpreadsheetEstimateParser.php` (3 926 строк; `processDataRow` = 601 строка, 22 аргумента, 12 по ссылке)
-  - `HybridExcelTrack.php` (2 108 строк)
-  - `NativeEstimateTrack.php` (2 085 строк)
-- [ ] **Пакет B3:**
-  - `AnalysisGeneration.php` (2 174 строки)
-  - `AgentHubAsyncGeneration.php` (1 910 строк)
-  - `AnalysisRequestRepository.php` (1 395 строк)
-  - `ParseEstimateCommand.php` (1 957 строк)
-- [ ] **Пакет B4:**
-  - `DirectBatchProcessor.php` (1 924 строки)
-  - `DownloadHandler.php` (1 647 строк)
-  - `GoldenEvalGateService.php` (2 143 строки)
+## Результат B2–B4
+
+- [x] **B2.** Парсер и оба трека уже разделены в `1ce39dc11` и `4e2146bc9`. При повторной проверке изменений не потребовалось.
+- [x] **B3.** Выделены подготовка запроса и вложений, восстановление ответов, повторные попытки, хранение состояния анализа и этапы CLI-разбора.
+- [x] **B4.** Выделены обработчики состояний партий, загрузка через браузер и по диапазонам, проверка потока, запуск и оценка примеров Golden Eval.
+
+Число строк по `wc -l` относится к исходным файлам. Новые классы в последний столбец не входят.
+
+| Пакет | Класс | На `1c89c781b` | После |
+|---|---|---:|---:|
+| B2 | `DeterministicSpreadsheetEstimateParser` | 197 | 197 |
+| B2 | `HybridExcelTrack` | 497 | 497 |
+| B2 | `NativeEstimateTrack` | 250 | 250 |
+| B3 | `AnalysisGeneration` | 2145 | 580 |
+| B3 | `AgentHubAsyncGeneration` | 1893 | 537 |
+| B3 | `AnalysisRequestRepository` | 1395 | 563 |
+| B3 | `ParseEstimateCommand` | 1961 | 334 |
+| B4 | `DirectBatchProcessor` | 1891 | 306 |
+| B4 | `DownloadHandler` | 1652 | 455 |
+| B4 | `GoldenEvalGateService` | 2115 | 403 |
 
 ## Ограничения
 - Соблюдать лимит `<= 25` прямых PHP-файлов в каждом каталоге `app/` (0 исключений).

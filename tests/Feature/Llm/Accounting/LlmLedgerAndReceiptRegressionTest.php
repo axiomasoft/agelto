@@ -55,13 +55,14 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
 use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
-use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
+use App\Services\Procurement\Extraction\Orchestration\Generation\GenerationReceiptRecovery;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Extraction\Provider\Async\AgentHubPolling;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -1680,8 +1681,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
         expect($jobResp->status())->toBe(200);
 
         // #8a: AgentHubAsyncGeneration::poll() propagates TransportBlocked (Paused -> StageBlocked, OwnerLost -> LeaseLost) instead of swallowing into WaitingRemoteJob!
-        $async = app(AgentHubAsyncGeneration::class);
-        $poll = new ReflectionMethod($async, 'poll');
+        $polling = app(AgentHubPolling::class);
         $call = app(RequestRepository::class)->get($screenOp->physicalCallId);
         $policy = app(AnalysisSendPolicy::class);
         $checkpoint = new class implements StageCheckpoint
@@ -1694,7 +1694,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
 
         DB::table('prc_control_scopes')->where('scope_key', 'system')->update(['desired_mode' => 'paused']);
         try {
-            $poll->invoke($async, $execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
+            $polling->poll($execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
             test()->fail('Expected OutboundUnavailable(Paused) to propagate.');
         } catch (OutboundUnavailable $caught) {
             $mapped = $policy->fromFailure($caught, $checkpoint);
@@ -1708,7 +1708,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
             ->where('id', $screenWork->value->value)
             ->update(['owner_token' => ProcessUuid::random()->value]);
         try {
-            $poll->invoke($async, $execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
+            $polling->poll($execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
             test()->fail('Expected OutboundUnavailable(OwnerLost) to propagate.');
         } catch (OutboundUnavailable $caught) {
             expect(fn () => $policy->fromFailure($caught, $checkpoint))->toThrow(LeaseLost::class);
@@ -2037,8 +2037,7 @@ test('AnalysisGeneration::recoveredReceipt() обрабатывает BilledErro
         checkpointSeq: $lease->checkpointSeq,
     );
 
-    $method = new ReflectionMethod(AnalysisGeneration::class, 'recoveredReceipt');
-    expect(fn () => $method->invoke(app(AnalysisGeneration::class), $window->run, $window->run->screeningInputHash(), $pinnedLease, TaskPurpose::Screening))
+    expect(fn () => app(GenerationReceiptRecovery::class)->recoveredReceipt($window->run, $window->run->screeningInputHash(), $pinnedLease, TaskPurpose::Screening))
         ->toThrow(OperationDenied::class, 'llm_all_routes_exhausted');
 
     expect($gemAccA->fresh()->status)->toBe('balance_exhausted')
@@ -2284,8 +2283,7 @@ test('CallerExecutionPort проверяет связку Screening, а RuntimeC
             [LedgerFixtures::hash('sig:'.$holdIncident)->hex, $holdIncident, StageCode::Screening->value, $screenLease->handlerVersion],
         );
         try {
-            $async = app(AgentHubAsyncGeneration::class);
-            $poll = new ReflectionMethod($async, 'poll');
+            $polling = app(AgentHubPolling::class);
             $call = app(RequestRepository::class)->get($screenOp->physicalCallId);
             $policy = app(AnalysisSendPolicy::class);
             $checkpoint = new class implements StageCheckpoint
@@ -2297,7 +2295,7 @@ test('CallerExecutionPort проверяет связку Screening, а RuntimeC
             };
 
             try {
-                $poll->invoke($async, $execution, $conn, $call, app(AnalysisRepository::class)->getRun($runId));
+                $polling->poll($execution, $conn, $call, app(AnalysisRepository::class)->getRun($runId));
                 test()->fail('Expected OutboundUnavailable(ConfigurationHold) to propagate.');
             } catch (OutboundUnavailable $caught) {
                 $mapped = $policy->fromFailure($caught, $checkpoint);
@@ -2605,18 +2603,17 @@ test('AgentHub unknown recovery использует отдельный счёт
             ->and($secsSecondPoll)->toBeLessThanOrEqual(45.0);
 
         // Verify explicit diagnostic sub-reason classification for poll() timeout cases:
-        $classify = new ReflectionMethod($async, 'classifyUnknownSubReason');
         DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_job_id' => null, 'last_error_code' => 'registration_pending']);
-        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('registration_pending');
+        expect(AgentHubPolling::classifyUnknownSubReason($asyncRepo->get($physical)))->toBe('registration_pending');
 
         DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_job_id' => $jobId, 'remote_status' => 'running', 'last_error_code' => null]);
-        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('execution_timeout');
+        expect(AgentHubPolling::classifyUnknownSubReason($asyncRepo->get($physical)))->toBe('execution_timeout');
 
         DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_status' => 'completed', 'last_error_code' => 'terminal_receipt_unavailable', 'terminal_receipt_body' => null]);
-        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('receipt_unavailable');
+        expect(AgentHubPolling::classifyUnknownSubReason($asyncRepo->get($physical)))->toBe('receipt_unavailable');
 
         DB::table('llm_async_operations')->where('physical_call_id', $physical)->update(['remote_status' => 'completed', 'last_error_code' => 'result_unavailable', 'terminal_receipt_body' => '{}']);
-        expect($classify->invoke(null, $asyncRepo->get($physical)))->toBe('result_unavailable');
+        expect(AgentHubPolling::classifyUnknownSubReason($asyncRepo->get($physical)))->toBe('result_unavailable');
     } finally {
         $server->stop();
     }

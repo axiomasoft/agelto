@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Console\Commands\Procurement\Analyzers\Estimate\ParseEstimateCommand;
+use App\Console\Commands\Procurement\Analyzers\Estimate\Parsing\CliEstimateVerification;
+use App\Console\Commands\Procurement\Analyzers\Estimate\Parsing\EstimateParseProfile;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
@@ -133,10 +134,8 @@ test('команда estimate:parse в режиме dry-run компилируе
 });
 
 test('ParseEstimateCommand и AnalysisConfiguration сохраняют v2-поля тарифов Terra (300 000 plain tokens = $0.60 при 2x long-context)', function (): void {
-    $command = app(ParseEstimateCommand::class);
-    $resolver = new ReflectionMethod($command, 'resolveDryRunProfile');
     /** @var array{context: PinnedLlmContext, pricing: PricingSnapshot, origin: string} $terra */
-    $terra = $resolver->invoke($command, 'gpt-6.1-terra', new LocalAnalysisInput(RepresentationKind::Text, 1, 0, '{}'));
+    $terra = (new EstimateParseProfile)->resolveDryRunProfile('gpt-6.1-terra', new LocalAnalysisInput(RepresentationKind::Text, 1, 0, '{}'));
 
     $usage300k = new ProviderUsage(300_000, 0, 0, 0, 0, false);
     expect($terra['pricing']->schemaVersion)->toBe(2)
@@ -724,9 +723,8 @@ test('estimate:parse --live отклоняет превышение CLI --cap н
     }
 });
 
-test('ParseEstimateCommand::verifyExtractedChunks сшивает перекрывающиеся окна через ChunkStitcher, маппит все поля и запускает ReaskPolicy', function (): void {
-    $command = app(ParseEstimateCommand::class);
-    $method = new ReflectionMethod(ParseEstimateCommand::class, 'verifyExtractedChunks');
+test('CliEstimateVerification::verifyExtractedChunks сшивает перекрывающиеся окна через ChunkStitcher, маппит все поля и запускает ReaskPolicy', function (): void {
+    $verification = app(CliEstimateVerification::class);
 
     // Окно 0 ([0..2]) и окно 1 ([1..3]) разделяют общую страницу 1 (row_index=100001).
     // Без ChunkStitcher позиция на странице 1 задвоилась бы (500 + 500 + 500 + 300 = 1800 != 1300)!
@@ -840,8 +838,7 @@ test('ParseEstimateCommand::verifyExtractedChunks сшивает перекры�
         [],
     );
 
-    $stitchedResult = $method->invoke(
-        $command,
+    $stitchedResult = $verification->verifyExtractedChunks(
         [$chunk0, $chunk1],
         ['estimate_type' => 'local_estimate', 'tax_regime' => 'vat_exempt_no_compensation', 'unit_scale_rub' => 1],
         $manifest,
@@ -895,7 +892,7 @@ test('ParseEstimateCommand::verifyExtractedChunks сшивает перекры�
         ],
         'covered_pages' => [0],
     ];
-    $ks3Notes = $method->invoke($command, [$ks3Chunk], null, null, null, null, '1.00', 0, '0.00000000', '0.10000000');
+    $ks3Notes = $verification->verifyExtractedChunks([$ks3Chunk], null, null, null, null, '1.00', 0, '0.00000000', '0.10000000');
     expect($ks3Notes['non_additive_with_estimates'] ?? null)->toBeTrue()
         ->and($ks3Notes['diagnostic_codes'])->toContain('ks3_period_balance_violation')
         ->and($ks3Notes['reask_decision']['should_reask'])->toBeTrue()
@@ -910,9 +907,7 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
         ->and(bcadd($parsedCap, '0', 8))->toBe('99999999.12345678');
 
     // 2. Конвертация 1-based PageRange -> 0-based строго 1 раз:
-    $command = app(ParseEstimateCommand::class);
-    $resolveRange = (new ReflectionClass($command))->getMethod('resolveRepairRange');
-    $resolveRange->setAccessible(true);
+    $verification = app(CliEstimateVerification::class);
 
     $window1 = new PageRange(0, 2);
     $window2 = new PageRange(2, 4);
@@ -929,12 +924,10 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
         pageEnd: 4,
     ))->toArray();
 
-    $selectedRange = $resolveRange->invoke($command, [$targetInWindow2], [$window1, $window2]);
+    $selectedRange = $verification->resolveRepairRange([$targetInWindow2], [$window1, $window2]);
     expect($selectedRange)->toEqual($window2);
 
     // 3. Финализация CLI summary на аварийных выходах (cap / send denied / failed receipt / invalid repair response):
-    $finalizeSummary = (new ReflectionClass($command))->getMethod('finalizeTerminalCliSummary');
-    $finalizeSummary->setAccessible(true);
     $initialStaleSummary = [
         'status' => 'arithmetic_discrepancy_flagged',
         'reask_attempts' => 0,
@@ -945,7 +938,7 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
         ],
     ];
     foreach (['live_cap_exceeded', 'repair_send_denied', 'repair_receipt_failed', 'repair_response_invalid'] as $idx => $reason) {
-        $finalized = $finalizeSummary->invoke($command, $initialStaleSummary, $idx, '0.05000000', $reason);
+        $finalized = $verification->finalizeTerminalCliSummary($initialStaleSummary, $idx, '0.05000000', $reason);
         expect($finalized['status'])->toBe('arithmetic_discrepancy_flagged')
             ->and($finalized['reask_attempts'])->toBe($idx)
             ->and($finalized['reask_reason'])->toBe($reason)
@@ -956,8 +949,6 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
 
     // 4. Строка с ошибочной арифметикой при валидной структуре НЕ падает как InvalidSemantics,
     //    проходит semantic validator и доходит до ReaskPolicy / flagged status:
-    $verifyChunks = (new ReflectionClass($command))->getMethod('verifyExtractedChunks');
-    $verifyChunks->setAccessible(true);
     $badArithChunk = [
         'rows' => [[
             'estimate_ordinal' => 1,
@@ -990,8 +981,7 @@ test('ParseEstimateCommand сохраняет точную BCMath шкалу --c
     expect($semValidator->errors($pageOut))->toBe([])
         ->and($semValidator->warnings($pageOut))->toContain('totals_arithmetic');
 
-    $afterRepairExhausted = $verifyChunks->invoke(
-        $command,
+    $afterRepairExhausted = $verification->verifyExtractedChunks(
         [$badArithChunk],
         ['tax_regime' => 'vat_exempt_no_compensation', 'unit_scale_rub' => 1],
         null,

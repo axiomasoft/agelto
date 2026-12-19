@@ -37,6 +37,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
+use App\Services\Procurement\Extraction\Orchestration\Generation\GenerationPricing;
 use App\Services\Procurement\Extraction\Orchestration\SmartAnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -1934,8 +1935,7 @@ test('AnalysisProviderConnections сохраняет priority_multiplier и regi
     $generation = new ProviderGenerationInput(new PromptSnapshot('sys', 1), 'usr', (new ProviderSchemaCompiler)->compile($largeSchema), purpose: TaskPurpose::Rows);
     $strictBytes = strlen(CanonicalJson::encode((new OpenAiStrictSchemaCompiler)->strictify($generation->schema->definition)));
 
-    $gen = app(AnalysisGeneration::class);
-    $tighter = (new ReflectionMethod($gen, 'tightenCatalogPricing'))->invoke($gen, $conn->pricing, 'sys', 'usr', $generation, 'openai');
+    $tighter = app(GenerationPricing::class)->tightenCatalogPricing($conn->pricing, 'sys', 'usr', $generation, 'openai');
     expect($tighter->inputMaxTokens)->toBe(min($conn->pricing->inputMaxTokens, max(4096, 3 + 3 + $strictBytes + 512)))
         ->and($tighter->inputMaxTokens)->toBeGreaterThan(4096);
 });

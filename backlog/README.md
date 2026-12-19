@@ -17,7 +17,7 @@
 - [x] [126 ошибок `ToolCleanupUnconfirmed` в Cleanup](p1-tool-cleanup-unconfirmed-root-cause.md) — исправлены состав образа и проверка запуска супервизора. Изолированно проверено 21 вложение из 12 ZIP. Для возобновления сверки на стенде нужна выкладка нового образа.
 
 ## P2 — Архитектурная чистота, смежные пакеты и R&D-продукт
-- [ ] [Декомпозиция оставшихся god-классов (`app/`, Пакеты B2–B4)](p2-god-classes-decomposition.md)
+- [x] [Декомпозиция оставшихся god-классов (`app/`, Пакеты B2–B4)](p2-god-classes-decomposition.md)
 - [x] [Замена «магических строк» (`documents.blobs` и др.) на строгие `BackedEnum` и Value Objects](p2-typed-enums-replace-magic-strings.md) — добавлены 12 `BackedEnum` (`CleanupHandlerKey`, `StorageDomainKey`, `SourceTransport`, `DownloadTransportMode`, `BuiltinProvider`, `TransportKind`, `ExecutionVia`, `ProcessQueue`, `ProcessConnection`, `ProcessSupervisor`, `HorizonRole`, `EstimatePromptPack`), `StorageDomainRef`, `QueueName` по 107 файлам (686 Pest, PHPStan max = 0, Pint PASS).
 - [x] [Надёжный CI для смежных пакетов (`browsehub`, `agenthub`, `proxyma`) + окружение агентов (`codegraph`, убрать `swissknifeman`)](p2-packages-ci-and-agent-env.md) — усилен CI и тесты в `agenthub` (`5a858bf`), `browsehub` (`c92aeb1`), `proxyma` (`36eb0cf`); выпилен `swissknifeman` из `~/.codex/config.toml`, установлен `codegraph 1.6.7` (MCP в Codex + Antigravity, проиндексировано 3 246 файлов / 53 603 узла / 146 135 рёбер).
 - [x] [Исследовательский агент-классификатор и экстрактор знаний из всех документов закупок](p2-document-discovery-classifier-agent.md) — реализован MVP (Этапы 1–2): отдельная схема `discovery.*` (11 таблиц), Novelty Sampling по `published_at`, маскирование ПДн, `probable_alias`, `config/discovery.php`, AgentHub-транспорт, Filament UI (анализы, уникальные типы, ручная отправка, решения оператора).
@@ -28,4 +28,4 @@
 - [x] [Гармоничный баланс конвейера, анти-перекос и аналитика эффективности](p3-pipeline-balance-and-analytics-audit.md) — пофикшены backpressure и анти-голодание `screening` при очереди `extraction`, добавлен `scripts/ops/pipeline-analytics.sh` + `docs/dev/runbooks/pipeline-analytics.md` + pause-aware SLO в Ops Supervisor (160 PHP + 2 Python тестов, PHPStan 0).
 
 ## Wave 3 — Упрощение и сокращение кодовой базы
-- [ ] [«Диета кода»: глубокий аудит, удаление легаси и упрощение архитектуры (Astra `xhigh` → Opus 5.5 High)](wave3-code-diet-and-legacy-removal.md) *(выполняется после завершения Wave 2)*
+- [x] [«Диета кода»: глубокий аудит, удаление легаси и упрощение архитектуры (Astra `xhigh` → Opus 5.5 High)](wave3-code-diet-and-legacy-removal.md) — пять этапов от `3d7c658c8` до `75c01587b`.

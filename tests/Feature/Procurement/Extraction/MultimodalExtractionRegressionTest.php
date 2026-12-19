@@ -83,6 +83,9 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Orchestration\Generation\GenerationPricing;
+use App\Services\Procurement\Extraction\Orchestration\Generation\GenerationPrompt;
+use App\Services\Procurement\Extraction\Orchestration\Generation\GenerationSourceFiles;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
@@ -1141,9 +1144,8 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
     $schemaCompiled = (new ProviderSchemaCompiler)->compile(new CanonicalSchema(['type' => 'object', 'properties' => ['ok' => ['type' => 'boolean']], 'required' => ['ok'], 'additionalProperties' => false]));
     $inlinePdf = new InlineFileAttachment('slice.pdf', 'application/pdf', base64_encode(str_repeat('%PDF', 1024)), 'high');
     $genWithInline = new ProviderGenerationInput(new PromptSnapshot('sys', 1), 'user', $schemaCompiled, inlineFiles: [$inlinePdf]);
-    $tightenMethod = new ReflectionMethod(AnalysisGeneration::class, 'tightenCatalogPricing');
     /** @var PricingSnapshot $tightened */
-    $tightened = $tightenMethod->invoke(app(AnalysisGeneration::class), $basePricing, 'sys', 'user', $genWithInline, 'openai', new PageRange(0, 5), 'int_prev_01', 12_000);
+    $tightened = app(GenerationPricing::class)->tightenCatalogPricing($basePricing, 'sys', 'user', $genWithInline, 'openai', new PageRange(0, 5), 'int_prev_01', 12_000);
     // 5 pages * 3000 = 15000 + 12000 inherited + textBound (>= 4096) => strictly > 30000
     expect($tightened->inputMaxTokens)->toBeGreaterThan(30_000);
 
@@ -1696,10 +1698,8 @@ test('Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw v
         ->and($cp->fields()['requires_raw_pdf_vision'] ?? false)->toBeTrue();
 
     // 4c. AnalysisGeneration unit-preserving resolveTargetRange, bounded 50 MiB file check, and multimodal tightenCatalogPricing
-    $gen = app(AnalysisGeneration::class);
     [, , $run50] = makeTrack3WindowRun(pageCount: 60);
-    $resolveMethod = new ReflectionMethod(AnalysisGeneration::class, 'resolveTargetRange');
-    $rowRangeRes = $resolveMethod->invoke($gen, $run50, TaskPurpose::Rows, ['range' => ['unit' => 'row', 'start' => 40, 'end' => 50]]);
+    $rowRangeRes = app(GenerationPrompt::class)->resolveTargetRange($run50, TaskPurpose::Rows, ['range' => ['unit' => 'row', 'start' => 40, 'end' => 50]]);
     expect($rowRangeRes)->toBeInstanceOf(RowRange::class)
         ->and([$rowRangeRes->start, $rowRangeRes->end])->toBe([40, 50]);
 
@@ -1708,14 +1708,12 @@ test('Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw v
     ftruncate($fh, InlineFileAttachment::MAX_DECODED_BYTES + 1);
     fclose($fh);
     try {
-        $readBounded = new ReflectionMethod(AnalysisGeneration::class, 'readBoundedFileBytes');
-        expect(fn () => $readBounded->invoke($gen, $bigTmp, InlineFileAttachment::MAX_DECODED_BYTES, null))
+        expect(fn () => app(GenerationSourceFiles::class)->readBoundedFileBytes($bigTmp, InlineFileAttachment::MAX_DECODED_BYTES, null))
             ->toThrow(OperationDenied::class, 'immutable_file_or_capability_mismatch');
     } finally {
         @unlink($bigTmp);
     }
 
-    $tightenMethod = new ReflectionMethod(AnalysisGeneration::class, 'tightenCatalogPricing');
     $pricing = FinancialFixtures::pricing();
     $providerGen = new ProviderGenerationInput(
         system: new PromptSnapshot('sys', 1),
@@ -1724,8 +1722,7 @@ test('Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw v
         files: [new ProviderFileAsset($key1, 'https://generativelanguage.googleapis.com/v1/files/1', 'ACTIVE', gmdate('c', time() + 3600), 1024)],
         purpose: TaskPurpose::Rows,
     );
-    $tight = $tightenMethod->invoke(
-        $gen,
+    $tight = app(GenerationPricing::class)->tightenCatalogPricing(
         $pricing,
         'sys',
         'prompt',

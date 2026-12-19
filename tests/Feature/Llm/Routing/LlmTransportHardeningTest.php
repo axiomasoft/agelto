@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
-use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
+use App\Services\Procurement\Extraction\Provider\Async\AgentHubRecoveryState;
 use ControLlm\Application\Execution\ProviderTransportOutcome;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Domain\Enums\ProviderTransportFailure;
@@ -168,13 +168,12 @@ test('ReceiptStore сохраняет неизменяемость, провер
     expect(fn () => $store->inspect($pinnedCall))->toThrow(ReceiptUnavailable::class, 'Pinned receipt hash mismatch.');
 });
 
-test('AgentHubAsyncGeneration::jitteredDelay остаётся в заданных пределах разброса', function (): void {
-    $async = app(AgentHubAsyncGeneration::class);
-    $method = new ReflectionMethod(AgentHubAsyncGeneration::class, 'jitteredDelay');
+test('AgentHubRecoveryState::jitteredDelay остаётся в заданных пределах разброса', function (): void {
+    $state = app(AgentHubRecoveryState::class);
 
     $samples = [];
     for ($i = 0; $i < 40; $i++) {
-        $delay = $method->invoke($async, 100, 3600);
+        $delay = $state->jitteredDelay(100, 3600);
         expect($delay)->toBeGreaterThanOrEqual(80)->toBeLessThanOrEqual(120);
         $samples[$delay] = true;
     }
@@ -182,7 +181,7 @@ test('AgentHubAsyncGeneration::jitteredDelay остаётся в заданны�
 
     // Small base=1 clamps safely without error
     for ($i = 0; $i < 10; $i++) {
-        expect($method->invoke($async, 1, 60))->toBe(1);
+        expect($state->jitteredDelay(1, 60))->toBe(1);
     }
 });
 
