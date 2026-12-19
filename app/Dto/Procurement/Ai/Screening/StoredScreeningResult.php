@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Ai\Screening;
 
 use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Support\Json\StringKeyMap;
 use InvalidArgumentException;
 
 final readonly class StoredScreeningResult
@@ -58,7 +59,7 @@ final readonly class StoredScreeningResult
             decision: ScreeningDecision::fromArray($decision),
             needsReview: is_bool($value['needs_review'] ?? null) ? $value['needs_review'] : null,
             branchReason: is_string($value['branch_reason'] ?? null) && trim($value['branch_reason']) !== '' ? trim($value['branch_reason']) : null,
-            secondOpinion: is_array($value['second_opinion'] ?? null) ? self::stringKeyed($value['second_opinion']) : null,
+            secondOpinion: is_array($value['second_opinion'] ?? null) ? StringKeyMap::from($value['second_opinion']) : null,
             isEstimateCandidate: is_bool($screening['is_estimate_candidate'] ?? null) ? $screening['is_estimate_candidate'] : null,
         );
     }
@@ -154,22 +155,6 @@ final readonly class StoredScreeningResult
             secondOpinion: $secondOpinion,
             isEstimateCandidate: $isEstimateCandidate,
         );
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $raw
-     * @return array<string, mixed>
-     */
-    private static function stringKeyed(array $raw): array
-    {
-        $out = [];
-        foreach ($raw as $k => $v) {
-            if (is_string($k)) {
-                $out[$k] = $v;
-            }
-        }
-
-        return $out;
     }
 
     private static function normalizePageCount(mixed $value): ?int

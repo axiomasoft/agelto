@@ -30,6 +30,7 @@ use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
+use App\Support\Json\StringKeyMap;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Execution\ReceiptStore;
@@ -1876,19 +1877,8 @@ final readonly class AgentHubAsyncGeneration
         if ($raw === null) {
             return [];
         }
-        $decoded = json_decode($raw, true);
-        if (! is_array($decoded)) {
-            return [];
-        }
 
-        $result = [];
-        foreach ($decoded as $k => $v) {
-            if (is_string($k)) {
-                $result[$k] = $v;
-            }
-        }
-
-        return $result;
+        return StringKeyMap::from(json_decode($raw, true));
     }
 
     private function nextRecoveryBackoffDelay(string $physical): int

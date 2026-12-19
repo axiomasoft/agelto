@@ -51,6 +51,7 @@ use App\Services\Procurement\Extraction\Verification\SecondOpinionExtractionReco
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Json\StringKeyMap;
 use App\Support\Process\FailureClassifier;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -301,7 +302,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
             && $progress->pendingCanonicalJson !== null;
         $pendingCanonicalJson = $canFallbackToPending ? $progress->pendingCanonicalJson : null;
         $pendingRepairPayload = $progress instanceof AttachedDocumentUpload && is_array($progress->pendingRepairPayload)
-            ? $this->toStringKeyedArray($progress->pendingRepairPayload)
+            ? StringKeyMap::from($progress->pendingRepairPayload)
             : null;
 
         $reconciledSecondOpinion = null;
@@ -421,7 +422,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
                             throw new \InvalidArgumentException('Corrupted base canonical JSON before targeted merge.');
                         }
                         $mergedCanonical = $this->mergeAuthorizedRepairTargets(
-                            $this->toStringKeyedArray($baseCanonical),
+                            StringKeyMap::from($baseCanonical),
                             $decodedCanonical,
                             $pendingRepairPayload,
                         );
@@ -615,22 +616,6 @@ final readonly class AttachedWorkRecovery implements StageHandler
     private function mergeAuthorizedRepairTargets(array $baseCanonical, array $repairCanonical, array $repairPayload): array
     {
         return (new AuthorizedRepairMerger)->merge($baseCanonical, $repairCanonical, $repairPayload);
-    }
-
-    /**
-     * @param  array<mixed, mixed>  $data
-     * @return array<string, mixed>
-     */
-    private function toStringKeyedArray(array $data): array
-    {
-        $out = [];
-        foreach ($data as $key => $value) {
-            if (is_string($key)) {
-                $out[$key] = $value;
-            }
-        }
-
-        return $out;
     }
 
     private function recordSubmissionFailure(

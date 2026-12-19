@@ -9,6 +9,7 @@ use App\Dto\Procurement\Analyzers\Estimate\Diff\DiffReport;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateTotalsBlock;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateValidator;
+use App\Support\Json\StringKeyMap;
 
 /**
  * Детерминированный diff-отчёт «gold vs предсказание» (`docs/dev/ai/
@@ -247,7 +248,7 @@ final readonly class EstimateDiffReport
                 continue;
             }
 
-            $rows[] = EstimateRow::from($this->stringKeyedArray($row));
+            $rows[] = EstimateRow::from(StringKeyMap::from($row));
         }
 
         $totals = isset($estimate['totals']) ? EstimateTotalsBlock::from((array) $estimate['totals']) : null;
@@ -315,7 +316,7 @@ final readonly class EstimateDiffReport
             return null;
         }
 
-        return $this->stringKeyedArray($quality);
+        return StringKeyMap::from($quality);
     }
 
     /**
@@ -326,22 +327,5 @@ final readonly class EstimateDiffReport
         ['slot' => $estimateIndex, 'row_index' => $rowIndex] = EvalRowMatcher::parseRowKey($key);
 
         return [$estimateIndex, $rowIndex];
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function stringKeyedArray(array $values): array
-    {
-        $result = [];
-
-        foreach ($values as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
     }
 }

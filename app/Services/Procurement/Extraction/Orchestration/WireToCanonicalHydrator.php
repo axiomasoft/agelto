@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Support\Json\StringKeyMap;
 use App\Support\Numbers\EstimateBcMath;
 use ControLlm\Application\Schema\CanonicalJson;
 
@@ -92,7 +93,7 @@ final class WireToCanonicalHydrator
             return $raw;
         }
 
-        $hydrated = self::normalizeCanonicalIndexValues(self::hydrateCompact(self::stringKeyed($decoded)));
+        $hydrated = self::normalizeCanonicalIndexValues(self::hydrateCompact(StringKeyMap::from($decoded)));
 
         return CanonicalJson::encode($hydrated);
     }
@@ -112,7 +113,7 @@ final class WireToCanonicalHydrator
             }
             $defaultSheet = is_string($est['sh'] ?? null) ? $est['sh'] : null;
             $defaultPage = is_int($est['pg'] ?? null) ? $est['pg'] : null;
-            $pp = is_array($est['pp'] ?? null) ? self::stringKeyed($est['pp']) : [];
+            $pp = is_array($est['pp'] ?? null) ? StringKeyMap::from($est['pp']) : [];
             $rawRows = is_array($est['r'] ?? null) ? array_values($est['r']) : [];
             $rawTotals = is_array($est['tt'] ?? null) ? array_values($est['tt']) : [];
 
@@ -186,7 +187,7 @@ final class WireToCanonicalHydrator
             if (! is_array($rawRow)) {
                 continue;
             }
-            $row = self::stringKeyed($rawRow);
+            $row = StringKeyMap::from($rawRow);
             $rawType = is_string($row['t'] ?? null) ? $row['t'] : 'item';
             $rowType = self::ROW_TYPE_MAP[$rawType] ?? 'item';
             $loc = self::resolveLocation($row, $defaultSheet, $defaultPage, $idx + 1);
@@ -254,7 +255,7 @@ final class WireToCanonicalHydrator
             if (! is_array($rawNode)) {
                 continue;
             }
-            $node = self::stringKeyed($rawNode);
+            $node = StringKeyMap::from($rawNode);
             $rawKind = self::nullableString($node['k'] ?? $node['kind'] ?? null);
             $kind = $rawKind !== null ? (self::TOTAL_KIND_MAP[$rawKind] ?? $rawKind) : null;
             $out[] = [
@@ -526,22 +527,6 @@ final class WireToCanonicalHydrator
         $entry['index_value'] = null;
 
         return $entry;
-    }
-
-    /**
-     * @param  array<mixed, mixed>  $map
-     * @return array<string, mixed>
-     */
-    private static function stringKeyed(array $map): array
-    {
-        $out = [];
-        foreach ($map as $key => $value) {
-            if (is_string($key)) {
-                $out[$key] = $value;
-            }
-        }
-
-        return $out;
     }
 
     private static function nullableInt(mixed $value): ?int

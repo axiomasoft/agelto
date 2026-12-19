@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Gold;
 
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
+use App\Support\Json\StringKeyMap;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelData\Exceptions\CannotCreateData;
@@ -40,7 +41,7 @@ final readonly class GoldValidator
             $rowsJson = $estimateJson['rows'] ?? [];
 
             try {
-                PassportResponse::validateAndCreate(Arr::except($this->stringKeyedArray($estimateJson), ['rows']));
+                PassportResponse::validateAndCreate(Arr::except(StringKeyMap::from($estimateJson), ['rows']));
             } catch (ValidationException $e) {
                 foreach ($e->errors() as $field => $messages) {
                     $errors[] = "estimates.{$index}.{$field}: ".$this->joinMessages($messages);
@@ -59,7 +60,7 @@ final readonly class GoldValidator
                 }
 
                 try {
-                    EstimateRow::validateAndCreate($this->stringKeyedArray($rowJson));
+                    EstimateRow::validateAndCreate(StringKeyMap::from($rowJson));
                 } catch (ValidationException $e) {
                     foreach ($e->errors() as $field => $messages) {
                         $errors[] = "estimates.{$index}.rows.{$rowIndex}.{$field}: ".$this->joinMessages($messages);
@@ -85,23 +86,6 @@ final readonly class GoldValidator
         if ($errors !== []) {
             throw ValidationException::withMessages(['gold' => $errors]);
         }
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function stringKeyedArray(array $values): array
-    {
-        $result = [];
-
-        foreach ($values as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
     }
 
     private function joinMessages(mixed $messages): string

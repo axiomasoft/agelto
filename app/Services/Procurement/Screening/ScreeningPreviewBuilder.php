@@ -12,6 +12,7 @@ use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Settings\EstimateParsingSettings;
+use App\Support\Json\StringKeyMap;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -53,8 +54,8 @@ final readonly class ScreeningPreviewBuilder
         return $this->buildFromRepresentation(
             kind: $row->string('kind'),
             content: $rawText,
-            meta: $this->decodeJsonObject($row->nullableString('meta')),
-            coverage: $this->decodeJsonObject($row->nullableString('coverage')),
+            meta: StringKeyMap::decodeOrEmpty($row->nullableString('meta')),
+            coverage: StringKeyMap::decodeOrEmpty($row->nullableString('coverage')),
             filename: $row->nullableString('filename'),
             fileSizeBytes: $row->nullableInt('file_size_bytes') ?? $row->nullableInt('size_bytes'),
             pageCount: $row->nullableInt('page_count'),
@@ -169,7 +170,7 @@ final readonly class ScreeningPreviewBuilder
         ?int $fileSizeBytes,
     ): string {
         [$headRows, $tailRows] = $this->excelRowLimits();
-        $rawManifest = $this->stringKeyMap($meta['workbook_manifest'] ?? null);
+        $rawManifest = StringKeyMap::from($meta['workbook_manifest'] ?? null);
         $parsedSheets = $this->parseRenderedSheets($content);
 
         $visibleSheets = is_array($rawManifest['visible_sheets'] ?? null)
@@ -942,25 +943,6 @@ final readonly class ScreeningPreviewBuilder
         ];
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    private function stringKeyMap(mixed $value): array
-    {
-        if (! is_array($value)) {
-            return [];
-        }
-
-        $out = [];
-        foreach ($value as $key => $item) {
-            if (is_string($key)) {
-                $out[$key] = $item;
-            }
-        }
-
-        return $out;
-    }
-
     private function resolveSettings(): ?EstimateParsingSettings
     {
         if ($this->settings !== null) {
@@ -998,35 +980,6 @@ final readonly class ScreeningPreviewBuilder
             RepresentationKind::StructuredXml->value => 'xml',
             default => 'pdf',
         };
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function decodeJsonObject(?string $raw): array
-    {
-        if ($raw === null || $raw === '') {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($decoded)) {
-                return [];
-            }
-
-            /** @var array<string, mixed> $result */
-            $result = [];
-            foreach ($decoded as $key => $value) {
-                if (is_string($key)) {
-                    $result[$key] = $value;
-                }
-            }
-
-            return $result;
-        } catch (\JsonException) {
-            return [];
-        }
     }
 
     /**

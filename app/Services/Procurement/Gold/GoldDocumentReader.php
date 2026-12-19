@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Gold;
 use App\Dto\Procurement\Gold\GoldDocumentView;
 use App\Exceptions\Procurement\Ai\GoldFileUnreadable;
 use App\Models\Procurement\Ai\Fixture;
+use App\Support\Json\StringKeyMap;
 use Illuminate\Validation\ValidationException;
 use JsonException;
 use Spatie\LaravelData\Exceptions\CannotCreateData;
@@ -39,7 +40,7 @@ final readonly class GoldDocumentReader
         }
 
         try {
-            return GoldDocumentView::fromPayload($this->stringKeyedArray($gold));
+            return GoldDocumentView::fromPayload(StringKeyMap::from($gold));
         } catch (ValidationException|CannotCreateData $exception) {
             throw new GoldFileUnreadable("Gold-файл не соответствует контракту: {$exception->getMessage()}");
         }
@@ -71,22 +72,5 @@ final readonly class GoldDocumentReader
         }
 
         return $path;
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function stringKeyedArray(array $values): array
-    {
-        $result = [];
-
-        foreach ($values as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
     }
 }

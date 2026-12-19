@@ -19,6 +19,7 @@ use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Support\Json\StringKeyMap;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -335,19 +336,8 @@ final class VerificationContextBuilder
         if (! is_string($raw) || $raw === '') {
             return [];
         }
-        $decoded = json_decode($raw, true);
-        if (! is_array($decoded)) {
-            return [];
-        }
 
-        $out = [];
-        foreach ($decoded as $key => $value) {
-            if (is_string($key)) {
-                $out[$key] = $value;
-            }
-        }
-
-        return $out;
+        return StringKeyMap::from(json_decode($raw, true));
     }
 
     private function intVal(mixed $value): int

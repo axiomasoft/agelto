@@ -22,6 +22,7 @@ use App\Services\Procurement\Analyzers\Estimate\Core\DecimalNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Screening\ScreeningEvalMetrics;
+use App\Support\Json\StringKeyMap;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -1150,39 +1151,10 @@ final readonly class GoldenEvalGateService
     private function decodeJsonMap(mixed $value): array
     {
         if ($value instanceof Collection) {
-            /** @var array<string, mixed> $mapped */
-            $mapped = [];
-            foreach ($value->all() as $k => $v) {
-                if (is_string($k)) {
-                    $mapped[$k] = $v;
-                }
-            }
-
-            return $mapped;
+            $value = $value->all();
         }
 
-        if (is_string($value) && $value !== '') {
-            try {
-                $decoded = json_decode($value, associative: true, flags: JSON_THROW_ON_ERROR);
-                $value = is_array($decoded) ? $decoded : [];
-            } catch (\JsonException) {
-                return [];
-            }
-        }
-
-        if (! is_array($value)) {
-            return [];
-        }
-
-        /** @var array<string, mixed> $mapped */
-        $mapped = [];
-        foreach ($value as $k => $v) {
-            if (is_string($k)) {
-                $mapped[$k] = $v;
-            }
-        }
-
-        return $mapped;
+        return is_string($value) ? StringKeyMap::decodeOrEmpty($value) : StringKeyMap::from($value);
     }
 
     /**

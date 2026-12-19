@@ -11,6 +11,7 @@ use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleStoreRepository;
 use App\Services\Procurement\Gold\GoldValidator;
+use App\Support\Json\StringKeyMap;
 use Throwable;
 
 /**
@@ -31,7 +32,7 @@ final readonly class GoldExampleImporter
             return new ItemOutcome($fixture->code, 'rejected', "{$path} не парсится как JSON-объект");
         }
 
-        $payload = $this->stringKeyedArray($decoded);
+        $payload = StringKeyMap::from($decoded);
 
         if ($isScreening) {
             try {
@@ -59,22 +60,5 @@ final readonly class GoldExampleImporter
         ]);
 
         return new ItemOutcome($fixture->code, 'imported');
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function stringKeyedArray(array $values): array
-    {
-        $result = [];
-
-        foreach ($values as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
     }
 }

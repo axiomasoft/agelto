@@ -8,6 +8,7 @@ use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use App\Support\Json\StringKeyMap;
 
 /**
  * Objective structural signals extracted from Prepare artifacts (`prc_document_representations` +
@@ -62,8 +63,8 @@ final readonly class PrepareRoutingMetrics
         $tokenEstimate = is_int($row['token_estimate'] ?? null) ? $row['token_estimate'] : null;
         $sizeBytesRaw = is_int($row['size_bytes'] ?? null) ? $row['size_bytes'] : null;
 
-        $meta = self::decodeJson($metaRaw);
-        $coverage = self::decodeJson($coverageRaw);
+        $meta = StringKeyMap::decodeOrEmpty($metaRaw);
+        $coverage = StringKeyMap::decodeOrEmpty($coverageRaw);
         $resolvedFilename = $filename ?? $rowFilename;
         $extension = self::resolveExtension($resolvedFilename, $meta, $kind);
 
@@ -287,35 +288,6 @@ final readonly class PrepareRoutingMetrics
         }
 
         return self::detectMixedTaxOrMethod(implode("\n", $chunks));
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private static function decodeJson(?string $raw): array
-    {
-        if ($raw === null || $raw === '') {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($decoded)) {
-                return [];
-            }
-
-            /** @var array<string, mixed> $out */
-            $out = [];
-            foreach ($decoded as $k => $v) {
-                if (is_string($k)) {
-                    $out[$k] = $v;
-                }
-            }
-
-            return $out;
-        } catch (\JsonException) {
-            return [];
-        }
     }
 
     /**

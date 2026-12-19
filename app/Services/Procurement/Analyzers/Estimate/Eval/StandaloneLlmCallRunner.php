@@ -26,6 +26,7 @@ use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubDocumentRead;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
+use App\Services\Procurement\ControLlm\AgentHub\AgentHubRequestHash;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -808,7 +809,7 @@ final readonly class StandaloneLlmCallRunner
             ...($contentType === null ? [] : ['Content-Type' => $contentType]),
         ];
         if (is_resource($body)) {
-            $hashHex = $bodySha256 ?? self::hashStream($body);
+            $hashHex = $bodySha256 ?? AgentHubRequestHash::sha256($body);
             $bodyHash = new ContentHash($hashHex);
             $payload = new HttpRequestPayload($headers, bodyStream: $body, bodySha256: $hashHex, bodyLength: $bodyLength);
         } elseif (is_string($body)) {
@@ -861,33 +862,6 @@ final readonly class StandaloneLlmCallRunner
         $bodyBytes = $this->readBoundedResponseBody($outcome->response->body, $profile->maxEntityBytes, $physicalCallId);
 
         return new Response(new PsrResponse($outcome->response->status, $outcome->response->headers, $bodyBytes));
-    }
-
-    /** @param resource $stream */
-    private static function hashStream(mixed $stream): string
-    {
-        if (! rewind($stream)) {
-            throw new \InvalidArgumentException('AgentHub request stream must be rewindable.');
-        }
-        $ctx = hash_init('sha256');
-        $bytes = 0;
-        while (! feof($stream)) {
-            $chunk = fread($stream, 65_536);
-            if ($chunk === false) {
-                throw new \InvalidArgumentException('Unable to read AgentHub request stream.');
-            }
-            if ($chunk === '') {
-                continue;
-            }
-            $bytes += strlen($chunk);
-            if ($bytes > HttpRequestPayload::MAX_STREAM_WIRE_BYTES) {
-                throw new \InvalidArgumentException('AgentHub request stream exceeds 51 MiB wire limit.');
-            }
-            hash_update($ctx, $chunk);
-        }
-        rewind($stream);
-
-        return hash_final($ctx);
     }
 
     /**

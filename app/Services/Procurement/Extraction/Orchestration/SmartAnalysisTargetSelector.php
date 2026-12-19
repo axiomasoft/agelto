@@ -20,6 +20,7 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
 use App\Settings\EstimateParsingSettings;
+use App\Support\Json\StringKeyMap;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -132,8 +133,8 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             return [1, false, 0];
         }
 
-        $manifest = $this->decodeJson($repr->coverageManifestJson);
-        $meta = $this->decodeJson($repr->metaJson);
+        $manifest = StringKeyMap::decodeOrEmpty($repr->coverageManifestJson);
+        $meta = StringKeyMap::decodeOrEmpty($repr->metaJson);
 
         $coverageUnit = is_string($manifest['unit'] ?? null) ? $manifest['unit'] : null;
         $sourceUnits = is_int($manifest['source_units'] ?? null) ? $manifest['source_units'] : null;
@@ -256,34 +257,5 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             options: [],
             thinking: [],
         );
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function decodeJson(?string $raw): array
-    {
-        if ($raw === null || $raw === '') {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, associative: true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($decoded)) {
-                return [];
-            }
-
-            /** @var array<string, mixed> $out */
-            $out = [];
-            foreach ($decoded as $key => $value) {
-                if (is_string($key)) {
-                    $out[$key] = $value;
-                }
-            }
-
-            return $out;
-        } catch (\JsonException) {
-            return [];
-        }
     }
 }

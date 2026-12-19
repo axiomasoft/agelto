@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Tracks;
 
+use App\Support\Json\StringKeyMap;
+
 final readonly class TrackMetadata
 {
     /**
@@ -11,17 +13,7 @@ final readonly class TrackMetadata
      */
     public static function decodeJsonObject(?string $raw): array
     {
-        if ($raw === null || $raw === '') {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-
-            return is_array($decoded) ? self::toStringMap($decoded) : [];
-        } catch (\JsonException) {
-            return [];
-        }
+        return StringKeyMap::decodeOrEmpty($raw);
     }
 
     /**
@@ -29,18 +21,7 @@ final readonly class TrackMetadata
      */
     public static function toStringMap(mixed $value): array
     {
-        if (! is_array($value)) {
-            return [];
-        }
-
-        $result = [];
-        foreach ($value as $k => $v) {
-            if (is_string($k)) {
-                $result[$k] = $v;
-            }
-        }
-
-        return $result;
+        return StringKeyMap::from($value);
     }
 
     public static function nullableString(mixed $value): ?string

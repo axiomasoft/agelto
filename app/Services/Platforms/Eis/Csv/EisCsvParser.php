@@ -5,27 +5,18 @@ declare(strict_types=1);
 namespace App\Services\Platforms\Eis\Csv;
 
 use App\Dto\Procurement\Parsing\Rules\CsvDialectRule;
-use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
+use App\Services\Procurement\Platform\Contracts\CsvRecords;
 use App\Services\Procurement\Platform\Contracts\TabularReader;
 
 /** Strict CSV records: quoted newlines and doubled quotes are data, never record boundaries. */
 final readonly class EisCsvParser
 {
-    private const int READ_BYTES = 64 * 1024;
-
     public function __construct(
         private ?TabularReader $reader = null,
         private ?CsvDialectRule $dialect = null,
     ) {}
-
-    private static function assertTime(?float $deadlineAt): void
-    {
-        if ($deadlineAt !== null && microtime(true) >= $deadlineAt) {
-            throw OutboundRequestDeadlineExceeded::forStage(stage: 'response-body');
-        }
-    }
 
     /** @return list<array<string, string>> */
     public function parse(string $body): array
@@ -75,8 +66,15 @@ final readonly class EisCsvParser
             $records = 0;
             $malformed = 0;
 
-            foreach ($this->records($stream, $deadlineAt, $maxFieldBytes, $tick) as $values) {
-                self::assertTime($deadlineAt);
+            $rawRecords = CsvRecords::read(
+                $stream, ';', '"', $deadlineAt, $maxFieldBytes, $tick,
+                static fn (string $reason): \UnexpectedValueException => new \UnexpectedValueException(match ($reason) {
+                    CsvRecords::INVALID_QUOTING => 'Invalid EIS CSV quoting.',
+                    CsvRecords::UNTERMINATED_FIELD => 'Unterminated EIS CSV field.',
+                }),
+            );
+            foreach ($rawRecords as $values) {
+                CsvRecords::assertTime($deadlineAt);
                 if (count($values) > 256) {
                     throw new SourceResponseLimitExceeded('CSV column count exceeds the resource limit.');
                 }
@@ -131,7 +129,7 @@ final readonly class EisCsvParser
         ?\Closure $tick,
     ): array {
         $tick?->__invoke();
-        self::assertTime($deadlineAt);
+        CsvRecords::assertTime($deadlineAt);
 
         if (substr_count($body, $dialect->delimiter) > 128_000) {
             throw new SourceResponseLimitExceeded('CSV separator count exceeds the resource limit.');
@@ -157,7 +155,7 @@ final readonly class EisCsvParser
         $malformed = 0;
 
         foreach ($parsed['rows'] as $values) {
-            self::assertTime($deadlineAt);
+            CsvRecords::assertTime($deadlineAt);
             $records++;
 
             if ($records > $maxRecords) {
@@ -180,99 +178,5 @@ final readonly class EisCsvParser
         }
 
         return ['rows' => $rows, 'records' => $records, 'malformed' => $malformed, 'header' => $headers];
-    }
-
-    /**
-     * @param  resource  $stream
-     * @param  (\Closure(): void)|null  $tick
-     * @return \Generator<int, list<string>>
-     */
-    private function records($stream, ?float $deadlineAt, int $maxFieldBytes, ?\Closure $tick): \Generator
-    {
-        $fields = [];
-        $field = '';
-        $state = 'start';
-        $recordStarted = false;
-        $afterCr = false;
-        $bytes = 0;
-
-        while (! feof($stream)) {
-            $chunk = fread($stream, self::READ_BYTES);
-            if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                throw new \RuntimeException('Incomplete CSV stream read.');
-            }
-            $length = strlen($chunk);
-            for ($index = 0; $index < $length; $index++) {
-                $char = $chunk[$index];
-                if (++$bytes % 8192 === 0) {
-                    $tick?->__invoke();
-                    self::assertTime($deadlineAt);
-                }
-                if (strlen($field) > $maxFieldBytes || count($fields) > 255) {
-                    throw new SourceResponseLimitExceeded('CSV field or column count exceeds the configured limit.');
-                }
-                if ($afterCr && $char === "\n") {
-                    $afterCr = false;
-
-                    continue;
-                }
-                $afterCr = false;
-
-                if ($state === 'quoted') {
-                    if ($char === '"') {
-                        $state = 'closed';
-                    } else {
-                        $field .= $char;
-                    }
-
-                    continue;
-                }
-
-                if ($state === 'closed' && $char === '"') {
-                    $field .= '"';
-                    $state = 'quoted';
-
-                    continue;
-                }
-
-                if ($char === ';' || $char === "\r" || $char === "\n") {
-                    if ($char === ';') {
-                        $fields[] = $field;
-                        $recordStarted = true;
-                    } else {
-                        $fields[] = $field;
-                        yield $fields;
-                        $fields = [];
-                        $recordStarted = false;
-                        $afterCr = $char === "\r";
-                    }
-                    $field = '';
-                    $state = 'start';
-
-                    continue;
-                }
-
-                if ($state === 'closed' || ($char === '"' && $state !== 'start')) {
-                    throw new \UnexpectedValueException('Invalid EIS CSV quoting.');
-                }
-
-                $recordStarted = true;
-                if ($char === '"') {
-                    $state = 'quoted';
-                } else {
-                    $field .= $char;
-                    $state = 'plain';
-                }
-            }
-        }
-
-        if ($state === 'quoted') {
-            throw new \UnexpectedValueException('Unterminated EIS CSV field.');
-        }
-
-        if ($recordStarted) {
-            $fields[] = $field;
-            yield $fields;
-        }
     }
 }

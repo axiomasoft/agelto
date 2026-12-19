@@ -12,6 +12,7 @@ use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Enums\Procurement\Estimate\DiscrepancyTriageClass;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Settings\EstimateParsingSettings;
+use App\Support\Json\StringKeyMap;
 use App\Support\Numbers\EstimateBcMath;
 use InvalidArgumentException;
 use Throwable;
@@ -402,14 +403,7 @@ final readonly class ReaskPolicy
             return [];
         }
 
-        $result = [];
-        foreach ($raw as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
+        return StringKeyMap::from($raw);
     }
 
     private function resolveSettings(): ?EstimateParsingSettings

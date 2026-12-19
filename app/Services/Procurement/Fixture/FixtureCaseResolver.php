@@ -11,6 +11,7 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisReadRepository;
 use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use App\Repositories\Procurement\Document\DocumentStoreRepository;
+use App\Support\Json\StringKeyMap;
 use JsonException;
 
 /**
@@ -98,7 +99,7 @@ final readonly class FixtureCaseResolver
                 throw new GoldFileUnreadable("Gold-файл не содержит JSON-объект: {$goldPath}");
             }
 
-            return $this->stringKeyedArray($decoded);
+            return StringKeyMap::from($decoded);
         } catch (JsonException $e) {
             throw new GoldFileUnreadable("Gold-файл не распарсен: {$e->getMessage()}");
         }
@@ -138,22 +139,5 @@ final readonly class FixtureCaseResolver
         $code = substr($externalId, strlen('fixture:'));
 
         return $this->fixtures->findByCode($code) !== null ? $code : null;
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function stringKeyedArray(array $values): array
-    {
-        $result = [];
-
-        foreach ($values as $key => $value) {
-            if (is_string($key)) {
-                $result[$key] = $value;
-            }
-        }
-
-        return $result;
     }
 }

@@ -18,6 +18,7 @@ use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Storage\FileLocationResolver;
+use App\Support\Json\StringKeyMap;
 use ControLlm\Application\Validation\SemanticValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
 use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
@@ -185,7 +186,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
             if (! is_array($rawRow)) {
                 continue;
             }
-            $row = $this->stringKeyedMap($rawRow);
+            $row = StringKeyMap::from($rawRow);
             $equipment = is_array($row['equipment_costs'] ?? null) ? $row['equipment_costs'] : null;
             $ks3 = is_array($row['ks3_amounts'] ?? null) ? $row['ks3_amounts'] : null;
             $modifiers = is_array($row['modifiers'] ?? null) ? $row['modifiers'] : [];
@@ -262,7 +263,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
             $footerLines = [];
             foreach ($flatTotals['footer'] as $line) {
                 if (is_array($line)) {
-                    $footerLines[] = $this->stringKeyedMap($line);
+                    $footerLines[] = StringKeyMap::from($line);
                 }
             }
 
@@ -276,7 +277,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
                 continue;
             }
             $parentId = is_string($node['parent_id'] ?? null) && $node['parent_id'] !== '' ? $node['parent_id'] : '';
-            $childrenByParent[$parentId][] = $this->stringKeyedMap($node);
+            $childrenByParent[$parentId][] = StringKeyMap::from($node);
         }
 
         /**
@@ -302,22 +303,6 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         };
 
         return $build('');
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $source
-     * @return array<string, mixed>
-     */
-    private function stringKeyedMap(array $source): array
-    {
-        $map = [];
-        foreach ($source as $key => $value) {
-            if (is_string($key)) {
-                $map[$key] = $value;
-            }
-        }
-
-        return $map;
     }
 
     private function wrapUntrusted(string $rulesHash, string $inputText): string
