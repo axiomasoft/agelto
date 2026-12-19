@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Ops\Checks;
 
-use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Ops\PipelineReadRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -14,10 +13,8 @@ use App\Services\Ops\Data\Severity;
 use App\Services\Ops\Data\Status;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
 use App\Services\Procurement\Process\Execution\StageRegistry;
-use App\Support\Database\SqlRow;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Config;
-use LogicException;
 
 final readonly class PipelineBalance
 {
@@ -148,14 +145,7 @@ final readonly class PipelineBalance
 
     private function storage(CarbonImmutable $at, bool $download, bool $prepare, bool $automatic): CheckResult
     {
-        $gc = SqlRow::one(<<<'SQL'
-            WITH observation AS (SELECT ?::timestamptz AS at)
-            SELECT (SELECT count(*) FROM prc_process_runs) runs,
-                   count(*) FILTER (WHERE h.handler=? AND h.status='success') blob_gc_h1,
-                   coalesce(sum(h.deleted),0) deleted_h1, coalesce(sum(h.failed),0) failed_h1,
-                   string_agg(DISTINCT h.handler, ',') FILTER (WHERE h.failed>0 OR h.status='failed') failed_handlers
-            FROM observation LEFT JOIN cleanup_handler_runs h ON h.started_at>=at-interval '1 hour' AND h.started_at<at
-            SQL, [$at->toISOString(), CleanupHandlerKey::DocumentsBlobs->value]) ?? throw new LogicException('Missing GC aggregate');
+        $gc = $this->pipeline->cleanupSummary($at);
 
         $metrics = $this->pressure->usage() + ['automatic' => $automatic];
         foreach (['runs', 'blob_gc_h1', 'deleted_h1', 'failed_h1'] as $key) {

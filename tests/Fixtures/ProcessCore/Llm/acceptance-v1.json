@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-18",
+    "contract_hashes_refreshed_at": "2026-12-19",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-18 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -292,12 +292,12 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "6960f9344ff2f0c12c238be77ddaefe2a42aa9542edf9de8efc26d00147b8e76",
+            "sha256": "b239bd30564ae1db5d7d2e1399128ddb07587488f10efbbfab9ee781377324c5",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "b33c770c9f2eecdce6a1437af7a89a808e0467d2c57e7982efd1c5d1fced7b5f",
+            "sha256": "a6afab1530e629521d6383849cc388942b0a58ef456f8bf1281cb5421d4106bd",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },

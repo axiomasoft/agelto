@@ -106,15 +106,6 @@
             }
         }
     },
-    "app/Services/Ops/Checks/PipelineBalance.php": {
-        "expires": "2027-03-31",
-        "owner": "Ops",
-        "sites": {
-            "storage:one": {
-                "b2bedb8b8b35bb383ed17a40d79b36dc6f93c10544ef74371835590c7a8a5b27": 1
-            }
-        }
-    },
     "app/Services/Ops/Checks/PipelineMeasurements.php": {
         "expires": "2027-03-31",
         "owner": "Ops",

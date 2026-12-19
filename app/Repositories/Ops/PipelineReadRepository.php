@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Ops;
 
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Support\Database\SqlRow;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Config;
@@ -38,5 +39,17 @@ final class PipelineReadRepository
             FROM observation LEFT JOIN prc_estimates e ON e.created_at>=at-interval '1 day' AND e.created_at<at
             GROUP BY at
             SQL, [$at->toISOString(), Config::string('process.balance_platform')]) ?? throw new LogicException('Missing pipeline output');
+    }
+
+    public function cleanupSummary(CarbonImmutable $at): SqlRow
+    {
+        return SqlRow::one(<<<'SQL'
+            WITH observation AS (SELECT ?::timestamptz AS at)
+            SELECT (SELECT count(*) FROM prc_process_runs) runs,
+                   count(*) FILTER (WHERE h.handler=? AND h.status='success') blob_gc_h1,
+                   coalesce(sum(h.deleted),0) deleted_h1, coalesce(sum(h.failed),0) failed_h1,
+                   string_agg(DISTINCT h.handler, ',') FILTER (WHERE h.failed>0 OR h.status='failed') failed_handlers
+            FROM observation LEFT JOIN cleanup_handler_runs h ON h.started_at>=at-interval '1 hour' AND h.started_at<at
+            SQL, [$at->toISOString(), CleanupHandlerKey::DocumentsBlobs->value]) ?? throw new LogicException('Missing GC aggregate');
     }
 }
