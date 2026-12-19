@@ -1,5 +1,6 @@
 """Contract tests for the CI plan, gates, workflow permissions and suite ownership."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import history
 import plan
 import rig
 import summary
+import scheduler_smoke
 
 
 def load(path):
@@ -273,6 +275,8 @@ class WorkflowContract(unittest.TestCase):
         inputs["timings"]["outputs"]["attempt"] = "3"
         self.assertIn("invalid artifact evidence: timings", verdict().stderr)
         inputs["timings"]["outputs"]["attempt"] = "2"
+        inputs["build-security"]["outputs"]["digest"] = "z" * 64
+        self.assertIn("invalid artifact evidence: build-security", verdict().stderr)
         del inputs["build-security"]["outputs"]["digest"]
         self.assertIn("invalid artifact evidence: build-security", verdict().stderr)
 
@@ -306,6 +310,10 @@ class WorkflowContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertRegex((root / "output").read_text(), r"^digest=[a-f0-9]{64}$")
             reports = root / "ci-artifacts/reports"
+            duplicate = reports / f"faults-2-{sha}/suite/junit-duplicate.xml"
+            shutil.copy(duplicate.with_name("junit.xml"), duplicate)
+            self.assertIn("more than one routine report", rebuild().stderr)
+            duplicate.unlink()
             (reports / f"faults-2-{sha}").rename(reports / ("faults-2-" + "b" * 40))
             self.assertIn("Missing JUnit report for faults-2", rebuild().stderr)
 
@@ -316,6 +324,101 @@ class WorkflowContract(unittest.TestCase):
             env = dict(os.environ, RESULT=status, GITHUB_STEP_SUMMARY="")
             outcome = subprocess.run(["bash", "-ec", canary["steps"][-1]["run"]], env=env, capture_output=True)
             self.assertEqual(outcome.returncode == 0, status == "skipped", outcome.stderr)
+
+    def test_scans_isolate_databases_and_collect_every_status(self):
+        script = Path("docker/scripts/ci-images-check.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            smoke = root / "docker/scripts/ci/scheduler_smoke.py"
+            smoke.parent.mkdir(parents=True)
+            smoke.write_text('import os\nraise SystemExit(int(os.getenv("FAIL") == "smoke"))')
+            binary = root / "trivy"
+            binary.write_text("""#!/bin/bash
+set -eu
+if [[ $2 == --download-db-only ]]; then
+    mkdir -p "$TRIVY_CACHE_DIR/db"
+    date -u '+{"UpdatedAt":"%FT%TZ"}' > "$TRIVY_CACHE_DIR/db/metadata.json"
+    exit 0
+fi
+test -s "$TRIVY_CACHE_DIR/db/metadata.json"
+[[ $2 == --skip-db-update ]]
+echo "$TRIVY_CACHE_DIR ${!#}" >> scans
+[[ ${!#} != "$FAIL" ]]
+""")
+            binary.chmod(0o755)
+            for failure in ("", "agelto/app:test", "agelto/worker-prepare:test", "smoke"):
+                env = dict(os.environ, RUNNER_TEMP=folder, TRIVY_CACHE_DIR=str(root / "cache"),
+                           REDIS_IMAGE="redis", SILO_IMAGE="silo", IMAGE_TAG="test", FAIL=failure)
+                result = subprocess.run(["bash", str(script)], cwd=root, env=env, capture_output=True)
+                self.assertEqual(result.returncode, int(bool(failure)), result.stderr)
+                lines = (root / "scans").read_text().splitlines()
+                self.assertEqual(len({line.split()[0] for line in lines}), 2)
+                self.assertCountEqual([line.split()[1] for line in lines], [
+                    "agelto/app:test", "agelto/doctor:test", "agelto/worker-prepare:test",
+                    "agelto/postgres:test", "redis", "silo"])
+                (root / "scans").unlink()
+
+    def test_e2e_rejects_bad_archive_and_foreign_revision(self):
+        verify, = [step["run"] for step in jobs["e2e"]["steps"] if "docker load" in step.get("run", "")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "production").mkdir()
+            archive = root / "production/images.tar.zst"
+            archive.write_bytes(b"fixture")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            for tool, body in {"zstd": 'cat "$2"', "docker": """
+if [[ $1 == load ]]; then
+    cat >/dev/null
+else
+    echo "${!#}" >> "$RUNNER_TEMP/inspected"
+    echo "$REVISION"
+fi
+"""}.items():
+                executable = root / tool
+                executable.write_text("#!/bin/bash\n" + body)
+                executable.chmod(0o755)
+            sha = "a" * 40
+            for value, revision, count in (("0" * 64, sha, 0), (digest, "b" * 40, 1), (digest, sha, 4)):
+                inspected = root / "inspected"
+                inspected.write_text("")
+                env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], RUNNER_TEMP=folder,
+                           GITHUB_SHA=sha, IMAGE_TAG="ci-" + sha, DIGEST=value, REVISION=revision)
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", verify], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, count == 4, result.stderr)
+                self.assertEqual(len(inspected.read_text().splitlines()), count)
+
+    def test_critical_routes_and_scheduler(self):
+        def selected(path):
+            return set(plan.route("pull_request", "", {path})["jobs"])
+
+        for path in ("app/Services/Procurement/Network/ProxyPool.php", "app/Support/Telemetry/DailyLogFallback.php",
+                     "config/logging.php", "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
+                     "tests/Integration/Procurement/Concurrency/DocumentFeederConcurrencyTest.php"):
+            self.assertTrue({"unit", "tests", "faults", "timings", "manifest", "quality"} <= selected(path), path)
+        for path in ("docker/php/Dockerfile", "docker/php/install-prepare-tools.sh"):
+            self.assertIn("build-security", selected(path))
+            self.assertNotIn("e2e", selected(path))
+        for path in ("docker-compose.prod.yml", "docker/php/entrypoint.d/10-secrets.sh", "docker/scheduler/config"):
+            self.assertTrue({"build-security", "e2e"} <= selected(path))
+        self.assertTrue({"rust", "rust-supply-chain"} <= selected("tools/agelto-supervisor/src/main.rs"))
+        self.assertEqual(selected("unknown.xyz"), set(plan.route("push", "", None)["jobs"]))
+        check, = [step for step in jobs["build-security"]["steps"] if "ci-images-check.sh" in step.get("run", "")]
+        self.assertNotIn("if", check)
+        script = Path("docker/scripts/ci-images-check.sh").read_text()
+        self.assertEqual(script.count("scheduler_smoke.py"), 1)
+        self.assertIn('wait "$pid" || failed=1', script)
+        service = dict(image="agelto/app:ci-test", working_dir="/app", user="48:49", read_only=True,
+                       cap_drop=["ALL"], security_opt=["no-new-privileges:true"], tmpfs=["/app/bootstrap/cache:rw"])
+        args = scheduler_smoke.command(service, "ci-test")
+        for value in ("48:49", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                      "--network", "none", "--tmpfs", "/app/bootstrap/cache:rw", service["image"]):
+            self.assertIn(value, args)
+        with self.assertRaises(ValueError):
+            scheduler_smoke.command(service, "ci-other")
+        verify, = [step["run"] for step in jobs["e2e"]["steps"] if "docker load" in step.get("run", "")]
+        self.assertIn("sha256sum --strict --check", verify)
+        self.assertIn("app doctor worker-prepare postgres", verify)
+        self.assertIn('[[ $revision == "$GITHUB_SHA" ]]', verify)
 
     def test_paths_and_modes(self):
         self.assertTrue({"release", "push", "pull_request", "merge_group", "workflow_dispatch"} <= workflows["ci"]["on"].keys())

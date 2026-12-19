@@ -46,6 +46,13 @@ class Http(http.server.BaseHTTPRequestHandler):
         if length < 0 or length > 16 * 1024 * 1024:
             self.send_error(413)
             return
+        if self.command == "POST" and length > 1 and (root / "drop-after-first-byte").exists():
+            prefix = self.rfile.read(1)
+            record({"kind": "http", "path": self.path, "method": self.command, "ordinal": ordinal,
+                    "received": len(prefix), "expected": length})
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
         request_body = self.rfile.read(length)
         response = None
         if (root / "responses.json").exists():

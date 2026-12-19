@@ -70,6 +70,20 @@ class PestShardTimingsTest(unittest.TestCase):
             timings.prepare(cache, output, self.directory)
             self.assertEqual(json.loads(output.read_text())['timings'], {known: value, new: (value + 5.0) / 2})
 
+    def test_green_weights_use_three_distinct_runs_and_keep_class_coverage(self):
+        (self.directory / 'Unit').mkdir()
+        (self.directory / 'Unit/SlowTest.php').touch()
+        current = self.directory / 'current.json'
+        output = self.directory / 'cache/shards.json'
+        name = 'Tests\\Unit\\SlowTest'
+        for run, weight, expected in [('1', 42, 42), ('1', 1, 1), ('2', 3, 3), ('3', 99, 3), ('4', 5, 5)]:
+            current.write_text(timings.shards_file({name: weight}, datetime.now(timezone.utc)))
+            timings.record_green(current, output, run, self.directory)
+            self.assertEqual(json.loads(output.read_text())['timings'], {name: expected})
+        (self.directory / 'Unit/MissingTest.php').touch()
+        with self.assertRaisesRegex(ValueError, 'routine class mismatch'):
+            timings.record_green(current, output, '5', self.directory)
+
     def test_the_file_has_the_layout_pest_reads(self):
         content = json.loads(timings.shards_file({'Tests\\B': 1.0, 'Tests\\A': 2.0},
                                                  datetime(2026, 12, 8, tzinfo=timezone.utc)))

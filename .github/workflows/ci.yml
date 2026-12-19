@@ -121,7 +121,9 @@ jobs:
       - run: python3 docker/scripts/pest-shard-timings.py --prepare "$RUNNER_TEMP/pest-weights/shards.json"
       - name: Preserve permissions without sharing environment or Git credentials
         shell: bash
-        run: tar --exclude-vcs -cf - vendor public tests/.pest/shards.json | zstd -T2 -1 -o "$RUNNER_TEMP/runtime.tar.zst"
+        run: |
+          sha256sum tests/.pest/shards.json | tee tests/.pest/shards.sha256
+          tar --exclude-vcs -cf - vendor public tests/.pest/shards.json tests/.pest/shards.sha256 | zstd -T2 -1 -o "$RUNNER_TEMP/runtime.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: runtime-${{ github.sha }}
@@ -804,32 +806,6 @@ jobs:
             /tmp/agelto-trivy/java-db
           key: trivy-db-${{ runner.os }}-${{ runner.arch }}-${{ steps.metadata.outputs.date }}
           restore-keys: trivy-db-${{ runner.os }}-${{ runner.arch }}-
-      # The scans block on HIGH/CRITICAL findings that have a fixed package. Debian marks most
-      # base-image findings "affected" with no fix, and those cannot be removed by a rebuild.
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: agelto/app:${{ env.IMAGE_TAG }}
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: agelto/doctor:${{ env.IMAGE_TAG }}
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: agelto/worker-prepare:${{ env.IMAGE_TAG }}
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
       - name: Scope the gosu exception to the reviewed PostgreSQL image
         id: gosu
         env:
@@ -842,37 +818,18 @@ jobs:
               echo 'path=usr/local/bin/gosu' >> "$GITHUB_OUTPUT"
             fi
           fi
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: agelto/postgres:${{ env.IMAGE_TAG }}
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
-          # gosu from the official postgres image is built with an old Go toolchain, so Trivy
-          # reports Go stdlib CVEs (crypto/tls, net/http). gosu only calls setgroups/setuid
-          # and exec; it never reaches those packages. The PostgreSQL server itself is scanned.
-          skip-files: ${{ steps.gosu.outputs.path }}
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
-          # Dated exceptions for packages redis never uses; see the file for each reason.
-          trivyignores: .github/trivy/redis.trivyignore
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
-          cache: false  # Use one shared DB, saved only on trusted pushes.
-          cache-dir: /tmp/agelto-trivy
-          trivyignores: .github/trivy/silo.trivyignore
+      - name: Install verified Trivy
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 2 -o trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz
+          echo '8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9  trivy.tar.gz' | sha256sum --strict --check
+          tar -xzf trivy.tar.gz trivy
+      - name: Scan six images and verify scheduler cleanup
+        env:
+          GOSU_PATH: ${{ steps.gosu.outputs.path }}
+          REDIS_IMAGE: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+          SILO_IMAGE: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+        run: bash docker/scripts/ci-images-check.sh
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.trivy.outputs.cache-hit != 'true'
         with:
@@ -912,6 +869,8 @@ jobs:
       - uses: ./.github/actions/setup-php
       - uses: ./.github/actions/setup-vendors
       - uses: ./.github/actions/setup-node
+        with:
+          install: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: production-${{ github.sha }}
@@ -970,15 +929,24 @@ jobs:
           REQUIRED: ${{ needs.changes.outputs.jobs }}
           RESULTS: ${{ toJSON(needs) }}
         run: python3 -B docker/scripts/ci/plan.py gate
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/pest-weights
+          key: pest-routine-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pest-routine-v1-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: pest-timings-${{ github.sha }}
-          path: ${{ runner.temp }}/pest-weights
+          path: ${{ runner.temp }}/pest-current
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           DIGEST: ${{ needs.timings.outputs.digest }}
-        run: echo "$DIGEST  $RUNNER_TEMP/pest-weights/shards.json" | sha256sum --strict --check
+        run: |
+          echo "$DIGEST  $RUNNER_TEMP/pest-current/shards.json" | sha256sum --strict --check
+          python3 docker/scripts/pest-shard-timings.py --record-green "$RUNNER_TEMP/pest-current/shards.json" \
+            --output "$RUNNER_TEMP/pest-weights/shards.json"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

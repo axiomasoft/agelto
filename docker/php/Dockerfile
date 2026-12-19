@@ -142,7 +142,7 @@ RUN pnpm build && pnpm documentation:build
 
 FROM app-base AS dependencies
 WORKDIR /var/www/html
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm --exclude=local/vendors/browsehub . /var/www/html
+COPY composer.json composer.lock ./
 COPY local/vendors/azguard/packages/core /var/www/html/local/vendors/azguard/packages/core
 COPY local/vendors/azguard/packages/filament /var/www/html/local/vendors/azguard/packages/filament
 COPY local/vendors/proxyma/packages/core /var/www/html/local/vendors/proxyma/packages/core
@@ -159,8 +159,10 @@ COPY local/vendors/packman/packages/plugins /var/www/html/local/vendors/packman/
 COPY local/vendors/packman/packages/panels /var/www/html/local/vendors/packman/packages/panels
 COPY local/vendors/packman/packages/filament /var/www/html/local/vendors/packman/packages/filament
 RUN --mount=type=cache,id=agelto-composer-cache,target=/tmp/composer-cache \
-    COMPOSER_CACHE_DIR=/tmp/composer-cache \
-    composer install --no-dev --no-scripts --no-interaction --no-progress --prefer-dist --classmap-authoritative
+    COMPOSER_MIRROR_PATH_REPOS=1 COMPOSER_CACHE_DIR=/tmp/composer-cache \
+    composer install --no-dev --no-scripts --no-interaction --no-progress --prefer-dist --no-autoloader
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm --exclude=local/vendors/browsehub . /var/www/html
+RUN composer dump-autoload --no-dev --classmap-authoritative --no-scripts --no-interaction
 
 FROM app-base AS application
 ARG SOURCE_SHA
@@ -180,6 +182,7 @@ COPY --from=dependencies /var/www/html/vendor /var/www/html/vendor
 COPY --from=frontend /build/public/build /var/www/html/public/build
 COPY --from=frontend /build/var/private-documentation /var/private-documentation
 RUN rm -f .env \
+    && php artisan package:discover --no-interaction && test -s bootstrap/cache/packages.php \
     && php artisan filament:assets --no-interaction \
     && php artisan livewire:publish --assets --no-interaction \
     && mkdir -p storage/app/private/pipeline-tmp storage/app/private/documents/uploads storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
@@ -194,13 +197,33 @@ LABEL org.opencontainers.image.revision="${SOURCE_SHA}" \
       io.agelto.vendor-lock-sha="${VENDOR_LOCK_SHA}"
 USER root
 
-FROM application AS worker-prepare
+FROM app-base AS prepare-base
 RUN --mount=type=bind,source=docker/php/install-prepare-tools.sh,target=/tmp/install-prepare-tools.sh \
     sh /tmp/install-prepare-tools.sh
 
+FROM prepare-base AS worker-prepare
+ARG SOURCE_SHA
+ARG VENDOR_LOCK_SHA
+# serversideup/php ships PHP_OPCACHE_ENABLE=0 for FPM. The application image is immutable
+# (read-only code, PHP_OPCACHE_VALIDATE_TIMESTAMPS=0 upstream default), so FPM can cache
+# compiled scripts for the life of the container.
+ENV APP_RELEASE=${SOURCE_SHA} \
+    PHP_OPCACHE_ENABLE=1 \
+    PHP_OPCACHE_MEMORY_CONSUMPTION=256 \
+    PHP_OPCACHE_INTERNED_STRINGS_BUFFER=32 \
+    PHP_OPCACHE_MAX_ACCELERATED_FILES=32531 \
+    PHP_OPCACHE_JIT=off \
+    PHP_OPCACHE_JIT_BUFFER_SIZE=0
+COPY --from=application /var/www/html /var/www/html
+COPY --from=application /var/private-documentation /var/private-documentation
+COPY --from=application /usr/share/agelto /usr/share/agelto
+LABEL org.opencontainers.image.revision="${SOURCE_SHA}" \
+      io.agelto.vendor-lock-sha="${VENDOR_LOCK_SHA}"
+USER root
+
 FROM app-base AS doctor-dependencies
 WORKDIR /var/www/html
-COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm --exclude=local/vendors/browsehub . /var/www/html
+COPY composer.json composer.lock ./
 COPY local/vendors/azguard/packages/core /var/www/html/local/vendors/azguard/packages/core
 COPY local/vendors/azguard/packages/filament /var/www/html/local/vendors/azguard/packages/filament
 COPY local/vendors/proxyma/packages/core /var/www/html/local/vendors/proxyma/packages/core
@@ -217,8 +240,10 @@ COPY local/vendors/packman/packages/plugins /var/www/html/local/vendors/packman/
 COPY local/vendors/packman/packages/panels /var/www/html/local/vendors/packman/packages/panels
 COPY local/vendors/packman/packages/filament /var/www/html/local/vendors/packman/packages/filament
 RUN --mount=type=cache,id=agelto-composer-cache,target=/tmp/composer-cache \
-    COMPOSER_CACHE_DIR=/tmp/composer-cache \
-    composer install --no-scripts --no-interaction --no-progress --prefer-dist --classmap-authoritative
+    COMPOSER_MIRROR_PATH_REPOS=1 COMPOSER_CACHE_DIR=/tmp/composer-cache \
+    composer install --no-scripts --no-interaction --no-progress --prefer-dist --no-autoloader
+COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm --exclude=local/vendors/browsehub . /var/www/html
+RUN composer dump-autoload --dev --classmap-authoritative --no-scripts --no-interaction
 
 FROM app-base AS doctor
 ARG SOURCE_SHA
@@ -226,7 +251,8 @@ ARG VENDOR_LOCK_SHA
 ENV APP_RELEASE=${SOURCE_SHA}
 COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman --exclude=local/vendors/controllm --exclude=local/vendors/browsehub . /var/www/html
 COPY --from=doctor-dependencies /var/www/html/vendor /var/www/html/vendor
-RUN install -d -m 0755 /usr/share/agelto \
+RUN php artisan package:discover --no-interaction && test -s bootstrap/cache/packages.php \
+    && install -d -m 0755 /usr/share/agelto \
     && printf '%s\n' "$VENDOR_LOCK_SHA" > /usr/share/agelto/vendor-lock.sha \
     && install -d -m 0775 -o www-data -g www-data /var/www/html/storage /var/www/html/bootstrap/cache \
     && chown -R root:root app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan \

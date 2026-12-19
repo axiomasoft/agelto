@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Document\Prepare\PrepareReservations;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -17,17 +18,25 @@ use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
+use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use ControLlm\Domain\Enums\ProviderSendDenial;
+use ControLlm\ProxymaBridge\Proof\ProxymaDispatchProofVerifier;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Assert;
 use Proxyma\Application\Admission\TransactionCoordinator;
+use Proxyma\Domain\Admission\AdmissionRejected;
+use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\DocumentFeederFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -126,16 +135,23 @@ test('при свободном буфере prepare и screening освобож
         ->and($snapshot->initialScreening)->toBe(1);
 });
 
-test('отказ Proxyma до отправки освобождает резервы и откладывает screening без handler_fault', function (string $permitState): void {
+test('отказ Proxyma до отправки освобождает резервы и откладывает работу без handler_fault', function (string $permitState, bool $extraction): void {
     $server = new WireFixture;
     try {
-        $fixture = new ProviderSendFixtures($server);
+        $fixture = new ProviderSendFixtures($server, extraction: $extraction);
         $pool = app(ProxyPool::class);
         $pool->acquire($fixture->lease);
+        if ($extraction && $permitState === 'reserved') {
+            DB::listen(static function (QueryExecuted $query): void {
+                if (str_contains($query->sql, "SET state='authorized', authorized_at=")) {
+                    throw new AdmissionRejected('final_send_cas_denied');
+                }
+            });
+        }
         // Сдвигаем монотонные часы на границе prepare или после commit финансового claim.
         app()->instance(TransactionCoordinator::class, new TransactionCoordinator(
             app(ConnectionScope::class),
-            static fn (): int => DB::transactionLevel() === 0 && DB::table('pxm_permits')->where('state', $permitState)->exists()
+            static fn (): int => (! $extraction || $permitState !== 'reserved') && DB::transactionLevel() === 0 && DB::table('pxm_permits')->where('state', $permitState)->exists()
                 ? PHP_INT_MAX : (int) hrtime(true),
         ));
         $claim = $fixture->gate()->claimSend($fixture->operation, $fixture->wire);
@@ -150,8 +166,24 @@ test('отказ Proxyma до отправки освобождает резер
                 ->and(DB::table('llm_provider_calls')->soleValue('send_claimed_at'))->not->toBeNull();
         }
 
-        $outcome = app(AnalysisSendPolicy::class)->outcome(new AnalysisSendDenied($claim), new ScreeningProgress);
-        app(WorkFinalizer::class)->finish($fixture->lease, $outcome);
+        if ($permitState === 'authorized') {
+            $proof = app(ProxymaDispatchProofVerifier::class);
+            $id = new Uuid($fixture->operation->physicalCallId);
+            expect($proof->isDispatchRefusedNotSent(TenantKey::system(), $id, $id))->toBeTrue()
+                ->and($proof->isDispatchRefusedNotSent(new TenantKey('other'), $id, $id))->toBeFalse()
+                ->and($proof->isDispatchRefusedNotSent(TenantKey::system(), Uuid::random(), $id))->toBeFalse()
+                ->and($proof->isDispatchRefusedNotSent(TenantKey::system(), $id, Uuid::random()))->toBeFalse();
+        }
+        $outcome = app(AnalysisSendPolicy::class)->outcome(new AnalysisSendDenied($claim), $extraction ? new ExtractionProgress : new ScreeningProgress);
+        if ($extraction) {
+            $body = sprintf('\Tests\Support\ProcessCore\ProviderSendFixtures::bindExtraction(); [$lease,$outcome]=unserialize(base64_decode("%s"));
+                $result=app(\App\Services\Procurement\Process\Execution\WorkFinalizer::class)->finish($lease,$outcome);
+                return ["status"=>$result->status->name];', base64_encode(serialize([$fixture->lease, $outcome])));
+            $results = ConcurrentTransactions::concurrently(['first' => $body, 'second' => $body]);
+            expect(array_column($results, 'status'))->toEqualCanonicalizing(['Applied', 'LostOwnership']);
+        } else {
+            app(WorkFinalizer::class)->finish($fixture->lease, $outcome);
+        }
         $work = DB::table('prc_process_work')->where('id', $fixture->work->value->value)->sole();
         $attempt = DB::table('prc_process_attempts')->where('id', $fixture->lease->attemptId->value)->sole();
         $reservation = DB::table('llm_budget_reservations')->sole();
@@ -160,7 +192,7 @@ test('отказ Proxyma до отправки освобождает резер
             ->and($work->due_at)->not->toBeNull()
             ->and($attempt->terminal_kind)->toBe('deferred')
             ->and($attempt->fault_signature)->toBeNull()
-            ->and(DB::table('prc_process_handler_holds')->where('stage', 'screening')->soleValue('state'))->toBe('healthy')
+            ->and(DB::table('prc_process_handler_holds')->where('stage', $extraction ? 'extraction' : 'screening')->soleValue('state'))->toBe('healthy')
             ->and(ExecutionFixtures::laneCounts('analysis')['outstanding'])->toBe(0)
             ->and($pool->status())->toBeEmpty()
             ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)
@@ -170,7 +202,7 @@ test('отказ Proxyma до отправки освобождает резер
     } finally {
         $server->stop();
     }
-})->with(['до claim' => 'reserved', 'истекло окно активации' => 'authorized']);
+})->with(['до claim' => 'reserved', 'истекло окно активации' => 'authorized'])->with(['screening' => false, 'extraction' => true]);
 
 test('после потери prepare очистка ждёт подтверждения остановки инструмента и освобождает пустой каталог один раз', function (): void {
     StoredDocumentFixtures::reset();
@@ -198,3 +230,51 @@ test('после потери prepare очистка ждёт подтвержд
         ->and($disk->directoryExists($workspace->objectKey()))->toBeFalse()
         ->and($recovery->recoverPrepareWrites())->toBe(0);
 });
+
+test('отказ дневного лога не тратит бюджет ошибок обработчика', function (string $channel): void {
+    $path = config()->string('testing.log_root').'/'.$channel.'-'.bin2hex(random_bytes(6));
+    $blocked = $path.'-'.date('Y-m-d').'.log';
+    $server = new WireFixture;
+    mkdir($blocked);
+    $original = config("logging.channels.$channel");
+    try {
+        config(["logging.channels.$channel.path" => $path.'.log', "logging.channels.$channel.level" => 'warning']);
+        Log::forgetChannel($channel);
+        $fixture = new ProviderSendFixtures($server, extraction: true);
+        $work = $fixture->work;
+        app()->instance(TransactionCoordinator::class, new TransactionCoordinator(app(ConnectionScope::class),
+            static fn (): int => DB::transactionLevel() === 0 && DB::table('pxm_attempts')->where('status', 'authorized')->exists()
+                ? PHP_INT_MAX : (int) hrtime(true)));
+        $finalizer = app(WorkFinalizer::class);
+        $calls = app(AnalysisCallCoordinator::class);
+        $threshold = config()->integer('process.max_handler_faults_per_work_version');
+        for ($i = 0; $i < $threshold; $i++) {
+            $claim = $fixture->gate()->claimSend($fixture->operation, $fixture->wire);
+            expect($claim->denial)->toBe(ProviderSendDenial::Dependency);
+            $calls->pinKnownRetry($fixture->lease, $fixture->operation);
+            Log::channel($channel)->warning('provider temporarily unavailable');
+            $outcome = app(AnalysisSendPolicy::class)->outcome(new AnalysisSendDenied($claim), new ExtractionProgress);
+            $finalizer->finish($fixture->lease, $outcome);
+            expect(ExecutionFixtures::work($work)->reason_code)->toBe('provider_unavailable');
+            $fixture->lease = FinalizeFixtures::rerun($work);
+            if ($i + 1 < $threshold) {
+                $stale = new Uuid($fixture->operation->physicalCallId);
+                $fixture->operation = $calls->authorize($fixture->lease, $fixture->run, $fixture->plan, $fixture->period, $fixture->wire);
+                $current = new Uuid($fixture->operation->physicalCallId);
+                expect(app(ProxymaDispatchProofVerifier::class)->isDispatchRefusedNotSent(TenantKey::system(), $current, $stale))->toBeFalse();
+            }
+        }
+        expect($server->receipts())->toBeEmpty()
+            ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->where('settled_amount', 0)->count())->toBe($threshold);
+        $attempts = DB::table('prc_process_attempts')->where('work_id', $work->value->value)->whereNotNull('fault_signature');
+        expect($attempts->count())->toBe(0)
+            ->and(DB::table('prc_process_handler_holds')->where('stage', 'extraction')->soleValue('state'))->toBe('healthy');
+        $finalizer->finishHandlerFault($fixture->lease, FinalizeFixtures::fault('actual'));
+        expect($attempts->count())->toBe(1)->and(ExecutionFixtures::work($work)->reason_code)->toBe('handler_fault');
+    } finally {
+        Log::forgetChannel($channel);
+        config(["logging.channels.$channel" => $original]);
+        $server->stop();
+        rmdir($blocked);
+    }
+})->with(['network', 'alerts']);

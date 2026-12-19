@@ -15,7 +15,9 @@ fi
 
 grep -E '^FROM serversideup/php:8\.6-fpm-nginx@sha256:[0-9a-f]{64} AS app-base$' "$root_dir/docker/php/Dockerfile" >/dev/null
 grep -F 'FROM app-base AS application' "$root_dir/docker/php/Dockerfile" >/dev/null
-grep -F 'FROM application AS worker-prepare' "$root_dir/docker/php/Dockerfile" >/dev/null
+grep -F 'FROM app-base AS prepare-base' "$root_dir/docker/php/Dockerfile" >/dev/null
+grep -F 'COPY --from=application /var/www/html /var/www/html' "$root_dir/docker/php/Dockerfile" >/dev/null
+grep -F 'FROM prepare-base AS worker-prepare' "$root_dir/docker/php/Dockerfile" >/dev/null
 grep -F 'FROM app-base AS doctor' "$root_dir/docker/php/Dockerfile" >/dev/null
 bash -n "$root_dir/docker/php/entrypoint.d/10-secrets.sh"
 grep -F 'install -d -m 0700 -o www-data -g www-data "$runtime_dir"' "$root_dir/docker/php/entrypoint.d/10-secrets.sh" >/dev/null

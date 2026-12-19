@@ -8,6 +8,7 @@ round-robin when it does not. Feed this script the JUnit files of any green shar
 import argparse
 import hashlib
 import json
+import os
 from math import isfinite
 from statistics import median
 from collections import defaultdict
@@ -76,13 +77,41 @@ def prepare(cache: Path, output: Path, root: Path) -> None:
     output.write_text(shards_file(weights, datetime.fromisoformat(source['updated_at'])))
 
 
+def record_green(current: Path, output: Path, run: str, root: Path) -> None:
+    """Only ci-gate publishes this cache. A rerun replaces its sample."""
+    source = json.loads(current.read_text())
+    weights = source['timings']
+    verify_classes(weights, root)
+    history = output.with_name('history.json')
+    samples = json.loads(history.read_text()) if history.exists() else {}
+    samples.pop(run, None)
+    samples[run] = weights
+    samples = dict(list(samples.items())[-3:])
+    for sample in samples.values():
+        if not sample or not all(isfinite(value) and value >= 0 for value in sample.values()):
+            raise ValueError('Invalid green timings')
+    if len(samples) == 3:
+        weights = {name: median(sample[name] for sample in samples.values() if name in sample)
+                   for name in weights}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    history.write_text(json.dumps(samples))
+    output.write_text(shards_file(weights, datetime.fromisoformat(source['updated_at'])))
+    print(f'{len(samples)} green runs, {len(weights)} classes')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('reports', nargs='*', type=Path, help='JUnit XML files of one complete sharded run')
+    parser.add_argument('--record-green', type=Path, help='Record a verified main run after the gate')
     parser.add_argument('--prepare', type=Path, help='Use verified cached timings or the committed fallback')
     parser.add_argument('--verify-routine', action='store_true', help='Require one result per routine test class')
     parser.add_argument('--output', type=Path, default=Path('tests/.pest/shards.json'))
     arguments = parser.parse_args()
+    if arguments.record_green:
+        if arguments.prepare or arguments.verify_routine or arguments.reports:
+            parser.error('--record-green requires a verified timings file')
+        record_green(arguments.record_green, arguments.output, os.environ['GITHUB_RUN_ID'], Path('tests'))
+        return
     if arguments.prepare:
         if arguments.verify_routine or arguments.reports:
             parser.error('--prepare cannot replace routine report verification')

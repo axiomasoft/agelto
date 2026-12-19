@@ -1,5 +1,9 @@
 name: Node and pnpm
 description: Restore the pnpm store, install the locked tree and write only from main.
+inputs:
+  install:
+    description: Install dependencies in the checkout
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -17,10 +21,11 @@ runs:
         path: ${{ steps.store.outputs.path }}
         key: pnpm-${{ runner.os }}-${{ runner.arch }}-26-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
         restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-26-
-    - shell: bash
+    - if: inputs.install == 'true'
+      shell: bash
       run: pnpm install --frozen-lockfile --ignore-scripts
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.install == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.store.outputs.path }}
         key: ${{ steps.cache.outputs.cache-primary-key }}

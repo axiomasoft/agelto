@@ -52,7 +52,8 @@ def route(event, scope, paths):
     coverage = event == "pull_request" and (bool(paths & COVERAGE) or touches("docker/tests/process-core/test_merge_coverage",
                                  "docker/tests/process-core/test_compare_coverage", ".github/actions/release-sample/"))
     php |= coverage
-    browser = ci or touches("e2e/", "playwright.config.", "docker/tests/clean-install-e2e.sh",
+    browser = ci or touches("docker-compose", "docker/compose", "docker/php/entrypoint", "docker/scheduler",
+                             "e2e/", "playwright.config.", "docker/tests/clean-install-e2e.sh",
                              "app/Filament/", "app/Guards/", "app/Policies/", "resources/views/", "routes/web.php",
                              "docker/scripts/bootstrap.sh", ".github/actions/setup-node/")
     image = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches("resources/", "public/", ".github/trivy/")

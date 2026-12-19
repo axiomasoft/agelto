@@ -16,4 +16,5 @@ runs:
     - shell: bash
       run: |
         zstd -dc "$RUNNER_TEMP/runtime/runtime.tar.zst" | tar -xf -
+        sha256sum --strict --check tests/.pest/shards.sha256
         PYTHONPATH=docker/tests/process-core python3 -B -c 'import rig; rig.verify_composer_install()'
