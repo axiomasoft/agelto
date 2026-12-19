@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Repositories\Procurement\Process\Diagnostics\AnalysisDiagnosticsRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\Paths\AbsolutePath;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -59,7 +60,7 @@ final class AnalysisDiagnosticsSandbox
         }
 
         if (str_starts_with($dir, '/')) {
-            return self::normalizeAbsolutePath($dir)
+            return AbsolutePath::normalize($dir)
                 ?? throw new \InvalidArgumentException('Invalid absolute analysis runtime directory.');
         }
 
@@ -467,8 +468,8 @@ final class AnalysisDiagnosticsSandbox
 
     private function deleteRunDirectorySafely(string $target, string $root): bool
     {
-        $normalizedRoot = self::normalizeAbsolutePath($root);
-        $normalizedTarget = self::normalizeAbsolutePath($target);
+        $normalizedRoot = AbsolutePath::normalize($root);
+        $normalizedTarget = AbsolutePath::normalize($target);
         if ($normalizedRoot === null
             || $normalizedTarget === null
             || ! str_starts_with($normalizedTarget, $normalizedRoot.'/')
@@ -506,8 +507,8 @@ final class AnalysisDiagnosticsSandbox
         }
 
         if ($mustLiveUnder !== null) {
-            $normalizedRoot = self::normalizeAbsolutePath($mustLiveUnder);
-            $normalizedPath = self::normalizeAbsolutePath($path);
+            $normalizedRoot = AbsolutePath::normalize($mustLiveUnder);
+            $normalizedPath = AbsolutePath::normalize($path);
             if ($normalizedRoot === null || $normalizedPath === null || ! str_starts_with($normalizedPath, $normalizedRoot.'/')) {
                 throw new RuntimeException('Analysis diagnostics path escapes configured root.');
             }
@@ -595,7 +596,7 @@ final class AnalysisDiagnosticsSandbox
 
     private function confineToTestingRoots(string $candidate): ?string
     {
-        $normalizedCandidate = self::normalizeAbsolutePath($candidate);
+        $normalizedCandidate = AbsolutePath::normalize($candidate);
         if ($normalizedCandidate === null) {
             return null;
         }
@@ -608,7 +609,7 @@ final class AnalysisDiagnosticsSandbox
         $roots[] = $this->testingTempBase();
 
         foreach ($roots as $root) {
-            $normalizedRoot = self::normalizeAbsolutePath($root);
+            $normalizedRoot = AbsolutePath::normalize($root);
             if ($normalizedRoot === null) {
                 continue;
             }
@@ -634,32 +635,6 @@ final class AnalysisDiagnosticsSandbox
         }
 
         return null;
-    }
-
-    private static function normalizeAbsolutePath(string $path): ?string
-    {
-        $trimmed = trim($path);
-        if ($trimmed === '' || ! str_starts_with($trimmed, '/')) {
-            return null;
-        }
-
-        $parts = [];
-        foreach (explode('/', $trimmed) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
-            if ($segment === '..') {
-                if ($parts === []) {
-                    return null;
-                }
-                array_pop($parts);
-
-                continue;
-            }
-            $parts[] = $segment;
-        }
-
-        return '/'.implode('/', $parts);
     }
 
     private function warnSafe(string $code, string $runId, \Throwable $failure): void

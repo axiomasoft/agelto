@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Services\Procurement\Fixture\FixtureManifestBuilder;
 use App\Services\Procurement\Fixture\FixtureManifestWriter;
 use Illuminate\Console\Attributes\Description;
@@ -41,7 +42,7 @@ final class FixturesManifestCommand extends Command
     public function handle(): int
     {
         $shortlistPath = $this->requiredOption('from-shortlist');
-        $manifestPath = $this->manifestPath();
+        $manifestPath = EstimateCommandOptions::optionOrConfigured($this->option('manifest'), 'ai.fixtures.manifest_path');
         $force = (bool) $this->option('force');
 
         if (! is_file($shortlistPath)) {
@@ -68,7 +69,7 @@ final class FixturesManifestCommand extends Command
         $existing = $this->manifestBuilder->readExistingManifest($manifestPath);
 
         /** @var list<mixed> $shortlist */
-        $result = $this->manifestBuilder->build($shortlist, $existing, $this->sourceDirectory(), $mimeByPath, $force);
+        $result = $this->manifestBuilder->build($shortlist, $existing, EstimateCommandOptions::configured('ai.fixtures.source_dir'), $mimeByPath, $force);
 
         if ($result['errors'] !== []) {
             foreach ($result['errors'] as $error) {
@@ -93,33 +94,6 @@ final class FixturesManifestCommand extends Command
 
         if (! is_string($value) || $value === '') {
             throw new \UnexpectedValueException("--{$name} must be a non-empty string.");
-        }
-
-        return $value;
-    }
-
-    private function manifestPath(): string
-    {
-        $value = $this->option('manifest');
-
-        if (is_string($value) && $value !== '') {
-            return $value;
-        }
-
-        return $this->configString('ai.fixtures.manifest_path');
-    }
-
-    private function sourceDirectory(): string
-    {
-        return $this->configString('ai.fixtures.source_dir');
-    }
-
-    private function configString(string $key): string
-    {
-        $value = config($key);
-
-        if (! is_string($value) || $value === '') {
-            throw new \UnexpectedValueException("{$key} must be a non-empty string.");
         }
 
         return $value;

@@ -197,31 +197,8 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             file_put_contents($outputJson, json_encode(['ok' => true, 'entries' => $encoded], JSON_THROW_ON_ERROR));
 
             return 0;
-        } catch (ArchiveValidationException $exception) {
-            file_put_contents($outputJson, json_encode([
-                'ok' => false,
-                'error_type' => 'validation',
-                'violation' => $exception->violation->value,
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
-
-            return 0;
-        } catch (ArchivePasswordProtectedException $exception) {
-            file_put_contents($outputJson, json_encode([
-                'ok' => false,
-                'error_type' => 'password_protected',
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
-
-            return 0;
-        } catch (ArchiveUnsupportedException $exception) {
-            file_put_contents($outputJson, json_encode([
-                'ok' => false,
-                'error_type' => 'unsupported',
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
-
-            return 0;
+        } catch (ArchiveValidationException|ArchivePasswordProtectedException|ArchiveUnsupportedException $exception) {
+            return self::writeSubprocessFailure($outputJson, $exception);
         }
     }
 
@@ -276,32 +253,30 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             file_put_contents($metaJson, json_encode(['ok' => true, 'bytes' => $extractedBytes], JSON_THROW_ON_ERROR));
 
             return 0;
-        } catch (ArchiveValidationException $exception) {
-            file_put_contents($metaJson, json_encode([
-                'ok' => false,
+        } catch (ArchiveValidationException|ArchivePasswordProtectedException|ArchiveUnsupportedException $exception) {
+            return self::writeSubprocessFailure($metaJson, $exception);
+        }
+    }
+
+    private static function writeSubprocessFailure(string $responsePath, \Throwable $exception): int
+    {
+        $error = match (true) {
+            $exception instanceof ArchiveValidationException => [
                 'error_type' => 'validation',
                 'violation' => $exception->violation->value,
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
+            ],
+            $exception instanceof ArchivePasswordProtectedException => ['error_type' => 'password_protected'],
+            $exception instanceof ArchiveUnsupportedException => ['error_type' => 'unsupported'],
+            default => throw $exception,
+        };
 
-            return 0;
-        } catch (ArchivePasswordProtectedException $exception) {
-            file_put_contents($metaJson, json_encode([
-                'ok' => false,
-                'error_type' => 'password_protected',
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
+        file_put_contents($responsePath, json_encode([
+            'ok' => false,
+            ...$error,
+            'message' => $exception->getMessage(),
+        ], JSON_THROW_ON_ERROR));
 
-            return 0;
-        } catch (ArchiveUnsupportedException $exception) {
-            file_put_contents($metaJson, json_encode([
-                'ok' => false,
-                'error_type' => 'unsupported',
-                'message' => $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR));
-
-            return 0;
-        }
+        return 0;
     }
 
     private function extractViaSubprocess(

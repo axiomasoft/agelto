@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Platforms\Eis\Card;
 
+use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\CardDomRule;
 use App\Enums\Telemetry\LogChannel;
 use Illuminate\Support\Facades\Cache;
@@ -32,6 +33,22 @@ final readonly class CardDomHelper
             }
         } catch (\Throwable) {
         }
+    }
+
+    public static function firstMatching(Crawler $scope, ?SelectorChain $chain, string $defaultCss): Crawler
+    {
+        if ($chain !== null) {
+            foreach ($chain->selectors as $selector) {
+                $matched = $scope->filter($selector->selector);
+                if ($matched->count() > 0) {
+                    return $matched;
+                }
+            }
+
+            return new Crawler;
+        }
+
+        return $scope->filter($defaultCss);
     }
 
     /** @param string|list<string> $terms */

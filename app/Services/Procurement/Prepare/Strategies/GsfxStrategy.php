@@ -27,8 +27,10 @@ use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Gsfx\GsfxCoreReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
+use App\Services\Procurement\Prepare\NativeDtoSerializer;
 use App\Services\Procurement\Prepare\RepresentationWriter;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
@@ -38,10 +40,8 @@ use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
 use App\Support\Time\Monotonic;
-use BackedEnum;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Storage;
-use UnitEnum;
 
 /**
  * `.gsfx` — контейнер ГрандСметы: ZIP с `Properties.txt` (паспорт) + `Data.xml`
@@ -145,7 +145,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
     private function readCore(string $archivePath, array $entries, ArchiveBudget $budget, ?float $deadlineAt = null): GsfxDocumentDto
     {
         ArchiveWorkspaceHelper::assertWithinDeadline($deadlineAt);
-        $dataEntry = $this->findArchiveEntryCaseInsensitive($entries, 'data.xml');
+        $dataEntry = GsfxCoreReader::findEntry($entries, 'data.xml');
 
         if (! $dataEntry instanceof ArchiveEntry || $dataEntry->isDirectory) {
             throw new GsfxUnreadableException('в контейнере отсутствует Data.xml');
@@ -174,7 +174,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
             );
 
             $propertiesPath = $workspace.'/Properties.txt';
-            $propertiesEntry = $this->findArchiveEntryCaseInsensitive($entries, 'properties.txt');
+            $propertiesEntry = GsfxCoreReader::findEntry($entries, 'properties.txt');
 
             if ($propertiesEntry instanceof ArchiveEntry && ! $propertiesEntry->isDirectory) {
                 $this->extractor->extractEntry(
@@ -244,37 +244,9 @@ final readonly class GsfxStrategy implements PreparationStrategy
         }
 
         $dto = (new GsfxReader)->parse($properties, $data);
-        $payload = json_encode(self::encodePlain($dto), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $payload = json_encode(NativeDtoSerializer::encode($dto), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
         return file_put_contents($outputPath, $payload) === false ? 1 : 0;
-    }
-
-    private static function encodePlain(mixed $value): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof UnitEnum) {
-            return $value->name;
-        }
-        if (is_object($value)) {
-            $result = [];
-            foreach (get_object_vars($value) as $key => $prop) {
-                $result[$key] = self::encodePlain($prop);
-            }
-
-            return $result;
-        }
-        if (is_array($value)) {
-            $result = [];
-            foreach ($value as $key => $item) {
-                $result[$key] = self::encodePlain($item);
-            }
-
-            return $result;
-        }
-
-        return $value;
     }
 
     private function storeRepresentations(DocumentVersion $version, GsfxDocumentDto $gsfxDocument, Filesystem $disk, string $diskName): void
@@ -375,26 +347,6 @@ final readonly class GsfxStrategy implements PreparationStrategy
         }
 
         return bcround(bcmul($normalizedQuantity, $normalizedUnitPrice, scale: 3), precision: 2);
-    }
-
-    /** @param list<ArchiveEntry> $entries */
-    private function findArchiveEntryCaseInsensitive(array $entries, string $targetLowerName): ?ArchiveEntry
-    {
-        $fallback = null;
-        foreach ($entries as $entry) {
-            if ($entry->isDirectory) {
-                continue;
-            }
-            $normalizedPath = strtolower(str_replace('\\', '/', ltrim($entry->path, '/')));
-            if ($normalizedPath === $targetLowerName) {
-                return $entry;
-            }
-            if ($fallback === null && strtolower(basename($normalizedPath)) === $targetLowerName) {
-                $fallback = $entry;
-            }
-        }
-
-        return $fallback;
     }
 
     /** @param list<ArchiveEntry> $entries */

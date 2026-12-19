@@ -35,20 +35,11 @@ final readonly class DetailStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
-        $value = $this->decode($payload);
+        $value = $this->values->decode($payload->requireV1('Unsupported detail schema.'));
         if (! $value instanceof DetailProgress) {
             throw new \InvalidArgumentException('Detail progress required.');
         }
 
         return $value;
-    }
-
-    private function decode(VersionedPayload $payload): object
-    {
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported detail schema.');
-        }
-
-        return $this->values->decode($payload->json);
     }
 }

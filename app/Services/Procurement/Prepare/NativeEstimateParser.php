@@ -19,6 +19,7 @@ use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\Arps\Arps110Parser;
 use App\Services\Procurement\Prepare\Gge\GgeXmlParser;
+use App\Services\Procurement\Prepare\Gsfx\GsfxCoreReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
@@ -27,9 +28,7 @@ use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
 use App\Support\Time\Monotonic;
-use BackedEnum;
 use RuntimeException;
-use UnitEnum;
 
 /**
  * Shared deterministic native estimate parser for `.gsfx`, `.gge`, `.xml` (ГГЭ/ГрандСмета), and `.arps`.
@@ -98,7 +97,7 @@ final readonly class NativeEstimateParser
             }
             $xmlBytes = (string) file_get_contents($localPath);
             $dto = $this->gsfxReader->parse('', $xmlBytes);
-            $json = json_encode(self::encodePlain($dto), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            $json = json_encode(NativeDtoSerializer::encode($dto), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
             $positions = $this->countGsfxPositions($dto->chapters);
 
             $gsfxWarnings = $this->collectGsfxWarnings($dto->chapters);
@@ -175,7 +174,7 @@ final readonly class NativeEstimateParser
             archiveSizeBytes: is_int($archiveSize) ? $archiveSize : null,
         );
 
-        $dataEntry = $this->findArchiveEntryCaseInsensitive($entries, 'data.xml');
+        $dataEntry = GsfxCoreReader::findEntry($entries, 'data.xml');
         if (! $dataEntry instanceof ArchiveEntry || $dataEntry->isDirectory) {
             throw new GsfxUnreadableException('в контейнере отсутствует Data.xml');
         }
@@ -193,7 +192,7 @@ final readonly class NativeEstimateParser
             $this->extractor->extractEntry($localZip, 'zip', $dataEntry, $dataPath, $budget, $totalBytes, $deadlineAt);
 
             $propertiesPath = $workspace.'/Properties.txt';
-            $propertiesEntry = $this->findArchiveEntryCaseInsensitive($entries, 'properties.txt');
+            $propertiesEntry = GsfxCoreReader::findEntry($entries, 'properties.txt');
             if ($propertiesEntry instanceof ArchiveEntry && ! $propertiesEntry->isDirectory) {
                 $this->extractor->extractEntry($localZip, 'zip', $propertiesEntry, $propertiesPath, $budget, $totalBytes, $deadlineAt);
             } else {
@@ -262,26 +261,6 @@ final readonly class NativeEstimateParser
         } finally {
             PipelineTemporaryFile::deleteDirectory($workspace);
         }
-    }
-
-    /** @param list<ArchiveEntry> $entries */
-    private function findArchiveEntryCaseInsensitive(array $entries, string $targetLowerName): ?ArchiveEntry
-    {
-        $fallback = null;
-        foreach ($entries as $entry) {
-            if ($entry->isDirectory) {
-                continue;
-            }
-            $normalizedPath = strtolower(str_replace('\\', '/', ltrim($entry->path, '/')));
-            if ($normalizedPath === $targetLowerName) {
-                return $entry;
-            }
-            if ($fallback === null && strtolower(basename($normalizedPath)) === $targetLowerName) {
-                $fallback = $entry;
-            }
-        }
-
-        return $fallback;
     }
 
     /** @param list<GsfxChapter> $chapters */
@@ -406,33 +385,5 @@ final readonly class NativeEstimateParser
     private static function scalarString(mixed $value): string
     {
         return is_scalar($value) ? (string) $value : '';
-    }
-
-    private static function encodePlain(mixed $value): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof UnitEnum) {
-            return $value->name;
-        }
-        if (is_object($value)) {
-            $result = [];
-            foreach (get_object_vars($value) as $key => $prop) {
-                $result[$key] = self::encodePlain($prop);
-            }
-
-            return $result;
-        }
-        if (is_array($value)) {
-            $result = [];
-            foreach ($value as $key => $item) {
-                $result[$key] = self::encodePlain($item);
-            }
-
-            return $result;
-        }
-
-        return $value;
     }
 }

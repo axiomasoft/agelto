@@ -61,7 +61,7 @@ final readonly class EventJournalParser
                     }
                 }
             } else {
-                $rows = $this->firstMatching($crawler, $journalRule?->rowSelectors, 'table#event tbody tr');
+                $rows = CardDomHelper::firstMatching($crawler, $journalRule?->rowSelectors, 'table#event tbody tr');
                 if ($rows->count() > 0) {
                     $rows->each(function (Crawler $tr) use (&$entries, $journalRule): void {
                         $entry = $this->parseRow($tr, $journalRule?->dateSelectors, $journalRule?->descriptionSelectors);
@@ -92,26 +92,10 @@ final readonly class EventJournalParser
         }
     }
 
-    private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
-    {
-        if ($chain !== null) {
-            foreach ($chain->selectors as $selector) {
-                $matched = $crawler->filter($selector->selector);
-                if ($matched->count() > 0) {
-                    return $matched;
-                }
-            }
-
-            return new Crawler;
-        }
-
-        return $crawler->filter($defaultSelector);
-    }
-
     private function parseRow(Crawler $tr, ?SelectorChain $dateSelectors = null, ?SelectorChain $descriptionSelectors = null): ?JournalEntryData
     {
-        $dateNode = $dateSelectors !== null ? $this->firstMatching($tr, $dateSelectors, 'td:nth-child(1)') : $tr->filter('td')->eq(0);
-        $textNode = $descriptionSelectors !== null ? $this->firstMatching($tr, $descriptionSelectors, 'td:nth-child(2)') : $tr->filter('td')->eq(1);
+        $dateNode = $dateSelectors !== null ? CardDomHelper::firstMatching($tr, $dateSelectors, 'td:nth-child(1)') : $tr->filter('td')->eq(0);
+        $textNode = $descriptionSelectors !== null ? CardDomHelper::firstMatching($tr, $descriptionSelectors, 'td:nth-child(2)') : $tr->filter('td')->eq(1);
 
         if ($dateNode->count() === 0 || $textNode->count() === 0) {
             return null;

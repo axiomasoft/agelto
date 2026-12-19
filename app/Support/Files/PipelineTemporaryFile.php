@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support\Files;
 
 use App\Services\Procurement\Document\PrepareWorkspace;
+use App\Support\Paths\AbsolutePath;
 use RuntimeException;
 use SplFileInfo;
 use Symfony\Component\Filesystem\Filesystem;
@@ -67,8 +68,8 @@ final class PipelineTemporaryFile
 
     public static function deleteDirectory(string $path): void
     {
-        $normalizedRoot = self::normalizeAbsolutePath(self::directory());
-        $normalizedPath = self::normalizeAbsolutePath($path);
+        $normalizedRoot = AbsolutePath::normalize(self::directory());
+        $normalizedPath = AbsolutePath::normalize($path);
         if ($normalizedRoot === null
             || $normalizedPath === null
             || ! str_starts_with($normalizedPath, $normalizedRoot.'/')
@@ -168,8 +169,8 @@ final class PipelineTemporaryFile
 
     private static function confineToTestingRoot(string $candidate, string $testingRoot): ?string
     {
-        $normalizedRoot = self::normalizeAbsolutePath($testingRoot);
-        $normalizedCandidate = self::normalizeAbsolutePath($candidate);
+        $normalizedRoot = AbsolutePath::normalize($testingRoot);
+        $normalizedCandidate = AbsolutePath::normalize($candidate);
         if ($normalizedRoot === null || $normalizedCandidate === null) {
             return null;
         }
@@ -195,32 +196,6 @@ final class PipelineTemporaryFile
         }
 
         return $normalizedCandidate;
-    }
-
-    private static function normalizeAbsolutePath(string $path): ?string
-    {
-        $trimmed = trim($path);
-        if ($trimmed === '' || ! str_starts_with($trimmed, '/')) {
-            return null;
-        }
-
-        $parts = [];
-        foreach (explode('/', $trimmed) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
-            if ($segment === '..') {
-                if ($parts === []) {
-                    return null;
-                }
-                array_pop($parts);
-
-                continue;
-            }
-            $parts[] = $segment;
-        }
-
-        return '/'.implode('/', $parts);
     }
 
     private static function assertSafePrefix(string $prefix): void

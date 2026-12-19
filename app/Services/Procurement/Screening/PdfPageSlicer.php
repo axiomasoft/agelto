@@ -12,6 +12,7 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Time\Monotonic;
+use Closure;
 use RuntimeException;
 
 /**
@@ -40,39 +41,12 @@ final readonly class PdfPageSlicer
             return $inputPath;
         }
 
-        $outputPath = PipelineTemporaryFile::create(prefix: 'screening_slice_', extension: 'pdf');
-
-        try {
-            $tools = $this->tools();
-            $source = $tools->inputPath($inputPath);
-            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt, execution: $execution);
-            $tools->inWorkspace(prefix: 'pdf_slice_', operation: function (string $directory) use ($tools, $source, $pages, $outputPath, $deadline, $execution): void {
-                $stagedOutput = $directory.'/slice.pdf';
-                $tools->run(
-                    command: ['qpdf', '--', $source, '--pages', '.', "1-{$pages}", '--', $stagedOutput],
-                    directory: $directory,
-                    execution: $execution,
-                    deadline: $deadline,
-                    inputPath: $source,
-                    reportStderr: true,
-                );
-                $tools->copyOutput(source: $stagedOutput, target: $outputPath);
-            });
-
-            return $outputPath;
-        } catch (ToolCleanupUnconfirmed|PipelineDeadlineExceeded $e) {
-            @unlink($outputPath);
-
-            throw $e;
-        } catch (ToolFailed|ToolUnavailable $e) {
-            @unlink($outputPath);
-
-            throw new RuntimeException("qpdf: не удалось вырезать первые {$pages} стр.: ".$e->getMessage(), previous: $e);
-        } catch (\Throwable $e) {
-            @unlink($outputPath);
-
-            throw $e;
-        }
+        return $this->cut(
+            $inputPath, "1-{$pages}", $deadlineAt, $execution,
+            outputPrefix: 'screening_slice_', workspacePrefix: 'pdf_slice_',
+            errorPrefix: "qpdf: не удалось вырезать первые {$pages} стр.: ",
+            afterCreate: null,
+        );
     }
 
     /**
@@ -112,17 +86,36 @@ final readonly class PdfPageSlicer
      */
     public function sliceRange(string $inputPath, int $pageStart, int $pageEnd, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
     {
-        $outputPath = PipelineTemporaryFile::create(prefix: 'extraction_window_', extension: 'pdf');
+        return $this->cut(
+            $inputPath, "{$pageStart}-{$pageEnd}", $deadlineAt, $execution,
+            outputPrefix: 'extraction_window_', workspacePrefix: 'pdf_range_',
+            errorPrefix: "qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ",
+            afterCreate: $execution === null ? null : $execution->tick(...),
+        );
+    }
+
+    /** @param (Closure(): void)|null $afterCreate */
+    private function cut(
+        string $inputPath,
+        string $range,
+        ?float $deadlineAt,
+        ?ExecutionContext $execution,
+        string $outputPrefix,
+        string $workspacePrefix,
+        string $errorPrefix,
+        ?Closure $afterCreate,
+    ): string {
+        $outputPath = PipelineTemporaryFile::create(prefix: $outputPrefix, extension: 'pdf');
 
         try {
-            $execution?->tick();
+            $afterCreate?->__invoke();
             $tools = $this->tools();
             $source = $tools->inputPath($inputPath);
             $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt, execution: $execution);
-            $tools->inWorkspace(prefix: 'pdf_range_', operation: function (string $directory) use ($tools, $source, $pageStart, $pageEnd, $outputPath, $deadline, $execution): void {
+            $tools->inWorkspace(prefix: $workspacePrefix, operation: function (string $directory) use ($tools, $source, $range, $outputPath, $deadline, $execution): void {
                 $stagedOutput = $directory.'/slice.pdf';
                 $tools->run(
-                    command: ['qpdf', '--', $source, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $stagedOutput],
+                    command: ['qpdf', '--', $source, '--pages', '.', $range, '--', $stagedOutput],
                     directory: $directory,
                     execution: $execution,
                     deadline: $deadline,
@@ -140,7 +133,7 @@ final readonly class PdfPageSlicer
         } catch (ToolFailed|ToolUnavailable $e) {
             @unlink($outputPath);
 
-            throw new RuntimeException("qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ".$e->getMessage(), previous: $e);
+            throw new RuntimeException($errorPrefix.$e->getMessage(), previous: $e);
         } catch (\Throwable $e) {
             @unlink($outputPath);
 

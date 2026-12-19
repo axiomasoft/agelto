@@ -16,4 +16,13 @@ final readonly class VersionedPayload
             ProcessValue::positive($schemaVersion);
         }
     }
+
+    public function requireV1(string $message): string
+    {
+        if ($this->schemaVersion !== 1 || $this->json === null) {
+            throw new \InvalidArgumentException($message);
+        }
+
+        return $this->json;
+    }
 }

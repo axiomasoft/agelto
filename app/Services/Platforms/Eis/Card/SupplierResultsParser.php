@@ -10,7 +10,6 @@ use App\Dto\Procurement\Details\OrganizationData;
 use App\Dto\Procurement\Details\ProtocolData;
 use App\Dto\Procurement\Details\SupplierResultsData;
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
-use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Enums\Procurement\AwardStatus;
 use App\Enums\Procurement\BidStatus;
@@ -127,10 +126,10 @@ final readonly class SupplierResultsParser
     private function parseBids(Crawler $crawler, DetailRuleSetDto $rules): array
     {
         $bids = [];
-        $tables = $this->firstMatching($crawler, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');
+        $tables = CardDomHelper::firstMatching($crawler, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');
         $tables->each(function (Crawler $table) use (&$bids, $rules): void {
             $columns = $this->bidColumns($table);
-            $rows = $this->firstMatching($table, $rules->supplierResults?->participantRowSelectors, 'tbody > tr');
+            $rows = CardDomHelper::firstMatching($table, $rules->supplierResults?->participantRowSelectors, 'tbody > tr');
             $rows->each(function (Crawler $row) use ($columns, &$bids): void {
                 $bid = $this->parseBidRow(row: $row, columns: $columns);
                 if ($bid !== null) {
@@ -140,22 +139,6 @@ final readonly class SupplierResultsParser
         });
 
         return $bids;
-    }
-
-    private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
-    {
-        if ($chain !== null) {
-            foreach ($chain->selectors as $selector) {
-                $matched = $crawler->filter($selector->selector);
-                if ($matched->count() > 0) {
-                    return $matched;
-                }
-            }
-
-            return new Crawler;
-        }
-
-        return $crawler->filter($defaultSelector);
     }
 
     /** @return array<string, int> */

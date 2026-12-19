@@ -34,17 +34,8 @@ final class PublicationStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
-        $this->reader($payload)->keys([]);
+        PayloadReader::json($payload->requireV1('Unsupported publication codec.'))->keys([]);
 
         return new PublicationProgress;
-    }
-
-    private function reader(VersionedPayload $payload): PayloadReader
-    {
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported publication codec.');
-        }
-
-        return PayloadReader::json($payload->json);
     }
 }

@@ -29,7 +29,6 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
-use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Dto\Procurement\Platform\Diagnostics\ResponseAssessment;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -408,7 +407,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                     new ResponseAssessment(Completeness::Unavailable, AssessmentReason::InvalidResponse, $hash, failureScope: FailureScope::Item));
             }
             $dom = new Crawler($body);
-            $identity = $this->firstMatching($dom, $rules->envelope?->numberSelectors, '.cardMainInfo__purchaseLink');
+            $identity = CardDomHelper::firstMatching($dom, $rules->envelope?->numberSelectors, '.cardMainInfo__purchaseLink');
             if ($identity->count() !== 1) {
                 CardDomHelper::logWarning('На вкладке карточки ЕИС отсутствует уникальный идентификатор закупки (partial)', [
                     'reg_number' => $request->identity->value->value,
@@ -486,21 +485,21 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         $common = $snapshot->commonInfo;
         $parties = $snapshot->parties;
         $complete = $snapshot->authorizesCommonInfoReconciliation();
-        $titleNode = $this->firstMatching($dom, $rules->envelope?->titleSelectors, '.cardMainInfo__purchaseObject');
+        $titleNode = CardDomHelper::firstMatching($dom, $rules->envelope?->titleSelectors, '.cardMainInfo__purchaseObject');
         if ($titleNode->count() !== 1) {
             $titleNode = $dom->filter('.cardMainInfo__section')
                 ->reduce(static fn (Crawler $s): bool => $s->filter('.cardMainInfo__title')->count() === 1
                     && trim($s->filter('.cardMainInfo__title')->text()) === 'Объект закупки')
                 ->filter('.cardMainInfo__content');
         }
-        $stageNode = $this->firstMatching($dom, $rules->envelope?->statusSelectors, '.cardMainInfo__state');
+        $stageNode = CardDomHelper::firstMatching($dom, $rules->envelope?->statusSelectors, '.cardMainInfo__state');
         $title = $titleNode->count() === 1 ? trim($titleNode->text()) : '';
         if ($title === '' && isset($common->items[0])) {
             $title = trim($common->items[0]->name);
         }
         $stage = $stageNode->count() === 1 ? trim($stageNode->text()) : '';
         $complete = $complete && $title !== '' && $stage !== '';
-        $partiesNode = $this->firstMatching($dom, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
+        $partiesNode = CardDomHelper::firstMatching($dom, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
         $partiesComplete = $snapshot->partiesComplete && ($parties !== [] || $partiesNode->count() === 1);
         $partHash = ContentHash::of(json_encode([$title, $stage, $common, $parties], JSON_THROW_ON_ERROR));
         $parts[] = new SnapshotPart('parties', $partiesComplete
@@ -541,7 +540,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
         $events = $this->parser->eventJournal($dom, strict: true);
         $count = count($events);
-        $rows = $this->firstMatching($dom, $rules->eventJournal?->rowSelectors, 'table#event tbody tr');
+        $rows = CardDomHelper::firstMatching($dom, $rules->eventJournal?->rowSelectors, 'table#event tbody tr');
         $complete = $rows->count() > 0
             ? $rows->count() === $count
             : ($dom->filter('table#event')->count() === 1 && $count === 0);
@@ -560,9 +559,9 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         $results = $this->parser->supplierResults($dom, strict: true);
         $count = count($results->bids);
         // An unrecognized/empty layout is partial, never an implicit NotApplicable.
-        $tables = $this->firstMatching($dom, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');
+        $tables = CardDomHelper::firstMatching($dom, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');
         $rows = $tables->count() > 0
-            ? $this->firstMatching($tables, $rules->supplierResults?->participantRowSelectors, 'tbody tr')->count()
+            ? CardDomHelper::firstMatching($tables, $rules->supplierResults?->participantRowSelectors, 'tbody tr')->count()
             : 0;
         $failedReason = mb_strtolower(CardDomHelper::readDefinitionValue($dom, 'Основание признания торгов несостоявшимися', $rules->dom) ?? '');
         $noBidsExpected = false;
@@ -578,22 +577,6 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             && ($count > 0 || $results->protocol->type === ProtocolType::Failed->value || $noBidsExpected);
 
         return [$complete, $count];
-    }
-
-    private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
-    {
-        if ($chain !== null) {
-            foreach ($chain->selectors as $selector) {
-                $matched = $crawler->filter($selector->selector);
-                if ($matched->count() > 0) {
-                    return $matched;
-                }
-            }
-
-            return new Crawler;
-        }
-
-        return $crawler->filter($defaultSelector);
     }
 
     /**

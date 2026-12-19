@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
@@ -48,7 +49,7 @@ final class GoldBuildCommand extends Command
         // Книги реального корпуса (десятки листов, MERGE_HEAVY) исчерпывают дефолтный лимит
         // PHP-CLI на PhpSpreadsheet::load — тот же приём, что `SpreadsheetStrategy`
         // применяет к дочернему процессу конвертации.
-        $originalLimit = MemoryLimit::raiseTo($this->configString('ai.prepare.xlsx_convert_memory_limit', default: '512M'));
+        $originalLimit = MemoryLimit::raiseTo(EstimateCommandOptions::configured('ai.prepare.xlsx_convert_memory_limit', default: '512M'));
 
         try {
             return $this->build($fixtureStore, $manifestReader, $manifestWriter, $corpusBuilder, $screeningBuilder);
@@ -64,7 +65,7 @@ final class GoldBuildCommand extends Command
         GoldCorpusBuilder $corpusBuilder,
         ScreeningGoldBuilder $screeningBuilder,
     ): int {
-        $goldDir = $this->optionOrConfigString(option: 'gold-dir', configKey: 'ai.fixtures.gold_dir');
+        $goldDir = EstimateCommandOptions::optionOrConfigured($this->option('gold-dir'), 'ai.fixtures.gold_dir');
         $dryRun = (bool) $this->option('dry-run');
         /** @var list<string> $onlyCodes */
         $onlyCodes = (array) $this->option('code');
@@ -79,7 +80,7 @@ final class GoldBuildCommand extends Command
             );
         }
 
-        $manifestPath = $this->optionOrConfigString(option: 'manifest', configKey: 'ai.fixtures.manifest_path');
+        $manifestPath = EstimateCommandOptions::optionOrConfigured($this->option('manifest'), 'ai.fixtures.manifest_path');
         $updateManifest = (bool) $this->option('update-manifest');
 
         try {
@@ -91,7 +92,7 @@ final class GoldBuildCommand extends Command
         }
 
         $fixtures = $fixtureStore->inCodeOrder($onlyCodes);
-        $result = $corpusBuilder->build($fixtures, $goldDir, $this->configString('ai.fixtures.disk'), $dryRun, $manifest['fixtures']);
+        $result = $corpusBuilder->build($fixtures, $goldDir, EstimateCommandOptions::configured('ai.fixtures.disk'), $dryRun, $manifest['fixtures']);
 
         if ($updateManifest && ! $dryRun) {
             $manifest['fixtures'] = $result['manifestFixtures'];
@@ -101,7 +102,7 @@ final class GoldBuildCommand extends Command
         if (! $dryRun) {
             // Каталог отчётов создаётся при записи:
             // `storage/app/private/corpus/estimates/reports/` в репозитории не существует.
-            $reportPath = $this->configString('ai.fixtures.reports_dir').'/gold-corpus-report.md';
+            $reportPath = EstimateCommandOptions::configured('ai.fixtures.reports_dir').'/gold-corpus-report.md';
             File::ensureDirectoryExists(dirname($reportPath));
             file_put_contents($reportPath, $corpusBuilder->renderReport($result['rows']));
         }
@@ -157,27 +158,5 @@ final class GoldBuildCommand extends Command
         $this->info("Готово: построено {$built} · отклонено {$rejected}.");
 
         return $rejected > 0 ? self::FAILURE : self::SUCCESS;
-    }
-
-    private function optionOrConfigString(string $option, string $configKey): string
-    {
-        $optionValue = $this->option($option);
-
-        if (is_string($optionValue) && $optionValue !== '') {
-            return $optionValue;
-        }
-
-        return $this->configString($configKey);
-    }
-
-    private function configString(string $key, ?string $default = null): string
-    {
-        $value = config($key, $default);
-
-        if (! is_string($value) || $value === '') {
-            throw new \UnexpectedValueException("{$key} must be a non-empty string.");
-        }
-
-        return $value;
     }
 }

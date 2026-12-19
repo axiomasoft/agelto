@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use App\Services\Procurement\Fixture\GoldExampleImporter;
@@ -47,7 +48,7 @@ final class GoldImportCommand extends Command
         // `--prepare` прогоняет `SpreadsheetStrategy`/PhpSpreadsheet СИНХРОННО в этом же процессе
         // (не в дочернем, как `ConvertXlsxToPdfCommand`) — текстовая сетка на MERGE_HEAVY книгах
         // корпуса требует больше, чем дефолт xlsx-конвертации (диагностический импорт использовал 1024M).
-        $originalLimit = MemoryLimit::raiseTo($this->configString('ai.prepare.gold_import_memory_limit'));
+        $originalLimit = MemoryLimit::raiseTo(EstimateCommandOptions::configured('ai.prepare.gold_import_memory_limit'));
 
         try {
             return $this->importGold();
@@ -58,7 +59,7 @@ final class GoldImportCommand extends Command
 
     private function importGold(): int
     {
-        $goldDir = $this->configString('ai.fixtures.gold_dir');
+        $goldDir = EstimateCommandOptions::configured('ai.fixtures.gold_dir');
         $dryRun = (bool) $this->option('dry-run');
         $prepare = (bool) $this->option('prepare');
         /** @var list<string> $onlyCodes */
@@ -135,16 +136,5 @@ final class GoldImportCommand extends Command
         );
 
         return $rejected > 0 ? self::FAILURE : self::SUCCESS;
-    }
-
-    private function configString(string $key): string
-    {
-        $value = config($key);
-
-        if (! is_string($value) || $value === '') {
-            throw new \UnexpectedValueException("{$key} must be a non-empty string.");
-        }
-
-        return $value;
     }
 }

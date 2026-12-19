@@ -34,17 +34,8 @@ final readonly class ListingStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
-        $this->reader($payload)->keys([]);
+        PayloadReader::json($payload->requireV1('Unsupported listing schema.'))->keys([]);
 
         return new ListingCheckpoint;
-    }
-
-    private function reader(VersionedPayload $payload): PayloadReader
-    {
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported listing schema.');
-        }
-
-        return PayloadReader::json($payload->json);
     }
 }

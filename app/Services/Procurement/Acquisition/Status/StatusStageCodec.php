@@ -36,20 +36,11 @@ final readonly class StatusStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
-        $value = $this->decode($payload);
+        $value = $this->values->decode($payload->requireV1('Unsupported status schema.'));
         if (! $value instanceof StatusProgress) {
             throw new \InvalidArgumentException('Status progress required.');
         }
 
         return $value;
-    }
-
-    private function decode(VersionedPayload $payload): object
-    {
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported status schema.');
-        }
-
-        return $this->values->decode($payload->json);
     }
 }

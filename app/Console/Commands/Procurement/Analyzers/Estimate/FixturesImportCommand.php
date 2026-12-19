@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Fixture\FixtureRegistrar;
@@ -39,8 +40,8 @@ final class FixturesImportCommand extends Command
 
     public function handle(): int
     {
-        $manifestPath = $this->pathOptionOrConfig(option: 'manifest', configKey: 'ai.fixtures.manifest_path');
-        $sourceDir = $this->pathOptionOrConfig(option: 'source-dir', configKey: 'ai.fixtures.source_dir');
+        $manifestPath = EstimateCommandOptions::optionOrConfigured($this->option('manifest'), 'ai.fixtures.manifest_path');
+        $sourceDir = EstimateCommandOptions::optionOrConfigured($this->option('source-dir'), 'ai.fixtures.source_dir');
         $dryRun = (bool) $this->option('dry-run');
         $disk = $this->locationResolver->currentFixturesDisk();
 
@@ -91,22 +92,5 @@ final class FixturesImportCommand extends Command
         $this->info("Готово: импортировано {$imported}, отклонено {$failed}.");
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
-    }
-
-    private function pathOptionOrConfig(string $option, string $configKey): string
-    {
-        $value = $this->option($option);
-
-        if (is_string($value) && $value !== '') {
-            return $value;
-        }
-
-        $configuredValue = config($configKey);
-
-        if (! is_string($configuredValue) || $configuredValue === '') {
-            throw new \UnexpectedValueException("{$configKey} must be a non-empty string.");
-        }
-
-        return $configuredValue;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Fixture\FixtureVerifier;
@@ -35,7 +36,7 @@ final class FixturesVerifyCommand extends Command
     public function handle(): int
     {
         $manifestPath = $this->manifestPath();
-        $disk = $this->fixturesDisk();
+        $disk = EstimateCommandOptions::configured('ai.fixtures.disk');
 
         try {
             $manifest = $this->manifestReader->read($manifestPath);
@@ -100,23 +101,6 @@ final class FixturesVerifyCommand extends Command
             return $manifestPath;
         }
 
-        $configuredPath = config('ai.fixtures.manifest_path');
-
-        if (! is_string($configuredPath) || $configuredPath === '') {
-            throw new \UnexpectedValueException('ai.fixtures.manifest_path must be a non-empty string.');
-        }
-
-        return $configuredPath;
-    }
-
-    private function fixturesDisk(): string
-    {
-        $disk = config('ai.fixtures.disk');
-
-        if (! is_string($disk) || $disk === '') {
-            throw new \UnexpectedValueException('ai.fixtures.disk must be a non-empty string.');
-        }
-
-        return $disk;
+        return EstimateCommandOptions::configured('ai.fixtures.manifest_path');
     }
 }

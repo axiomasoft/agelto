@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
+use App\Console\Support\EstimateCommandOptions;
 use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetExporter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -59,7 +60,7 @@ final class DatasetExportCommand extends Command
         $task = (string) $this->option('task');
         /** @var list<string> $sources */
         $sources = (array) $this->option('source');
-        $disk = $this->disk();
+        $disk = EstimateCommandOptions::optionOrConfigured($this->option('disk'), 'acquisition.raw_disk');
         $path = (string) ($this->option('path') ?: sprintf('ai/dataset-exports/%s-%s.jsonl', $format, now()->format('Ymd-His')));
 
         [$stats, $stream] = $exporter->export($format, $task, $split, $sources, $dpoSchema);
@@ -112,22 +113,5 @@ final class DatasetExportCommand extends Command
         }
 
         return self::SUCCESS;
-    }
-
-    private function disk(): string
-    {
-        $disk = $this->option('disk');
-
-        if (is_string($disk) && $disk !== '') {
-            return $disk;
-        }
-
-        $configuredDisk = config('acquisition.raw_disk');
-
-        if (! is_string($configuredDisk) || $configuredDisk === '') {
-            throw new \UnexpectedValueException('acquisition.raw_disk must be a non-empty string.');
-        }
-
-        return $configuredDisk;
     }
 }

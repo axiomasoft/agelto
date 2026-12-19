@@ -8,7 +8,6 @@ use App\Dto\Organization\OrganizationIdentifierData;
 use App\Dto\Procurement\Details\OrganizationData;
 use App\Dto\Procurement\Details\PartyData;
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
-use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -88,7 +87,7 @@ final readonly class PartiesParser
     {
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
         $crawler = $html instanceof Crawler ? $html : new Crawler($html);
-        $table = $this->firstMatching($crawler, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
+        $table = CardDomHelper::firstMatching($crawler, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
 
         // The lot layout contains its own tables for goods and purchasing requirements.
         if ($table->matches('.lots-block')) {
@@ -103,22 +102,6 @@ final readonly class PartiesParser
         }
 
         return $this->parseReal($crawler);
-    }
-
-    private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
-    {
-        if ($chain !== null) {
-            foreach ($chain->selectors as $selector) {
-                $matched = $crawler->filter($selector->selector);
-                if ($matched->count() > 0) {
-                    return $matched;
-                }
-            }
-
-            return new Crawler;
-        }
-
-        return $crawler->filter($defaultSelector);
     }
 
     /** @return array{parties: list<PartyData>, complete: bool} */

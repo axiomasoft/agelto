@@ -274,11 +274,7 @@ final class ProcessPayloadCodec
 
     private function required(VersionedPayload $payload): PayloadReader
     {
-        if ($payload->schemaVersion !== 1 || $payload->json === null) {
-            throw new \InvalidArgumentException('Unsupported or absent process schema version.');
-        }
-
-        return PayloadReader::json($payload->json);
+        return PayloadReader::json($payload->requireV1('Unsupported or absent process schema version.'));
     }
 
     private function stage(string $stage): StageCode

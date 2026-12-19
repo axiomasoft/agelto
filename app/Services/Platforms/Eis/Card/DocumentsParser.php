@@ -43,7 +43,7 @@ final readonly class DocumentsParser
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
             $docRule = $rules->documents;
             $crawler = $html instanceof Crawler ? $html : new Crawler($html);
-            $block = $this->firstMatching($crawler, $docRule?->containerSelectors, 'div.blockFilesTabDocs');
+            $block = CardDomHelper::firstMatching($crawler, $docRule?->containerSelectors, 'div.blockFilesTabDocs');
 
             if ($block->count() === 0) {
                 $fallbackSelector = $docRule?->containerSelectors?->selectors[0]->selector ?? 'div.blockFilesTabDocs';
@@ -66,7 +66,7 @@ final readonly class DocumentsParser
                     @$ownerDocument->loadHTML('<?xml encoding="UTF-8">'.$rawHtml, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
                 }
                 $extracted = $this->extractor->extract(new \DOMXPath($ownerDocument), $docRule);
-                $expectedItemsCount = $this->firstMatching($block, $docRule->itemSelectors, 'div.attachment')->count();
+                $expectedItemsCount = CardDomHelper::firstMatching($block, $docRule->itemSelectors, 'div.attachment')->count();
                 if (count($extracted) < $expectedItemsCount) {
                     $incomplete = true;
                 }
@@ -96,7 +96,7 @@ final readonly class DocumentsParser
                     );
                 }
             } else {
-                $rows = $this->firstMatching($block, $docRule?->itemSelectors, 'div.attachment');
+                $rows = CardDomHelper::firstMatching($block, $docRule?->itemSelectors, 'div.attachment');
                 $rows->each(function (Crawler $row) use (&$documents, &$incomplete, $docRule): void {
                     $document = $this->parseRow($row, $docRule?->urlSelectors, $docRule?->titleSelectors);
 
@@ -149,25 +149,9 @@ final readonly class DocumentsParser
         return $map;
     }
 
-    private function firstMatching(Crawler $crawler, ?SelectorChain $chain, string $defaultSelector): Crawler
-    {
-        if ($chain !== null) {
-            foreach ($chain->selectors as $selector) {
-                $matched = $crawler->filter($selector->selector);
-                if ($matched->count() > 0) {
-                    return $matched;
-                }
-            }
-
-            return new Crawler;
-        }
-
-        return $crawler->filter($defaultSelector);
-    }
-
     private function parseRow(Crawler $row, ?SelectorChain $urlSelectors = null, ?SelectorChain $titleSelectors = null): ?DocumentData
     {
-        $link = $this->firstMatching($row, $urlSelectors, 'span.section__value > a');
+        $link = CardDomHelper::firstMatching($row, $urlSelectors, 'span.section__value > a');
 
         if ($link->count() === 0) {
             CardDomHelper::logWarning('Строка вкладки documents без файла-ссылки пропущена', []);
@@ -186,7 +170,7 @@ final readonly class DocumentsParser
 
         $title = $link->attr('title');
         if ($title === null || trim($title) === '') {
-            $titleNode = $titleSelectors !== null ? $this->firstMatching($row, $titleSelectors, 'span.section__value > a') : $link;
+            $titleNode = $titleSelectors !== null ? CardDomHelper::firstMatching($row, $titleSelectors, 'span.section__value > a') : $link;
             $title = $titleNode->count() > 0 ? trim($titleNode->text()) : trim($link->text());
         } else {
             $title = trim($title);
