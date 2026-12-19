@@ -172,7 +172,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
             depths: $this->ordinals($r->object('depths')),
             reasks: $this->ordinals($r->object('reasks')),
             blocked: $r->isNull('blocked') ? null : BlockedReason::from($r->string('blocked')),
-            geminiContinuation: $hasContinuation ? $this->decodeGeminiContinuation($r->object->gemini_continuation) : null,
+            geminiContinuation: $hasContinuation
+                ? GeminiContinuationCheckpoint::decode($r->object->gemini_continuation, $this->stage()->value)
+                : null,
             repairAttempts: $withBudget ? $r->integer('repair_attempts') : 0,
             primaryCostUsd: $withBudget ? $r->string('primary_cost_usd') : '0.00000000',
             cumulativeRepairCostUsd: $withBudget ? $r->string('cumulative_repair_cost_usd') : '0.00000000',
@@ -192,41 +194,6 @@ final class ExtractionStageCodec implements StagePayloadCodec
         }
 
         return CanonicalJson::decodeAssocObject(CanonicalJson::encode($reader->object($field)->object));
-    }
-
-    /** @return array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int} */
-    private function decodeGeminiContinuation(mixed $raw): array
-    {
-        if (! $raw instanceof \stdClass
-            || ! is_string($raw->account ?? null) || ! is_string($raw->model ?? null)
-            || (property_exists($raw, 'predecessor_id') && $raw->predecessor_id !== null && ! is_string($raw->predecessor_id))
-            || (property_exists($raw, 'catalog_account_id') && $raw->catalog_account_id !== null && ! is_string($raw->catalog_account_id))
-            || (property_exists($raw, 'used_tokens') && $raw->used_tokens !== null && ! is_int($raw->used_tokens))
-            || ! is_string($raw->interaction_id ?? null) || $raw->interaction_id === ''
-            || ! is_bool($raw->document_bearing ?? null) || ! is_string($raw->scope ?? null)) {
-            throw new \InvalidArgumentException('Invalid extraction gemini_continuation checkpoint.');
-        }
-
-        $predecessorId = property_exists($raw, 'predecessor_id') && is_string($raw->predecessor_id)
-            ? $raw->predecessor_id
-            : null;
-
-        $decoded = [
-            'account' => $raw->account,
-            'model' => $raw->model,
-            'predecessor_id' => $predecessorId,
-            'interaction_id' => $raw->interaction_id,
-            'document_bearing' => $raw->document_bearing,
-            'scope' => $raw->scope,
-        ];
-        if (property_exists($raw, 'catalog_account_id')) {
-            $decoded['catalog_account_id'] = is_string($raw->catalog_account_id) ? $raw->catalog_account_id : null;
-        }
-        if (property_exists($raw, 'used_tokens')) {
-            $decoded['used_tokens'] = is_int($raw->used_tokens) ? $raw->used_tokens : null;
-        }
-
-        return $decoded;
     }
 
     /** @return array<string,int> */

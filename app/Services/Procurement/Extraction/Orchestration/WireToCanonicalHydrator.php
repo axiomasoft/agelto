@@ -10,7 +10,7 @@ use ControLlm\Application\Schema\CanonicalJson;
 /**
  * Deterministically hydrates Compact Wire Format (Short-Key Sparse JSON v3, -61% output tokens)
  * into the canonical `agelto_attached_estimate_result.v2` structure used by EstimateArithmeticVerifier
- * and EstimateWriter. Canonical v2 payloads pass through unchanged.
+ * and EstimateMaterializationRepository. Canonical v2 payloads pass through unchanged.
  */
 final class WireToCanonicalHydrator
 {

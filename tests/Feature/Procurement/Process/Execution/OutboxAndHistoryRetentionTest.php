@@ -7,7 +7,7 @@ use App\Dto\Procurement\Process\Projection\PruneResult;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\Handlers\PublishedOutbox;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
-use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
+use App\Services\Procurement\Process\Diagnostics\ProcessLedgerInspector;
 use App\Services\Procurement\Process\Projection\MetricProjector;
 use App\Services\Procurement\Process\Projection\ProjectionRetention;
 use Illuminate\Database\Query\Builder;
@@ -146,7 +146,7 @@ test('диагностика определяет возраст outbox по ч�
     retentionOutbox($stale)->update(['available_at' => DB::raw("clock_timestamp() - interval '20 minutes'")]);
     $this->travel(1)->year();
 
-    expect(app(ProcessDiagnosticsInspector::class)->staleOutbox())
+    expect(app(ProcessLedgerInspector::class)->staleOutbox())
         ->toBe(['stale_outbox' => 'Неопубликованных сообщений в outbox (>15мин): 1']);
 });
 

@@ -42,24 +42,24 @@ final readonly class ProcessDiagnosticsInspector
     public function report(): array
     {
         $checks = [
-            'stuck_screening' => fn (): array => $this->stuckAnalyses(step: AnalysisStep::Screening, configKey: 'analysis_stuck_minutes', findingKey: 'stuck_screening'),
-            'stuck_extraction' => fn (): array => $this->stuckAnalyses(step: AnalysisStep::Extraction, configKey: 'checkpoint_stuck_minutes', findingKey: 'stuck_extraction'),
-            'stuck_runs' => $this->stuckRuns(...),
-            'stuck_documents' => $this->stuckDocuments(...),
-            'unknown_spike' => $this->unknownSpike(...),
-            'unprocessable_spike' => $this->unprocessableSpike(...),
-            'estimate_mismatch_spike' => $this->estimateMismatchSpike(...),
-            'model_eol' => $this->eolModels(...),
-            'backlog' => $this->backlogSpike(...),
-            'failure_rate' => $this->failureRateSpike(...),
-            'no_completions' => $this->noCompletions(...),
-            'open_incidents' => $this->openIncidents(...),
-            'blocked_work' => $this->blockedWork(...),
-            'stale_outbox' => $this->staleOutbox(...),
-            'stale_control_outbox' => $this->staleControlOutbox(...),
-            'handler_holds' => $this->handlerHolds(...),
-            'daemon_health' => $this->daemonHealth(...),
-            'redis_memory' => $this->redisMemory(...),
+            'stuck_screening' => fn (): array => $this->pipeline->stuckAnalyses(step: AnalysisStep::Screening, configKey: 'analysis_stuck_minutes', findingKey: 'stuck_screening'),
+            'stuck_extraction' => fn (): array => $this->pipeline->stuckAnalyses(step: AnalysisStep::Extraction, configKey: 'checkpoint_stuck_minutes', findingKey: 'stuck_extraction'),
+            'stuck_runs' => $this->pipeline->stuckRuns(...),
+            'stuck_documents' => $this->pipeline->stuckDocuments(...),
+            'unknown_spike' => $this->pipeline->unknownSpike(...),
+            'unprocessable_spike' => $this->pipeline->unprocessableSpike(...),
+            'estimate_mismatch_spike' => $this->pipeline->estimateMismatchSpike(...),
+            'model_eol' => $this->pipeline->eolModels(...),
+            'backlog' => $this->pipeline->backlogSpike(...),
+            'failure_rate' => $this->pipeline->failureRateSpike(...),
+            'no_completions' => $this->pipeline->noCompletions(...),
+            'open_incidents' => $this->ledger->openIncidents(...),
+            'blocked_work' => $this->ledger->blockedWork(...),
+            'stale_outbox' => $this->ledger->staleOutbox(...),
+            'stale_control_outbox' => $this->ledger->staleControlOutbox(...),
+            'handler_holds' => $this->ledger->handlerHolds(...),
+            'daemon_health' => $this->ledger->daemonHealth(...),
+            'redis_memory' => $this->redisMemory->redisMemoryUsage(...),
             'ca_cert_expiring' => $this->caCertificates(...),
         ];
 
@@ -129,131 +129,5 @@ final readonly class ProcessDiagnosticsInspector
         }
 
         return $findings;
-    }
-
-    /** @return array<string, string> */
-    public function stuckAnalyses(AnalysisStep $step, string $configKey, string $findingKey): array
-    {
-        return $this->pipeline->stuckAnalyses(step: $step, configKey: $configKey, findingKey: $findingKey);
-    }
-
-    /** @return array<string, string> */
-    public function stuckRuns(): array
-    {
-        return $this->pipeline->stuckRuns();
-    }
-
-    /** @return array<string, string> */
-    public function stuckDocuments(): array
-    {
-        return $this->pipeline->stuckDocuments();
-    }
-
-    /** @return array<string, string> */
-    public function unknownSpike(): array
-    {
-        return $this->pipeline->unknownSpike();
-    }
-
-    /** @return array<string, string> */
-    public function unprocessableSpike(): array
-    {
-        return $this->pipeline->unprocessableSpike();
-    }
-
-    /** @return array<string, string> */
-    public function estimateMismatchSpike(): array
-    {
-        return $this->pipeline->estimateMismatchSpike();
-    }
-
-    /** @return array<string, string> */
-    public function eolModels(): array
-    {
-        return $this->pipeline->eolModels();
-    }
-
-    /** @return array<string, string> */
-    public function backlogSpike(): array
-    {
-        return $this->pipeline->backlogSpike();
-    }
-
-    /** @return array<string, string> */
-    public function failureRateSpike(): array
-    {
-        return $this->pipeline->failureRateSpike();
-    }
-
-    /** @return array<string, string> */
-    public function noCompletions(): array
-    {
-        return $this->pipeline->noCompletions();
-    }
-
-    /** @return array<string, string> */
-    public function openIncidents(): array
-    {
-        return $this->ledger->openIncidents();
-    }
-
-    /** @return array<string, string> */
-    public function blockedWork(): array
-    {
-        return $this->ledger->blockedWork();
-    }
-
-    /** @return array<string, string> */
-    public function staleOutbox(): array
-    {
-        return $this->ledger->staleOutbox();
-    }
-
-    /** @return array<string, string> */
-    public function staleControlOutbox(): array
-    {
-        return $this->ledger->staleControlOutbox();
-    }
-
-    /** @return array<string, string> */
-    public function handlerHolds(): array
-    {
-        return $this->ledger->handlerHolds();
-    }
-
-    /** @return array<string, string> */
-    public function daemonHealth(): array
-    {
-        return $this->ledger->daemonHealth();
-    }
-
-    /** @return array<string, string> */
-    public function stageQueueCoverage(): array
-    {
-        return $this->stageQueues->stageQueueCoverage();
-    }
-
-    /** @return array<string, string> */
-    public function redisMemory(): array
-    {
-        return $this->redisMemory->redisMemoryUsage();
-    }
-
-    /** @return StageQueueReport */
-    public function inspectStageQueues(): array
-    {
-        return $this->stageQueues->inspectStageQueues();
-    }
-
-    /** @return array<string, string> */
-    public function desktopQueueFindings(): array
-    {
-        return $this->desktopQueues->findings();
-    }
-
-    /** @return DesktopQueueReport */
-    public function inspectDesktopQueue(): array
-    {
-        return $this->desktopQueues->inspect();
     }
 }

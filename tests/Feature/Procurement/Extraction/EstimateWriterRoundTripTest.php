@@ -33,7 +33,6 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
-use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
@@ -124,7 +123,7 @@ test('репозиторий не пишет смету без транзакц�
 test('неоднозначная или отсутствующая локальная ссылка отменяет запись сметы', function (array $replace, BlockedReason $reason): void {
     $run = createPersistedRunForWriterTest(6);
     $document = writerDocumentWithLinks($run, $replace);
-    expect(fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document)))
+    expect(fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateMaterializationRepository::class)->writeEstimate($document)))
         ->toThrow(PublicationBlocked::class, 'Domain publication is blocked: '.$reason->value)
         ->and(DB::table('prc_estimates')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse();
 })->with([
@@ -155,7 +154,7 @@ test('неоднозначная или отсутствующая локаль�
 test('пропуск строки PostgreSQL без исключения откатывает смету и допускает повтор', function (string $operation, bool $withResources): void {
     $run = createPersistedRunForWriterTest(7);
     $document = writerDocumentWithLinks($run, $withResources ? [] : ['resources' => []]);
-    $write = fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document));
+    $write = fn () => app(ProcessTransaction::class)->run(fn () => app(EstimateMaterializationRepository::class)->writeEstimate($document));
     $level = DB::transactionLevel();
     DB::beginTransaction();
     try {
@@ -187,7 +186,7 @@ test('пакет без зависимых строк не возвращает 
     DB::flushQueryLog();
     DB::enableQueryLog();
     try {
-        app(ProcessTransaction::class)->run(fn () => app(EstimateWriter::class)->writeEstimate($document));
+        app(ProcessTransaction::class)->run(fn () => app(EstimateMaterializationRepository::class)->writeEstimate($document));
         $inserts = collect(DB::getQueryLog())->pluck('query')
             ->filter(fn (string $sql): bool => str_contains(strtolower($sql), 'insert into '.$table));
     } finally {
@@ -198,9 +197,9 @@ test('пакет без зависимых строк не возвращает 
     expect(strtolower($inserts->sole()))->toContain('unnest(')->not->toContain('returning');
 })->with(['позиции без ресурсов' => false, 'ресурсы' => true]);
 
-test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля из attached и stitched контрактов без потерь', function (): void {
+test('EstimateMaterializationRepository сохраняет в PostgreSQL 19 все 2026-поля из attached и stitched контрактов без потерь', function (): void {
     $run = createPersistedRunForWriterTest(1);
-    $writer = app(EstimateWriter::class);
+    $writer = app(EstimateMaterializationRepository::class);
 
     $attachedEstimate = [
         'ordinal' => 1,
@@ -428,7 +427,7 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
             'value' => '626331.20',
         ]);
 
-    // Также проверяем путь fromStitched -> EstimateWriter (ordinal 2).
+    // Также проверяем путь fromStitched -> EstimateMaterializationRepository (ordinal 2).
     $stitchedRun = createPersistedRunForWriterTest(2);
     $range = new RowRange(0, 1);
     $window = new AnalysisWindowSnapshot(ProcessUuid::random(), $stitchedRun, 'rows:0:1', $range, 2, ['p0:r0' => 0]);
@@ -509,8 +508,8 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
         ->and($stitchedTotal->chapter_number)->toBe(4);
 });
 
-test('EstimateWriter и toContract() сохраняют quantity_formula (GGE VOR) и KS-3 summary_row сквозным циклом', function (): void {
-    $writer = app(EstimateWriter::class);
+test('EstimateMaterializationRepository и toContract() сохраняют quantity_formula (GGE VOR) и KS-3 summary_row сквозным циклом', function (): void {
+    $writer = app(EstimateMaterializationRepository::class);
 
     // 1. Строка из GGE VOR парсера / attached payload с quantity_formula -> PostgreSQL -> toContract().
     $vorRun = createPersistedRunForWriterTest(3);
@@ -706,7 +705,7 @@ test('публикация собранной КС-3 сохраняет свод
     );
 
     $document = CanonicalEstimateDocument::fromStitched($estimate, null, null);
-    app(ProcessTransaction::class)->run(static fn () => app(EstimateWriter::class)->writeEstimate($document));
+    app(ProcessTransaction::class)->run(static fn () => app(EstimateMaterializationRepository::class)->writeEstimate($document));
     $saved = Estimate::query()->where('analysis_run_id', $run->id->value)->sole();
     $row = Item::query()->where('estimate_id', $saved->id)->sole();
     $contract = app(EstimateToContractMapper::class)->toContract($saved);

@@ -34,7 +34,7 @@ use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use ControLlm\Application\Schema\CanonicalJson;
 
 /**
- * Normalized records with source positions; database identities are assigned by EstimateWriter.
+ * Normalized records retain source positions. The repository assigns database IDs on insert.
  *
  * @phpstan-import-type AttachedEstimate from AttachedEstimateContract
  */

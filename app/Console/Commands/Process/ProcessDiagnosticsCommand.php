@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Process;
 
 use App\Notifications\PipelineAlert;
+use App\Services\Procurement\Process\Diagnostics\PipelineDiagnosticsInspector;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -66,6 +67,6 @@ final class ProcessDiagnosticsCommand extends Command
     /** @return array<string, string> */
     public function failureRateSpike(): array
     {
-        return ($this->inspector ?? app(ProcessDiagnosticsInspector::class))->failureRateSpike();
+        return app(PipelineDiagnosticsInspector::class)->failureRateSpike();
     }
 }

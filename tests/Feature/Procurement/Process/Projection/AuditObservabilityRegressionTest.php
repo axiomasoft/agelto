@@ -34,7 +34,7 @@ use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepositor
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Health\PgTimeoutGuard;
 use App\Services\Procurement\Network\SourceCatalogSync;
-use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
+use App\Services\Procurement\Process\Diagnostics\StageQueueInspector;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Projection\MetricProjector;
@@ -456,7 +456,7 @@ test('ApplicationReadiness::checkIsolated жёстко ограничивает 
     ])->assertExitCode(0);
 });
 
-test('ProcessDiagnosticsInspector проверяет покрытие очередей и прогресс всех 8 стадий по connection+queue и часам БД', function (): void {
+test('StageQueueInspector проверяет покрытие очередей и прогресс всех 8 стадий по connection+queue и часам БД', function (): void {
     config()->set('process.diagnostic_thresholds.analysis_stuck_minutes', 30);
 
     ExecutionFixtures::listingWork();
@@ -563,7 +563,7 @@ test('ProcessDiagnosticsInspector проверяет покрытие очере
     ]);
     $this->instance(SupervisorRepository::class, $supervisors);
 
-    $inspector = app(ProcessDiagnosticsInspector::class);
+    $inspector = app(StageQueueInspector::class);
     $report = $inspector->inspectStageQueues();
 
     expect(array_keys($report))->toBe([

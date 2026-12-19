@@ -23,6 +23,7 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
 use App\Repositories\Procurement\Parsing\ParsingDriftSignalRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
@@ -48,7 +49,6 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\SmartAnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
-use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\NetworkReconcileCategory;
@@ -134,7 +134,7 @@ class AppServiceProvider extends ServiceProvider
             analyses: $app->make(AnalysisRepository::class),
             projection: $app->make(AnalysisResultProjectionRepository::class),
             promotions: $app->make(AnalysisPromotionRepository::class),
-            writer: $app->make(EstimateWriter::class),
+            writer: $app->make(EstimateMaterializationRepository::class),
             intents: $app->make(IntentRepository::class),
             transactions: $app->make(ProcessTransaction::class),
             deduplicator: $app->make(ProcurementSiblingDeduplicator::class),

@@ -10,7 +10,7 @@ use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Process\Authority\InvariantRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
-use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
+use App\Services\Procurement\Process\Diagnostics\RedisMemoryInspector;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -506,7 +506,7 @@ test('DocumentAcquisitionSettings allows empty skip extension and filename patte
         ->and($reloaded->skip_filename_patterns)->toBe([]);
 });
 
-test('ProcessDiagnosticsInspector alerts when Redis memory exceeds 80 percent of maxmemory', function (): void {
+test('RedisMemoryInspector alerts when Redis memory exceeds 80 percent of maxmemory', function (): void {
     config()->set('queue.default', 'redis');
     config()->set('queue.connections.redis.connection', 'default');
     config()->set('cache.default', 'array');
@@ -520,7 +520,7 @@ test('ProcessDiagnosticsInspector alerts when Redis memory exceeds 80 percent of
     ]);
 
     Redis::shouldReceive('connection')->with('default')->once()->andReturn($belowThreshold);
-    expect(app(ProcessDiagnosticsInspector::class)->redisMemory())->toBe([]);
+    expect(app(RedisMemoryInspector::class)->redisMemoryUsage())->toBe([]);
 
     $aboveThreshold = Mockery::mock();
     $aboveThreshold->shouldReceive('info')->with('memory')->once()->andReturn([
@@ -529,7 +529,7 @@ test('ProcessDiagnosticsInspector alerts when Redis memory exceeds 80 percent of
     ]);
 
     Redis::shouldReceive('connection')->with('default')->once()->andReturn($aboveThreshold);
-    $findings = app(ProcessDiagnosticsInspector::class)->redisMemory();
+    $findings = app(RedisMemoryInspector::class)->redisMemoryUsage();
     expect($findings)->toHaveKey('redis_memory_default')
         ->and($findings['redis_memory_default'])->toContain('85.0%');
 });

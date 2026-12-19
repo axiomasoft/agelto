@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
+use App\Services\Procurement\Process\Diagnostics\ProcessLedgerInspector;
 use BrowseHub\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
 
@@ -17,7 +18,7 @@ test('диагностика bh_control_outbox возвращает null и бе
     ]);
 
     $repository = app(BrowseHubTaskRepository::class);
-    $inspector = app(ProcessDiagnosticsInspector::class);
+    $inspector = app(ProcessLedgerInspector::class);
 
     expect($repository->oldestControlOutboxAgeSeconds())->toBeNull()
         ->and($repository->controlOutboxBacklog())->toBe(['oldest_age_seconds' => null, 'pending_count' => 0])
@@ -55,7 +56,7 @@ test('диагностика bh_control_outbox предупреждает с old
         'created_at' => DB::raw("clock_timestamp() - interval '60 seconds'"),
     ]);
 
-    $inspector = app(ProcessDiagnosticsInspector::class);
+    $inspector = app(ProcessLedgerInspector::class);
     expect($inspector->staleControlOutbox())->toBe([]);
 
     DB::table($table)->insert([
@@ -70,5 +71,5 @@ test('диагностика bh_control_outbox предупреждает с old
     expect($findings)->toHaveKey('stale_control_outbox')
         ->and($findings['stale_control_outbox'])->toContain('oldest_age_seconds=')
         ->and($findings['stale_control_outbox'])->toContain('pending_count=2')
-        ->and($inspector->inspectAll())->toHaveKey('stale_control_outbox');
+        ->and(app(ProcessDiagnosticsInspector::class)->inspectAll())->toHaveKey('stale_control_outbox');
 });

@@ -74,7 +74,7 @@ flowchart TD
 | Извлечение | `ExtractionHandler`, `AnalysisGeneration`, `WindowExtractionTask`, `ExtractionSemanticValidator` | `app/Services/Procurement/Extraction/` |
 | Треки | `NativeEstimateTrack`, `HybridExcelTrack` | `app/Services/Procurement/Extraction/Tracks/` |
 | Проверка | `EstimateArithmeticVerifier`, `ReaskPolicy` | `app/Services/Procurement/Extraction/Verification/` |
-| Публикация | `EstimatePublisher`, `EstimateWriter`, `ChunkStitcher` | `app/Services/Procurement/Extraction/Publication/`, `Pipeline/` |
+| Публикация | `EstimatePublisher`, `ChunkStitcher`, `EstimateMaterializationRepository` | `app/Services/Procurement/Extraction/Publication/`, `Pipeline/`, `app/Repositories/Procurement/Estimate/Publication/` |
 | Модели и учёт | `SmartTargetResolver`, `StructuredCallExecutor`, `ReceiptStore` | `app/Services/Llm/` |
 
 ## Тестирование

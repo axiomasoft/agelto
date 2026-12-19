@@ -6,7 +6,7 @@ namespace App\Services\Procurement\Extraction\Publication;
 
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
-/** Переводит локальные ссылки одной сметы в ключи EstimateWriter до начала записи копии. */
+/** Переводит локальные ссылки одной сметы в ключи для записи копии. */
 final readonly class ReusedEstimateLinks
 {
     /**

@@ -5,11 +5,11 @@ declare(strict_types=1);
 use App\Filament\Pages\Ops\OpsIncidents;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
+use App\Models\Ops\CheckSlot;
 use App\Models\Ops\Delivery;
 use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
 use App\Models\User;
-use App\Services\Ops\Analysis\PipelineIncidentContext;
 use App\Services\Ops\Checks\Rules;
 use App\Services\Ops\CheckSlots;
 use App\Services\Ops\Data\Channel;
@@ -127,7 +127,7 @@ it('resolves once and plans recovery only for accepted alerts', function (): voi
         ->mountTableAction('history', $incident)->assertMountedActionModalSee(['Проверено вручную', 'cancelled', 'accepted']);
 });
 
-it('synthesizes a live incident from same-tick slots without changes or shadow data', function (): void {
+it('keeps live and shadow queue observations separate at the same tick', function (): void {
     $at = CarbonImmutable::now()->startOfMinute();
     $policy = new Policy(Mode::Live);
     $slots = app(CheckSlots::class);
@@ -138,10 +138,12 @@ it('synthesizes a live incident from same-tick slots without changes or shadow d
     $rules = new Rules($at, $policy);
     $slots->complete(opsClaim($at, $policy, Checker::Queues), $rules->queue('publication', 'q', 'ok', 10, true, 5), 1);
     $slots->complete(opsClaim($at, new Policy(Mode::Shadow), Checker::Queues), $rules->queue('publication', 'q', 'ok', 999, true, 5), 1);
-    $input = app(PipelineIncidentContext::class)->prepare(Incident::query()->sole());
+    $incident = Incident::query()->sole();
+    $queues = CheckSlot::query()->where('checker', Checker::Queues->value)->where('as_of', $at)->get();
 
-    expect($input->json())->toContain('"eligible":10')->not->toContain('"eligible":999')
-        ->and($input->version)->toBe(2)->and(Event::query()->count())->toBe(2)
+    expect(data_get($queues->sole('environment', $incident->environment)->results, '*.metrics.eligible'))->toBe([10, 10])
+        ->and(data_get($queues->sole('environment', 'shadow:'.$incident->environment)->results, '*.metrics.eligible'))->toBe([999, 999])
+        ->and($incident->version)->toBe(2)->and(Event::query()->count())->toBe(2)
         ->and(Delivery::query()->count())->toBe(0);
 });
 

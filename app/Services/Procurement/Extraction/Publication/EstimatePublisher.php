@@ -135,7 +135,7 @@ final readonly class EstimatePublisher
         // Они вычислены и запечатаны до первого вызова вместе с источником.
         $manifest = $run->source->positions ?? $manifest;
         $documents = iterator_to_array($this->canonicalDocuments($run, $input, $procurement, $platform, $meta, $estimates), false);
-        // Проверяем всю партию до первого вызова EstimateWriter. Иначе пропуск
+        // Проверяем всю партию до записи первой сметы. Иначе пропуск
         // на последнем листе обнаружится уже после записи предыдущих смет.
         self::assertComplete($documents, $manifest);
         foreach ($documents as $index => $document) {

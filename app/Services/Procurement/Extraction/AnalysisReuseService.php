@@ -29,11 +29,11 @@ use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
 use App\Repositories\Procurement\Ai\Reuse\AnalysisReuseRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
-use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Extraction\Publication\ReusedEstimateFactory;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -46,7 +46,7 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  *
  * Matches original bytes, representation and analysis recipe across procurements/documents.
  * - `ignore`/`retain`: copies screening disposition & projection (`$0` LLM).
- * - `extract` (`published`, all estimates `valid`): materializes canonical estimates via `EstimateWriter`
+ * - `extract` (`published`, all estimates `valid`): materializes canonical estimates via `EstimateMaterializationRepository`
  *   with `provenance_kind = 'reused_content_hash'` and `reused_from_run_id`, preserving procurement ownership.
  */
 final readonly class AnalysisReuseService
@@ -57,7 +57,7 @@ final readonly class AnalysisReuseService
         private AnalysisRepository $analyses,
         private AnalysisResultProjectionRepository $projection,
         private AnalysisPromotionRepository $promotions,
-        private EstimateWriter $writer,
+        private EstimateMaterializationRepository $writer,
         private IntentRepository $intents,
         private ProcessTransaction $transactions,
         private ?ProcurementSiblingDeduplicator $deduplicator = null,

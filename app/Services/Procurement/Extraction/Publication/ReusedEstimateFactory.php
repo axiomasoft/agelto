@@ -189,7 +189,7 @@ final readonly class ReusedEstimateFactory
         foreach ($types as $wt) {
             $wtId = $wt->int('id');
             $title = $wt->string('title');
-            // EstimateWriter связывает позиции с плоским списком видов работ по названию.
+            // При записи репозиторий связывает позиции с плоским списком видов работ по названию.
             if ($title === '' || isset($workTypeRows[$title]) || $wt->nullableInt('parent_id') !== null) {
                 return null;
             }
