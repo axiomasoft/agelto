@@ -130,6 +130,26 @@ return [
             ] : [],
         ],
 
+        'pulse' => [
+            'driver' => 'pgsql',
+            'host' => env('PULSE_DB_HOST', '127.0.0.1'),
+            'port' => env('PULSE_DB_PORT', '5432'),
+            'database' => env('PULSE_DB_DATABASE', 'agelto_pulse'),
+            'username' => env('PULSE_DB_USERNAME', 'agelto'),
+            'password' => $secret('PULSE_DB_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('PULSE_DB_SSLMODE', 'prefer'),
+            'timezone' => 'UTC',
+            'migration_lock_timeout' => env('DB_MIGRATION_LOCK_TIMEOUT', '5s'),
+            'migration_statement_timeout' => env('DB_MIGRATION_STATEMENT_TIMEOUT', '60s'),
+            'options' => extension_loaded('pdo_pgsql') ? [
+                PDO::ATTR_TIMEOUT => (int) env('DB_CONNECT_TIMEOUT', 5),
+            ] : [],
+        ],
+
         'sqlsrv' => [
             'driver' => 'sqlsrv',
             'url' => env('DB_URL'),

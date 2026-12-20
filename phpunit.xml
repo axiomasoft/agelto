@@ -69,6 +69,8 @@
         <env name="LLM_MANIFEST_PATH" value="resources/llm/list.example.json"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
+        <env name="PULSE_INGEST_DRIVER" value="storage"/>
+        <env name="PULSE_DB_CONNECTION" value=""/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
     </php>

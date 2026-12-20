@@ -65,11 +65,11 @@ return [
         'driver' => env('PULSE_STORAGE_DRIVER', 'database'),
 
         'trim' => [
-            'keep' => env('PULSE_STORAGE_KEEP', '7 days'),
+            'keep' => env('PULSE_STORAGE_KEEP', env('PULSE_TRIM_KEEP', '7 days')),
         ],
 
         'database' => [
-            'connection' => env('PULSE_DB_CONNECTION'),
+            'connection' => env('PULSE_DB_CONNECTION') ?: null,
             'chunk' => 1000,
         ],
     ],
@@ -86,14 +86,14 @@ return [
     */
 
     'ingest' => [
-        'driver' => env('PULSE_INGEST_DRIVER', 'storage'),
+        'driver' => env('PULSE_INGEST_DRIVER', 'redis'),
 
         'buffer' => env('PULSE_INGEST_BUFFER', 5_000),
 
         'trim' => [
             // Production writers must never trigger storage cleanup during ingest.
             'lottery' => $production ? [0, 1] : [1, 1_000],
-            'keep' => env('PULSE_INGEST_KEEP', '7 days'),
+            'keep' => env('PULSE_TRIM_KEEP', '7 days'),
         ],
 
         'redis' => [
@@ -145,7 +145,7 @@ return [
 
     'recorders' => [
         Recorders\CacheInteractions::class => [
-            'enabled' => env('PULSE_CACHE_INTERACTIONS_ENABLED', true),
+            'enabled' => env('PULSE_CACHE_INTERACTIONS_ENABLED', false),
             'sample_rate' => env('PULSE_CACHE_INTERACTIONS_SAMPLE_RATE', 1),
             'ignore' => [
                 ...Pulse::defaultVendorCacheKeys(),
@@ -204,8 +204,8 @@ return [
 
         Recorders\SlowQueries::class => [
             'enabled' => env('PULSE_SLOW_QUERIES_ENABLED', true),
-            'sample_rate' => env('PULSE_SLOW_QUERIES_SAMPLE_RATE', 1),
-            'threshold' => env('PULSE_SLOW_QUERIES_THRESHOLD', 1000),
+            'sample_rate' => (float) env('PULSE_SLOW_QUERIES_SAMPLE_RATE', 0.1),
+            'threshold' => (int) env('PULSE_SLOW_QUERIES_THRESHOLD', 1000),
             'location' => env('PULSE_SLOW_QUERIES_LOCATION', true),
             'max_query_length' => env('PULSE_SLOW_QUERIES_MAX_QUERY_LENGTH'),
             'ignore' => [
@@ -233,7 +233,7 @@ return [
         ],
 
         Recorders\UserRequests::class => [
-            'enabled' => env('PULSE_USER_REQUESTS_ENABLED', true),
+            'enabled' => env('PULSE_USER_REQUESTS_ENABLED', false),
             'sample_rate' => env('PULSE_USER_REQUESTS_SAMPLE_RATE', 1),
             'ignore' => [
                 '#^/'.env('PULSE_PATH', 'pulse').'$#', // Pulse dashboard...
