@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-19",
+    "contract_hashes_refreshed_at": "2026-12-20",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-18 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "35a413395ec904b9a5c30076b5df98952ac2a7681dd7629e6ea9c8bcf281b1d0",
+            "sha256": "0bab97fe26e0ee3d553072bd0d71e7af0ac463a9adbc239da70cd7856d84489c",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
