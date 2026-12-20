@@ -56,6 +56,7 @@ class EstimatesTable
         };
 
         return $table
+            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with('analysisRun.recipe'))
             ->columns([
                 TextColumn::make('title')
                     ->label('Название сметы')
@@ -138,7 +139,7 @@ class EstimatesTable
                     ->toggleable(isToggledHiddenByDefault: true),
                 // Агрегат withCount из getEloquentQuery() сохраняет постоянное число запросов списка.
                 TextColumn::make('model')->label('Модель разбора')
-                    ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->recipe_json, 'llm.model') ?? $record->analysis?->model)
+                    ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->resolvedRecipeJson(), 'llm.model') ?? $record->analysis?->model)
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')

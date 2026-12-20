@@ -494,12 +494,15 @@ final class AnalysisRepository
     {
         // Прямой разбор вложения и копия оконного плана запускаются без скрининга.
         // Если скрининг сохранён, его решение всегда имеет приоритет.
-        $row = LedgerRow::one("SELECT generation, CASE
-            WHEN screening_disposition='extract' THEN screening_result->>'document_type'
-            WHEN screening_result IS NULL AND (recipe_json->>'analyzer_version' <> ? OR run_role='candidate')
-                AND (recipe_json->>'analyzer_version' LIKE 'estimate-%'
-                OR (input_mode=? AND recipe_json->>'analyzer_version'=?)) THEN 'estimate'
-            END AS document_type FROM prc_analysis_runs WHERE id=? AND recipe_hash=decode(?, 'hex')", [
+        $row = LedgerRow::one("SELECT r.generation, CASE
+            WHEN r.screening_disposition='extract' THEN r.screening_result->>'document_type'
+            WHEN r.screening_result IS NULL AND (COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version' <> ? OR r.run_role='candidate')
+                AND (COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version' LIKE 'estimate-%'
+                OR (r.input_mode=? AND COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version'=?)) THEN 'estimate'
+            END AS document_type
+            FROM prc_analysis_runs r
+            LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+            WHERE r.id=? AND r.recipe_hash=decode(?, 'hex')", [
             AnalysisRecipe::POSITION_ANALYZER, AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::ANALYZER_VERSION, $run->value, $recipe->hex,
         ]);
         if ($row === null || ($generation !== null && $row->int('generation') !== $generation)) {
@@ -511,9 +514,16 @@ final class AnalysisRepository
 
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot
     {
-        $row = LedgerRow::one("SELECT *,encode(representation_hash,'hex') AS representation_hex,encode(recipe_hash,'hex') AS recipe_hex FROM prc_analysis_runs WHERE id=?", [$id->value])
-            ?? throw new \InvalidArgumentException('Unknown canonical analysis run.');
-        $recipe = AnalysisRecipe::restore($row->string('recipe_json'), $row->int('recipe_schema_version'));
+        $row = LedgerRow::one(
+            "SELECT r.*, COALESCE(d.recipe_json, r.recipe_json)::text AS resolved_recipe_json,
+                    encode(r.representation_hash,'hex') AS representation_hex,
+                    encode(r.recipe_hash,'hex') AS recipe_hex
+             FROM prc_analysis_runs r
+             LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+             WHERE r.id=?",
+            [$id->value],
+        ) ?? throw new \InvalidArgumentException('Unknown canonical analysis run.');
+        $recipe = AnalysisRecipe::restore($row->string('resolved_recipe_json'), $row->int('recipe_schema_version'));
         if ($recipe->hash->hex !== $row->string('recipe_hex')) {
             throw new \InvalidArgumentException('Stored analysis recipe hash mismatch.');
         }

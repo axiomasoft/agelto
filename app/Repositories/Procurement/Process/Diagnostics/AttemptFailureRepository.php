@@ -81,7 +81,7 @@ final class AttemptFailureRepository
                     coalesce(v.document_id, w.document_id) AS document_id,
                     r.id::text AS analysis_run_id,
                     rs.payload->>'diagnostics_rel_path' AS diagnostics_rel_path,
-                    coalesce(r.recipe_json #>> '{coverage,minSpan}', '1') AS min_span,
+                    coalesce(COALESCE(d.recipe_json, r.recipe_json) #>> '{coverage,minSpan}', '1') AS min_span,
                     coalesce(?::numeric, CASE WHEN aw.input_range_schema_version = 1
                         AND aw.input_range->>'start' ~ '^[0-9]{1,18}$' AND aw.input_range->>'end' ~ '^[0-9]{1,18}$'
                         THEN (aw.input_range->>'end')::numeric - (aw.input_range->>'start')::numeric END) AS span
@@ -91,6 +91,7 @@ final class AttemptFailureRepository
                 LEFT JOIN prc_analysis_runs r ON r.id = coalesce(w.analysis_run_id, aw.run_id, sv.current_analysis_run_id)
                     AND (sv.id IS NULL OR (r.document_version_id = sv.id AND r.expected_analysis_generation = sv.analysis_generation
                         AND r.representation_hash = decode(?, 'hex') AND r.recipe_hash = decode(?, 'hex')))
+                LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
                 LEFT JOIN prc_analysis_run_states rs ON rs.analysis_run_id = r.id AND rs.namespace = ? AND rs.state_key = ''
                 LEFT JOIN prc_document_versions v ON v.id = coalesce(w.document_version_id, r.document_version_id)
                 LEFT JOIN prc_document_representations p ON p.id = r.representation_id

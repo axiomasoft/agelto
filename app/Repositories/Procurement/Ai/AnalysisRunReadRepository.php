@@ -330,12 +330,16 @@ final readonly class AnalysisRunReadRepository
                     ELSE sum((c.usage->>'uncached_input')::bigint+(c.usage->>'cached_input')::bigint+(c.usage->>'output')::bigint+coalesce((c.usage->>'thinking')::bigint,0))
                         FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS total_tokens");
 
-        return $query->leftJoinLateral($work, 'execution')->leftJoinLateral($usage, 'usage')
+        $recipeJson = 'COALESCE(d.recipe_json, prc_analysis_runs.recipe_json)';
+
+        return $query
+            ->leftJoin('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'prc_analysis_runs.recipe_hash')
+            ->leftJoinLateral($work, 'execution')->leftJoinLateral($usage, 'usage')
             ->select('prc_analysis_runs.*', 'execution.started_at', 'execution.reasons', 'usage.calls', 'usage.unknown_calls',
                 'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.thinking_tokens', 'usage.total_tokens')
             ->selectRaw("CASE WHEN coalesce(usage.calls, 0) > 0 THEN coalesce(usage.all_calls_subscription, false)
-                ELSE (coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}') = 'subscription_quota'
-                    OR (recipe_json#>>'{llm,provider}' = ? AND coalesce(recipe_json#>>'{llm,billing_mode}', recipe_json#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
+                ELSE (coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}') = 'subscription_quota'
+                    OR ({$recipeJson}#>>'{llm,provider}' = ? AND coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
                 END AS is_subscription", [BuiltinProvider::AgentHub->value])
             ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
@@ -364,10 +368,11 @@ final readonly class AnalysisRunReadRepository
                 string_agg(nullif(validation_notes::text,'[]'), ', ') AS notes,
                 sum((SELECT count(*) FROM prc_estimate_sections s WHERE s.estimate_id=e.id)) AS sections,
                 sum((SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id=e.id AND i.quality IS NOT NULL)) AS marked");
+        $recipeJson = 'COALESCE(d.recipe_json, prc_analysis_runs.recipe_json)';
 
         return $this->decorate($query)->leftJoinLateral($summary, 'summary')
-            ->addSelect('summary.*')->selectRaw("concat_ws(' / ',recipe_json#>>'{llm,provider}',recipe_json#>>'{llm,model}',
-                coalesce(recipe_json#>>'{llm,thinking,effort}',recipe_json#>>'{llm,thinking,level}')) AS model_label");
+            ->addSelect('summary.*')->selectRaw("concat_ws(' / ',{$recipeJson}#>>'{llm,provider}',{$recipeJson}#>>'{llm,model}',
+                coalesce({$recipeJson}#>>'{llm,thinking,effort}',{$recipeJson}#>>'{llm,thinking,level}')) AS model_label");
     }
 
     /** @return Builder<AnalysisRun> */

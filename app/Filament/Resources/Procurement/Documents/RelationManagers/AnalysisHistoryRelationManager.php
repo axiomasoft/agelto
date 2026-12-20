@@ -40,7 +40,7 @@ final class AnalysisHistoryRelationManager extends RelationManager
             ->modifyQueryUsing(function (Builder $query): Builder {
                 /** @var Builder<AnalysisRun> $query */
                 return app(AnalysisRunReadRepository::class)->decorate($query)
-                    ->with(['documentVersion', 'analyses']);
+                    ->with(['documentVersion', 'analyses', 'recipe']);
             })
             ->columns([
                 TextColumn::make('started_at')->label('Поставлен в очередь')->dateTime()->sortable()->placeholder('—'),
@@ -83,7 +83,7 @@ final class AnalysisHistoryRelationManager extends RelationManager
 
     private static function model(AnalysisRun $record): ?string
     {
-        $model = data_get($record->recipe_json, 'llm.model');
+        $model = data_get($record->resolvedRecipeJson(), 'llm.model');
 
         return is_string($model) ? $model : null;
     }
