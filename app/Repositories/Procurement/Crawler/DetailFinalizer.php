@@ -33,7 +33,6 @@ use App\Repositories\Procurement\Document\DocumentReferenceLocks;
 use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
 use App\Services\Procurement\Acquisition\Detail\HeadSnapshot;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
@@ -55,7 +54,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
     public function __construct(private DetailSnapshotRepository $parts, private SnapshotFinalizer $snapshots,
         private IdentityResolver $identities, private HeadSnapshot $heads, private CommonInfoProcessor $common,
         private EventJournalProcessor $events, private SupplierResultsProcessor $results,
-        private UnmappedStatusReporter $unknown, private DetailValueCodec $codec, private RefreshPolicy $policy,
+        private UnmappedStatusReporter $unknown, private RefreshPolicy $policy,
         private DocumentCatalogRepository $documents, private RefreshRepository $refreshes,
         private ?PackageMembershipEventRepository $membershipEvents = null) {}
 
@@ -209,7 +208,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         if ($activeIntentId !== $input->intentId->value) {
             $this->parts->saveRequest($p->id, $input->expectedHeadGeneration, new ProcessUuid($activeIntentId), $request);
         }
-        $this->parts->insert($p->id, $input->expectedHeadGeneration, $activeIntentId.':published', 'complete', $this->codec->encode($result), $s->sourceRevision);
+        $this->parts->savePublished($p->id, $input->expectedHeadGeneration, new ProcessUuid($activeIntentId), $result, $s->sourceRevision);
         $this->unknown->record($p);
         if (DB::update(
             "UPDATE prc_operation_intents

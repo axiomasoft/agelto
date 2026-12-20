@@ -140,7 +140,7 @@ class SchemaInventoryTest(unittest.TestCase):
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
         self.assertEqual(len(self.inventory["baseline"]["tables"]), 191)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2414)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2415)
         for table, field, kind, nullable in (
             ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
             ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),
@@ -155,6 +155,7 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_analysis_recipes", "recipe_hash", "bytea", "NO"),
             ("prc_analysis_recipes", "recipe_json", "jsonb", "NO"),
             ("prc_analysis_recipes", "created_at", "timestamptz", "NO"),
+            ("prc_detail_snapshots", "payload_hash", "bytea", "YES"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -177,6 +178,8 @@ class SchemaInventoryTest(unittest.TestCase):
         admission_ddl = self.inventory["baseline"]["tables"]["prc_admission_groups"]["definition"]
         self.assertIn("fillfactor='75'", admission_ddl)
         self.assertIn("autovacuum_vacuum_scale_factor='0.01'", admission_ddl)
+        snapshot_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["prc_detail_snapshots"]["constraints"]]
+        self.assertIn("prc_detail_snapshots_payload_hash_check", snapshot_constraints)
         document = (ROOT / "docs/dev/process-schema.md").read_text()
         self.assertEqual(document.count("<!-- schema-inventory:begin -->"), 1)
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)

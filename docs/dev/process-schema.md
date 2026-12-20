@@ -237,6 +237,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_19_100000_index_analysis_problem_filters.php` | keep | Индексы для поиска проблемных анализов и ошибок провайдера в панели. |
 | `2026_12_20_100000_analysis_recipes_add_hash.php` | keep | Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ. |
 | `2026_12_20_110000_operational_retention_tuning.php` | keep | Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01). |
+| `2026_12_20_120000_prc_detail_snapshots_compression_and_dedup.php` | keep | Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots. |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
@@ -986,12 +987,14 @@ Owner: `Repositories/Procurement/Crawler`; retention: business.
 | result_ref_schema_version | smallint | no | result_ref_schema_version smallint NOT NULL |
 | source_version | text | yes | source_version text NULL |
 | created_at | timestamptz | no | created_at timestamptz NOT NULL |
+| payload_hash | bytea | yes | payload_hash bytea NULL CHECK (payload_hash IS NULL OR octet_length(payload_hash) = 32) |
 
 Constraints:
 - `UNIQUE(procurement_id,input_revision,part_key)`
 - `CHECK (result_ref_schema_version = 1)`
 - `CHECK (char_length(part_key) BETWEEN 1 AND 160)`
 - `CHECK (jsonb_typeof(result_ref) = 'object')`
+- `CHECK (payload_hash IS NULL OR octet_length(payload_hash) = 32)`
 
 Indexes:
 - `CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::text) AND (part_key ~~ '%:published'::text))`
@@ -4097,10 +4100,12 @@ Retention: business.
 | result_ref_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | source_version | text / text | YES | text |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| payload_hash | bytea / bytea | YES | bytea |
 
 Constraints:
 - `prc_detail_snapshots_input_revision_check`: `CHECK ((input_revision >= 1))`
 - `prc_detail_snapshots_part_key_check`: `CHECK (((char_length(part_key) >= 1) AND (char_length(part_key) <= 160)))`
+- `prc_detail_snapshots_payload_hash_check`: `CHECK (((payload_hash IS NULL) OR (octet_length(payload_hash) = 32)))`
 - `prc_detail_snapshots_pkey`: `PRIMARY KEY (id)`
 - `prc_detail_snapshots_procurement_id_fkey`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)`
 - `prc_detail_snapshots_procurement_id_input_revision_part_key_key`: `UNIQUE (procurement_id, input_revision, part_key)`

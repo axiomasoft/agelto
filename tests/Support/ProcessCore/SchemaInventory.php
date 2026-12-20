@@ -33,7 +33,7 @@ final class SchemaInventory
         'prc_process_projection_receipts' => 'projector_key event_id applied_at',
         'prc_source_targets' => 'id platform_id provider_key target_key canonical_origin capability endpoint_policy endpoint_policy_schema_version policy_version retired_at',
         'prc_adapter_health' => 'id platform_id capability adapter_version contract_version state health_epoch state_version reason_code last_success_at last_failure_at open_until probe_token probe_until stable_since recent_openings',
-        'prc_detail_snapshots' => 'id procurement_id input_revision part_key completeness result_ref result_ref_schema_version source_version created_at',
+        'prc_detail_snapshots' => 'id procurement_id input_revision part_key completeness result_ref result_ref_schema_version source_version created_at payload_hash',
         'prc_status_refreshes' => 'id procurement_id intent_id cycle_seq next_due_at source_version observed_at',
         'prc_procurement_documents' => 'procurement_id document_id',
         'prc_storage_domains' => 'id domain_key capacity_bytes high_watermark_bytes accounted_durable_bytes policy_version',

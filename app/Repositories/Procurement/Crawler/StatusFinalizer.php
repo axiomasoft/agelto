@@ -11,10 +11,10 @@ use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
 use App\Services\Procurement\Acquisition\Detail\HeadSnapshot;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
@@ -29,7 +29,7 @@ final readonly class StatusFinalizer implements StageResultRepository
 {
     public function __construct(private RefreshRepository $refreshes, private DetailSnapshotRepository $details,
         private SnapshotFinalizer $snapshots, private IdentityResolver $identities, private HeadSnapshot $heads,
-        private UnmappedStatusReporter $unknown, private DetailValueCodec $codec) {}
+        private UnmappedStatusReporter $unknown) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
@@ -55,7 +55,7 @@ final readonly class StatusFinalizer implements StageResultRepository
         if ($request->identity->toArray() !== $result->snapshot->identity->toArray()) {
             throw new \InvalidArgumentException('Status result identity mismatch.');
         }
-        $this->details->insert($p->id, $row->int('expected_head_generation'), $activeIntentId.':status', 'complete', $this->codec->encode($result), $result->snapshot->sourceRevision);
+        $this->details->saveStatus($p->id, $row->int('expected_head_generation'), new ProcessUuid($activeIntentId), $result, $result->snapshot->sourceRevision);
         $current = $p->head_generation === $row->int('expected_head_generation') && $p->status_cycle_seq === $input->cycleSeq;
         if ($current) {
             $oldHead = $p->head_generation;

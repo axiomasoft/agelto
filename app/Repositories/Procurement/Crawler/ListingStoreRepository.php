@@ -22,7 +22,10 @@ use Illuminate\Support\Facades\DB;
 /** Real crawl subjects carry immutable page assignments and bounded, indexed page evidence. */
 final readonly class ListingStoreRepository
 {
-    public function __construct(private CrawlStoreRepository $crawl) {}
+    public function __construct(
+        private CrawlStoreRepository $crawl,
+        private DetailSnapshotRepository $snapshots,
+    ) {}
 
     /**
      * Called by the producer in the run-allocation transaction.
@@ -98,24 +101,7 @@ final readonly class ListingStoreRepository
 
     public function detailReference(ProcessUuid $intentId): ?ListingDetailReference
     {
-        $id = self::id('reference:'.$intentId->value);
-        $row = LedgerRow::one(
-            "SELECT procurement_id, source_version, result_ref::text AS reference
-             FROM prc_detail_snapshots
-             WHERE id = ? AND part_key = ? AND completeness = 'not_applicable' AND result_ref_schema_version = 1",
-            [$id->value, $intentId->value.':reference'],
-        );
-        if ($row === null) {
-            return null;
-        }
-        $reference = ListingDetailReference::fromJson($row->string('reference'));
-        if ($reference->intentId->value !== $intentId->value
-            || $reference->procurementId !== $row->int('procurement_id')
-            || $reference->sourceRevision !== $row->nullableString('source_version')) {
-            throw new \LogicException('Corrupted listing detail reference snapshot.');
-        }
-
-        return $reference;
+        return $this->snapshots->findReference($intentId);
     }
 
     public function storeTask(ProcessUuid $crawlRun, ProcessUuid $id, ?ProcessUuid $parent, ListingTask $task): ListingInput
@@ -242,39 +228,7 @@ final readonly class ListingStoreRepository
 
     private function storeDetailReference(ListingDetailReference $reference): bool
     {
-        $meta = LedgerRow::one(
-            "SELECT p.head_generation, i.expected_head_generation
-             FROM prc_procurements p
-             LEFT JOIN prc_operation_intents i ON i.id = ? AND i.subject_kind = 'prc_procurements' AND i.subject_id = p.id::text
-             WHERE p.id = ?",
-            [$reference->intentId->value, $reference->procurementId],
-        ) ?? throw new \LogicException('Listing detail reference requires an existing procurement subject.');
-        $revision = $meta->nullableInt('expected_head_generation') ?? $meta->int('head_generation');
-        $id = self::id('reference:'.$reference->intentId->value);
-        $partKey = $reference->intentId->value.':reference';
-        $payload = $reference->json();
-        $inserted = DB::affectingStatement(
-            "INSERT INTO prc_detail_snapshots(id, procurement_id, input_revision, part_key, completeness, result_ref, result_ref_schema_version, source_version, created_at)
-             VALUES (?, ?, ?, ?, 'not_applicable', ?::jsonb, 1, ?, clock_timestamp())
-             ON CONFLICT DO NOTHING",
-            [$id->value, $reference->procurementId, $revision, $partKey, $payload, $reference->sourceRevision],
-        ) === 1;
-        $stored = LedgerRow::one(
-            'SELECT procurement_id, part_key, completeness, result_ref_schema_version, source_version, result_ref = ?::jsonb AS same_payload
-             FROM prc_detail_snapshots WHERE id = ?',
-            [$payload, $id->value],
-        );
-        if ($stored === null
-            || $stored->int('procurement_id') !== $reference->procurementId
-            || $stored->string('part_key') !== $partKey
-            || $stored->string('completeness') !== 'not_applicable'
-            || $stored->int('result_ref_schema_version') !== 1
-            || $stored->nullableString('source_version') !== $reference->sourceRevision
-            || ! $stored->bool('same_payload')) {
-            throw new \LogicException('Immutable listing detail reference conflict.');
-        }
-
-        return $inserted;
+        return $this->snapshots->storeReference($reference);
     }
 
     /** Deterministic IDs also survive transaction retries; no random ID allocation under locks. */

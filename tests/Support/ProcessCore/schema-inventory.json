@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "f13fbf297ee13d65034ad3a2d032fe6ec019d78a9aac4f0be6235e6a79d589eb",
-            "ddl_sha256": "4712f325f1d695bae86259c4da51a25e315b47d352746950a7d68af37119a5c5",
+            "migration_sha256": "8358ae704de6312febb084f2b63f6d57e5adae30dc09949e86ee5bdf4828b10b",
+            "ddl_sha256": "ca2c7a25509d5977932ef4ab6b20b6f2c7dbc7155ac443e6f5ed66d7f080769f",
             "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1222,6 +1222,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01)."
+        },
+        {
+            "path": "database/migrations/2026_12_20_120000_prc_detail_snapshots_compression_and_dedup.php",
+            "sha256": "f01adad690c11aaf59277d2f3485ca9cf42aba13bd1e9152971ee1127f4d6146",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots."
         }
     ],
     "baseline": {
@@ -15056,7 +15063,7 @@
             "prc_detail_snapshots": {
                 "owner": "Repositories/Procurement/Crawler",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_detail_snapshots (\n    id uuid NOT NULL,\n    procurement_id bigint NOT NULL,\n    input_revision bigint NOT NULL,\n    part_key text NOT NULL,\n    completeness text NOT NULL,\n    result_ref jsonb NOT NULL,\n    result_ref_schema_version smallint NOT NULL,\n    source_version text,\n    created_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_detail_snapshots_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_detail_snapshots_part_key_check CHECK (((char_length(part_key) >= 1) AND (char_length(part_key) <= 160))),\n    CONSTRAINT prc_detail_snapshots_result_ref_check CHECK ((jsonb_typeof(result_ref) = 'object'::text)),\n    CONSTRAINT prc_detail_snapshots_result_ref_schema_version_check CHECK ((result_ref_schema_version = 1))\n);",
+                "definition": "CREATE TABLE public.prc_detail_snapshots (\n    id uuid NOT NULL,\n    procurement_id bigint NOT NULL,\n    input_revision bigint NOT NULL,\n    part_key text NOT NULL,\n    completeness text NOT NULL,\n    result_ref jsonb NOT NULL,\n    result_ref_schema_version smallint NOT NULL,\n    source_version text,\n    created_at timestamp with time zone NOT NULL,\n    payload_hash bytea,\n    CONSTRAINT prc_detail_snapshots_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_detail_snapshots_part_key_check CHECK (((char_length(part_key) >= 1) AND (char_length(part_key) <= 160))),\n    CONSTRAINT prc_detail_snapshots_payload_hash_check CHECK (((payload_hash IS NULL) OR (octet_length(payload_hash) = 32))),\n    CONSTRAINT prc_detail_snapshots_result_ref_check CHECK ((jsonb_typeof(result_ref) = 'object'::text)),\n    CONSTRAINT prc_detail_snapshots_result_ref_schema_version_check CHECK ((result_ref_schema_version = 1))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -15147,6 +15154,16 @@
                         "table_name": "prc_detail_snapshots",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "payload_hash",
+                        "data_type": "bytea",
+                        "is_nullable": "YES",
+                        "ordinal_position": 10,
+                        "table_name": "prc_detail_snapshots",
+                        "table_schema": "public",
+                        "udt_name": "bytea"
                     }
                 ],
                 "constraints": [
@@ -15160,6 +15177,13 @@
                     {
                         "definition": "CHECK (((char_length(part_key) >= 1) AND (char_length(part_key) <= 160)))",
                         "name": "prc_detail_snapshots_part_key_check",
+                        "schema": "public",
+                        "table_name": "prc_detail_snapshots",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((payload_hash IS NULL) OR (octet_length(payload_hash) = 32)))",
+                        "name": "prc_detail_snapshots_payload_hash_check",
                         "schema": "public",
                         "table_name": "prc_detail_snapshots",
                         "type": "c"
@@ -43156,13 +43180,19 @@
                     "type": "timestamptz",
                     "nullable": false,
                     "definition": "created_at timestamptz NOT NULL"
+                },
+                "payload_hash": {
+                    "type": "bytea",
+                    "nullable": true,
+                    "definition": "payload_hash bytea NULL CHECK (payload_hash IS NULL OR octet_length(payload_hash) = 32)"
                 }
             },
             "constraints": [
                 "UNIQUE(procurement_id,input_revision,part_key)",
                 "CHECK (result_ref_schema_version = 1)",
                 "CHECK (char_length(part_key) BETWEEN 1 AND 160)",
-                "CHECK (jsonb_typeof(result_ref) = 'object')"
+                "CHECK (jsonb_typeof(result_ref) = 'object')",
+                "CHECK (payload_hash IS NULL OR octet_length(payload_hash) = 32)"
             ],
             "indexes": [
                 "CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::text) AND (part_key ~~ '%:published'::text))"
