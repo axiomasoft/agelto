@@ -94,6 +94,21 @@ return [
             'report' => false,
         ],
 
+        'intel_s3' => [
+            'driver' => 's3',
+            'http' => ['connect_timeout' => 5, 'timeout' => (int) env('AWS_HTTP_TIMEOUT', 60)],
+            'key' => env('AWS_ACCESS_KEY_ID'),
+            'secret' => $secret('AWS_SECRET_ACCESS_KEY'),
+            'region' => env('AWS_DEFAULT_REGION'),
+            'bucket' => env('AWS_INTEL_BUCKET', 'agelto-intel'),
+            'url' => env('AWS_URL'),
+            'endpoint' => env('AWS_ENDPOINT'),
+            'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
+            'stream_reads' => true,
+            'throw' => true,
+            'report' => false,
+        ],
+
     ],
 
     /*

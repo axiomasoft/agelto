@@ -24,6 +24,8 @@ final readonly class TestIdentity
 {
     public const string SERIAL_DATABASE = 'agelto_test';
 
+    public const string INTEL_SERIAL_DATABASE = 'agelto_intel_test';
+
     private const string REDIS_NAMESPACE = 'agelto_core_test';
 
     private function __construct(
@@ -52,6 +54,11 @@ final readonly class TestIdentity
     public function database(): string
     {
         return $this->token === null ? self::SERIAL_DATABASE : self::SERIAL_DATABASE.'_test_'.$this->token;
+    }
+
+    public function intelDatabase(): string
+    {
+        return $this->token === null ? self::INTEL_SERIAL_DATABASE : self::INTEL_SERIAL_DATABASE.'_test_'.$this->token;
     }
 
     /**

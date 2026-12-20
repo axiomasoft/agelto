@@ -44,6 +44,8 @@ $isolate = static function () use ($testingRoot, $identity): void {
 
     $envDbHost = getenv('DB_HOST');
     $resolvedDbHost = is_string($envDbHost) && $envDbHost !== '' ? $envDbHost : 'postgres';
+    $envIntelDbHost = getenv('INTEL_DB_HOST');
+    $resolvedIntelDbHost = is_string($envIntelDbHost) && $envIntelDbHost !== '' ? $envIntelDbHost : $resolvedDbHost;
 
     $pairs = [
         'APP_ENV' => 'testing',
@@ -53,6 +55,14 @@ $isolate = static function () use ($testingRoot, $identity): void {
         // Bootstrap всегда начинает с canonical DB; worker token Laravel добавляет после boot.
         'DB_DATABASE' => 'agelto_test',
         'DB_URL' => '',
+        'INTEL_DB_HOST' => $rig ? 'core-postgres' : $resolvedIntelDbHost,
+        'INTEL_DB_PORT' => '5432',
+        'INTEL_DB_DATABASE' => TestIdentity::INTEL_SERIAL_DATABASE,
+        'INTEL_DB_SSLMODE' => 'prefer',
+        'INTEL_PAYLOAD_STORAGE' => 'inline_only',
+        'INTEL_PAYLOAD_DISK' => 'intel_s3',
+        'INTEL_PAYLOAD_INLINE_MAX_BYTES' => '8192',
+        'AWS_INTEL_BUCKET' => 'core-test-intel',
         'CACHE_STORE' => 'array',
         'SETTINGS_CACHE_STORE' => 'array',
         'SESSION_DRIVER' => 'array',
@@ -69,6 +79,8 @@ $isolate = static function () use ($testingRoot, $identity): void {
         $pairs = [...$pairs,
             'DB_USERNAME' => 'core_test',
             'DB_PASSWORD' => 'core-test-only',
+            'INTEL_DB_USERNAME' => 'core_test',
+            'INTEL_DB_PASSWORD' => 'core-test-only',
             'REDIS_HOST' => 'core-redis',
             'REDIS_PASSWORD' => 'core-test-only',
             'REDIS_URL' => '',

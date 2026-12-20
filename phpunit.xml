@@ -33,6 +33,9 @@
         <server name="DB_HOST" value="postgres"/>
         <server name="DB_PORT" value="5432"/>
         <server name="DB_DATABASE" value="agelto_test"/>
+        <server name="INTEL_DB_HOST" value="postgres"/>
+        <server name="INTEL_DB_PORT" value="5432"/>
+        <server name="INTEL_DB_DATABASE" value="agelto_intel_test"/>
         <server name="CACHE_STORE" value="array"/>
         <server name="SESSION_DRIVER" value="array"/>
         <server name="QUEUE_CONNECTION" value="sync"/>
@@ -50,6 +53,16 @@
         <env name="DB_PORT" value="5432"/>
         <env name="DB_DATABASE" value="agelto_test"/>
         <env name="DB_URL" value=""/>
+        <env name="INTEL_DB_HOST" value="postgres"/>
+        <env name="INTEL_DB_PORT" value="5432"/>
+        <env name="INTEL_DB_DATABASE" value="agelto_intel_test"/>
+        <env name="INTEL_DB_USERNAME" value="core_test"/>
+        <env name="INTEL_DB_PASSWORD" value="core-test-only"/>
+        <env name="INTEL_DB_SSLMODE" value="prefer"/>
+        <env name="INTEL_PAYLOAD_STORAGE" value="inline_only"/>
+        <env name="INTEL_PAYLOAD_DISK" value="intel_s3"/>
+        <env name="INTEL_PAYLOAD_INLINE_MAX_BYTES" value="8192"/>
+        <env name="AWS_INTEL_BUCKET" value="core-test-intel"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="FILESYSTEM_DISK" value="local"/>

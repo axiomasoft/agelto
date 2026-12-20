@@ -147,6 +147,8 @@ test('process-core guard отклоняет dev host и общий Redis prefix 
     config([
         'database.connections.pgsql.host' => 'core-postgres',
         'database.connections.pgsql.username' => 'core_test',
+        'database.connections.intel.host' => 'core-postgres',
+        'database.connections.intel.username' => 'core_test',
         'database.redis.default.host' => 'core-redis',
         'database.redis.cache.host' => 'core-redis',
         'database.redis.default.url' => '',
@@ -158,7 +160,12 @@ test('process-core guard отклоняет dev host и общий Redis prefix 
 
     TestEnvironmentGuard::assertProcessCoreIdentity($this->app);
 
-    foreach (['database.connections.pgsql.host' => 'postgres', 'database.redis.options.prefix' => 'agelto-database-'] as $key => $value) {
+    foreach ([
+        'database.connections.pgsql.host' => 'postgres',
+        'database.connections.intel.host' => 'postgres',
+        'database.connections.intel.username' => 'agelto_intel_app',
+        'database.redis.options.prefix' => 'agelto-database-',
+    ] as $key => $value) {
         $original = config($key);
         config([$key => $value]);
 
@@ -203,6 +210,8 @@ test('process-core guard отвергает несовпадающий режи�
     config([
         'database.connections.pgsql.host' => 'core-postgres',
         'database.connections.pgsql.username' => 'core_test',
+        'database.connections.intel.host' => 'core-postgres',
+        'database.connections.intel.username' => 'core_test',
         'database.redis.default.host' => 'core-redis',
         'database.redis.cache.host' => 'core-redis',
         'database.redis.default.url' => '',

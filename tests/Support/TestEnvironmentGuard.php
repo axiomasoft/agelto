@@ -39,12 +39,31 @@ final class TestEnvironmentGuard
                     self::assertProcessCoreIdentity(app: $app);
                 }
                 self::assertParallelTestDatabase($app, is_string($database) ? $database : '', $token);
+                self::assertIntelDatabaseSafety(app: $app, parallelToken: $token, requireTokenDatabase: false);
 
                 return;
             }
         }
 
         self::assertBootstrapTestDatabase($app);
+    }
+
+    public static function assertActiveIntelDatabase(Application $app): void
+    {
+        if ($app->environment() !== 'testing') {
+            throw new RuntimeException('ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: для подключения intel требуется APP_ENV=testing.');
+        }
+
+        if (getenv('PROCESS_CORE_TEST') === '1') {
+            self::assertProcessCoreIdentity(app: $app);
+        }
+
+        $parallelToken = ParallelTesting::token();
+        $token = is_string($parallelToken) && $parallelToken !== ''
+            ? self::normalizeToken(token: $parallelToken)
+            : TestIdentity::fromEnvironment()->token;
+
+        self::assertIntelDatabaseSafety(app: $app, parallelToken: $token, requireTokenDatabase: true);
     }
 
     public static function assertBootstrapTestDatabase(Application $app): void
@@ -79,6 +98,8 @@ final class TestEnvironmentGuard
                 'agelto_test',
             ));
         }
+
+        self::assertIntelDatabaseSafety(app: $app, parallelToken: null, requireTokenDatabase: true);
     }
 
     public static function assertProcessCoreIdentity(Application $app): void
@@ -88,6 +109,8 @@ final class TestEnvironmentGuard
         $expected = [
             'database.connections.pgsql.host' => 'core-postgres',
             'database.connections.pgsql.username' => 'core_test',
+            'database.connections.intel.host' => 'core-postgres',
+            'database.connections.intel.username' => 'core_test',
             'database.redis.default.host' => 'core-redis',
             'database.redis.cache.host' => 'core-redis',
             'database.redis.options.prefix' => $identity->redisPrefix(),
@@ -166,6 +189,69 @@ final class TestEnvironmentGuard
 
         if (sys_get_temp_dir() !== $config->get('testing.temp_root')) {
             throw new RuntimeException('ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: PHP temp root не совпадает с process-root.');
+        }
+    }
+
+    private static function assertIntelDatabaseSafety(
+        Application $app,
+        ?string $parallelToken,
+        bool $requireTokenDatabase,
+    ): void {
+        $config = $app->make('config');
+        $driver = $config->get('database.connections.intel.driver');
+        $url = $config->get('database.connections.intel.url');
+        $database = $config->get('database.connections.intel.database');
+        $formattedDatabase = is_string($database) ? $database : (string) json_encode($database);
+
+        if ($driver !== 'pgsql' || filled($url)) {
+            throw new RuntimeException(
+                'ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: подключение intel требует driver=pgsql и пустой URL.'
+            );
+        }
+
+        $expectedSerial = TestIdentity::INTEL_SERIAL_DATABASE;
+
+        if ($parallelToken !== null) {
+            $normalized = self::normalizeToken(token: $parallelToken);
+            $expectedParallel = TestIdentity::forToken($normalized)->intelDatabase();
+
+            if ($requireTokenDatabase) {
+                if ($database !== $expectedParallel) {
+                    throw new RuntimeException(sprintf(
+                        "ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: подключение intel parallel worker выбрало неверную БД.\n".
+                            "  token: [%s], resolved database: [%s]\n".
+                            '  ожидается: [%s]',
+                        $normalized,
+                        $formattedDatabase,
+                        $expectedParallel,
+                    ));
+                }
+
+                return;
+            }
+
+            if ($database !== $expectedSerial && $database !== $expectedParallel) {
+                throw new RuntimeException(sprintf(
+                    "ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: подключение intel указывает на недопустимую БД.\n".
+                        "  resolved database: [%s]\n".
+                        '  ожидается: [%s] или [%s]',
+                    $formattedDatabase,
+                    $expectedSerial,
+                    $expectedParallel,
+                ));
+            }
+
+            return;
+        }
+
+        if ($database !== $expectedSerial) {
+            throw new RuntimeException(sprintf(
+                "ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: подключение intel не указывает на exact test DB.\n".
+                    "  resolved database: [%s]\n".
+                    '  ожидается: [%s]',
+                $formattedDatabase,
+                $expectedSerial,
+            ));
         }
     }
 

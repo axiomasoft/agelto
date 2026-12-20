@@ -27,6 +27,16 @@ x-runtime: &runtime
     DB_USERNAME: core_test
     DB_PASSWORD: core-test-only
     DB_URL: ""
+    INTEL_DB_HOST: core-postgres
+    INTEL_DB_PORT: "5432"
+    INTEL_DB_DATABASE: agelto_intel_test
+    INTEL_DB_USERNAME: core_test
+    INTEL_DB_PASSWORD: core-test-only
+    INTEL_DB_SSLMODE: prefer
+    INTEL_DB_CONNECT_TIMEOUT: "30"
+    INTEL_PAYLOAD_STORAGE: inline_only
+    INTEL_PAYLOAD_DISK: intel_s3
+    INTEL_PAYLOAD_INLINE_MAX_BYTES: "8192"
     # A PHP process or a PostgreSQL connection can take many seconds on a host that runs several test
     # workers at once; both only bound a hang, so they are generous here and short in production.
     DB_CONNECT_TIMEOUT: "30"
@@ -52,6 +62,7 @@ x-runtime: &runtime
     AWS_DEFAULT_REGION: us-east-1
     AWS_BUCKET: core-test
     AWS_ESTIMATES_BUCKET: core-test-estimates
+    AWS_INTEL_BUCKET: core-test-intel
     AWS_ENDPOINT: http://object-storage:9000
     AWS_USE_PATH_STYLE_ENDPOINT: "true"
     SENTRY_LARAVEL_DSN: ""

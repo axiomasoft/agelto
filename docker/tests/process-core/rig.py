@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
 PROJECT = "agelto_core_test"
+ALLOWED_BASE_DATABASES = ("agelto_test", "agelto_intel_test")
 # The rig accepts only the PostgreSQL major that docker/postgres/Dockerfile pins.
 POSTGRES_MAJOR = "19"
 # Wall-clock budget for one Pest run inside the app container. A blocked test otherwise keeps
@@ -230,6 +231,8 @@ def validate_config(config):
                         "missing sanitized readonly vendor snapshot: " + key)
             required = {"APP_ENV": "testing", "PROCESS_CORE_TEST": "1", "DB_HOST": "core-postgres",
                         "DB_DATABASE": "agelto_test", "DB_USERNAME": "core_test", "DB_URL": "",
+                        "INTEL_DB_HOST": "core-postgres", "INTEL_DB_DATABASE": "agelto_intel_test",
+                        "INTEL_DB_USERNAME": "core_test", "AWS_INTEL_BUCKET": "core-test-intel",
                         "REDIS_HOST": "core-redis", "REDIS_PREFIX": "agelto_core_test:",
                         "HORIZON_PREFIX": "agelto_core_test:horizon:"}
             require(all(str(env.get(k)) == v for k, v in required.items()),
@@ -317,8 +320,10 @@ def digest(value):
 
 def target_guard(proof, database="agelto_test", token=None):
     require(proof.get("project") == PROJECT, "reset: wrong project")
-    expected = "agelto_test" if token is None else f"agelto_test_test_{token}"
     require(token is None or re.fullmatch(r"[A-Za-z0-9_-]+", token), "reset: invalid parallel token")
+    base = database if token is None else database.removesuffix(f"_test_{token}")
+    require(base in ALLOWED_BASE_DATABASES, "reset: wrong exact database/token")
+    expected = base if token is None else f"{base}_test_{token}"
     require(database == expected, "reset: wrong exact database/token")
     require(proof.get("database") == database and proof.get("user") == "core_test"
             and proof.get("port") == 5432 and proof.get("server_version", "").startswith(POSTGRES_MAJOR + "."),
@@ -338,16 +343,17 @@ def destructive_guard():
     require(all(result["services"][service]["state"] == "running" for service in required),
             "reset requires running application/data services before any mutation")
     # Maintenance identity works even before the first application migration.
-    db = json.loads(pg("SELECT json_build_object('database', 'agelto_test', 'user', current_user, "
-                       "'port', current_setting('port')::int, 'server_version', current_setting('server_version'), "
-                       "'exists', EXISTS(SELECT 1 FROM pg_database WHERE datname='agelto_test'));"))
-    db.update(project=PROJECT, environment="testing")
-    target_guard(db)
-    if db["exists"]:
-        connected = json.loads(pg("SELECT json_build_object('database', current_database(), "
-                                 "'user', current_user, 'port', current_setting('port')::int, "
-                                 "'server_version', current_setting('server_version'));", "agelto_test"))
-        target_guard({**connected, "project": PROJECT, "environment": "testing"})
+    for database in ALLOWED_BASE_DATABASES:
+        db = json.loads(pg("SELECT json_build_object('database', '" + database + "', 'user', current_user, "
+                           "'port', current_setting('port')::int, 'server_version', current_setting('server_version'), "
+                           "'exists', EXISTS(SELECT 1 FROM pg_database WHERE datname='" + database + "'));"))
+        db.update(project=PROJECT, environment="testing")
+        target_guard(db, database)
+        if db["exists"]:
+            connected = json.loads(pg("SELECT json_build_object('database', current_database(), "
+                                      "'user', current_user, 'port', current_setting('port')::int, "
+                                      "'server_version', current_setting('server_version'));", database))
+            target_guard({**connected, "project": PROJECT, "environment": "testing"}, database)
     return result
 
 
@@ -376,6 +382,9 @@ def readiness():
     require(pg("SELECT current_database();", "agelto_test") == "agelto_test", "test DB not ready")
     pending = app("migrate:status", "--no-interaction").stdout
     require("Pending" not in pending, "pending migrations")
+    require(pg("SELECT current_database();", "agelto_intel_test") == "agelto_intel_test", "intel test DB not ready")
+    pending_intel = app("migrate:status", "--database=intel", "--path=database/migrations/intel", "--no-interaction").stdout
+    require("Pending" not in pending_intel, "pending intel migrations")
     require(compose("exec", "-T", "core-redis", "redis-cli", "ping").stdout.strip() == "PONG", "Redis unavailable")
 
 
@@ -390,16 +399,35 @@ def prepare_reports():
 
 @contextmanager
 def project_lock():
-    prepare_reports()
-    descriptor = os.open(REPORTS / ".project.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "a") as handle:
-        # Hold one host lock across identity, reset, test execution and report capture.
-        # Independent make processes must never reset the same DB concurrently.
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    global_lock = os.environ.get("CORE_TEST_GLOBAL_LOCK", "").strip()
+    global_handle = None
+    if global_lock:
+        global_path = Path(global_lock)
+        if global_path.parent.exists():
+            require(not global_path.parent.is_symlink(), "global lock directory is a symlink")
+        else:
+            global_path.parent.mkdir(parents=True, exist_ok=True)
+        global_fd = os.open(global_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        global_handle = os.fdopen(global_fd, "a")
+        # Serialize competing worktrees strictly before acquiring the per-worktree lock.
+        fcntl.flock(global_handle, fcntl.LOCK_EX)
+    try:
+        prepare_reports()
+        descriptor = os.open(REPORTS / ".project.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "a") as handle:
+            # Hold one host lock across identity, reset, test execution and report capture.
+            # Independent make processes must never reset the same DB concurrently.
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        if global_handle is not None:
+            try:
+                fcntl.flock(global_handle, fcntl.LOCK_UN)
+            finally:
+                global_handle.close()
 
 
 def new_report(command):
@@ -661,21 +689,25 @@ def reset(folder, *, clock=None):
     compose("exec", "-T", "app", "php", "tests/Support/ProcessCore/clean-runtime.php")
     # Full database recreation also removes pg_partman metadata outside public.
     pg("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-       "WHERE datname='agelto_test' AND pid <> pg_backend_pid();\n"
-       "DROP DATABASE IF EXISTS agelto_test;\nCREATE DATABASE agelto_test OWNER core_test;")
-    for command in [("migrate", "--force", "--no-interaction"),
-                    ("db:seed", "--class=Tests\\Support\\ProcessCore\\MinimalSeeder", "--force", "--no-interaction")]:
+       "WHERE datname IN ('agelto_test', 'agelto_intel_test') AND pid <> pg_backend_pid();\n"
+       "DROP DATABASE IF EXISTS agelto_test;\nCREATE DATABASE agelto_test OWNER core_test;\n"
+       "DROP DATABASE IF EXISTS agelto_intel_test;\nCREATE DATABASE agelto_intel_test OWNER core_test;")
+    for log_name, command in [
+        ("migrate.log", ("migrate", "--force", "--no-interaction")),
+        ("db-seed.log", ("db:seed", "--class=Tests\\Support\\ProcessCore\\MinimalSeeder", "--force", "--no-interaction")),
+        ("migrate-intel.log", ("migrate", "--database=intel", "--path=database/migrations/intel", "--force", "--no-interaction")),
+    ]:
         result = compose("exec", "-T", "-e", "PROCESS_CORE_INSTALL=1",
                          "-e", "PROCESS_CORE_INSTALL_AT=" + clock["anchor_utc"], "app", "php",
                          "tests/Support/ProcessCore/artisan.php", *command, check=False)
-        (folder / (command[0].replace(":", "-") + ".log")).write_text(result.stdout + result.stderr)
-        require(result.returncode == 0, f"{command[0]} failed; see run log")
+        (folder / log_name).write_text(result.stdout + result.stderr)
+        require(result.returncode == 0, f"{log_name.removesuffix('.log')} failed; see run log")
     # This entire Redis instance belongs to the verified test project, including Horizon.
     compose("exec", "-T", "core-redis", "redis-cli", "FLUSHALL")
-    # Object storage is wholly test-owned, but reset only the two declared fixture buckets.
+    # Object storage is wholly test-owned, but reset only the declared fixture buckets.
     compose("exec", "-T", "app", "mc", "alias", "set", "core-test", "http://object-storage:9000",
             "core_test", "core-test-only")
-    for bucket in ("core-test", "core-test-estimates"):
+    for bucket in ("core-test", "core-test-estimates", "core-test-intel"):
         # mc rm --force --recursive is idempotent for a missing bucket; create it first.
         compose("exec", "-T", "app", "mc", "mb", "--ignore-existing", f"core-test/{bucket}")
         compose("exec", "-T", "app", "mc", "rm", "--recursive", "--force", f"core-test/{bucket}")
@@ -701,6 +733,7 @@ def env_proof(folder):
     target_guard(base)
     rejected = []
     for key, value in [("project", "agelto_dev"), ("database", "agelto"),
+                       ("database", "agelto_intel"),
                        ("database", "another_test"), ("user", "postgres"),
                        ("environment", "production"), ("port", 5433)]:
         try:

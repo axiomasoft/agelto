@@ -267,6 +267,10 @@ class RigGuardsTest(unittest.TestCase):
             lambda c: c["services"]["app"]["volumes"].append(
                 {"type": "bind", "source": str(rig.ROOT / ".env"), "target": "/var/www/html/.env", "read_only": True}),
             lambda c: c["services"]["app"]["environment"].update(DB_HOST="postgres"),
+            lambda c: c["services"]["app"]["environment"].update(INTEL_DB_HOST="postgres"),
+            lambda c: c["services"]["app"]["environment"].update(INTEL_DB_DATABASE="agelto_intel"),
+            lambda c: c["services"]["app"]["environment"].update(INTEL_DB_USERNAME="agelto_intel_app"),
+            lambda c: c["services"]["app"]["environment"].update(AWS_INTEL_BUCKET="agelto-intel"),
             lambda c: c["services"]["app"]["environment"].update(REDIS_PREFIX="agelto-database-"),
             lambda c: c["services"]["app"].update(ports=["8080:8080"]),
         ]:
@@ -292,6 +296,14 @@ class RigGuardsTest(unittest.TestCase):
                 rig.target_guard({**proof, key: value})
         parallel = {**proof, "database": "agelto_test_test_2"}
         rig.target_guard(parallel, "agelto_test_test_2", "2")
+        intel_proof = {**proof, "database": "agelto_intel_test"}
+        rig.target_guard(intel_proof, "agelto_intel_test")
+        intel_parallel = {**proof, "database": "agelto_intel_test_test_2"}
+        rig.target_guard(intel_parallel, "agelto_intel_test_test_2", "2")
+        for database, token in [("agelto_intel", None), ("agelto_intel", "2"),
+                                ("agelto_intel_test_test_2", None), ("agelto_intel_test_test_2", "1")]:
+            with self.subTest(database=database, token=token), self.assertRaises(rig.GuardError):
+                rig.target_guard({**proof, "database": database}, database, token)
         for token in ["1", "2;DROP DATABASE agelto", "../2"]:
             with self.subTest(token=token), self.assertRaises(rig.GuardError):
                 rig.target_guard(parallel, "agelto_test_test_2", token)
@@ -323,20 +335,36 @@ class RigGuardsTest(unittest.TestCase):
                 patch.object(rig, "install_clock", return_value=observed), \
                 patch.object(rig, "stop_workers"), patch.object(rig, "readiness"), \
                 patch.object(rig, "snapshot", return_value={"seeds": "full-seed-hash"}), \
-                patch.object(rig, "pg"), patch.object(rig, "compose") as compose:
-            compose.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+                patch.object(rig, "pg") as pg, patch.object(rig, "compose") as compose:
+            def run_compose(*args, **kwargs):
+                if "--database=intel" in args:
+                    return SimpleNamespace(returncode=0, stdout="intel-migrate-out", stderr="")
+                if "migrate" in args:
+                    return SimpleNamespace(returncode=0, stdout="core-migrate-out", stderr="")
+                return SimpleNamespace(returncode=0, stdout="other-out", stderr="")
+
+            compose.side_effect = run_compose
             for name in ("install-1", "install-2"):
                 folder = Path(temp) / name
                 folder.mkdir()
                 self.assertEqual(rig.reset(folder, clock=clock), {"seeds": "full-seed-hash"})
                 self.assertEqual(json.loads((folder / "install-clock.json").read_text())["pass"], clock)
+                self.assertEqual((folder / "migrate.log").read_text(), "core-migrate-out")
+                self.assertEqual((folder / "migrate-intel.log").read_text(), "intel-migrate-out")
+                self.assertTrue((folder / "db-seed.log").is_file())
             installs = [call.args for call in compose.call_args_list
                         if "migrate" in call.args or "db:seed" in call.args]
-            self.assertEqual(len(installs), 4)
+            self.assertEqual(len(installs), 6)
             for command in installs:
                 self.assertEqual(command[:9], ("exec", "-T", "-e", "PROCESS_CORE_INSTALL=1",
                                                "-e", "PROCESS_CORE_INSTALL_AT=" + clock["anchor_utc"], "app", "php",
                                                "tests/Support/ProcessCore/artisan.php"))
+            self.assertTrue(any("DROP DATABASE IF EXISTS agelto_intel_test" in call.args[0]
+                                and "CREATE DATABASE agelto_intel_test OWNER core_test" in call.args[0]
+                                for call in pg.call_args_list))
+            buckets = [call.args[-1] for call in compose.call_args_list
+                       if len(call.args) >= 6 and call.args[3:5] == ("mc", "mb")]
+            self.assertIn("core-test/core-test-intel", buckets)
 
     def test_install_clock_samples_only_guarded_postgres_and_native_runtime(self):
         events = []
@@ -820,7 +848,8 @@ with rig.project_lock():
 
     def test_project_lock_rejects_symlink_without_touching_foreign_file(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(rig, "ROOT", Path(temp)), \
-                patch.object(rig, "REPORTS", Path(temp) / "storage/reports"):
+                patch.object(rig, "REPORTS", Path(temp) / "storage/reports"), \
+                patch.dict(os.environ, {"CORE_TEST_GLOBAL_LOCK": ""}):
             rig.prepare_reports()
             foreign = Path(temp) / "foreign"
             foreign.write_text("keep")
@@ -829,6 +858,90 @@ with rig.project_lock():
                 with rig.project_lock():
                     self.fail("symlink lock accepted")
             self.assertEqual(foreign.read_text(), "keep")
+
+    def test_global_lock_rejects_symlink_and_serializes_competing_processes_before_project_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            foreign = base / "foreign"
+            foreign.write_text("keep")
+            symlink_lock = base / "global.lock"
+            symlink_lock.symlink_to(foreign)
+            with patch.object(rig, "ROOT", base), patch.object(rig, "REPORTS", base / "storage/reports"), \
+                    patch.dict(os.environ, {"CORE_TEST_GLOBAL_LOCK": str(symlink_lock)}):
+                with self.assertRaises(OSError):
+                    with rig.project_lock():
+                        self.fail("symlink global lock accepted")
+            self.assertEqual(foreign.read_text(), "keep")
+
+            # Verify acquisition order: global lock is taken strictly before .project.lock.
+            real_lock = base / "shared.lock"
+            events = []
+            real_open = rig.os.open
+
+            def tracking_open(path, flags, mode=0o777):
+                events.append(Path(path).name)
+                return real_open(path, flags, mode)
+
+            with patch.object(rig, "ROOT", base), patch.object(rig, "REPORTS", base / "storage/reports"), \
+                    patch.dict(os.environ, {"CORE_TEST_GLOBAL_LOCK": str(real_lock)}), \
+                    patch.object(rig.os, "open", side_effect=tracking_open):
+                with rig.project_lock():
+                    pass
+            self.assertEqual(events, ["shared.lock", ".project.lock"])
+
+            # Two competing OS processes with separate worktree report dirs serialize on CORE_TEST_GLOBAL_LOCK.
+            log_file = base / "timeline.log"
+            worker_code = """
+import importlib.util, os, sys, time
+from pathlib import Path
+rig_path, root_dir, log_path, worker_id = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("rig", rig_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.ROOT = Path(root_dir)
+mod.REPORTS = Path(root_dir) / "storage/reports"
+with mod.project_lock():
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(f"{worker_id}:enter\\n")
+        fh.flush()
+    time.sleep(0.25)
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(f"{worker_id}:exit\\n")
+        fh.flush()
+"""
+            wt1, wt2 = base / "wt1", base / "wt2"
+            wt1.mkdir()
+            wt2.mkdir()
+            env = {**os.environ, "CORE_TEST_GLOBAL_LOCK": str(real_lock)}
+            p1 = subprocess.Popen([sys.executable, "-B", "-c", worker_code, str(Path(rig.__file__)),
+                                   str(wt1), str(log_file), "w1"], env=env)
+            p2 = subprocess.Popen([sys.executable, "-B", "-c", worker_code, str(Path(rig.__file__)),
+                                   str(wt2), str(log_file), "w2"], env=env)
+            self.assertEqual(p1.wait(timeout=15), 0)
+            self.assertEqual(p2.wait(timeout=15), 0)
+            lines = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 4)
+            first = lines[0].split(":")[0]
+            second = "w2" if first == "w1" else "w1"
+            self.assertEqual(lines, [f"{first}:enter", f"{first}:exit", f"{second}:enter", f"{second}:exit"])
+
+    def test_readiness_checks_both_core_and_intel_databases_and_migrations(self):
+        with patch.object(rig, "verify_composer_install"), patch.object(rig, "identity"), \
+                patch.object(rig, "pg", side_effect=lambda sql, database="postgres": database), \
+                patch.object(rig, "app", return_value=SimpleNamespace(stdout="Ran")) as app_mock, \
+                patch.object(rig, "compose", return_value=SimpleNamespace(stdout="PONG")):
+            rig.readiness()
+            self.assertEqual(app_mock.call_count, 2)
+            self.assertEqual(app_mock.call_args_list[0].args, ("migrate:status", "--no-interaction"))
+            self.assertEqual(app_mock.call_args_list[1].args,
+                             ("migrate:status", "--database=intel", "--path=database/migrations/intel", "--no-interaction"))
+
+        with patch.object(rig, "verify_composer_install"), patch.object(rig, "identity"), \
+                patch.object(rig, "pg", side_effect=lambda sql, database="postgres": database), \
+                patch.object(rig, "app", side_effect=[SimpleNamespace(stdout="Ran"), SimpleNamespace(stdout="Pending")]), \
+                patch.object(rig, "compose", return_value=SimpleNamespace(stdout="PONG")):
+            with self.assertRaisesRegex(rig.GuardError, "pending intel migrations"):
+                rig.readiness()
 
     def test_pure_unit_suite_does_not_require_a_migrated_domain_schema(self):
         junit = '<testsuite><testcase classname="Tests.Unit.PureTest" name="pure" assertions="1"/></testsuite>'
